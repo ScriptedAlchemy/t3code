@@ -1,4 +1,4 @@
-import { accessibleName, asLocator, pressKeys, typeKeys } from "../../test/browserActions";
+import { asLocator, pressKeys, typeKeys } from "../../test/browserActions";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { recordServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -87,7 +87,7 @@ import {
 } from "~/lib/voiceRecordingStore";
 import { useOperatorPresenceSnapshot } from "~/components/plugins/useOperatorPresence";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { toastManager } from "~/components/ui/toastManager";
+import { toastManager } from "~/components/ui/toast";
 import { releaseAttachmentUpload, useAttachmentUploadStore } from "~/lib/attachmentUploadQueue";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { AppRoot } from "~/AppRoot";
@@ -469,7 +469,8 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     }),
   );
   const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
-  await rs.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
+  // Registration returns before the second connection and its resource sample are ready.
+  await rs.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID), LATE);
   await asLocator(editor).click();
   await insertText("run where there is room");
   busy = ENVIRONMENT_ID;
@@ -606,9 +607,7 @@ it.each(["image only", "text with an image"] as const)(
       "Describe this",
     );
     await rs.waitFor(() =>
-      expect(
-        within(document.body).queryAllByRole("img", { name: accessibleName("shot.png", false) }),
-      ).toHaveLength(1),
+      expect(within(document.body).queryAllByRole("img", { name: "shot.png" })).toHaveLength(1),
     );
   },
 );
@@ -846,9 +845,7 @@ it("a rejected send leaves the timeline and tells panels nothing, unlike an acce
   // It is offered beside the new draft, once, and is nowhere in the timeline.
   const failed = page.getByRole("region", { name: "Another version of this draft" });
   await expect.element(failed.getByText("Failed prompt")).toBeVisible(LATE);
-  await expect
-    .poll(() => within(document.body).queryAllByText("Failed prompt", { exact: false }))
-    .toHaveLength(1);
+  await expect.poll(() => within(document.body).queryAllByText("Failed prompt")).toHaveLength(1);
   expect(within(document.body).getByTestId("composer-editor").textContent).toContain("Next draft");
 
   expect(actions).not.toHaveBeenCalled();
@@ -969,7 +966,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
     within(document.body)
-      .getByRole("textbox", { name: accessibleName(`Message ${thread.title}`, true) })
+      .getByRole("textbox", { name: `Message ${thread.title}` })
       .dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
@@ -2830,7 +2827,16 @@ async function renderNewThreadSend(name: string, options: { readonly elsewhere?:
     submit,
     fail,
     saved: () => Object.values(useComposerDraftStore.getState().savedSendsByThreadKey).flat(),
-    path: () => router.state.location.pathname,
+    /** Waits for the app to open the started thread, however long the server takes to answer. */
+    async opened() {
+      const path = `/${ENVIRONMENT_ID}/${threadId}`;
+      if (router.state.location.pathname === path) return;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const stop = router.subscribe("onResolved", ({ toLocation }) => {
+        if (toLocation.pathname === path) resolve();
+      });
+      await promise.finally(stop);
+    },
     /** The server has the thread with this message. */
     publishThread() {
       const thread = threadWithHistory(threadId, 1);
@@ -2931,7 +2937,7 @@ it.each([{ typed: "" }, { typed: "Next step" }])(
     if (typed) send.store.setPrompt(send.draftId, typed);
     await send.reload();
     // The list of threads is not here yet, but the server says that it has the message.
-    await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+    await send.opened();
     await rs.waitFor(() => expect(send.saved()).toEqual([]));
     expect(readComposerDraftPrompt(send.threadRef)).toBe(typed);
     expect(useComposerDraftStore.getState().getDraftSession(send.draftId)).toBeNull();
@@ -2971,7 +2977,7 @@ it("a launch that fails after the server has the message opens the thread", asyn
   await using send = await renderNewThreadSend("error-after-save");
   messageIds.push(send.launches[0]!.initialMessage!.messageId!);
   await send.fail("OrchestratorProjectionError");
-  await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+  await send.opened();
   expect(readComposerDraftPrompt(send.threadRef)).toBe("");
   expect(send.launches).toHaveLength(1);
 });
@@ -3008,7 +3014,7 @@ it("a taken thread id that already holds this message opens the thread and settl
   });
   using _stop = { [Symbol.dispose]: stop };
   await send.fail("OrchestratorThreadAlreadyExistsError", { threadIdTaken: true });
-  await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+  await send.opened();
   expect(send.saved()).toEqual([]);
   expect(readComposerDraftPrompt(send.threadRef)).toBe("");
   expect(cameBack).toBe(false);
@@ -3022,7 +3028,7 @@ it.each([{ exists: false }, { exists: true }])(
     await send.fail("OrchestratorThreadAlreadyExistsError", { threadIdTaken: true });
     if (exists) {
       // The text goes to that thread's composer, for the user to compare.
-      await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+      await send.opened();
       expect(readComposerDraftPrompt(send.threadRef)).toBe(send.text);
       // Sent there, it is the same message still.
       expect(send.saved()).toMatchObject([{ deliveries: [ids(send.launches[0]!)] }]);
@@ -3356,7 +3362,7 @@ it("pastes oversized local files as path chips in full access and keeps the limi
       },
     });
     within(document.body)
-      .getByRole("textbox", { name: accessibleName(`Message ${thread.title}`, true) })
+      .getByRole("textbox", { name: `Message ${thread.title}` })
       .dispatchEvent(event);
   };
 
@@ -3909,7 +3915,7 @@ it("a draft that two tabs changed shows both texts, to use or to discard", async
     await expect.element(confirm).toBeAttached();
     (
       within(within(document.body).getByRole("alertdialog")).getByRole("button", {
-        name: accessibleName("Discard", false),
+        name: "Discard",
       }) as HTMLElement
     ).click();
     await expect.element(confirm).not.toBeAttached();

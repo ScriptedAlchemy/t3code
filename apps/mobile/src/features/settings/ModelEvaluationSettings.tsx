@@ -1,5 +1,5 @@
 import { T, Var, useGT, useMessages } from "gt-react-native";
-import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -25,7 +25,7 @@ import {
 } from "@t3tools/client-runtime/modelEvaluations";
 import { pluginGenerationPausedLabel } from "@t3tools/client-runtime/pluginGeneration";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import * as Hash from "effect/Hash";
+import { textGeneratorModelsKey } from "@t3tools/client-runtime/text-generators";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import { View } from "react-native";
@@ -49,8 +49,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { apiJudgeModelsAtom } from "./modelEvaluationApiModels";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { textGeneratorCommands, textGeneratorModels } from "./textGenerators";
 
 export function ModelEvaluationSettings() {
   const { selectedTargets, selectedProjectKey, projectGroups } = useSettingsEnvironmentFilter();
@@ -107,6 +107,8 @@ function EnvironmentEvaluationSettings(props: {
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const [chosenProjectId, setChosenProjectId] = useState<ProjectId | null>(null);
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failedRefreshes, setFailedRefreshes] = useState<ReadonlySet<string>>(new Set());
   const canListModels = useAtomValue(
     serverEnvironment.listTextGeneratorModels.permissionAtom(environmentId),
   );
@@ -117,15 +119,30 @@ function EnvironmentEvaluationSettings(props: {
         >)
       : []
   ).filter(([, generator]) => generator.enabled);
-  const apiModelsAtom = apiJudgeModelsAtom(
-    JSON.stringify(
-      apiJudges.map(
-        ([id, generator]) => [environmentId, id, Hash.string(JSON.stringify(generator))] as const,
-      ),
-    ),
+  const apiKeys = apiJudges.map(([id, generator]) =>
+    textGeneratorModelsKey(environmentId, id, generator),
   );
-  const apiModelLists = useAtomValue(apiModelsAtom);
-  const refreshApiModels = useAtomRefresh(apiModelsAtom);
+  const apiModelLists = useAtomValue(textGeneratorModels.catalogAtom(JSON.stringify(apiKeys)));
+  const refreshApiModels = async () => {
+    setRefreshing(true);
+    await Promise.all(
+      apiJudges.map(async ([id], index) => {
+        const result = await textGeneratorCommands.listModels({
+          environmentId,
+          input: { id, refresh: true },
+        });
+        textGeneratorCommands.rereadModels(environmentId, id);
+        // The reread can succeed from the server's old list, so the failure is kept here.
+        setFailedRefreshes((current) => {
+          const next = new Set(current);
+          if (result._tag === "Failure") next.add(apiKeys[index]!);
+          else next.delete(apiKeys[index]!);
+          return next;
+        });
+      }),
+    );
+    setRefreshing(false);
+  };
   if (config === null) return null;
   const readOnly = saving || !canWrite || props.projectSelected;
   const project =
@@ -140,9 +157,11 @@ function EnvironmentEvaluationSettings(props: {
     config.providers.filter(isModelEvaluationJudge).map((provider) => provider.instanceId),
   );
   const listedApiModels = apiModelLists.map((result) => AsyncResult.getOrElse(result, () => []));
-  const apiModelsLoading = apiModelLists.some((result) => result.waiting);
+  const apiModelsLoading = refreshing || apiModelLists.some((result) => result.waiting);
   const failedApis = apiJudges.flatMap(([, generator], index) =>
-    apiModelLists[index]?._tag === "Failure" ? [generator.label || generator.baseUrl] : [],
+    apiModelLists[index]?._tag === "Failure" || failedRefreshes.has(apiKeys[index]!)
+      ? [generator.label || generator.baseUrl]
+      : [],
   );
   const models = [
     ...buildModelOptions(config, selection, undefined, null).filter(
@@ -268,7 +287,7 @@ function EnvironmentEvaluationSettings(props: {
             label={apiModelsLoading ? gt`Loading API models…` : gt`Refresh API models`}
             tone="text"
             disabled={apiModelsLoading}
-            onPress={refreshApiModels}
+            onPress={() => void refreshApiModels()}
           />
         </View>
       ) : null}

@@ -259,7 +259,12 @@ export const layer = Layer.effect(
         const observe = <Value extends { readonly revision: string }, Error>(
           read: Effect.Effect<Value, Error>,
         ) => read.pipe(Effect.tap(({ revision }) => recordScope(revision)));
-        const { readCheckoutIdentity, readRecords, readWorkspaceWithRepositories } = evidence;
+        const {
+          readCheckoutIdentity,
+          readLatestCompaction,
+          readRecords,
+          readWorkspaceWithRepositories,
+        } = evidence;
         return FeatureEvidence.of({
           ...evidence,
           readWorkspace: observe(evidence.readWorkspace),
@@ -270,6 +275,13 @@ export const layer = Layer.effect(
           readRecord: Effect.fn("ContextCoordinator.readRecord")((query) =>
             observe(evidence.readRecord(query)),
           ),
+          ...(readLatestCompaction === undefined
+            ? {}
+            : {
+                readLatestCompaction: Effect.fn("ContextCoordinator.readLatestCompaction")(
+                  (query) => observe(readLatestCompaction(query)),
+                ),
+              }),
           ...(readRecords === undefined
             ? {}
             : {
@@ -337,22 +349,27 @@ export const layer = Layer.effect(
               workspace.worktreePath ?? workspace.workspaceRoot,
             );
             if (!open || !registration.isCurrent()) return yield* unavailable();
+            const verify = Effect.gen(function* () {
+              yield* checkouts.verify(checkout);
+              const latest = yield* verifyWorkspace;
+              if (
+                workspace.revision !== latest.revision ||
+                workspace.workspaceRoot !== latest.workspaceRoot ||
+                workspace.worktreePath !== latest.worktreePath ||
+                workspace.cwd !== latest.cwd
+              )
+                return yield* unavailable();
+            });
             const result = yield* query(
               request.scope.projectId,
               workspace.worktreePath,
               workerId,
               resourceId,
               value,
+              undefined,
+              verify,
             );
-            yield* checkouts.verify(checkout);
-            const latest = yield* verifyWorkspace;
-            if (
-              workspace.revision !== latest.revision ||
-              workspace.workspaceRoot !== latest.workspaceRoot ||
-              workspace.worktreePath !== latest.worktreePath ||
-              workspace.cwd !== latest.cwd
-            )
-              return yield* unavailable();
+            yield* verify;
             return yield* decodeJson(result);
           },
           Effect.updateContext<never, never>(() => hostContext),

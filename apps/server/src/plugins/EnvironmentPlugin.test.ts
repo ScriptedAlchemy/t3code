@@ -171,6 +171,14 @@ it.effect("fills an environment screen with no project or thread to name", () =>
       "Cache sizing",
       "Unfinished idea",
     ]);
+    // A plugin that knows no languages still answers a client that names its own.
+    const input = { screenId: "search", parameters: {} };
+    const plain = yield* read("search");
+    expect(yield* read("search", {}, { input: { ...input, locale: "pt-BR" } })).toEqual(plain);
+    const oversized = { ...input, locale: "x".repeat(36) };
+    expect(yield* read("search", {}, { input: oversized }).pipe(Effect.flip)).toMatchObject({
+      code: "invalid-input",
+    });
     expect(yield* read("note", { id: "gone" }).pipe(Effect.flip)).toMatchObject({
       code: "plugin-error",
       pluginError: { message: "This note is no longer in the archive." },

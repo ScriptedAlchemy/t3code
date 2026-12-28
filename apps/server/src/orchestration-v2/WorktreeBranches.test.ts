@@ -43,6 +43,7 @@ const member = (
     activeRunId: null,
     archivedAt: null,
     createdAt: DateTime.makeUnsafe(0),
+    updatedAt: DateTime.makeUnsafe(0),
     ...overrides,
   }) as OrchestrationV2ThreadShell;
 
@@ -87,7 +88,11 @@ const fixture = Effect.gen(function* () {
             thread.id === update.threadId &&
             thread.branch === update.expectedBranch &&
             thread.worktreePath === update.expectedWorktreePath
-              ? { ...thread, branch: update.branch }
+              ? {
+                  ...thread,
+                  branch: update.branch,
+                  updatedAt: DateTime.makeUnsafe(100 + dispatched.length),
+                }
               : thread,
           );
         }),
@@ -135,19 +140,30 @@ it.live("returns Bound without writing when every thread matches HEAD", () =>
   ),
 );
 
-it.live("writes every member oldest first, each with its own swap, and a repeat is Bound", () =>
+it.live("keeps recency order, writes each member with its own swap, and a repeat is Bound", () =>
   run(
     Effect.gen(function* () {
       const { service, command, worktree, dispatched, threads, setThreads } = yield* fixture;
       yield* command(worktree, ["switch", "-c", "agent/work"]);
       setThreads([
-        member("child", "t3/old", worktree, { createdAt: DateTime.makeUnsafe(2) }),
-        member("no-branch", null, worktree, { createdAt: DateTime.makeUnsafe(3) }),
+        // The parent is the oldest thread and also the most recently used one.
+        member("parent", "feature", worktree, {
+          createdAt: DateTime.makeUnsafe(1),
+          updatedAt: DateTime.makeUnsafe(30),
+        }),
+        member("child", "t3/old", worktree, {
+          createdAt: DateTime.makeUnsafe(2),
+          updatedAt: DateTime.makeUnsafe(20),
+        }),
+        member("no-branch", null, worktree, {
+          createdAt: DateTime.makeUnsafe(3),
+          updatedAt: DateTime.makeUnsafe(10),
+        }),
         member("archived", "feature", worktree, {
-          createdAt: DateTime.makeUnsafe(4),
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(5),
           archivedAt: DateTime.makeUnsafe(5),
         }),
-        member("parent", "feature", worktree, { createdAt: DateTime.makeUnsafe(1) }),
         member("elsewhere", "feature", `${worktree}-other`),
       ]);
       assert.deepEqual(yield* service.sync({ worktreePath: worktree }), {
@@ -157,11 +173,18 @@ it.live("writes every member oldest first, each with its own swap, and a repeat 
       assert.deepEqual(
         dispatched.map((update) => [update.threadId, update.expectedBranch]),
         [
-          ["parent", "feature"],
-          ["child", "t3/old"],
           ["no-branch", null],
+          ["child", "t3/old"],
+          ["parent", "feature"],
           ["archived", "feature"],
         ],
+      );
+      assert.deepEqual(
+        threads()
+          .filter((thread) => thread.archivedAt === null && thread.worktreePath === worktree)
+          .toSorted((left, right) => DateTime.Order(right.updatedAt, left.updatedAt))
+          .map((thread) => thread.id),
+        ["parent", "child", "no-branch"],
       );
       assert.isTrue(dispatched.every((update) => update.expectedWorktreePath === worktree));
       assert.equal(new Set(dispatched.map((update) => update.commandId)).size, 4);
@@ -356,8 +379,8 @@ it.live("logs a lost swap and still writes the next member", () =>
       const { service, command, worktree, threads, setThreads, onDispatch } = yield* fixture;
       yield* command(worktree, ["switch", "-c", "agent/work"]);
       setThreads([
-        member("first", "feature", worktree, { createdAt: DateTime.makeUnsafe(1) }),
-        member("second", "feature", worktree, { createdAt: DateTime.makeUnsafe(2) }),
+        member("first", "feature", worktree, { updatedAt: DateTime.makeUnsafe(1) }),
+        member("second", "feature", worktree, { updatedAt: DateTime.makeUnsafe(2) }),
       ]);
       onDispatch((update) => (update.threadId === "first" ? Effect.die("swap lost") : Effect.void));
       assert.equal((yield* service.sync({ worktreePath: worktree }))._tag, "Rebinding");
@@ -374,17 +397,23 @@ it.live("picks up a child created during the write when it rereads", () =>
     Effect.gen(function* () {
       const { service, command, worktree, threads, setThreads, onDispatch } = yield* fixture;
       yield* command(worktree, ["switch", "-c", "agent/work"]);
-      setThreads([member("parent", "feature", worktree)]);
+      setThreads([
+        member("parent", "feature", worktree, { updatedAt: DateTime.makeUnsafe(2) }),
+        member("older", "feature", worktree, { updatedAt: DateTime.makeUnsafe(1) }),
+      ]);
       onDispatch((update) =>
         Effect.sync(() => {
-          if (update.threadId === "parent")
-            setThreads([...threads(), member("child", "feature", worktree)]);
+          // The parent is not written yet, so its new child inherits the old branch.
+          if (update.threadId === "older") {
+            const parent = threads().find((thread) => thread.id === "parent");
+            setThreads([...threads(), member("child", parent!.branch, worktree)]);
+          }
         }),
       );
       yield* service.sync({ worktreePath: worktree });
       assert.deepEqual(
         threads().map((thread) => thread.branch),
-        ["agent/work", "agent/work"],
+        ["agent/work", "agent/work", "agent/work"],
       );
     }),
   ),

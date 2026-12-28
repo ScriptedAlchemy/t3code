@@ -4,6 +4,10 @@ import * as NodeCrypto from "node:crypto";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import { PROJECT_TRACKED_FOLDERS_MAX } from "@t3tools/contracts/project";
+import type {
+  FeatureCheckoutExclusionsQuery,
+  FeatureCheckoutExclusionsPage,
+} from "@t3tools/plugin-api/feature-project-workers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -22,7 +26,11 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import { discoverFolders, projectFolders } from "../workspace/WorkspaceFolders.ts";
+import {
+  discoverFolders,
+  ignoredRepositories,
+  projectFolders,
+} from "../workspace/WorkspaceFolders.ts";
 import * as CheckoutOwnership from "./checkoutOwnership.ts";
 import {
   asUnavailable,
@@ -42,10 +50,12 @@ interface Repository {
 }
 
 interface ThreadRepository extends Repository {
+  readonly sourceRoot?: string;
   readonly projectRepositoryId: string;
 }
 
 interface ProjectWorktree extends Repository {
+  readonly sourceRoot?: string;
   readonly repositoryId: string;
   readonly branch: string | null;
   readonly branchUnknown?: true;
@@ -87,6 +97,8 @@ export type WorkspaceAccess = (
   {
     readonly verify: Effect.Effect<void, FeatureProjectRepositoryError>;
     readonly checkout: { readonly gitDirectory: string; readonly root: string } | undefined;
+    /** The added repository this task checkout was made from. Absent for the project's own. */
+    readonly sourceRoot?: string;
   },
   FeatureProjectRepositoryError
 >;
@@ -95,6 +107,17 @@ export class FeatureProjectRepositories extends Context.Service<
   FeatureProjectRepositories,
   {
     readonly workspaceAccess: WorkspaceAccess;
+    /** One invocation only. Verify every decision before delivering the worker's answer. */
+    readonly checkoutExclusions: (
+      projectId: ProjectId,
+      activeRoot: string,
+      sourceRoot: string,
+    ) => {
+      readonly read: (
+        query: FeatureCheckoutExclusionsQuery,
+      ) => Effect.Effect<FeatureCheckoutExclusionsPage, FeatureProjectRepositoryError>;
+      readonly verify: Effect.Effect<void, FeatureProjectRepositoryError>;
+    };
     /**
      * Fails only when an id selects a folder that cannot prove its repository. `incomplete` when a
      * full list leaves out a folder that is gone or whose repository cannot be read or proven.
@@ -548,6 +571,135 @@ const make = Effect.gen(function* () {
     );
     return { contains, usesWorktree, identityOf, startsAt, withheldCount, nestedClaims };
   });
+
+  // Only the host can supply these roots. A linked checkout stands in for its source in the
+  // project's configuration. A worker names children of that checkout, never the project itself.
+  const checkoutExclusions: FeatureProjectRepositories["Service"]["checkoutExclusions"] = (
+    projectId,
+    activeRoot,
+    sourceRoot,
+  ) => {
+    const observe = Effect.fn("FeatureProjectRepositories.observeExclusions")(function* (
+      paths: ReadonlyArray<string>,
+    ) {
+      const row = yield* projects.get(projectId).pipe(Effect.mapError(asUnavailable));
+      if (Option.isNone(row) || row.value.deletedAt !== null || row.value.archivedAt !== null)
+        return yield* unavailable();
+      const project = row.value;
+      const [home, active, source, configured] = yield* Effect.all([
+        directory(project.workspaceRoot),
+        directory(activeRoot),
+        directory(sourceRoot),
+        ignoredRepositories(project.workspaceRoot).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.mapError(asUnavailable),
+        ),
+      ]);
+      const physical = (folder: string) =>
+        fs.realPath(folder).pipe(
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(folder)),
+          Effect.mapError(asUnavailable),
+        );
+      const place = (folder: string) =>
+        isWithinRoot(path, folder, source.path)
+          ? path.resolve(active.path, path.relative(source.path, folder))
+          : isWithinRoot(path, source.path, folder)
+            ? active.path
+            : folder;
+      const spellings = Effect.fnUntraced(function* (entry: string) {
+        const written = path.resolve(home.path, entry);
+        // An absolute entry may use the project's registered alias.
+        const original = path.resolve(project.workspaceRoot, entry);
+        if (
+          platform === "win32" &&
+          isNetworkPath(original) &&
+          !isNetworkPath(project.workspaceRoot)
+        )
+          return [];
+        const mapped = place(written);
+        return [mapped, yield* physical(mapped), place(yield* physical(original))];
+      });
+      const ignored = (yield* Effect.forEach(configured, spellings, { concurrency: 8 })).flat();
+      const registered = new Set(
+        (yield* Effect.forEach(
+          project.trackedFolders.filter((entry) => !entry.discovered),
+          (entry) => spellings(entry.path),
+          { concurrency: 8 },
+        )).flat(),
+      );
+      const candidates = yield* Effect.forEach(
+        paths,
+        Effect.fnUntraced(function* (name) {
+          if (
+            /[\\:\0]/.test(name) ||
+            name.split("/").some((part) => !part || part === "." || part === "..")
+          )
+            return undefined;
+          const written = path.resolve(active.path, name);
+          const folder = yield* directory(written).pipe(Effect.option);
+          if (
+            Option.isNone(folder) ||
+            folder.value.path === active.path ||
+            !isWithinRoot(path, folder.value.path, active.path)
+          )
+            return undefined;
+          return { written, ...folder.value };
+        }),
+        { concurrency: 8 },
+      );
+      const targets = candidates.flatMap((candidate) => (candidate ? [candidate.path] : []));
+      const others = yield* readOtherProjects(project, targets, [active.path]);
+      const decisions = yield* Effect.forEach(
+        candidates,
+        Effect.fnUntraced(function* (candidate) {
+          if (!candidate || (yield* others.identityOf(candidate.path)) !== candidate.identity)
+            return "unknown" as const;
+          if (yield* others.contains(candidate.path)) return "excluded" as const;
+          if (registered.has(candidate.path)) return "included" as const;
+          return ignored.some(
+            (parent) =>
+              isWithinRoot(path, candidate.written, parent) ||
+              isWithinRoot(path, candidate.path, parent),
+          )
+            ? ("excluded" as const)
+            : ("included" as const);
+        }),
+        { concurrency: 8 },
+      );
+      const key = hash([
+        project.createdAt,
+        home.identity,
+        active.identity,
+        source.identity,
+        hash(configured),
+        hash([...registered]),
+        ...candidates.flatMap((candidate) =>
+          candidate ? [candidate.identity, candidate.path] : [""],
+        ),
+        ...decisions,
+      ]);
+      return { key, decisions };
+    });
+    const checks: Array<Effect.Effect<void, FeatureProjectRepositoryError>> = [];
+    let remaining = 4096;
+    return {
+      read: Effect.fn("FeatureProjectRepositories.readExclusions")(function* ({ paths }) {
+        if (paths.length > remaining) return yield* unavailable();
+        remaining -= paths.length;
+        const before = yield* observe(paths);
+        checks.push(
+          observe(paths).pipe(
+            Effect.flatMap((after) =>
+              after.key === before.key ? Effect.void : Effect.fail(unavailable()),
+            ),
+          ),
+        );
+        return { state: "ready" as const, decisions: before.decisions };
+      }),
+      verify: Effect.suspend(() => Effect.all(checks, { discard: true })),
+    };
+  };
 
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
     project: ProjectStore.ProjectRow,
@@ -1373,6 +1525,7 @@ const make = Effect.gen(function* () {
             ...(candidate.branchUnknown && { branchUnknown: true as const }),
             head: candidate.head,
             root: target.root.path,
+            ...(worktreeId && { sourceRoot: source.root.path }),
           };
         }),
         { concurrency: 8 },
@@ -1501,7 +1654,7 @@ const make = Effect.gen(function* () {
       access,
       result,
     );
-    return { key, result, visible, proofs: access.proofs };
+    return { key, result, visible, contexts, proofs: access.proofs };
   });
 
   const workspaceAccess = Effect.fn("FeatureProjectRepositories.workspaceAccess")(function* (
@@ -1515,7 +1668,12 @@ const make = Effect.gen(function* () {
       return yield* new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
     if (!before.result.has(worktreePath)) return yield* unavailable();
     const checkout = item?.enclosing;
+    const context = before.contexts[0]?.context;
+    const added = context?.task?.repositories.find(
+      (entry) => path.resolve(entry.worktreePath) === context.cwd,
+    );
     return {
+      ...(added && { sourceRoot: added.repositoryPath }),
       verify: observeWorkspaces(projectId, paths, [], before.proofs).pipe(
         Effect.flatMap((after) =>
           after.key === before.key ? Effect.void : Effect.fail(unavailable()),
@@ -1609,6 +1767,7 @@ const make = Effect.gen(function* () {
                 projectRepositoryId: projectRepositoryId(project.value, source.root.path),
                 name: entry.name,
                 root: target.root.path,
+                ...(repositoryId && { sourceRoot: source.root.path }),
               }
             : undefined;
         },
@@ -1773,6 +1932,7 @@ const make = Effect.gen(function* () {
   return FeatureProjectRepositories.of({
     projectRepositories,
     workspaceAccess,
+    checkoutExclusions,
     isPlainFolder,
     projectFolder,
     readableFolders,

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts"
+    "build:federation": "rslib build --config rslib.node.config.ts && node scripts/write-vault-descriptor.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

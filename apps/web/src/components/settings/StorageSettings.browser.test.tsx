@@ -230,7 +230,7 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", text);
       within(document.body)
-        .getByLabelText(`${rule} in days`, { exact: false })
+        .getByLabelText(`${rule} in days`)
         .dispatchEvent(
           new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
         );
@@ -272,7 +272,7 @@ it("keeps Settings and the typed age open on an IME Escape", async () => {
   ]) {
     await act(() =>
       within(document.body)
-        .getByLabelText(`${rule} in days`, { exact: false })
+        .getByLabelText(`${rule} in days`)
         .dispatchEvent(
           new KeyboardEvent("keydown", {
             key: "Escape",

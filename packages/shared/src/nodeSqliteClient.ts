@@ -579,6 +579,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   const pendingSavepoints: string[] = [];
   // A replacement writer would lose the pragmas callers set on it, such as foreign_keys.
   let writerStopped: string | undefined;
+  // While the finalizer awaits the worker's exit, a late message must not unref it: Node would exit first.
+  let closing = false;
 
   const start = () => {
     const worker = new NodeWorkerThreads.Worker(workerSource, {
@@ -605,6 +607,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         readonly resume: (reply: WorkerReply) => void;
       }
     >();
+    const unrefIfIdle = () => {
+      if (pending.size === 0 && !closing) worker.unref();
+    };
     const stop = (message: string) => {
       stoppedMessage = message;
       if (options.role === "writer") writerStopped = message;
@@ -624,7 +629,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     worker.on("message", (reply: WorkerReply | WorkerStartup) => {
       if ("type" in reply) {
         announce(reply);
-        if (pending.size === 0) worker.unref();
+        unrefIfIdle();
         return;
       }
       const request = pending.get(reply.id);
@@ -636,10 +641,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         return;
       }
       pending.delete(reply.id);
-      if (pending.size === 0) {
-        worker.unref();
-        if (current?.worker === worker) options.onIdle?.();
-      }
+      unrefIfIdle();
+      if (pending.size === 0 && current?.worker === worker) options.onIdle?.();
       options.onReply?.();
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
@@ -702,7 +705,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             worker.postMessage(message);
           } catch (error) {
             pending.delete(id);
-            if (pending.size === 0) worker.unref();
+            unrefIfIdle();
             throw error;
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
@@ -815,6 +818,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     Effect.promise(async () => {
       const open = current;
       if (open === undefined) return;
+      closing = true;
       if (options.role === "writer") {
         await new Promise<void>((resolve) => {
           open.worker.once("exit", () => resolve());
@@ -1165,10 +1169,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
             // throws on conversion after the statement already took effect, so a discarded
             // result is read as BigInt.
             if (mode !== "raw") statement.setReadBigInts(true);
+            const value = statement.run(...(params as any));
             result = Exit.succeed(
-              mode === "raw"
-                ? (statement.run(...(params as any)) as unknown as ReadonlyArray<unknown>)
-                : statement.all(...(params as any)),
+              mode === "raw" ? (value as unknown as ReadonlyArray<unknown>) : [],
             );
           }
         } catch (cause) {

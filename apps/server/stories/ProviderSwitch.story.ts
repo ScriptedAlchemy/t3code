@@ -279,7 +279,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.when(Thread.send(t1, "patch cache.ts")),
       Story.call(codex.unloadThread, { threadId: t1 }),
       Story.succeed(codex.unloadThread),
-      Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*patch cache\.ts/, {
+      Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*Current message:\npatch cache\.ts$/, {
         provider: claude,
         model: "claude-sonnet-4-6",
       }),
@@ -639,6 +639,18 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.turnStarts(t1, /codex answer 2[\s\S]*claude turn 3/, {
           provider: claude,
           model: "claude-sonnet-4-6",
+        }),
+        Story.projection(t1, ({ contextHandoffs, turnItems }) => {
+          const handoff = contextHandoffs[0]!;
+          assert.deepEqual(
+            handoff.history?.messages.map(({ text }) => text),
+            ["codex turn 1", "codex answer 1", "codex turn 2", "codex answer 2"],
+          );
+          // The visible summary reports coverage and leaves the conversation itself out.
+          assert.include(handoff.summaryText, "Selected 4 intact items; omitted 0 items.");
+          assert.notInclude(handoff.summaryText, "codex answer 2");
+          const item = turnItems.find(({ type }) => type === "handoff");
+          assert.equal(item?.type === "handoff" ? item.summary : null, handoff.summaryText);
         }),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed", "completed"]),
@@ -1163,7 +1175,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.projection(side, (p) => {
           const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
           assert.isDefined(manual);
-          assert.isUndefined(manual!.delivery);
+          assert.equal(manual!.delivery?.status, "pending");
         }),
 
         Story.when(Thread.send(side, "follow up on claude")),
@@ -1177,7 +1189,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.projection(side, (p) => {
           const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
           assert.isDefined(manual);
-          assert.isUndefined(manual!.delivery);
+          assert.equal(manual!.delivery?.status, "pending");
         }),
 
         Story.when(Thread.send(side, "retry on claude")),
@@ -1252,6 +1264,91 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect.each([
+    "refused, prompt",
+    "refused, back, new",
+    "refused, command, back, new",
+    "command, back, new",
+    "dropped, back, new",
+  ] as const)("side chat context reaches each session once: %s", (sequence) => {
+    const slug = sequence.replaceAll(", ", "-");
+    const parent = Thread.ref(`side-chat-once-parent-${slug}`);
+    const side = Thread.ref(`side-chat-once-child-${slug}`);
+    const injecting = Story.make({
+      name: "provider-switch-injected-history",
+      defaultModel: claudeModel,
+      providers: {
+        codex: { driver: "codex", injectsHistory: true },
+        claude: { driver: "claudeAgent" },
+      },
+    });
+    const framing =
+      /^(?:(?!You are in a side chat)[\s\S])*You are in a side chat beside the main thread\.(?![\s\S]*You are in a side chat)/;
+    const unframed = /^(?![\s\S]*You are in a side chat)/;
+    const steps = {
+      refused: [
+        Story.when(Thread.send(side, "follow up")),
+        Story.call(codex.startTurn, { threadId: side, text: framing }),
+        Story.fail(
+          codex.startTurn,
+          Provider.startError("usage limit reached", { refusedBeforePrompt: true }),
+        ),
+      ],
+      dropped: [
+        Story.when(Thread.send(side, "follow up")),
+        Story.turnStarts(side, framing, { provider: codex }),
+        Story.emit(Provider.turnInterrupted(side, { promptDropped: true })),
+      ],
+      command: [
+        Story.when(Thread.send(side, "/status")),
+        Story.turnStarts(side, "/status", { provider: codex }),
+        Story.emit(Provider.turnCompleted(side)),
+      ],
+      prompt: [
+        Story.when(Thread.send(side, "ask codex")),
+        Story.turnStarts(side, framing, { provider: codex }),
+        Story.emit(Provider.turnCompleted(side)),
+      ],
+      back: [
+        Story.when(Thread.switchProvider(side, claudeModel)),
+        Story.when(Thread.send(side, "back on claude")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(side, unframed, { provider: claude }),
+        Story.emit(Provider.turnCompleted(side)),
+      ],
+      new: [
+        Story.when(Thread.switchProvider(side, codexModel)),
+        Story.when(Thread.send(side, "again on codex")),
+        Story.call(claude.unloadThread, { threadId: side }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(side, framing, { provider: codex }),
+        Story.emit(Provider.turnCompleted(side)),
+      ],
+    };
+    const [first, ...rest] = sequence.split(", ") as Array<keyof typeof steps>;
+    const [send, ...started] = steps[first!];
+    return injecting(
+      Story.runningTurn(parent, "gather constraints"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "check side detail")),
+      Story.call(claude.forkThread, { threadId: side }),
+      Story.succeed(claude.forkThread),
+      Story.turnStarts(side, framing),
+      Story.emit(Provider.turnCompleted(side)),
+      Story.when(Thread.switchProvider(side, codexModel)),
+      send!,
+      Story.call(claude.unloadThread, { threadId: side }),
+      Story.succeed(claude.unloadThread),
+      ...started,
+      ...rest.flatMap((step) => steps[step]),
+      Story.when(Thread.send(side, "thanks")),
+      Story.turnStarts(side, "thanks", { provider: codex }),
+      Story.emit(Provider.turnCompleted(side)),
+    );
+  });
 
   it.effect(
     "preserves inherited parent history when a queued explicit-model provider switch starts after rewinding all local side-chat turns",

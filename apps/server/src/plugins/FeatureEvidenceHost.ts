@@ -4,12 +4,17 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { OrchestrationV2ConversationMessageJson } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2ConversationMessageJson,
+  OrchestrationV2TurnItemStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import { PluginOperationScope } from "@t3tools/contracts/plugins";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   FEATURE_EVIDENCE_RECORDS_MAX_CHARACTERS,
   FeatureCheckoutIdentity,
+  FeatureCheckpointFileVersionQuery,
+  type FeatureCheckpointFileVersion,
   FeatureEvidence,
   FeatureEvidenceChanges,
   FeatureEvidenceChangesQuery,
@@ -22,6 +27,7 @@ import {
   FeatureEvidenceRecords,
   FeatureEvidenceRecordsQuery,
   FeatureEvidenceWorkspace,
+  FeatureLatestCompactionQuery,
   FeatureLinkedPullRequest,
   FeatureLinkedPullRequestQuery,
   FeatureProjectEvidence,
@@ -34,6 +40,7 @@ import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -55,6 +62,8 @@ import {
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import { checkpointCheckoutFingerprint } from "../vcs/CheckpointCheckout.ts";
+import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 
 type EvidenceSelection = Pick<
@@ -134,7 +143,9 @@ const decodeScope = Schema.decodeUnknownEffect(PluginOperationScope);
 const decodeWorkspace = Schema.decodeEffect(FeatureEvidenceWorkspace);
 const checkoutDirectory = Schema.Struct({ path: Schema.String, identity: Schema.String });
 const encodeCheckoutBinding = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Tuple([checkoutDirectory, checkoutDirectory, checkoutDirectory])),
+  Schema.fromJsonString(
+    Schema.Tuple([checkoutDirectory, checkoutDirectory, checkoutDirectory, checkoutDirectory]),
+  ),
 );
 const decodeCheckoutIdentity = Schema.decodeEffect(FeatureCheckoutIdentity);
 const decodeRevision = Schema.decodeUnknownEffect(FeatureEvidencePage.fields.revision);
@@ -145,6 +156,13 @@ const decodeMessageItems = Schema.decodeUnknownEffect(
 const decodeMessageTimestamp = Schema.decodeUnknownOption(
   OrchestrationV2ConversationMessageJson.fields.createdAt,
 );
+const decodeCheckpointFileVersionQuery = Schema.decodeUnknownEffect(
+  FeatureCheckpointFileVersionQuery,
+  { onExcessProperty: "error" },
+);
+const checkpointFileVersionLimit = 64;
+const decodeLatestCompactionQuery = Schema.decodeUnknownEffect(FeatureLatestCompactionQuery);
+const isTurnItemStatus = Schema.is(OrchestrationV2TurnItemStatus);
 const decodeRecord = Schema.decodeEffect(FeatureEvidenceRecord);
 const decodeRecords = Schema.decodeEffect(FeatureEvidenceRecords);
 const decodeChanges = Schema.decodeEffect(FeatureEvidenceChanges);
@@ -204,7 +222,7 @@ const directory = Effect.fn("FeatureEvidenceHost.checkoutDirectory")(function* (
     catch: checkoutUnavailable,
   });
   if (!stat.isDirectory()) return yield* checkoutUnavailable();
-  return { path: canonical, identity: [stat.dev, stat.ino].join(":") };
+  return { path: canonical, identity: [stat.dev, stat.ino, stat.birthtimeNs].join(":") };
 });
 const asInvalidEvidence = (reason: "invalid-scope" | "invalid-input" | "internal") =>
   // oxlint-disable-next-line t3code/require-error-cause -- Parser failures can contain evidence queries or other private data.
@@ -255,6 +273,8 @@ export class FeatureEvidenceHost extends Context.Service<
     readonly bind: (input: {
       readonly scope: PluginOperationScope;
       readonly version?: "1" | "2" | "3";
+      readonly latestCompaction?: boolean;
+      readonly checkpointFileVersions?: boolean;
       readonly workspaceAccess?: WorkspaceAccess;
       readonly isCurrent: Effect.Effect<boolean, FeatureEvidenceError>;
     }) => FeatureEvidence["Service"];
@@ -262,6 +282,7 @@ export class FeatureEvidenceHost extends Context.Service<
       readonly projectId: ProjectId;
       readonly workerId: string;
       readonly version?: "1" | "2";
+      readonly latestCompaction?: boolean;
       readonly workspaceAccess?: WorkspaceAccess;
       readonly isCurrent: Effect.Effect<boolean, FeatureEvidenceError>;
       readonly awaitClosed?: Effect.Effect<void>;
@@ -340,7 +361,7 @@ const make = Effect.gen(function* () {
       (yield* realPath(top)) !== root.path
     )
       return yield* checkoutUnavailable();
-    return { root, common: yield* directory(common), gitDirectory };
+    return { root, common: yield* directory(common), gitDirectory: yield* directory(gitDirectory) };
   });
 
   const evidenceActive = (kind: FeatureEvidenceKind) => {
@@ -371,6 +392,26 @@ const make = Effect.gen(function* () {
   const readEvidenceRecords = Effect.fn("FeatureEvidenceHost.readEvidenceRecords")(function* (
     input: EvidenceSelection,
   ) {
+    if (input.turnItemFilter === "messages") {
+      // Plan the page from index columns before reading any bodies, even for a tool-heavy run.
+      const index =
+        input.runId === undefined
+          ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx`
+          : sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx`;
+      return yield* sql<FeatureEvidencePage["items"][number]>`
+        WITH page AS MATERIALIZED (
+          SELECT rowid AS item FROM orchestration_v2_projection_turn_items ${index}
+          WHERE thread_id = ${input.threadId} AND type IN ('user_message', 'assistant_message')
+            ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId} AND inline_work_output >= 0`}
+            ${input.afterId === undefined ? sql`` : sql`AND turn_item_id > ${input.afterId}`}
+          ORDER BY turn_item_id LIMIT ${input.limit}
+        )
+        SELECT turn_item_id AS id, run_id AS "runId", length(payload_json) AS characters,
+          evidence_revision AS "recordRevision"
+        FROM page CROSS JOIN orchestration_v2_projection_turn_items AS record ON record.rowid = page.item
+        ORDER BY turn_item_id
+      `;
+    }
     const table = evidenceTable(input.kind);
     const index =
       input.activeOnly === true
@@ -559,6 +600,8 @@ const make = Effect.gen(function* () {
     workspaceAccess,
     isCurrent,
     version = "1",
+    latestCompaction = false,
+    checkpointFileVersions = false,
   }) => {
     const scope = Object.freeze({ ...inputScope });
     const current = Effect.gen(function* () {
@@ -649,11 +692,293 @@ const make = Effect.gen(function* () {
     };
     const readEvidence = (kind: FeatureEvidenceKind) =>
       kind === "thread" ? readWorkspaceRecord : read;
+    const readLatestCompaction = Effect.fn("FeatureEvidence.readLatestCompaction")(function* (
+      input: FeatureLatestCompactionQuery,
+    ) {
+      const { revision } = yield* decodeLatestCompactionQuery(input).pipe(
+        asInvalidEvidence("invalid-input"),
+      );
+      return yield* read(false, (snapshot) =>
+        Effect.gen(function* () {
+          if (revision !== snapshot.revision)
+            return yield* new FeatureEvidenceError({ reason: "stale" });
+          const [latest] = yield* sql<{
+            readonly updatedAt: string;
+            readonly status: string;
+            readonly conflicting: number;
+          }>`
+            WITH latest AS (
+              SELECT updated_at, status
+              FROM orchestration_v2_projection_turn_items
+              INDEXED BY orchestration_v2_projection_turn_items_compaction_idx
+              WHERE thread_id = ${scope.threadId} AND type = 'compaction'
+              ORDER BY updated_at DESC, status ASC
+              LIMIT 1
+            )
+            SELECT latest.updated_at AS "updatedAt", latest.status,
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items AS tied
+                INDEXED BY orchestration_v2_projection_turn_items_compaction_idx
+                WHERE tied.thread_id = ${scope.threadId} AND tied.type = 'compaction'
+                  AND tied.updated_at = latest.updated_at AND tied.status > latest.status
+              ) AS conflicting
+            FROM latest
+          `;
+          if (latest === undefined) return { _tag: "absent" as const, revision };
+          const { updatedAt, status, conflicting } = latest;
+          const at = DateTime.make(updatedAt);
+          if (Option.isNone(at) || DateTime.formatIso(at.value) !== updatedAt)
+            return { _tag: "unavailable" as const, revision };
+          if (conflicting) return { _tag: "ambiguous" as const, revision, updatedAt };
+          if (!isTurnItemStatus(status)) return { _tag: "unavailable" as const, revision };
+          // Run and provider-thread records can change across attempts. The item does
+          // not independently persist the provider instance that emitted it.
+          return {
+            _tag: "observed" as const,
+            revision,
+            updatedAt,
+            status,
+            providerInstanceId: null,
+          };
+        }),
+      );
+    });
     const requireRecordKind = (kind: FeatureEvidenceKind) =>
       (kind === "thread" && version === "1") || (executionKinds.has(kind) && version !== "3")
         ? Effect.fail(new FeatureEvidenceError({ reason: "undeclared" }))
         : Effect.void;
 
+    const checkoutAtRevision = Effect.fn("FeatureEvidence.checkoutAtRevision")(function* (
+      input: string,
+    ) {
+      const revision = yield* decodeRevision(input).pipe(asInvalidEvidence("invalid-input"));
+      const checkedWorkspace = read(false, (snapshot) => {
+        if (snapshot.revision !== revision)
+          return Effect.fail(new FeatureEvidenceError({ reason: "stale" }));
+        if (snapshot.projectArchived || snapshot.threadArchived)
+          return Effect.fail(new FeatureEvidenceError({ reason: "invalid-scope" }));
+        return Effect.succeed(snapshot);
+      });
+      const before = yield* checkedWorkspace;
+      const grant = yield* (
+        workspaceAccess?.(scope.projectId, before.worktreePath).pipe(
+          Effect.mapError(checkoutUnavailable),
+        ) ?? Effect.undefined
+      );
+      const project = yield* resolveCheckout(before.workspaceRoot);
+      const checkout =
+        before.cwd === before.workspaceRoot ? project : yield* resolveCheckout(before.cwd);
+      if (
+        checkout.common.path !== project.common.path ||
+        checkout.common.identity !== project.common.identity
+      )
+        return yield* checkoutUnavailable();
+
+      const stillBound = Effect.fnUntraced(function* (path: string, expected: typeof project.root) {
+        const observed = yield* directory(path).pipe(
+          Effect.tapError((error) =>
+            Effect.logDebug("Checkout identity changed", { reason: error.reason }),
+          ),
+          Effect.mapError(() => new FeatureEvidenceError({ reason: "stale" })),
+        );
+        if (observed.path !== expected.path || observed.identity !== expected.identity)
+          return yield* new FeatureEvidenceError({ reason: "stale" });
+      });
+      yield* stillBound(before.workspaceRoot, project.root);
+      if (before.cwd !== before.workspaceRoot) yield* stillBound(before.cwd, checkout.root);
+      yield* stillBound(project.common.path, project.common);
+      yield* stillBound(checkout.gitDirectory.path, checkout.gitDirectory);
+
+      if (grant) yield* grant.verify.pipe(Effect.mapError(checkoutUnavailable));
+      const after = yield* checkedWorkspace;
+      if (before.cwd !== after.cwd || before.workspaceRoot !== after.workspaceRoot)
+        return yield* new FeatureEvidenceError({ reason: "stale" });
+      const binding = yield* encodeCheckoutBinding([
+        project.root,
+        checkout.root,
+        project.common,
+        checkout.gitDirectory,
+      ]).pipe(asInvalidEvidence("internal"));
+      const identity = yield* decodeCheckoutIdentity({
+        digest: sha256(checkout.root.path),
+        binding: sha256(binding),
+      }).pipe(Effect.map(freezeDecodedInput), asInvalidEvidence("internal"));
+      return { snapshot: after, checkout, identity };
+    });
+    const readCheckpointFileVersion = Effect.fn("FeatureEvidence.readCheckpointFileVersion")(
+      function* (input: FeatureCheckpointFileVersionQuery) {
+        const query = yield* decodeCheckpointFileVersionQuery(input).pipe(
+          asInvalidEvidence("invalid-input"),
+        );
+        if (
+          query.path.includes("\0") ||
+          query.path.includes("\\") ||
+          /^[a-z]:/i.test(query.path) ||
+          query.path.split("/").some((part) => !part || part === "." || part === "..")
+        ) {
+          return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+        }
+        if (!git) return { _tag: "unavailable" } as const;
+        const vcsProcess = git;
+        const before = yield* checkoutAtRevision(query.revision);
+        if (before.identity.binding !== query.checkoutBinding) return { _tag: "stale" } as const;
+        const fingerprint = yield* checkpointCheckoutFingerprint(before.checkout.root.path, paths);
+        if (fingerprint === null) return { _tag: "unavailable" } as const;
+        const candidates = yield* read(false, (snapshot) =>
+          Effect.gen(function* () {
+            if (snapshot.revision !== query.revision || snapshot.cwd !== before.snapshot.cwd)
+              return yield* new FeatureEvidenceError({ reason: "stale" });
+            const rows = yield* sql<{
+              readonly id: string;
+              readonly capturedAt: string;
+              readonly ordinal: number;
+              readonly scopeId: string;
+              readonly status: string;
+              readonly projectId: string | null;
+              readonly ref: string | null;
+              readonly cwd: string | null;
+              readonly checkout: string | null;
+              readonly commit: string | null;
+            }>`
+              WITH candidates AS MATERIALIZED (
+                SELECT rowid AS position
+                FROM orchestration_v2_projection_checkpoints
+                INDEXED BY orchestration_v2_projection_checkpoints_thread_idx
+                WHERE thread_id = ${scope.threadId}
+                ORDER BY rowid DESC LIMIT ${checkpointFileVersionLimit + 1}
+              )
+              SELECT checkpoint_id AS id, captured_at AS "capturedAt", ordinal_within_scope AS ordinal,
+                checkpoint.scope_id AS "scopeId", status, json_extract(checkpoint.payload_json, '$.ref') AS ref,
+                json_extract(owner.payload_json, '$.cwd') AS cwd,
+                json_extract(checkpoint.payload_json, '$.treeObservation.projectId') AS "projectId",
+                json_extract(checkpoint.payload_json, '$.treeObservation.checkout') AS checkout,
+                json_extract(checkpoint.payload_json, '$.treeObservation.commit') AS "commit"
+              FROM candidates CROSS JOIN orchestration_v2_projection_checkpoints AS checkpoint
+                ON checkpoint.rowid = candidates.position
+              LEFT JOIN orchestration_v2_projection_checkpoint_scopes AS owner
+                ON owner.scope_id = checkpoint.scope_id AND owner.thread_id = ${scope.threadId}
+              ORDER BY checkpoint.captured_at DESC, candidates.position DESC
+            `;
+            return { rows, pruned: snapshot.prunedThrough !== 0 };
+          }),
+        );
+        const gitRead = (args: ReadonlyArray<string>) =>
+          vcsProcess
+            .run({
+              operation: "FeatureEvidenceHost.verifyCheckpointTree",
+              command: "git",
+              cwd: before.checkout.root.path,
+              args: [
+                "--no-optional-locks",
+                "--no-replace-objects",
+                "--literal-pathspecs",
+                ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+                "--git-dir",
+                before.checkout.gitDirectory.path,
+                "--work-tree",
+                before.checkout.root.path,
+                ...args,
+              ],
+              env: { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_NAMESPACE: undefined },
+              timeoutMs: 2_000,
+              maxOutputBytes: 32_768,
+              outputMode: "error",
+            })
+            .pipe(Effect.option);
+        const refMatches = (ref: string, commit: string) =>
+          gitRead(["rev-parse", "--verify", "--end-of-options", ref]).pipe(
+            Effect.map(
+              (resolved) =>
+                Option.isSome(resolved) &&
+                !resolved.value.stdoutInvalidUtf8 &&
+                resolved.value.stdout.trim() === commit,
+            ),
+          );
+        const inspected = yield* Effect.forEach(
+          candidates.rows.slice(0, checkpointFileVersionLimit),
+          Effect.fnUntraced(function* (row) {
+            // A reused ordinal can point at a different commit until its new record is projected.
+            const scopeHash = NodeCrypto.createHash("sha256").update(row.scopeId).digest("hex");
+            const scopeKey = Base64Url.encode(scopeHash.slice(0, 32));
+            const ref = `${CHECKPOINT_REFS_PREFIX}/${scopeKey}/ordinal/${row.ordinal}`;
+            if (row.projectId !== null && row.projectId !== scope.projectId) return "skip" as const;
+            if (row.cwd === null) return "partial" as const;
+            if (
+              row.checkout === null &&
+              row.cwd !== before.snapshot.cwd &&
+              row.cwd !== before.checkout.root.path
+            )
+              return "skip" as const;
+            if (row.checkout !== null && row.checkout !== fingerprint) return "skip" as const;
+            if (
+              row.status !== "ready" ||
+              row.ref !== ref ||
+              row.commit === null ||
+              !isGitObjectId(row.commit) ||
+              row.checkout === null ||
+              row.projectId === null ||
+              !Option.isSome(decodeMessageTimestamp(row.capturedAt))
+            )
+              return "partial" as const;
+            if (!(yield* refMatches(ref, row.commit))) return "partial" as const;
+            const tree = yield* gitRead([
+              "ls-tree",
+              "--full-tree",
+              "-z",
+              row.commit,
+              "--",
+              query.path,
+            ]);
+            if (Option.isNone(tree) || tree.value.stdoutInvalidUtf8) return "partial" as const;
+            const entry = `blob ${query.blobOid}\t${query.path}\0`;
+            return tree.value.stdout === `100644 ${entry}` ||
+              tree.value.stdout === `100755 ${entry}`
+              ? { ...row, ref, commit: row.commit }
+              : ("skip" as const);
+          }),
+          { concurrency: 8 },
+        ).pipe(Effect.timeoutOption(5_000));
+        const found = Option.getOrUndefined(inspected)?.find((row) => typeof row !== "string");
+        const blob =
+          found === undefined ? Option.none() : yield* gitRead(["cat-file", "-t", query.blobOid]);
+        const stillPresent =
+          found === undefined ||
+          (Option.isSome(blob) &&
+            blob.value.stdout.trim() === "blob" &&
+            (yield* refMatches(found.ref, found.commit)));
+        const after = yield* checkoutAtRevision(query.revision).pipe(Effect.option);
+        if (
+          Option.isNone(after) ||
+          after.value.identity.binding !== query.checkoutBinding ||
+          fingerprint !== (yield* checkpointCheckoutFingerprint(before.checkout.root.path, paths))
+        )
+          return { _tag: "stale" } as const;
+        if (found && stillPresent) {
+          return {
+            _tag: "match",
+            observationId: sha256(
+              [found.id, found.commit, found.capturedAt, fingerprint].join("\0"),
+            ),
+            capturedAt: found.capturedAt,
+          } as const;
+        }
+        return {
+          _tag:
+            !stillPresent ||
+            candidates.pruned ||
+            candidates.rows.length > checkpointFileVersionLimit ||
+            Option.isNone(inspected) ||
+            inspected.value.includes("partial")
+              ? "partial"
+              : "no-match",
+        } satisfies FeatureCheckpointFileVersion;
+      },
+      Effect.catchIf(
+        (error) => error.reason !== "invalid-input" && error.reason !== "invalid-scope",
+        (error) =>
+          Effect.succeed({ _tag: error.reason === "stale" ? "stale" : "unavailable" } as const),
+      ),
+    );
     return FeatureEvidence.of({
       readWorkspace: readWorkspaceRecord(true, (snapshot) =>
         Effect.gen(function* () {
@@ -670,61 +995,10 @@ const make = Effect.gen(function* () {
           return yield* decodeWorkspace({ ...workspace, linkedPullRequestRevision });
         }),
       ),
-      readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")(function* (input) {
-        const revision = yield* decodeRevision(input).pipe(asInvalidEvidence("invalid-input"));
-        const checkedWorkspace = read(false, (snapshot) => {
-          if (snapshot.revision !== revision)
-            return Effect.fail(new FeatureEvidenceError({ reason: "stale" }));
-          if (snapshot.projectArchived || snapshot.threadArchived)
-            return Effect.fail(new FeatureEvidenceError({ reason: "invalid-scope" }));
-          return Effect.succeed(snapshot);
-        });
-        const before = yield* checkedWorkspace;
-        const grant = yield* (
-          workspaceAccess?.(scope.projectId, before.worktreePath).pipe(
-            Effect.mapError(checkoutUnavailable),
-          ) ?? Effect.undefined
-        );
-        const project = yield* resolveCheckout(before.workspaceRoot);
-        const checkout =
-          before.cwd === before.workspaceRoot ? project : yield* resolveCheckout(before.cwd);
-        if (
-          checkout.common.path !== project.common.path ||
-          checkout.common.identity !== project.common.identity
-        )
-          return yield* checkoutUnavailable();
-
-        const stillBound = Effect.fnUntraced(function* (
-          path: string,
-          expected: typeof project.root,
-        ) {
-          const observed = yield* directory(path).pipe(
-            Effect.tapError((error) =>
-              Effect.logDebug("Checkout identity changed", { reason: error.reason }),
-            ),
-            Effect.mapError(() => new FeatureEvidenceError({ reason: "stale" })),
-          );
-          if (observed.path !== expected.path || observed.identity !== expected.identity)
-            return yield* new FeatureEvidenceError({ reason: "stale" });
-        });
-        yield* stillBound(before.workspaceRoot, project.root);
-        if (before.cwd !== before.workspaceRoot) yield* stillBound(before.cwd, checkout.root);
-        yield* stillBound(project.common.path, project.common);
-
-        if (grant) yield* grant.verify.pipe(Effect.mapError(checkoutUnavailable));
-        const after = yield* checkedWorkspace;
-        if (before.cwd !== after.cwd || before.workspaceRoot !== after.workspaceRoot)
-          return yield* new FeatureEvidenceError({ reason: "stale" });
-        const binding = yield* encodeCheckoutBinding([
-          project.root,
-          checkout.root,
-          project.common,
-        ]).pipe(asInvalidEvidence("internal"));
-        return yield* decodeCheckoutIdentity({
-          digest: sha256(checkout.root.path),
-          binding: sha256(binding),
-        }).pipe(Effect.map(freezeDecodedInput), asInvalidEvidence("internal"));
-      }),
+      readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")((revision) =>
+        checkoutAtRevision(revision).pipe(Effect.map(({ identity }) => identity)),
+      ),
+      ...(checkpointFileVersions && version === "3" && { readCheckpointFileVersion }),
       readLinkedPullRequest: Effect.fn("FeatureEvidence.readLinkedPullRequest")(function* (input) {
         if (version === "1") return yield* new FeatureEvidenceError({ reason: "undeclared" });
         const query = yield* decodeLinkedPullRequestQuery(input).pipe(
@@ -994,6 +1268,7 @@ const make = Effect.gen(function* () {
           }),
         );
       }),
+      ...(version === "3" && latestCompaction ? { readLatestCompaction } : {}),
       readRecord: Effect.fn("FeatureEvidence.readRecord")(function* (input) {
         const query = yield* decodeRecordQuery(input).pipe(asInvalidEvidence("invalid-input"));
         yield* requireRecordKind(query.kind);
@@ -1109,6 +1384,7 @@ const make = Effect.gen(function* () {
       workspaceAccess,
       workerId,
       version = "1",
+      latestCompaction = false,
       isCurrent,
       awaitClosed = Effect.never,
     }) => {
@@ -1170,6 +1446,7 @@ const make = Effect.gen(function* () {
             scope: { environmentId, projectId, threadId },
             isCurrent,
             version: version === "2" ? "3" : "2",
+            latestCompaction,
             ...(workspaceAccess && { workspaceAccess }),
           });
           // Thread history belongs to this project even if its former checkout is now withheld.

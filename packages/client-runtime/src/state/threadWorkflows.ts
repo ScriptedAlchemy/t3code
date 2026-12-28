@@ -45,6 +45,7 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
+  readonly wasRequeued?: true;
   /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
   readonly startsOwnTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
@@ -276,8 +277,17 @@ export function deriveThreadQueueWorkflowState(
       left.ordinal - right.ordinal,
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    // Promotion cancels the unstarted run. A fallback creates a new run for the same message.
+    const wasRequeued = projection.runs.some(
+      (previous) =>
+        previous.status === "cancelled" &&
+        previous.startedAt === null &&
+        previous.userMessageId === run.userMessageId &&
+        previous.id !== run.id,
+    );
     return {
       run,
+      ...(wasRequeued ? { wasRequeued: true as const } : {}),
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],

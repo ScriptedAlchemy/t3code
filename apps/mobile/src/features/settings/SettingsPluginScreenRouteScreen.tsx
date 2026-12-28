@@ -3,6 +3,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   pluginHostSurface,
+  pluginScreenAccessKey,
+  type PluginScreenAnswer,
+  pluginScreenBesideError,
+  pluginScreenReading,
   type PluginScreen,
   type PluginScreenChange,
   pluginScreenChangeOf,
@@ -18,7 +22,7 @@ import type {
   PluginScreenParameters,
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -58,7 +62,14 @@ export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<Scr
     ({ localId }) => localId === screenId,
   );
   if (screen)
-    return <ScreenBody params={route.params} environmentId={environmentId} screen={screen} />;
+    return (
+      <ScreenBody
+        key={pluginScreenAccessKey(screen)}
+        params={route.params}
+        environmentId={environmentId}
+        screen={screen}
+      />
+    );
   return (
     <SettingsScreen title={gt`Plugin`}>
       <Text className="p-5 text-base text-foreground-muted">
@@ -76,37 +87,45 @@ function ScreenBody(props: {
   const { params, environmentId, screen } = props;
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [parameters, setParameters] = useState<PluginScreenParameters>(params.parameters ?? {});
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
   const projectId = params.projectId ? ProjectId.make(params.projectId) : null;
+  const [stopped, setStopped] = useState(false);
+  // Leaving the query ends its read.
   const query = useEnvironmentQuery(
-    pluginScreenView({
-      environmentId,
-      input: {
-        screen: {
-          localId: screen.localId,
-          operationId: screen.operationId,
-          scope: screen.scope,
-          source: screen.source,
-        },
-        projectId,
-        parameters,
-      },
-    }),
+    stopped
+      ? null
+      : pluginScreenView({
+          environmentId,
+          input: {
+            screen: {
+              localId: screen.localId,
+              operationId: screen.operationId,
+              scope: screen.scope,
+              source: screen.source,
+            },
+            projectId,
+            parameters,
+            locale,
+          },
+        }),
   );
   // The last answer stays up while the next one loads.
-  const [view, setView] = useState<PluginScreenView | null>(null);
-  if (query.data && query.data !== view) {
-    setView(query.data);
-    setInputs({});
+  const [answer, setAnswer] = useState<PluginScreenAnswer | null>(null);
+  if (query.data && query.data !== answer?.view) {
+    setAnswer({ view: query.data, parameters, locale });
+    // While it reads on, the user can already type the next search.
+    if (answer?.view.continues === undefined) setInputs({});
   }
   const submit = (shown: PluginScreenView, fixed: PluginScreenParameters | undefined) => {
     Keyboard.dismiss();
     const next = submittedScreenParameters(shown, inputs, fixed);
-    if (JSON.stringify(next) === JSON.stringify(parameters)) query.refresh();
-    else setParameters(next);
+    if (JSON.stringify(next) !== JSON.stringify(parameters)) setParameters(next);
+    else if (!stopped) query.refresh();
+    setStopped(false);
   };
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(environmentId));
   const runChange = useAtomCommand(pluginScreenChange, { reportFailure: false });
@@ -126,6 +145,16 @@ function ScreenBody(props: {
   const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
   const problem = outcome?.status === "done" && outcome.close ? null : query.error;
+  const last = answer?.view ?? null;
+  const view = problem && last ? pluginScreenBesideError(screen, last) : last;
+  const reading = pluginScreenReading(screen, {
+    parameters,
+    locale,
+    answer,
+    pending: query.isPending,
+    stopped,
+    failed: query.error !== null,
+  });
   const item = (shown: PluginScreenView, entry: PluginScreenItem, index: number) => {
     switch (entry.kind) {
       case "text":
@@ -204,7 +233,8 @@ function ScreenBody(props: {
             key={index}
             icon="arrow.right"
             label={entry.label}
-            loading={query.isPending}
+            // While it reads on, another search can take over.
+            loading={query.isPending && shown.continues === undefined}
             onPress={() => submit(shown, entry.parameters)}
           />
         );
@@ -285,7 +315,7 @@ function ScreenBody(props: {
           </>
         ) : null}
         {view === null ? (
-          problem ? null : (
+          problem || stopped ? null : (
             <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>
           )
         ) : (
@@ -296,6 +326,18 @@ function ScreenBody(props: {
             </SettingsSection>
           ))
         )}
+        {reading ? (
+          <SettingsSection>
+            <ListActionRow
+              icon={reading.action === "stop" ? "stop.fill" : "play.fill"}
+              label={reading.action === "stop" ? gt`Stop` : gt`Resume`}
+              onPress={() => {
+                if (reading.action === "resume") setParameters(reading.from);
+                setStopped(reading.action === "stop");
+              }}
+            />
+          </SettingsSection>
+        ) : null}
         {view && !canChange && pluginScreenHasCommands(view) ? (
           <Text className="px-2 text-sm text-foreground-muted">
             {gt`This connection can't make changes with this plugin.`}

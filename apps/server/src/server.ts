@@ -876,7 +876,14 @@ const layerServerRestart = Layer.effect(
 
 const layerFeatureRuntime = FeatureRuntime.layer.pipe(
   Layer.provide(EvaluationPlugin.layer),
-  Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
+  Layer.provide(
+    FeatureHostLayers.layerProjects.pipe(
+      Layer.provide(layerPullRequestService),
+      Layer.provide(
+        FeatureHostLayers.layerCheckoutBytes.pipe(Layer.provide(layerWorkspaceFileSystem)),
+      ),
+    ),
+  ),
   Layer.provide(layerIssueService),
   Layer.provide(layerPullRequestService),
   Layer.provide(ProjectionStoreV2.layer),

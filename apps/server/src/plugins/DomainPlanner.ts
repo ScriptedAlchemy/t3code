@@ -17,14 +17,13 @@ import {
   type FeatureTaskClaim,
 } from "@t3tools/plugin-api/feature-domain";
 import * as DateTime from "effect/DateTime";
-import type * as Effect from "effect/Effect";
-import type { FeatureProjectStorageError } from "@t3tools/plugin-api/feature-project-storage";
 import * as Schema from "effect/Schema";
 
 import type * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import { canonicalJson, isStableId, stableId } from "./canonicalIdentity.ts";
 import type * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 
 export { canonicalJson, isStableId, stableId };
 export const workerCheckout = (fence: DomainStore.CommandScopeFence) =>
@@ -129,7 +128,7 @@ export interface CompiledDomainPlan<Scope extends PluginInvocationScope = Plugin
   readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   readonly isCurrent: () => boolean;
   readonly taskClaim?: FeatureTaskClaim;
-  readonly projectWrites?: Effect.Effect<void, FeatureProjectStorageError>;
+  readonly projectWrites?: ReturnType<ProjectStorageBinding["compileWrites"]>;
 }
 
 export interface DomainPlanInput {
@@ -229,6 +228,19 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
     throw new Error("Related work requires a host thread-policy planner.");
   }
   const writes = plan.projectWrites ?? [];
+  if (
+    plan.enqueueOnly &&
+    (input.sessionId === undefined ||
+      input.taskClaim !== undefined ||
+      plan.jobs.length === 0 ||
+      plan.events.length > 0 ||
+      plan.intents.length > 0 ||
+      writes.length > 0 ||
+      canonicalJson(plan.state) !== canonicalJson(snapshot.state))
+  )
+    throw new Error(
+      "Only a thread command with jobs and no other changes can enqueue without advancing the revision.",
+    );
   if (
     writes.length > 0 &&
     (registration.projectStorage === undefined ||

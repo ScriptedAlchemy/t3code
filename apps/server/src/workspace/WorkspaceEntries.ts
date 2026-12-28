@@ -23,6 +23,10 @@ import type {
   ProjectSearchEntriesInput,
   ProjectSearchEntriesResult,
 } from "@t3tools/contracts/project";
+import type {
+  FeatureCheckoutFilesPage,
+  FeatureCheckoutFilesQuery,
+} from "@t3tools/plugin-api/feature-project-workers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
@@ -114,6 +118,12 @@ export class WorkspaceEntries extends Context.Service<
       input: ProjectSearchContentsInput,
     ) => Effect.Effect<ProjectSearchContentsResult, WorkspaceEntriesError>;
     readonly refresh: (cwd: string, mode?: "passive") => Effect.Effect<void>;
+    /** Reads the file index of `cwd` without waiting for one to be built. */
+    readonly readIndexedFiles: (
+      cwd: string,
+      query: FeatureCheckoutFilesQuery,
+      maxPageBytes: number,
+    ) => Effect.Effect<FeatureCheckoutFilesPage>;
   }
 >()("t3/workspace/WorkspaceEntries") {}
 
@@ -867,7 +877,45 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  return WorkspaceEntries.of({ browse, list, listIgnoredFiles, refresh, search, searchContents });
+  const scope = yield* Effect.scope;
+  const buildingIndexes = new Set<string>();
+  const readIndexedFiles: WorkspaceEntries["Service"]["readIndexedFiles"] = Effect.fn(
+    "WorkspaceEntries.readIndexedFiles",
+  )(
+    function* (cwd, query, maxPageBytes) {
+      const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(
+        yield* normalizeWorkspaceRoot(cwd),
+        "paths",
+      );
+      markSearched(indexKey, yield* Clock.currentTimeMillis);
+      if (buildingIndexes.has(indexKey)) return { state: "starting" as const };
+      if (!(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
+        buildingIndexes.add(indexKey);
+        yield* Layer.build(workspaceSearchIndexes.get(indexKey)).pipe(
+          Effect.scoped,
+          Effect.ignore,
+          Effect.ensuring(Effect.sync(() => buildingIndexes.delete(indexKey))),
+          Effect.forkIn(scope),
+        );
+        return { state: "starting" as const };
+      }
+      return yield* Effect.gen(function* () {
+        const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
+        return yield* searchIndex.readFiles(query, maxPageBytes);
+      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
+    },
+    Effect.orElseSucceed(() => ({ state: "unavailable" as const })),
+  );
+
+  return WorkspaceEntries.of({
+    browse,
+    list,
+    listIgnoredFiles,
+    readIndexedFiles,
+    refresh,
+    search,
+    searchContents,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceEntries, make).pipe(

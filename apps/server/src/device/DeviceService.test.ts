@@ -111,7 +111,7 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
                   }
                 : { code: 0, stdout: "", stderr: "" };
           }),
-        platformAvailable: (platform) => Effect.succeed(platform === "android"),
+        availablePlatforms: Effect.succeed(["android"]),
         avdsAvailable: Effect.succeed(emulatorTooling),
       });
       const listed = yield* operations.list;
@@ -334,7 +334,9 @@ const fixture = Effect.fn("fixture")(function* (
     origin: "http://device.test",
     http,
     run,
-    platformAvailable: (platform) => Ref.get(platform === "ios" ? iosAvailable : androidAvailable),
+    availablePlatforms: Effect.filter(["ios", "android"] as const, (platform) =>
+      Ref.get(platform === "ios" ? iosAvailable : androidAvailable),
+    ),
   });
   const ready: DeviceHost.DeviceHostReady = {
     nodePath: process.execPath,
@@ -930,7 +932,7 @@ it.effect.each(["shutdown", "close"] as const)(
           origin: "http://device.test",
           http,
           run,
-          platformAvailable: (platform) => Effect.succeed(platform === "android"),
+          availablePlatforms: Effect.succeed(["android"]),
         }),
         helpers: { serveSimAxSettings: null, serveSimCli: null },
         run,
@@ -1098,7 +1100,7 @@ it.effect("leaves a session its host leases to every thread open when one thread
           origin: "http://device.test",
           http,
           run,
-          platformAvailable: (platform) => Effect.succeed(platform === "android"),
+          availablePlatforms: Effect.succeed(["android"]),
         }),
         agentEndpoint: () =>
           Effect.succeed({
@@ -1215,7 +1217,7 @@ it.effect.each([{ hubReports: "off", outcome: "succeeds" }] as const)(
           origin: "http://device.test",
           http,
           run,
-          platformAvailable: () => Effect.succeed(true),
+          availablePlatforms: Effect.succeed(["ios", "android"]),
         }),
         helpers: { serveSimAxSettings: null, serveSimCli: null },
         run,
@@ -1362,7 +1364,7 @@ it.effect.each([
         ),
       ),
       run: () => Ref.get(inventory),
-      platformAvailable: (platform) => Effect.succeed(platform === "ios"),
+      availablePlatforms: Effect.succeed(["ios"]),
     });
     const incomplete = yield* operations.list;
     expect(incomplete.devices).toEqual([hubDevice]);
@@ -1410,7 +1412,7 @@ it.effect("does not run simctl on hosts without iOS support", () =>
         ),
       ),
       run: () => Effect.die("Unexpected platform command"),
-      platformAvailable: () => Effect.succeed(false),
+      availablePlatforms: Effect.succeed([]),
     });
     expect((yield* operations.list).devices).toEqual([]);
   }).pipe(Effect.scoped),
@@ -1472,7 +1474,7 @@ it.effect.each([LOCAL_DEVICE_HOST_ID])(
           origin: "http://device.test",
           http,
           run,
-          platformAvailable: (platform) => Effect.succeed(platform === "android"),
+          availablePlatforms: Effect.succeed(["android"]),
         }),
         helpers: { serveSimAxSettings: null, serveSimCli: null },
         run,
@@ -2396,7 +2398,7 @@ describe("Android boot and stream readiness", () => {
       origin: "http://device.test",
       http,
       run,
-      platformAvailable: () => Effect.succeed(true),
+      availablePlatforms: Effect.succeed(["ios", "android"]),
     });
 
   it.effect("waits for sys.boot_completed=1 beyond the hub boot window and warms serve-emu", () =>

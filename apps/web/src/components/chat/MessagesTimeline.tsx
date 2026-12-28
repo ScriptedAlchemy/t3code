@@ -74,6 +74,7 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type ComponentRef,
   type ReactNode,
   type Ref,
   type SyntheticEvent,
@@ -137,7 +138,7 @@ import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
-import { TimelineMinimap, type TimelineMinimapHandle } from "./TimelineMinimap";
+import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
@@ -1042,7 +1043,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
-  const minimapRef = useRef<TimelineMinimapHandle>(null);
+  const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
   useImperativeHandle(turnNavigationRef, () => ({
     step: (direction) => minimapRef.current?.step(direction) ?? false,
   }));
@@ -1128,13 +1129,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    minimapRef.current?.updatePosition({
-      currentIndex: nextCurrentIndex,
-      // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-      atEnd:
-        viewport !== undefined &&
+    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
+    // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
+    minimapRef.current?.setAtEnd(
+      viewport !== undefined &&
         viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
-    });
+    );
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);

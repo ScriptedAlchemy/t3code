@@ -559,6 +559,8 @@ describe("project worker context reads", () => {
               "index",
               "query",
               { path: "/caller/path", projectId: "caller-project" },
+              undefined,
+              expect.anything(),
             ],
           ]);
         }),

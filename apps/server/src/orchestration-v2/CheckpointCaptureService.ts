@@ -147,6 +147,7 @@ export const layer: Layer.Layer<
           : yield* materializeBaseline(baselineOrdinalWithinScope);
         const checkpoint = yield* checkpoints.capture({
           scope,
+          ...(context.thread && { projectId: context.thread.projectId }),
           runId: run.id,
           nodeId: rootNode.id,
           ordinalWithinScope: run.ordinal,
@@ -183,6 +184,7 @@ export const layer: Layer.Layer<
               : recorded;
         const captured = yield* checkpoints.captureRepository({
           scope: target,
+          ...(context.thread && { projectId: context.thread.projectId }),
           runId: run.id,
           nodeId: rootNode.id,
           ordinalWithinScope: run.ordinal,

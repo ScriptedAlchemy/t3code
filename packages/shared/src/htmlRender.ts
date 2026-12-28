@@ -288,11 +288,11 @@ export function htmlRenderTheme(
 }
 
 export const HTML_RENDER_THEME_GUIDE = [
-  "Use :root theme variables, not fixed colors:",
+  "Use theme CSS variables on :root, not fixed colors:",
   "--background, --foreground, --muted, --card, --popover, --secondary, --border, --ring, --primary, --accent, --destructive, --warning, --success, --info, --code-background",
-  "(most pair with -foreground; accent, destructive, warning also have -surface),",
+  "(most have a matching -foreground; accent, destructive, and warning also have -surface),",
   "--chart-1 to --chart-6, --radius, --font-sans, --font-mono.",
-  "Base CSS sets background, text and font.",
+  "The base sheet sets background, text, and font.",
 ].join(" ");
 
 export const HTML_RENDER_LAYOUT_GUIDE = [

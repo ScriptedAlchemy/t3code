@@ -240,6 +240,7 @@ const migrationEntries = [
   [210, "ResumingMessageIndex", migrationProgram("core", 210)],
   [211, "RunningNativeSubagentIndex", migrationProgram("core", 211)],
   [212, "RefreshMultilineInlineCodeSearchText", migrationProgram("core", 212)],
+  [213, "LatestCompactionIndex", migrationProgram("core", 213)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -247,7 +248,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 78, 79, 80, 82, 98, 99, 102, 103, 105, 109, 111, 112, 122, 153, 156, 158, 163,
-  173, 177, 185, 187, 189, 192, 205, 208, 209, 210, 212,
+  173, 177, 185, 187, 189, 192, 205, 208, 209, 210, 212, 213,
 ]);
 
 // The item and event scans that a sequential read ahead of SQLite speeds up.
@@ -618,17 +619,21 @@ export function checkMigrationHistory(
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
-  const schema = new Map(
-    (yield* sql.unsafe<{ readonly name: string; readonly type: string }>(migrationSchemaSql)).map(
-      ({ name, type }) => [name, type],
-    ),
-  );
-  const read = (table: string) =>
-    schema.get(table) === "table"
-      ? sql<MigrationRow>`SELECT migration_id AS id, name FROM ${sql(table)} ORDER BY migration_id`
-      : Effect.undefined;
-  const recorded = (yield* read("effect_sql_migrations")) ?? [];
-  const federation = yield* read(federationTable);
+  // One snapshot: another process can commit a migration between the schema and ledger reads.
+  // A deferred BEGIN keeps this off the write lock a running server may hold.
+  const { schema, recorded, federation } = yield* Effect.gen(function* () {
+    const schema = new Map(
+      (yield* sql.unsafe<{ readonly name: string; readonly type: string }>(migrationSchemaSql)).map(
+        ({ name, type }) => [name, type],
+      ),
+    );
+    const read = (table: string) =>
+      schema.get(table) === "table"
+        ? sql<MigrationRow>`SELECT migration_id AS id, name FROM ${sql(table)} ORDER BY migration_id`
+        : Effect.undefined;
+    const recorded = (yield* read("effect_sql_migrations")) ?? [];
+    return { schema, recorded, federation: yield* read(federationTable) };
+  }).pipe(sql.withTransaction, Effect.provideService(SqlClient.BeginTransaction, "BEGIN"));
   const error = migrationSchemaError(schema, recorded, federation);
   if (error) return yield* error;
   const result = checkMigrationHistory(recorded, throughId);

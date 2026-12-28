@@ -18,11 +18,17 @@ import type {
 import type { FeatureServices, FeatureServiceInvocation } from "./featureServices.ts";
 import type { FeatureState } from "./featureState.ts";
 
+export { FeatureCheckoutGitQuery, FeatureCheckoutGitReply } from "./featureCheckoutGit.ts";
+
 export const FeatureProjectWorkerResource = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
   kind: Schema.Literals(["data", "node-worker", "native-worker"]),
-  /** Keep stdin open after the launch envelope for correlated, sequential operation requests. */
-  protocol: Schema.optionalKey(Schema.Literal("query-v1")),
+  /**
+   * Keep stdin open after the launch envelope for sequential requests. On `{ id, cancel: true }`, a `query-v2`
+   * or `query-v3` worker stops that request and replies once with its ID and null. Both can read T3's file
+   * index. `query-v3` also requires checkout byte reads. Older hosts reject it during release validation.
+   */
+  protocol: Schema.optionalKey(Schema.Literals(["query-v1", "query-v2", "query-v3"])),
   path: FeatureResourceDeclaration.fields.path,
   sha256: FeatureResourceDeclaration.fields.sha256,
   /** Stage verified gzip data under its path with the .gz suffix removed. */
@@ -110,6 +116,128 @@ export interface FeatureProjectMemberPage {
   readonly complete: boolean;
   readonly nextThreadId?: ThreadId;
 }
+
+/**
+ * A query-v2 or query-v3 worker declaring checkoutExclusions can send { id, read: { checkoutExclusions: { paths } } }.
+ * Each candidate is relative to the authorized checkout, using "/" separators. Like checkoutFiles,
+ * one batch must finish before another starts. Never reuse the answer in a later invocation.
+ */
+export const FeatureCheckoutExclusionsQuery = Schema.Struct({
+  paths: Schema.NonEmptyArray(
+    Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)),
+  ).check(Schema.isMaxLength(128)),
+});
+export type FeatureCheckoutExclusionsQuery = typeof FeatureCheckoutExclusionsQuery.Type;
+
+/** Decisions follow request order. Only "included" permits checking membership, which still needs proof. */
+export const FeatureCheckoutExclusionsPage = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("unavailable") }),
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    decisions: Schema.Array(Schema.Literals(["included", "excluded", "unknown"])).check(
+      Schema.isMaxLength(128),
+    ),
+  }),
+]);
+export type FeatureCheckoutExclusionsPage = typeof FeatureCheckoutExclusionsPage.Type;
+
+/**
+ * Before it replies, a `query-v2` or `query-v3` worker can write `{ id, read: { checkoutFiles } }` to read T3's file
+ * index of that request's checkout. It gets one line `{ id, read: page }`, one read at a time.
+ * Neither field starts a snapshot, `cursor` continues one, and `since` asks what changed.
+ */
+export const FeatureCheckoutFilesQuery = Schema.Struct({
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
+  since: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
+});
+export type FeatureCheckoutFilesQuery = typeof FeatureCheckoutFilesQuery.Type;
+
+/**
+ * Names to look at, never proof that others do not exist. The index leaves out what ignore files
+ * name (also `.ignore`, which Git does not read), tracked files that match them, symbolic links and
+ * nested checkouts. It trails the disk, so a name can be gone or ignored. Check each one with Git.
+ */
+export const FeatureCheckoutFilesPage = Schema.Union([
+  Schema.Struct({
+    /** `starting`: ask again later. `rescan`: changes were lost, so take a new snapshot. */
+    state: Schema.Literals(["unavailable", "starting", "rescan"]),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    kind: Schema.Literals(["snapshot", "changes"]),
+    /** Relative to the checkout, with `/`. `changes` also names files that were removed. */
+    files: Schema.Array(Schema.String),
+    /** Pass as `since` once every page is read. Absent when nothing watches the checkout. */
+    revision: Schema.optionalKey(Schema.String),
+    /** More snapshot pages follow. For `changes`, `more` says to ask again from `revision`. */
+    cursor: Schema.optionalKey(Schema.String),
+    more: Schema.Boolean,
+    /** Why files are missing beyond the filters above. */
+    gaps: Schema.Array(Schema.Literals(["unwatched", "scanning", "overflow"])),
+    observedAt: Schema.String,
+  }),
+]);
+export type FeatureCheckoutFilesPage = typeof FeatureCheckoutFilesPage.Type;
+
+export const FEATURE_CHECKOUT_BYTES_MAX = 1024 * 1024;
+export const FEATURE_CHECKOUT_BYTES_MIN_FRAME = 8192;
+const checkoutSize = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: FEATURE_CHECKOUT_BYTES_MAX }),
+);
+
+/**
+ * A query-v3 worker writes `{ id, read: { checkoutBytes: query } }`. Paths are relative to
+ * the invocation's checkout. Versions are opaque and may be persisted alongside the bytes
+ * and digest from a completed batch. Use validateOnly to check them without fetching bytes.
+ */
+export const FeatureCheckoutBytesQuery = Schema.Struct({
+  files: Schema.NonEmptyArray(
+    Schema.Struct({
+      path: Schema.NonEmptyString.check(Schema.isMaxLength(4096)),
+      version: Schema.optionalKey(FeatureResourceDeclaration.fields.sha256),
+    }),
+  ).check(Schema.isMaxLength(32)),
+  maxBytes: checkoutSize,
+  validateOnly: Schema.optionalKey(Schema.Literal(true)),
+});
+export type FeatureCheckoutBytesQuery = typeof FeatureCheckoutBytesQuery.Type;
+
+export const FeatureCheckoutBytesResult = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("read"),
+    size: checkoutSize,
+    version: FeatureResourceDeclaration.fields.sha256,
+    sha256: FeatureResourceDeclaration.fields.sha256,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("unchanged"),
+    size: checkoutSize,
+    version: FeatureResourceDeclaration.fields.sha256,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("oversized"),
+    size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    reason: Schema.Literals(["file", "budget"]),
+  }),
+  Schema.Struct({ state: Schema.Literals(["missing", "denied", "changed", "unavailable"]) }),
+]);
+export type FeatureCheckoutBytesResult = typeof FeatureCheckoutBytesResult.Type;
+
+/**
+ * Each line is wrapped in `{ id, read: { checkoutBytes: frame } }`. Decode each data line
+ * individually, concatenate the bytes and split by the sizes of the 'read' results in order.
+ * Accept them only when the terminal frame is 'ready' and accounts for all bytes. Results match
+ * the paths by position. One read (bytes or index) may be in flight at a time.
+ */
+export const FeatureCheckoutBytesFrame = Schema.Union([
+  Schema.Struct({ data: Schema.String }),
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    results: Schema.Array(FeatureCheckoutBytesResult).check(Schema.isMaxLength(32)),
+  }),
+  Schema.Struct({ state: Schema.Literal("denied") }),
+]);
+export type FeatureCheckoutBytesFrame = typeof FeatureCheckoutBytesFrame.Type;
 
 export class FeatureProjectWorkerError extends Schema.TaggedError<
   FeatureProjectWorkerError,
@@ -234,6 +362,11 @@ export function validateFeatureProjectWorkerDeclaration(
   for (const [index, resource] of resources.entries()) {
     if (resource.protocol !== undefined && resource.kind === "data")
       throw new Error("Only workers can accept queries.");
+    if (
+      resource.protocol === "query-v3" &&
+      resource.maxInputBytes < FEATURE_CHECKOUT_BYTES_MIN_FRAME
+    )
+      throw new Error("Checkout byte reads require a larger input frame.");
     if (resource.gzip !== undefined) {
       if (
         resource.kind !== "data" ||

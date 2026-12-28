@@ -24,6 +24,7 @@ import { msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { type Marked, MarkedText, translatableMessage } from "../errors/translatable.ts";
+import { EXTERNAL_HISTORY_PLUGIN_ID } from "../externalHistory/index.ts";
 import { executeFeatureCommand } from "../rpc/featureCommands.ts";
 import { invokeFeatureOperation } from "../rpc/featureOperations.ts";
 import { createCommandPermissions } from "../state/commandPermissions.ts";
@@ -52,6 +53,11 @@ export interface PluginScreen extends PluginScreenDeclaration {
     /** Part of the request, so a restarted plugin is asked again. */
     readonly generation: string;
     readonly operationVersion: string;
+    /**
+     * The history permission, for the plugin that reads history. Part of the request, so an answer
+     * from before it was turned off is never shown again.
+     */
+    readonly historyAllowed?: boolean;
   };
 }
 
@@ -60,7 +66,11 @@ export interface PluginScreen extends PluginScreenDeclaration {
  * Both are gone while it is off or starting.
  */
 export function pluginHostSurface(
-  config: Pick<ServerConfig, "featurePlugins"> | null,
+  config:
+    | (Pick<ServerConfig, "featurePlugins"> & {
+        readonly settings?: Pick<ServerConfig["settings"], "externalHistory">;
+      })
+    | null,
   pluginId: string,
 ): {
   readonly settingsPages: NonNullable<ServerFeaturePlugin["settingsPages"]>;
@@ -94,11 +104,68 @@ export function pluginHostSurface(
                 hostApiVersion,
                 generation,
                 operationVersion: operation.version,
+                ...(pluginId === EXTERNAL_HISTORY_PLUGIN_ID && {
+                  historyAllowed: config?.settings?.externalHistory.enabled === true,
+                }),
               },
             },
           ];
     }),
   };
+}
+
+/** Give a screen's component this key, so it starts empty when its permission changes. */
+export const pluginScreenAccessKey = ({ source }: Pick<PluginScreen, "source">): string =>
+  String(source.historyAllowed);
+
+/**
+ * What stays up beside an error. A history result or message does not: it answers another search,
+ * or its source changed or is gone. The form stays, so the user can search again.
+ */
+export function pluginScreenBesideError(
+  { source }: Pick<PluginScreen, "source">,
+  view: PluginScreenView,
+): PluginScreenView | null {
+  if (source.historyAllowed === undefined) return view;
+  const form = view.sections.filter(({ items }) => items.some((item) => "id" in item));
+  return form.length === 0 ? null : { sections: form };
+}
+
+/** The last answer on screen, with the parameters and language of the read that gave it. */
+export interface PluginScreenAnswer {
+  readonly view: PluginScreenView;
+  readonly parameters: PluginScreenParameters;
+  readonly locale: string;
+}
+
+/**
+ * The button under a screen: Stop while it reads on, or Resume with the parameters to read next.
+ * A history read can take a while from its first step, so it can be stopped before any answer.
+ */
+export function pluginScreenReading(
+  { source }: Pick<PluginScreen, "source">,
+  read: {
+    readonly parameters: PluginScreenParameters;
+    readonly locale: string;
+    readonly answer: PluginScreenAnswer | null;
+    readonly pending: boolean;
+    readonly stopped: boolean;
+    readonly failed: boolean;
+  },
+):
+  | { readonly action: "stop" }
+  | { readonly action: "resume"; readonly from: PluginScreenParameters }
+  | null {
+  if (read.failed) return null;
+  // An answer to other parameters or in another language says nothing about where this read is.
+  const next =
+    read.answer?.parameters === read.parameters && read.answer.locale === read.locale
+      ? read.answer.view.continues
+      : undefined;
+  if (read.stopped) return { action: "resume", from: next ?? read.parameters };
+  if (read.pending)
+    return next !== undefined || source.historyAllowed !== undefined ? { action: "stop" } : null;
+  return next === undefined ? null : { action: "resume", from: next };
 }
 
 /** Whether a project can be chosen for what the host draws. A link-only screen keeps its opener's. */
@@ -113,6 +180,8 @@ export interface PluginScreenQuery {
   readonly screen: Pick<PluginScreen, "localId" | "operationId" | "scope" | "source">;
   readonly projectId: ProjectId | null;
   readonly parameters: PluginScreenParameters;
+  /** The app's catalog language. Part of the request, so a language change asks again. */
+  readonly locale: string;
 }
 
 type FailureCode = Extract<FeatureResult<never, never>, { readonly ok: false }>["code"];
@@ -144,6 +213,30 @@ const screenChanges = Atom.family((_pluginOnEnvironment: string) => Atom.make(0)
 const changesOf = (environmentId: EnvironmentId, { pluginId }: PluginScreen["source"]) =>
   screenChanges(JSON.stringify([environmentId, pluginId]));
 
+/** A plugin's scan that never ends pauses here, and the user can resume it. */
+const MAX_FOLLOWED_ANSWERS = 100;
+
+/** Reads a screen and what it continues with, one answer at a time. Interrupting it ends the read. */
+export const followPluginScreen = Effect.fn("PluginScreens.follow")(function* <E, R>(
+  read: (parameters: PluginScreenParameters) => Effect.Effect<PluginScreenView, E, R>,
+  parameters: PluginScreenParameters,
+  emit: (view: PluginScreenView) => Effect.Effect<void>,
+): Effect.fn.Return<PluginScreenView, E, R> {
+  let current = parameters;
+  const steps = [parameters];
+  while (true) {
+    const view = yield* read(current);
+    const { continues, ...settled } = view;
+    if (continues === undefined) return view;
+    // Going back to a step, directly or through others, would never end.
+    if (steps.some((step) => Equal.equals(step, continues))) return settled;
+    if (steps.length === MAX_FOLLOWED_ANSWERS) return view;
+    yield* emit(view);
+    steps.push(continues);
+    current = continues;
+  }
+});
+
 /** Reads one screen. Nothing is cached: each opening and each submit asks the plugin again. */
 export function createPluginScreenAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -160,36 +253,38 @@ export function createPluginScreenAtoms<R, E>(
       readonly environmentId: EnvironmentId;
       readonly input: PluginScreenQuery;
     }) => changesOf(environmentId, input.screen.source),
-    execute: Effect.fn("PluginScreens.read")(function* ({
-      screen,
-      projectId,
-      parameters,
-    }: PluginScreenQuery) {
+    execute: Effect.fn("PluginScreens.read")(function* (
+      { screen, projectId, parameters, locale }: PluginScreenQuery,
+      emit,
+    ) {
       const registry = yield* AtomRegistry.AtomRegistry;
       const { environmentId } = (yield* EnvironmentSupervisor).target;
-      const { operationVersion, generation, ...identity } = screen.source;
-      const result = yield* invokeFeatureOperation(
-        identity,
-        defineFeatureScreenOperation({
-          localId: screen.operationId,
-          version: operationVersion,
-          scope: screen.scope,
-        }),
-        { screenId: screen.localId, parameters },
-        {
-          scope:
-            screen.scope === "project"
-              ? { type: "project", environmentId, projectId: projectId ?? "" }
-              : { type: "environment", environmentId },
-          requestId: createRequestId(),
-          deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
-          expectedGeneration: generation,
-        },
-      ).pipe(withEnvironmentRpcPermissions(runtime, registry));
-      if (result.ok) return result.value;
-      return yield* new PluginScreenError(
-        result.pluginError ?? translatableMessage(failureText(result.code)),
-      );
+      const { operationVersion, generation, historyAllowed: _, ...identity } = screen.source;
+      const read = Effect.fnUntraced(function* (step: PluginScreenParameters) {
+        const result = yield* invokeFeatureOperation(
+          identity,
+          defineFeatureScreenOperation({
+            localId: screen.operationId,
+            version: operationVersion,
+            scope: screen.scope,
+          }),
+          { screenId: screen.localId, parameters: step, canContinue: true, locale },
+          {
+            scope:
+              screen.scope === "project"
+                ? { type: "project", environmentId, projectId: projectId ?? "" }
+                : { type: "environment", environmentId },
+            requestId: createRequestId(),
+            deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
+            expectedGeneration: generation,
+          },
+        ).pipe(withEnvironmentRpcPermissions(runtime, registry));
+        if (result.ok) return result.value;
+        return yield* new PluginScreenError(
+          result.pluginError ?? translatableMessage(failureText(result.code)),
+        );
+      });
+      return yield* followPluginScreen(read, parameters, emit);
     }),
   });
 }
@@ -222,6 +317,9 @@ export interface PluginScreenChange {
   readonly projectId: ProjectId | null;
   readonly parameters: PluginScreenParameters;
 }
+
+/** What makes two presses the same change. The title is the plugin's text, in any language. */
+const changeIdentity = ({ title: _, ...identity }: PluginScreenChange) => identity;
 
 /** The change an item asks for, or undefined when the plugin has no command that fits this screen. */
 export function pluginScreenChangeOf(
@@ -304,8 +402,14 @@ export const applyPluginScreenChange = Effect.fn("PluginScreens.change")(functio
   const { environmentId } = (yield* EnvironmentSupervisor).target;
   const { screen, command, projectId, parameters } = change;
   const { domainId, ...declaration } = command;
-  const { operationVersion: _operation, generation: _generation, ...identity } = screen.source;
-  const again = unanswered !== null && Equal.equals(unanswered.change, change);
+  const {
+    operationVersion: _operation,
+    generation: _generation,
+    historyAllowed: _history,
+    ...identity
+  } = screen.source;
+  const again =
+    unanswered !== null && Equal.equals(changeIdentity(unanswered.change), changeIdentity(change));
   const commandId = again ? unanswered.commandId : CommandId.make(createId());
   const result = yield* executeFeatureCommand(
     identity,
@@ -357,7 +461,7 @@ export function createPluginScreenChange<R, E>(
         }: {
           readonly environmentId: EnvironmentId;
           readonly input: PluginScreenChange;
-        }) => JSON.stringify([environmentId, input]),
+        }) => JSON.stringify([environmentId, changeIdentity(input)]),
       },
       execute: Effect.fnUntraced(function* (change: PluginScreenChange, registry, environmentId) {
         const waiting = unansweredAtom(environmentId, change.screen);

@@ -8,11 +8,15 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import * as FeatureCheckoutGit from "./FeatureCheckoutGit.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
@@ -95,15 +99,30 @@ export const layerTasks = Layer.unwrap(
   Layer.provide(stores),
 );
 
+/** Checkout byte reads for `query-v3` workers. `layerProjects` refuses those workers without it. */
+export const layerCheckoutBytes = Layer.effect(
+  FeatureProjectWorkers.CheckoutBytes,
+  Effect.map(WorkspaceFileSystem.WorkspaceFileSystem, (fs) => fs.readCheckoutBytes),
+);
+
 export const layerProjects = FeatureProjectWorkers.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       FeatureCheckoutIdentity.layer,
+      FeatureCheckoutGit.layer,
       FeatureProjectStorageStore.layer,
       FeatureEvidenceHost.layer,
       FeatureProjectRepositories.layer,
       FeatureWorkerResources.layer,
     ),
+  ),
+  // Fork hook, keep when merging upstream: workers share the app's one file index and
+  // watcher instead of adding their own. `workerQueryChannel.ts` says when it can go.
+  Layer.provide(
+    Layer.effect(
+      FeatureProjectWorkers.CheckoutFiles,
+      Effect.map(WorkspaceEntries.WorkspaceEntries, (entries) => entries.readIndexedFiles),
+    ).pipe(Layer.provide(WorkspaceEntries.layer), Layer.provide(WorkspacePaths.layer)),
   ),
   Layer.provide(Layer.mergeAll(stores, TaskFolderStore.layer, OrchestrationEventStore.layer)),
 );

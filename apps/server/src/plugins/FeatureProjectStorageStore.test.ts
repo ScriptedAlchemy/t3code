@@ -109,6 +109,143 @@ const failureReason = <A>(result: Result.Result<A, { readonly reason: unknown }>
   Result.isFailure(result) ? result.failure.reason : undefined;
 
 describe("FeatureProjectStorageStore", () => {
+  it.effect("scans past unreadable rows without exposing their values", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const store = yield* ProjectStorage.FeatureProjectStorageStore;
+      const sql = yield* SqlClient.SqlClient;
+      const { reader, writer } = store.bind({
+        pluginId,
+        environmentId,
+        collections: [collection],
+        isCurrent: () => true,
+      });
+      yield* writer.commit("memory", {
+        mutationId: "seed",
+        expectedRevision: 0,
+        changes: [
+          { type: "put", key: "a", value: { text: "a" } },
+          { type: "put", key: "b", value: { text: "b" } },
+          { type: "put", key: "c", value: { text: "c" } },
+          { type: "put", key: "d", value: { text: "d" } },
+          { type: "put", key: "e", value: { text: "e" } },
+        ],
+      });
+      yield* sql`UPDATE plugin_project_records SET value_json = '{"text":"truncated'
+        WHERE record_key = 'b'`;
+      yield* sql`UPDATE plugin_project_records SET value_json = '{"text":42}'
+        WHERE record_key = 'd'`;
+
+      const first = yield* reader.scan("memory", { limit: 1 });
+      expect(first.entries).toEqual([
+        { type: "record", key: "a", schemaVersion: 1, value: { text: "a" } },
+      ]);
+      expect(first.complete).toBe(false);
+      expect(first.nextCursor?.afterKey).toBe("a");
+
+      const second = yield* reader.scan("memory", { limit: 1, cursor: first.nextCursor! });
+      expect(second.entries).toEqual([{ type: "unreadable", key: "b" }]);
+      expect(second.complete).toBe(false);
+      expect(second.nextCursor?.afterKey).toBe("b");
+
+      const last = yield* reader.scan("memory", { cursor: second.nextCursor! });
+      expect(last).toEqual({
+        revision: 1,
+        entries: [
+          { type: "record", key: "c", schemaVersion: 1, value: { text: "c" } },
+          { type: "unreadable", key: "d" },
+          { type: "record", key: "e", schemaVersion: 1, value: { text: "e" } },
+        ],
+        complete: true,
+      });
+
+      expect((yield* reader.list("memory", { limit: 1 }).pipe(Effect.flip)).reason).toBe("storage");
+      expect((yield* reader.read("memory", "b").pipe(Effect.flip)).reason).toBe("storage");
+      expect((yield* reader.list("memory", { prefix: "d" }).pipe(Effect.flip)).reason).toBe(
+        "invalid-record",
+      );
+      expect((yield* reader.read("memory", "d").pipe(Effect.flip)).reason).toBe("invalid-record");
+      const invalidPut = yield* writer
+        .commit("memory", {
+          mutationId: "invalid",
+          expectedRevision: 1,
+          changes: [{ type: "put", key: "f", value: { text: 42 } }],
+        })
+        .pipe(Effect.flip);
+      expect(invalidPut.reason).toBe("invalid-record");
+      expect(yield* reader.read("memory", "f")).toEqual({ revision: 1, record: null });
+
+      const denied = yield* reader
+        .scan("memory", { cursor: first.nextCursor! })
+        .pipe(
+          Effect.provideService(FeatureServiceInvocation, invocation(projectId, "other/plugin")),
+          Effect.flip,
+        );
+      expect(denied.reason).toBe("unavailable");
+
+      yield* writer.commit("memory", put("update", 1, "a", "changed"));
+      const stale = yield* reader.scan("memory", { cursor: second.nextCursor! }).pipe(Effect.flip);
+      expect(stale.reason).toBe("conflict");
+    }).pipe(
+      Effect.provideService(FeatureServiceInvocation, invocation()),
+      Effect.provideService(ProjectStorage.ProjectStorageTask, task()),
+      Effect.provide(testLayer()),
+    ),
+  );
+
+  it.effect("isolates a failed record migration but enforces the collection journal", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const store = yield* ProjectStorage.FeatureProjectStorageStore;
+      const bind = (implementation: FeatureProjectCollectionImplementation) =>
+        store.bind({
+          pluginId,
+          environmentId,
+          collections: [implementation],
+          isCurrent: () => true,
+        });
+      const first = bind(collection);
+      yield* first.writer.commit("memory", put("first", 0, "a", "rejected"));
+      yield* first.writer.commit("memory", put("second", 1, "b", "retained"));
+      const migration = { id: "add-index", fromVersion: 1, toVersion: 2, checksum: "a".repeat(64) };
+      const upgraded: FeatureProjectCollectionImplementation = {
+        declaration: { ...collection.declaration, schemaVersion: 2, migrations: [migration] },
+        schema: Schema.Struct({ text: Schema.String, indexed: Schema.Boolean }),
+        migrations: [
+          {
+            ...migration,
+            migrate: (value) => {
+              const memory = decodeMemory(value);
+              return memory.text === "rejected"
+                ? Result.fail("migration rejected the row")
+                : Result.succeed({ ...memory, indexed: true });
+            },
+          },
+        ],
+      };
+      const { reader, writer } = bind(upgraded);
+      yield* writer.commit("memory", {
+        mutationId: "upgrade",
+        expectedRevision: 2,
+        changes: [{ type: "put", key: "c", value: { text: "new", indexed: false } }],
+      });
+      expect((yield* reader.scan("memory", {})).entries).toEqual([
+        { type: "unreadable", key: "a" },
+        { type: "record", key: "b", schemaVersion: 2, value: { text: "retained", indexed: true } },
+        { type: "record", key: "c", schemaVersion: 2, value: { text: "new", indexed: false } },
+      ]);
+      expect((yield* reader.list("memory", {}).pipe(Effect.flip)).reason).toBe("invalid-record");
+
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE plugin_project_collections SET migrations_json = '[]'`;
+      expect((yield* reader.scan("memory", {}).pipe(Effect.flip)).reason).toBe("migration-history");
+    }).pipe(
+      Effect.provideService(FeatureServiceInvocation, invocation()),
+      Effect.provideService(ProjectStorage.ProjectStorageTask, task()),
+      Effect.provide(testLayer()),
+    ),
+  );
+
   it.effect("keeps the environment's records apart from every project's", () =>
     Effect.gen(function* () {
       yield* seed;

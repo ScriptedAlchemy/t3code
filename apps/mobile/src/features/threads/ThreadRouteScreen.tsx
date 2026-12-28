@@ -810,6 +810,7 @@ function ThreadRouteContent(
     detailBehind: composer.selectedThreadDetailBehindShell,
   });
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
+  const stopWorktreeSetup = useAtomCommand(threadEnvironment.stopWorktreeSetup, "thread interrupt");
   const resumeThreadQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
     reportFailure: false,
@@ -886,6 +887,7 @@ function ThreadRouteContent(
     if (
       mergeBackBusyRef.current ||
       !selectedThread ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
       mergeBackTargetThreadId === null ||
       mergeBackRun === null
     ) {
@@ -1130,25 +1132,6 @@ function ThreadRouteContent(
     void navigation.navigate("Connections");
   };
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedStopKey: string) => {
-    const target = composer.stopTarget;
-    if (
-      !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      target === null ||
-      target.key !== confirmedStopKey
-    ) {
-      return;
-    }
-    return interruptThreadTurn({
-      environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        ...(target.runId === null ? {} : { runId: target.runId }),
-      },
-    });
-  });
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
@@ -1304,7 +1287,7 @@ function ThreadRouteContent(
     onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
     onOpenGitInspector: handleOpenGitInspector,
     onMergeBack:
-      mergeBackTargetThreadId !== null && mergeBackRun !== null
+      canOperateThread && mergeBackTargetThreadId !== null && mergeBackRun !== null
         ? () => void handleMergeBack()
         : undefined,
     currentBranch: selectedThread?.branch ?? null,
@@ -1396,39 +1379,59 @@ function ThreadRouteContent(
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : (selectedThreadDetail?.runs.some((run) => run.status === "preparing") ?? false);
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup);
-  const handleCancelWorktreeSetup = () => {
+  const handleCancelWorktreeSetup = async () => {
     if (!selectedThread) return;
+    const attemptId = worktreeSetup?.attemptId;
     return cancelWorktreeSetup({
       environmentId: selectedThread.environmentId,
-      input: { threadId: selectedThread.id },
+      input: { threadId: selectedThread.id, ...(attemptId === undefined ? {} : { attemptId }) },
     });
   };
+  const preparingRun = selectedThreadDetail?.runs.findLast((run) => run.status === "preparing");
   const stopTarget =
     selectedThread && (awaitingBootstrapTurn || composer.stopTarget !== null)
-      ? JSON.stringify([
-          selectedThread.environmentId,
-          selectedThread.id,
-          composer.stopTarget?.key ?? worktreeSetup?.startedAt,
-        ])
+      ? {
+          key: JSON.stringify([
+            selectedThread.environmentId,
+            selectedThread.id,
+            composer.stopTarget?.key,
+            // Retry keeps the run, so a new setup needs its own confirmation.
+            ...(awaitingBootstrapTurn
+              ? [
+                  worktreeSetup?.attemptId ?? worktreeSetup?.startedAt,
+                  preparingRun?.activeAttemptId,
+                ]
+              : []),
+          ]),
+          threadKey: scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+          run: composer.stopTarget,
+          setup: awaitingBootstrapTurn ? { setup: worktreeSetup, run: preparingRun ?? null } : null,
+        }
       : null;
-  const stopConfirmedRun = useStableCallback(async (target: string) => {
-    if (!selectedThread || target !== stopTarget) return;
-    const confirmedStopKey = composer.stopTarget?.key;
-    confirmedStopTargetsRef.current.add(target);
-    if (awaitingBootstrapTurn) {
-      const result = await handleCancelWorktreeSetup();
-      if (result?._tag !== "Success" || result.value.cancelled) return;
+  const stopConfirmedRun = useStableCallback((confirmed: NonNullable<typeof stopTarget>) => {
+    if (
+      !selectedThread ||
+      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== confirmed.threadKey ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return;
     }
-    if (confirmedStopKey !== undefined) {
-      void handleStopThread(
-        scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-        confirmedStopKey,
-      );
+    const { environmentId, id: threadId } = selectedThread;
+    confirmedStopTargetsRef.current.add(confirmed.key);
+    if (confirmed.setup !== null) {
+      void stopWorktreeSetup({ environmentId, input: { threadId, ...confirmed.setup } });
+      return;
     }
+    if (confirmed.run === null || confirmed.run.key !== composer.stopTarget?.key) return;
+    const { runId } = confirmed.run;
+    void interruptThreadTurn({
+      environmentId,
+      input: { threadId, ...(runId === null ? {} : { runId }) },
+    });
   });
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
-    if (confirmedStopTargetsRef.current.has(stopTarget)) {
+    if (confirmedStopTargetsRef.current.has(stopTarget.key)) {
       void stopConfirmedRun(stopTarget);
       return;
     }
@@ -1447,11 +1450,8 @@ function ThreadRouteContent(
     if (!selectedThread || !selectedThreadProject || !setupMessage || localResendBusy.current)
       return;
     localResendBusy.current = true;
-    const result = await cancelWorktreeSetup({
-      environmentId: selectedThread.environmentId,
-      input: { threadId: selectedThread.id },
-    });
-    if (result._tag !== "Success" || !result.value.cancelled) {
+    const result = await handleCancelWorktreeSetup();
+    if (result?._tag !== "Success" || !result.value.cancelled) {
       localResendBusy.current = false;
       return;
     }

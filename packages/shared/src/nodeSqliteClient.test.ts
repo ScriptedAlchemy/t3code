@@ -23,7 +23,10 @@ import * as actualNodeWorkerThreads from "node:worker_threads" with { rstest: "i
 
 const startedWorkers = rs.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const workerExits = rs.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
-const silentWorkers = rs.hoisted(() => ({ on: false, readyOnTerminate: false }));
+const silentWorkers = rs.hoisted(() => ({ on: false }));
+const lateReady = rs.hoisted(() => ({ on: false }));
+const unrefedWorkers = rs.hoisted(() => new WeakSet<NodeWorkerThreads.Worker>());
+const unrefedAtExit = rs.hoisted(() => new WeakSet<NodeWorkerThreads.Worker>());
 const failingWorkers = rs.hoisted(() => ({ message: undefined as string | undefined }));
 const checkpointWorkers = rs.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const posts = rs.hoisted(() => new Set<(sql: string, worker: NodeWorkerThreads.Worker) => void>());
@@ -73,13 +76,23 @@ rs.mock("node:worker_threads", () => {
       if (data?.frames !== undefined) checkpointWorkers.push(this);
     }
     override terminate() {
+      const exited = super.terminate();
       // A "ready" already queued when termination starts reaches the parent before "exit".
-      if (silentWorkers.readyOnTerminate) this.emit("message", { type: "ready" });
-      return super.terminate();
+      if (lateReady.on) this.emit("message", { type: "ready" });
+      return exited;
+    }
+    override ref() {
+      unrefedWorkers.delete(this);
+      super.ref();
+    }
+    override unref() {
+      unrefedWorkers.add(this);
+      super.unref();
     }
     override postMessage(message: any, ...rest: Array<any>) {
       if (typeof message?.sql === "string") for (const notify of posts) notify(message.sql, this);
-      return super.postMessage(message, ...rest);
+      super.postMessage(message, ...rest);
+      if (lateReady.on && message?.type === "close") this.emit("message", { type: "ready" });
     }
     override emit(event: string | symbol, ...values: Array<any>) {
       // Stands in for a reader whose native statement has not returned yet.
@@ -87,6 +100,7 @@ rs.mock("node:worker_threads", () => {
         heldExits.held.push({ worker: this, code: values[0] });
         return true;
       }
+      if (event === "exit" && unrefedWorkers.has(this)) unrefedAtExit.add(this);
       return super.emit(event, ...values);
     }
   }
@@ -1016,6 +1030,43 @@ it.effect("closes the client without waiting for an abandoned statement", () =>
     yield* holdReaderExits;
     yield* withReaderClient((sql) => abandonHeldRead(sql));
   }).pipe(Effect.scoped),
+);
+
+// Node exits with code 13 when only an unrefed worker is left to settle a top-level await.
+it.effect.each(["reader", "writer"])(
+  "keeps the process alive while closing a %s interrupted during startup",
+  (role) =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          lateReady.on = true;
+        }),
+        () =>
+          Effect.sync(() => {
+            lateReady.on = false;
+          }),
+      );
+      const startedBefore = startedWorkers.length;
+      const interruptStartup = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.flatMap(Effect.forkChild(effect, { startImmediately: true }), Fiber.interrupt);
+      if (role === "reader") {
+        yield* withReaderClient((sql) =>
+          interruptStartup(countEntries(sql).pipe(SqliteClient.readOnly)),
+        );
+      } else {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-close-" });
+        const filename = path.join(directory, "state.sqlite");
+        yield* interruptStartup(
+          Effect.provide(SqlClient.SqlClient, SqliteClient.layer({ filename, writerWorker: true })),
+        );
+      }
+
+      const started = startedWorkers.slice(startedBefore);
+      assert.equal(started.length, 1);
+      assert.isFalse(unrefedAtExit.has(started[0]!));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("fails a read waiting for a reader when the client closes, and starts none", () =>

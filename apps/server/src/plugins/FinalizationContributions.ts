@@ -399,11 +399,9 @@ export const layer = Layer.effect(
                       localId: declaration.taskId,
                       version: declaration.taskVersion,
                       key: taskId,
-                      serializationKey: stableId(
-                        binding.pluginId,
-                        declaration.domainId,
-                        "finalization",
-                      ),
+                      serializationKey:
+                        declaration.serializationKey ??
+                        stableId(binding.pluginId, declaration.domainId, "finalization"),
                       payload,
                     },
                     policy: binding.policy,

@@ -216,3 +216,57 @@ it.effect(
       ).toBe("cpu-two");
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect("keeps a delayed retry ahead of its queue until cancellation, isolated by owner", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const shared = (id: string, pluginId?: string, domainId = "work") => {
+      const row = task(id, policy, pluginId);
+      return {
+        ...row,
+        request: {
+          ...row.request,
+          domainId,
+          task: { ...row.request.task, serializationKey: "reports" },
+        },
+      };
+    };
+    const pluginTasks = [
+      eligible(),
+      eligible(policy, "example/other"),
+      { ...eligible(), domainId: "other" },
+    ];
+    const claim = (workerId: string) => outbox.claimNext({ workerId, pluginTasks });
+    yield* outbox.enqueue([shared("first"), shared("waiting")]);
+    const first = Option.getOrThrow(yield* claim("one"));
+    expect(first.id).toBe("first");
+    expect(Option.isNone(yield* claim("two"))).toBe(true);
+    yield* outbox.enqueue([
+      shared("plugin", "example/other"),
+      shared("domain", undefined, "other"),
+    ]);
+    const independent = new Set(["domain", "plugin"]);
+    for (let i = 0; i < 2; i++) {
+      const other = Option.getOrThrow(yield* claim("two"));
+      expect(independent.delete(other.id)).toBe(true);
+      yield* outbox.succeedFenced(EffectOutbox.claimFence(other, "two"));
+    }
+    expect(
+      yield* outbox.retry({
+        ...EffectOutbox.claimFence(first, "one"),
+        error: "retry",
+        delayMs: 500,
+      }),
+    ).toBe(true);
+    expect(Option.isNone(yield* claim("two"))).toBe(true);
+    expect(Option.getOrThrow(yield* outbox.get("waiting")).attemptCount).toBe(0);
+    yield* TestClock.adjust(Duration.millis(500));
+    const retry = Option.getOrThrow(yield* claim("two"));
+    expect(retry).toMatchObject({ id: "first", attemptCount: 2 });
+    expect(yield* outbox.cancelFenced(EffectOutbox.claimFence(retry, "two"))).toBe(true);
+    expect(Option.getOrThrow(yield* claim("three"))).toMatchObject({
+      id: "waiting",
+      attemptCount: 1,
+    });
+  }).pipe(Effect.provide(layer)),
+);

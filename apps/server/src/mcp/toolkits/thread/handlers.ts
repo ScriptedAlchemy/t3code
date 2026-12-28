@@ -257,6 +257,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         };
       }
       const threadSearch = yield* ThreadSearch.ThreadSearch;
+      if (input.source === "threads") {
+        if (input.cursor !== undefined || input.includeArchived === true)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "source=threads returns one page of active threads: omit cursor and includeArchived, and raise limit for more. For archived threads, use t3_thread_list with archived.",
+          });
+        const { matches } = yield* threadSearch
+          .searchThreads({ ...query, ...(projectId === undefined ? {} : { projectId }) })
+          .pipe(Effect.mapError(unavailable));
+        return {
+          nextCursor: null,
+          currentThreadId: scope.thread?.threadId ?? null,
+          matches: matches.map((match) => ({
+            ...match,
+            link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
+          })),
+        };
+      }
       const result = yield* threadSearch
         .search({
           ...query,

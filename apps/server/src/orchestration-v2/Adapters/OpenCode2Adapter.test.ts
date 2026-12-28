@@ -4084,6 +4084,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const asked = yield* harness.awaitEventOf("runtime_request.updated");
         assert.equal(asked.runtimeRequest.nativeRequestRef?.nativeId, form.id);
         assert.equal(asked.threadId, threadId);
+        const deep = harness.subagents().find((s) => s.title === "Deep");
+        assert.isNotNull(deep!.childThreadId);
+        assert.equal(asked.runtimeRequest.initiatorThreadId, deep!.childThreadId);
         assert.deepEqual(
           harness.subagents().map((s) => [s.title, s.status]),
           [

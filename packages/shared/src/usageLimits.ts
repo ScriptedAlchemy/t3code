@@ -399,12 +399,6 @@ export interface LimitAccount {
   readonly driver: ServerProvider["driver"];
   /** The app-wide instance name; null only for an external usage source without an email or id. */
   readonly displayName: string | null;
-  /** Instances signed in as this account, in provider order. Empty for external usage sources. */
-  readonly instances: ReadonlyArray<{
-    readonly instanceId: ProviderInstanceId;
-    readonly displayName: string;
-    readonly environmentId: EnvironmentId;
-  }>;
   /** The instance `displayName` came from; merged reports can span several. Absent for hub names. */
   readonly namedBy?:
     | { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId }
@@ -497,17 +491,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           !previous.environments.some((seen) => seen.environmentId === candidate.environmentId),
       ),
     ];
-    const instances = [
-      ...previous.instances,
-      ...next.instances.filter(
-        (candidate) =>
-          !previous.instances.some(
-            (seen) =>
-              seen.environmentId === candidate.environmentId &&
-              seen.instanceId === candidate.instanceId,
-          ),
-      ),
-    ];
     const winner = fresher ? next : previous;
     const creditSource = creditSources.get(key);
     // A hub e-mail names the account better than the driver's default instance name.
@@ -522,7 +505,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ) ?? (previous.displayName === null ? next : previous);
     accounts.set(key, {
       ...previous,
-      instances,
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
       namedBy,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
@@ -545,12 +527,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      const instanceName = resolveProviderInstanceDisplayName(provider);
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
-        displayName: instanceName,
-        instances: [{ instanceId: provider.instanceId, displayName: instanceName, environmentId }],
+        displayName: resolveProviderInstanceDisplayName(provider),
         namedBy: { environmentId, instanceId: provider.instanceId },
         email: provider.auth.email,
         plan: provider.auth.label,
@@ -577,7 +557,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         merge(hubRowKey(resolveKey, environmentId, source, account), {
           key,
           driver: account.driver,
-          instances: [],
           displayName: account.email ? null : hubAccountName(account),
           email: account.email,
           plan: account.plan,

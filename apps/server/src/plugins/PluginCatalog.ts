@@ -645,6 +645,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const expected = {
       ...entry,
       keepDisabled: current?.enabled === false,
+      firstInstall: current === undefined,
       // What was allowed for one source is not for another, nor for files whose source is a guess.
       changesSource:
         !record ||

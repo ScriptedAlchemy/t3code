@@ -1693,7 +1693,11 @@ describe("durable domain tasks", () => {
         if (scenario === "moved-before") yield* move("/other");
         yield* worker.runOnce();
         const absent = scenario === "ordinary" || scenario === "moved-before";
-        expect(calls).toEqual(absent ? [] : [[projectId, "/worktree", "index", "facts", "foo"]]);
+        expect(calls).toEqual(
+          absent
+            ? []
+            : [[projectId, "/worktree", "index", "facts", "foo", undefined, expect.anything()]],
+        );
         expect(results).toEqual([
           absent ? "absent" : scenario === "allowed" ? "ok" : "unavailable",
         ]);
@@ -1714,6 +1718,60 @@ describe("durable domain tasks", () => {
         ),
         Effect.scoped,
       ),
+  );
+
+  it.effect("queues work with a replayable receipt without invalidating an active task", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const queue: FeatureDomainPlan = {
+        enqueueOnly: true,
+        state: { count: 1 },
+        events: [],
+        intents: [],
+        jobs: [
+          {
+            localId: taskDeclaration.localId,
+            version: 1,
+            key: "next",
+            serializationKey: "counter-maintenance",
+            payload: { text: "next" },
+          },
+        ],
+        result: { count: 1 },
+      };
+      const implementation = domain(undefined, {
+        queue: () => Result.succeed(queue),
+        mutate: () => Result.succeed({ ...queue, state: { count: 2 } }),
+        notify: () =>
+          Result.succeed({ ...queue, intents: [{ type: "notice.publish", text: "no" }] }),
+      });
+      yield* (yield* TaskRegistry.TaskRegistry).register(yield* register(implementation));
+      yield* seedThreads;
+      yield* commits.execute(command("pending"), principal);
+      const claim = yield* claimTask();
+      const preparation = yield* commits.prepareTask(claim);
+      const run = (commandName: string) =>
+        commits.execute(command(commandName, {}, { commandName, input: {} }), principal);
+      for (const name of ["mutate", "notify"]) {
+        expect(yield* run(name).pipe(Effect.flip)).toMatchObject({ code: "invalid-input" });
+      }
+      expect(yield* run("queue")).toMatchObject({ revision: 1, replayed: false });
+      expect(yield* run("queue")).toMatchObject({ revision: 1, replayed: true });
+      expect((yield* readOutcome("queue")).commands[0]?.jobs).toHaveLength(1);
+      expect(
+        yield* commits.completeTask({
+          ...preparation,
+          claim,
+          plan: completionPlan(preparation.snapshot, "done"),
+        }),
+      ).toBe(true);
+      const next = yield* claimTask();
+      expect(next.attempt).toBe(1);
+      expect((yield* commits.prepareTask(next)).snapshot).toMatchObject({
+        revision: 2,
+        state: { count: 2 },
+      });
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
   it.effect("prepares a task from one read of its thread's revision", () => {

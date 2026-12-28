@@ -222,7 +222,9 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
   yield* Effect.tryPromise({
     try: () =>
       esbuild.build({
+        absWorkingDir: root,
         entryPoints: [path.join(root, "scripts/lib/feature-sdk-target.ts")],
+        bundle: true,
         platform: "node",
         format: "esm",
         outfile: path.join(stage, "feature-sdk-target.mjs"),

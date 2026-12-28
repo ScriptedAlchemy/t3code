@@ -6,7 +6,7 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
-import type { ResolvedModelRole } from "../provider/modelRoles.ts";
+import type { ResolvedModelRole } from "@t3tools/shared/modelRoles";
 
 const RoleSeat = Schema.Union([
   Schema.Struct({ inherit: Schema.Literal(true) }),

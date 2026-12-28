@@ -2,6 +2,10 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   pluginHostSurface,
+  pluginScreenAccessKey,
+  type PluginScreenAnswer,
+  pluginScreenBesideError,
+  pluginScreenReading,
   type PluginScreen,
   type PluginScreenChange,
   pluginScreenChangeOf,
@@ -19,13 +23,14 @@ import type {
 } from "@t3tools/contracts/pluginScreens";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens.ts";
@@ -36,6 +41,8 @@ import { confirmAlert } from "../../ui/uikit.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
 
+const NOT_READING = Atom.make(AsyncResult.initial<PluginScreenView, never>());
+
 /** apps/mobile's SettingsPluginScreen: a screen a plugin declares, drawn from its server's data. */
 export function PluginViewScreen() {
   const m = useMessages();
@@ -44,7 +51,8 @@ export function PluginViewScreen() {
   const screen = pluginHostSurface(config, params.pluginId).screens.find(
     ({ localId }) => localId === params.screenId,
   );
-  if (screen) return <ScreenBody params={params} screen={screen} />;
+  if (screen)
+    return <ScreenBody key={pluginScreenAccessKey(screen)} params={params} screen={screen} />;
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar itemStyle="standard" title={{ text: m(msg("Plugin")) }} />
@@ -61,34 +69,44 @@ function ScreenBody(props: {
 }) {
   const { params, screen } = props;
   const m = useMessages();
+  const locale = useLocale();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const [parameters, setParameters] = useState<PluginScreenParameters>(params.parameters ?? {});
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
-  const atom = pluginScreenView({
-    environmentId: params.environmentId,
-    input: {
-      screen: {
-        localId: screen.localId,
-        operationId: screen.operationId,
-        scope: screen.scope,
-        source: screen.source,
-      },
-      projectId: params.projectId ?? null,
-      parameters,
-    },
-  });
+  const [stopped, setStopped] = useState(false);
+  // Leaving the query ends its read.
+  const atom = stopped
+    ? NOT_READING
+    : pluginScreenView({
+        environmentId: params.environmentId,
+        input: {
+          screen: {
+            localId: screen.localId,
+            operationId: screen.operationId,
+            scope: screen.scope,
+            source: screen.source,
+          },
+          projectId: params.projectId ?? null,
+          parameters,
+          locale,
+        },
+      });
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
   const data = AsyncResult.getOrElse(result, () => null);
   // The last answer stays up while the next one loads. Its inputs are uncontrolled, so each answer
   // gets new ones.
-  const [shown, setShown] = useState<{
-    readonly view: PluginScreenView;
-    readonly answer: number;
-  }>();
-  if (data && data !== shown?.view) {
-    setShown({ view: data, answer: (shown?.answer ?? 0) + 1 });
-    setInputs({});
+  const [answered, setAnswered] = useState<PluginScreenAnswer & { readonly answer: number }>();
+  if (data && data !== answered?.view) {
+    // While it reads on, the user can already type the next search.
+    const typing = answered?.view.continues !== undefined;
+    setAnswered({
+      view: data,
+      parameters,
+      locale,
+      answer: (answered?.answer ?? 0) + (typing ? 0 : 1),
+    });
+    if (!typing) setInputs({});
   }
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(params.environmentId));
   const [running, setRunning] = useState(false);
@@ -106,7 +124,7 @@ function ScreenBody(props: {
     setOutcome(settled.value);
     if (settled.value.status === "failed") return;
     // New inputs even when the plugin answers as before, since these keep what was typed.
-    setShown((current) => current && { ...current, answer: current.answer + 1 });
+    setAnswered((current) => current && { ...current, answer: current.answer + 1 });
     setInputs({});
     if (settled.value.close && navigation.isFocused() && navigation.canGoBack())
       navigation.goBack();
@@ -119,10 +137,22 @@ function ScreenBody(props: {
       ? (errorDisplayMessage(Cause.squash(result.cause), m) ??
         m(msg("The environment request failed.")))
       : null;
+  const view =
+    answered && problem !== null ? pluginScreenBesideError(screen, answered.view) : answered?.view;
+  const shown = answered && view ? { view, answer: answered.answer } : undefined;
+  const reading = pluginScreenReading(screen, {
+    parameters,
+    locale,
+    answer: answered ?? null,
+    pending: result.waiting,
+    stopped,
+    failed: result._tag === "Failure",
+  });
   const submit = (view: PluginScreenView, fixed: PluginScreenParameters | undefined) => {
     const next = submittedScreenParameters(view, inputs, fixed);
-    if (JSON.stringify(next) === JSON.stringify(parameters)) refresh();
-    else setParameters(next);
+    if (JSON.stringify(next) !== JSON.stringify(parameters)) setParameters(next);
+    else if (!stopped) refresh();
+    setStopped(false);
   };
   const change = (id: string, value: string | boolean) =>
     setInputs((current) => ({ ...current, [id]: value }));
@@ -192,7 +222,8 @@ function ScreenBody(props: {
             icon="arrow.right"
             title={entry.label}
             busyTitle={entry.label}
-            busy={result.waiting}
+            // While it reads on, another search can take over.
+            busy={result.waiting && view.continues === undefined}
             spinner
             onPress={() => submit(view, entry.parameters)}
           />
@@ -264,7 +295,7 @@ function ScreenBody(props: {
           </GroupedSection>
         )}
         {shown === undefined ? (
-          problem === null ? (
+          problem === null && !stopped ? (
             <Note key="loading">{m(msg("Loading…"))}</Note>
           ) : null
         ) : (
@@ -280,6 +311,18 @@ function ScreenBody(props: {
             </GroupedSection>
           ))
         )}
+        {reading ? (
+          <GroupedSection key="reading">
+            <ActionRow
+              icon={reading.action === "stop" ? "stop.fill" : "play.fill"}
+              title={reading.action === "stop" ? m(msg("Stop")) : m(msg("Resume"))}
+              onPress={() => {
+                if (reading.action === "resume") setParameters(reading.from);
+                setStopped(reading.action === "stop");
+              }}
+            />
+          </GroupedSection>
+        ) : null}
         {shown && !canChange && pluginScreenHasCommands(shown.view) ? (
           <Note key="read-only">
             {m(msg("This connection can't make changes with this plugin."))}

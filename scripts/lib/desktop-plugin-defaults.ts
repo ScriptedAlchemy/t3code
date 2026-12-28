@@ -5,6 +5,7 @@ import {
   type LocalFeatureInstallPointer,
 } from "@t3tools/contracts/desktopBootstrap";
 import {
+  CompanionLibc,
   FEATURE_COMPANION_MANIFEST,
   readPinnedCompanionVariant,
   validateCompanionHostCompatibility,
@@ -165,7 +166,7 @@ export const stageDesktopPluginDefaults = Effect.fn("DesktopPluginDefaults.stage
       effect.pipe(
         Effect.provideService(HostProcess.Platform, input.platform),
         Effect.provideService(HostProcess.Architecture, arch),
-        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+        Effect.provideService(CompanionLibc, "glibc"),
       );
 
     if (provider) {

@@ -3985,9 +3985,13 @@ export const layer: Layer.Layer<
           handoff.toProviderThreadId === targetThread.id &&
           handoff.delivery !== undefined &&
           handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
+        // No prompt has carried it to the target yet, which may already hold the summary.
+        const owedToTarget = (handoff: OrchestrationV2ContextHandoff) =>
+          handoff.toProviderThreadId === targetThread.id && handoff.delivery?.status === "pending";
         return activeSideChatHandoffs.find(
           (handoff) =>
-            (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
+            owedToTarget(handoff) ||
+            ((hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff)),
         );
       };
       const hasFeatureContext =
@@ -4474,11 +4478,16 @@ export const layer: Layer.Layer<
             activeSideChatHandoff === undefined
               ? undefined
               : {
-                  ...Struct.omit(activeSideChatHandoff, ["delivery"]),
+                  ...activeSideChatHandoff,
                   targetRunId: run.id,
                   toProviderThreadId: targetThread.id,
+                  // Owed to this target only: the session named in the receipt still holds it.
+                  ...(activeSideChatHandoff.delivery === undefined
+                    ? {}
+                    : {
+                        delivery: { ...activeSideChatHandoff.delivery, status: "pending" as const },
+                      }),
                 };
-          // A handoff an earlier session took goes back to pending until this session takes it.
           const redeliveredSideChatHandoff =
             activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
           const deferSideChatContext =
@@ -4655,10 +4664,20 @@ export const layer: Layer.Layer<
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               unsentBeforePrompt(error)
-                ? Effect.catchCause(delivery.unsent, () =>
-                    Effect.logWarning("Failed to restore unsent context handoffs", {
-                      runId: run.id,
-                    }),
+                ? Effect.all(
+                    [
+                      delivery.unsent,
+                      ...(redeliveredSideChatHandoff === undefined
+                        ? []
+                        : [persistHandoff(redeliveredSideChatHandoff)]),
+                    ],
+                    { discard: true },
+                  ).pipe(
+                    Effect.catchCause(() =>
+                      Effect.logWarning("Failed to restore unsent context handoffs", {
+                        runId: run.id,
+                      }),
+                    ),
                   )
                 : Effect.void,
             ),

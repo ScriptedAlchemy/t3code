@@ -1968,7 +1968,6 @@ const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {
   return isMcpClientAccess(level) ? level : undefined;
 };
 
-/** Subjects of sessions and links a pairing link created, keyed by how the client paired. */
 /**
  * Ends the desktop apps' own sessions when a server starts. While the server before it was down,
  * another program could listen on its port and receive such a token. Each app logs in again.
@@ -1984,6 +1983,7 @@ export const revokeDesktopSessions = Effect.gen(function* () {
   yield* Effect.forEach(stale, (session) => sessions.revoke(session.sessionId), { discard: true });
 }).pipe(Effect.withSpan("EnvironmentAuth.revokeDesktopSessions"));
 
+/** Subjects of sessions and links a pairing link created, keyed by how the client paired. */
 const LINK_PAIRED_SUBJECTS = { link: "one-time-token", connect: CLOUD_CONNECT_SUBJECT } as const;
 
 /**

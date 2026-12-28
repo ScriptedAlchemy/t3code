@@ -1,6 +1,9 @@
 import { assert, describe, it } from "effect-rstest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { GitRefName, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
 
 describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   const story = Story.make({ name: "thread-fork", threadGroupsEnabled: true });
@@ -74,6 +77,150 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
           side,
           /t3_thread_read\(\{threadId:"thread:portable-side"[\s\S]*PARENT_DISCOVERY_42[\s\S]*side question/,
         ),
+      );
+    },
+  );
+
+  it.effect("a fork of a stopped turn replays it as history, without the turns after it", () => {
+    const parent = Thread.ref("fork-stopped-parent");
+    const child = Thread.ref("fork-stopped-child");
+    const fork = Thread.fork(parent, child);
+    return story(
+      Story.runningTurn(parent, "KEPT_FIRST"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(parent, "FORKED_HERE")),
+      Story.turnStarts(parent, "FORKED_HERE"),
+      Story.when(Thread.stop(parent)),
+      Story.turnInterrupts(parent),
+      Story.when(Thread.send(parent, "LATER_TURN")),
+      Story.turnStarts(parent, "LATER_TURN"),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when({
+        ...fork,
+        peerId: parent,
+        build: Effect.fnUntraced(function* (ctx, target: ThreadId, source: ThreadId) {
+          const command = yield* fork.build(ctx, target, source);
+          const { runs } = yield* ctx.orchestrator.getThreadProjection(source).pipe(Effect.orDie);
+          const runId = runs.find((run) => run.ordinal === 2)!.id;
+          return command.type === "thread.fork"
+            ? { ...command, sourcePoint: { type: "run" as const, runId } }
+            : command;
+        }),
+      }),
+      Story.when(Thread.send(child, "carry on")),
+      // A native fork could keep the later turn, so none is called.
+      Story.turnStarts(
+        child,
+        /^(?![\s\S]*LATER_TURN)[\s\S]*KEPT_FIRST[\s\S]*FORKED_HERE[\s\S]*carry on/,
+      ),
+    );
+  });
+
+  it.effect("a side chat waits for its parent's new worktree, also after the setup failed", () => {
+    const parent = Thread.ref("side-worktree-parent");
+    const side = Thread.ref("side-worktree-side");
+    const send = Thread.send(parent, "work in a new worktree");
+    const refused = [
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.rejected("OrchestratorDispatchError", /has no worktree yet/),
+    ];
+    return story(
+      Story.when(Thread.create(parent)),
+      Story.when({
+        ...send,
+        build: Effect.fnUntraced(function* (ctx, threadId: ThreadId) {
+          const command = yield* send.build(ctx, threadId, threadId);
+          return command.type === "message.dispatch"
+            ? {
+                ...command,
+                dispatchMode: {
+                  type: "defer_start" as const,
+                  workspaceStrategy: {
+                    type: "worktree" as const,
+                    baseRef: GitRefName.make("main"),
+                  },
+                },
+              }
+            : command;
+        }),
+      }),
+      Story.runs(parent, ["preparing"]),
+      ...refused,
+      Story.when({
+        ...send,
+        label: "prepared-run.fail",
+        build: Effect.fnUntraced(function* (ctx, threadId: ThreadId) {
+          const { runs } = yield* ctx.orchestrator.getThreadProjection(threadId).pipe(Effect.orDie);
+          return {
+            type: "prepared-run.fail" as const,
+            commandId: ctx.nextCommandId("prepared-run-fail"),
+            threadId,
+            runId: runs[0]!.id,
+            failure: {
+              class: "unknown" as const,
+              message: "The worktree could not be created.",
+              code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+              retryable: null,
+            },
+          };
+        }),
+      }),
+      Story.runs(parent, ["failed"]),
+      ...refused,
+    );
+  });
+
+  it.effect.each([
+    { target: "codex", history: "no", rejected: true },
+    { target: "claudeAgent", history: "native", rejected: false },
+  ] as const)(
+    "a fork with $history history to compact rejects its first /compact: $rejected",
+    ({ target, rejected }) => {
+      const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "test-model" };
+      const compactStory = Story.make({
+        name: "fork-first-compact",
+        defaultModel: claude,
+        providers: { claudeAgent: {}, codex: {} },
+      });
+      const parent = Thread.ref("fork-compact-parent");
+      const child = Thread.ref("fork-compact-child");
+      // Each message alone exceeds the 64k-byte handoff budget, so a portable fork carries neither.
+      const prompt = "u".repeat(65_000);
+      return compactStory(
+        Story.runningTurn(parent, prompt),
+        Story.emit(Provider.assistantMessage(parent, "a".repeat(65_000))),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, child)),
+        Story.when(
+          Thread.send(child, "/compact", {
+            modelSelection: { ...claude, instanceId: ProviderInstanceId.make(target) },
+          }),
+        ),
+        ...(rejected
+          ? []
+          : [
+              Story.call(Provider.forkThread, { threadId: child }),
+              Story.succeed(Provider.forkThread),
+              Story.call(Provider.compactThread, { threadId: child }),
+              Story.succeed(Provider.compactThread),
+              Story.emit(Provider.turnRunning(child)),
+            ]),
+        Story.runs(child, [rejected ? "failed" : "running"]),
+        Story.projection(child, (p) => {
+          assert.equal(
+            p.turnItems.some(
+              (item) =>
+                item.type === "error" &&
+                item.failure.message === "Start a conversation before compacting this thread.",
+            ),
+            rejected,
+          );
+          assert.deepEqual(
+            p.contextHandoffs.map((handoff) => handoff.history?.messages),
+            rejected ? [[]] : [],
+          );
+        }),
       );
     },
   );
@@ -252,6 +399,15 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         // Parent's next turn consumes the merged delta once; subsequent turns do not re-inject it.
         Story.when(Thread.send(parent, "apply merged findings")),
         Story.turnStarts(parent, /FORK_BENCHMARK_2X_FASTER[\s\S]*apply merged findings/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // With the first consumed, the sibling can merge, and brings only its own delta.
+        Story.when(Thread.mergeBack(sibling, parent)),
+        Story.when(Thread.send(parent, "apply second findings")),
+        Story.turnStarts(
+          parent,
+          /^(?![\s\S]*FORK_BENCHMARK_2X_FASTER)[\s\S]*SIBLING_RESULT[\s\S]*apply second findings/,
+        ),
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.when(Thread.send(parent, "follow up without re-merge")),

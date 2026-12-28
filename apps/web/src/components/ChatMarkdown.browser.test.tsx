@@ -377,10 +377,10 @@ it("reads from a clicked block or a selected point only while that reply is read
   await screen.getByText("ls").click();
   expect(await blockRead()).toBe(markdown.indexOf("Second item"));
 
-  const part = within(screen.container).getByText("part", { exact: false }).firstChild;
+  const part = within(screen.container).getByText("part").firstChild;
   expect(part && readAloudSourceAt("reply", markdown, part, 2)).toBe(markdown.indexOf("part"));
   // A list item's source range must not pull a later word back to the item's start.
-  const item = within(screen.container).getByText("Second item", { exact: false }).firstChild;
+  const item = within(screen.container).getByText("Second item").firstChild;
   expect(item && readAloudSourceAt("reply", markdown, item, 7)).toBe(markdown.lastIndexOf("item"));
   // Cells hold no whitespace between them; a cell's word must not run into its neighbors.
   const cell = within(screen.container).getByText("Edit").firstChild;
@@ -626,11 +626,7 @@ it("loads a host image through the page's own route when there is no environment
   await expect.element(screen.getByAltText("Shot")).toHaveAttribute("src", pixel);
   // Loaded images can be dragged out of the thread into other apps.
   await expect
-    .poll(
-      () =>
-        (within(screen.container).getByAltText("Shot", { exact: false }) as HTMLImageElement)
-          .draggable,
-    )
+    .poll(() => (within(screen.container).getByAltText("Shot") as HTMLImageElement).draggable)
     .toBe(true);
   expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
     new Set(["/work/my shot.png"]),

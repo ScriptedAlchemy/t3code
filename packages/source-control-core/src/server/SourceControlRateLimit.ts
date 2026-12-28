@@ -15,7 +15,7 @@ import {
 const FALLBACK_COOLDOWN = Duration.seconds(30);
 const MAX_FALLBACK_COOLDOWN = Duration.minutes(15);
 
-export const SourceControlPauseReason = Schema.Literals([
+const SourceControlPauseReason = Schema.Literals([
   "reserve-protected",
   "quota-exhausted",
   "rate-limited",

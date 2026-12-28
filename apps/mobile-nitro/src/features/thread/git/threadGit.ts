@@ -127,6 +127,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
     refreshStatusQuery,
     operationLabel: vcsActionLabelText(actionState, m),
     canWrite,
+    canOperate,
     canChangeBranch: canWrite && canOperate,
   };
 }

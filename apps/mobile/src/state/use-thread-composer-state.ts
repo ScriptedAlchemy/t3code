@@ -611,13 +611,13 @@ export function useThreadComposerState(input: {
     }
     const draft = getComposerDraftSnapshot(draftKey);
     const text = trimMessageText(draft.text);
-    const contextBlockReason = composerContextSendBlockReason(draft.context, text, resolve, {
+    const contextBlock = composerContextSendBlockReason(draft.context, text, resolve, {
       environmentId: thread.environmentId,
       projectId: thread.projectId,
       threadId: thread.id,
     });
-    if (contextBlockReason) {
-      Dialog.alert(resolve(msg("Some context is unavailable")), contextBlockReason);
+    if (contextBlock) {
+      Dialog.alert(contextBlock.title, contextBlock.detail);
       return;
     }
     const keptAttachments = keptQueuedEditAttachments(edit, draft.context);
@@ -831,13 +831,13 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const contextBlockReason = composerContextSendBlockReason(draft.context, text, resolve, {
+    const contextBlock = composerContextSendBlockReason(draft.context, text, resolve, {
       environmentId: thread.environmentId,
       projectId: thread.projectId,
       threadId: thread.id,
     });
-    if (contextBlockReason) {
-      Dialog.alert(resolve(msg("Some context is unavailable")), contextBlockReason);
+    if (contextBlock) {
+      Dialog.alert(contextBlock.title, contextBlock.detail);
       return null;
     }
 

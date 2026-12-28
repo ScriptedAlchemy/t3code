@@ -188,7 +188,10 @@ export function useWorktreeSetup(input: {
     if (!worktreeSetup || projectCheck || worktreeSetup.phase !== "running") return false;
     const result = await cancelWorktreeSetup({
       environmentId: target.environmentId,
-      input: { threadId: worktreeSetup.threadId },
+      input: {
+        threadId: worktreeSetup.threadId,
+        ...(worktreeSetup.attemptId === undefined ? {} : { attemptId: worktreeSetup.attemptId }),
+      },
     });
     return result._tag === "Success" && result.value.cancelled;
   });

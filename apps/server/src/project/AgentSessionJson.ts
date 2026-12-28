@@ -51,7 +51,6 @@ export function createTranscriptJsonReader(
   selectPath: (path: JsonPath) => boolean,
   options?: {
     readonly maxDepth?: number;
-    readonly onArrayItem?: (index: number, value: unknown) => boolean;
     // Reports each selected top-level string field as soon as it ends, before the record does.
     readonly onTopLevelString?: (key: string, value: string) => void;
   },
@@ -70,7 +69,6 @@ export function createTranscriptJsonReader(
   let depth = 0;
   let complete = false;
   let malformed = false;
-  let stopped = false;
 
   const assemble = (token: Token) => {
     reserve(
@@ -111,14 +109,6 @@ export function createTranscriptJsonReader(
   };
   const endValue = () => {
     const parent = stack.at(-1);
-    if (
-      options?.onArrayItem &&
-      stack.length === 1 &&
-      typeof parent?.key === "number" &&
-      Array.isArray(assembler.current)
-    ) {
-      stopped = !options.onArrayItem(parent.key, assembler.current.pop());
-    }
     if (parent && typeof parent.key === "number") parent.key++;
   };
   const selectToken = (token: Token | typeof none) => {
@@ -168,12 +158,11 @@ export function createTranscriptJsonReader(
     }
   };
   const consume = (input: string | typeof none) => {
-    if (malformed || stopped) return;
+    if (malformed) return;
     try {
       const tokens = tokenize(input);
       if (tokens === none) return;
       for (const token of tokens.values) {
-        if (stopped) break;
         if (token.name === "startObject" || token.name === "startArray") {
           if (++depth > (options?.maxDepth ?? 128))
             throw new TranscriptJsonLimitError({
@@ -207,9 +196,6 @@ export function createTranscriptJsonReader(
     }
   };
   return {
-    get stopped() {
-      return stopped;
-    },
     write: (chunk: string) => consume(chunk),
     finish: (): unknown => {
       consume(none);

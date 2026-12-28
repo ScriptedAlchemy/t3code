@@ -1,4 +1,15 @@
 import { PluginOperationJson } from "@t3tools/contracts/plugins";
+import {
+  FEATURE_CHECKOUT_BYTES_MIN_FRAME,
+  FeatureCheckoutBytesFrame,
+  FeatureCheckoutBytesQuery,
+  FeatureCheckoutExclusionsPage,
+  FeatureCheckoutExclusionsQuery,
+  FeatureCheckoutFilesPage,
+  FeatureCheckoutFilesQuery,
+  FeatureCheckoutGitQuery,
+  FeatureCheckoutGitReply,
+} from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
@@ -12,6 +23,9 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import type { CheckoutByteRead } from "../workspace/WorkspaceFileSystem.ts";
+import * as CheckoutGit from "./FeatureCheckoutGit.ts";
+
 type Json = typeof PluginOperationJson.Type;
 
 export type WorkerQuery = (
@@ -19,7 +33,33 @@ export type WorkerQuery = (
   worktreePath: string | null,
   input: Json,
   repositoryRoot?: string,
+  readBytes?: ReadCheckoutBytes,
+  readExclusions?: (
+    query: FeatureCheckoutExclusionsQuery,
+  ) => Effect.Effect<FeatureCheckoutExclusionsPage>,
 ) => Effect.Effect<Json, FeatureResourceError>;
+
+/** Reads the host's file index of the checkout that a request was authorized for. */
+export type ReadCheckoutFiles = (
+  worktreePath: string | null,
+  repositoryRoot: string | undefined,
+  query: FeatureCheckoutFilesQuery,
+  maxPageBytes: number,
+) => Effect.Effect<FeatureCheckoutFilesPage>;
+
+/** The caller supplies the read already bound to its checkout and admission checks. */
+interface ReadCheckoutBytes {
+  readonly read: (
+    query: FeatureCheckoutBytesQuery,
+  ) => Effect.Effect<ReadonlyArray<CheckoutByteRead>>;
+  readonly verify: Effect.Effect<void, { readonly _tag: string }>;
+}
+
+/** Reads one request may make. A page holds about 500 names, so this covers the largest snapshot. */
+const MAX_HOST_READS = 1_024;
+const MAX_HOST_READ_BYTES = 64 * 1024 * 1024;
+/** Room for the fields around the names on a page. */
+const PAGE_OVERHEAD_BYTES = 1_024;
 
 const encodeRequest = Schema.encodeSync(
   Schema.fromJsonString(
@@ -27,18 +67,66 @@ const encodeRequest = Schema.encodeSync(
       id: Schema.Int,
       worktreePath: Schema.NullOr(Schema.String),
       repositoryRoot: Schema.optionalKey(Schema.String),
+      checkoutGit: Schema.optionalKey(Schema.Literal(1)),
       input: PluginOperationJson,
     }),
   ),
 );
+const HostPage = Schema.Union([
+  FeatureCheckoutFilesPage,
+  FeatureCheckoutExclusionsPage,
+  FeatureCheckoutGitReply,
+]);
+type HostPage = typeof HostPage.Type;
+const encodePage = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Int,
+      read: HostPage,
+    }),
+  ),
+);
+const encodeBytes = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Int,
+      read: Schema.Struct({ checkoutBytes: FeatureCheckoutBytesFrame }),
+    }),
+  ),
+);
+const encodeCancel = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Int, cancel: Schema.Literal(true) })),
+);
+const HostRead = Schema.Union([
+  Schema.Struct({ checkoutFiles: FeatureCheckoutFilesQuery }),
+  Schema.Struct({ checkoutExclusions: FeatureCheckoutExclusionsQuery }),
+  Schema.Struct({ checkoutGit: FeatureCheckoutGitQuery }),
+]);
 const decodeReply = Schema.decodeUnknownSync(
-  Schema.Struct({ id: Schema.Int, value: PluginOperationJson }),
+  Schema.Union([
+    Schema.Struct({ id: Schema.Int, value: PluginOperationJson }),
+    Schema.Struct({
+      id: Schema.Int,
+      read: HostRead,
+    }),
+    Schema.Struct({
+      id: Schema.Int,
+      read: Schema.Struct({ checkoutBytes: FeatureCheckoutBytesQuery }),
+    }),
+  ]),
   { onExcessProperty: "error" },
 );
 
 type Pending = {
   readonly id: number;
   readonly reply: Deferred.Deferred<Json>;
+  /** Bound to this request's checkout. Absent when its worker does not read files. */
+  readonly read?: (request: typeof HostRead.Type) => Effect.Effect<string> | undefined;
+  readonly readBytes?: (query: FeatureCheckoutBytesQuery) => Stream.Stream<string>;
+  cancelled: boolean;
+  reads: number;
+  reading: "page" | "bytes" | undefined;
+  readFiber?: Fiber.Fiber<void>;
 };
 
 type Session = {
@@ -52,6 +140,7 @@ export const makeWorkerQueryChannel = ({
   owner,
   start,
   limitFor,
+  readFilesFor,
   idleTimeout = "15 minutes",
   abandonedTimeout = "3 seconds",
   abandonedWait = "500 millis",
@@ -62,6 +151,7 @@ export const makeWorkerQueryChannel = ({
     lines: Stream.Stream<string>,
   ) => Stream.Stream<Json, FeatureResourceError>;
   readonly limitFor: (resourceId: string) => number | undefined;
+  readonly readFilesFor?: (resourceId: string) => ReadCheckoutFiles | undefined;
   readonly idleTimeout?: Duration.Input;
   /** How long a read whose caller left may run on before its process is ended. */
   readonly abandonedTimeout?: Duration.Input;
@@ -74,24 +164,51 @@ export const makeWorkerQueryChannel = ({
   let session: Session | undefined;
 
   const launch = Effect.fn("WorkerQueryChannel.launch")(function* (resourceId: string) {
-    const lines = yield* Queue.bounded<string>(1);
+    // A request can follow a page that its worker no longer waits for.
+    const lines = yield* Queue.bounded<string>(2);
     const state: Session["state"] = { pending: undefined, closing: false, answered: false };
+    const refuse = () => {
+      state.closing = true;
+      return new FeatureResourceError({ code: "invalid-output" });
+    };
     const fiber = yield* Stream.suspend(() => start(resourceId, Stream.fromQueue(lines))).pipe(
       Stream.timeout(idleTimeout),
-      Stream.runForEach((frame) =>
-        Effect.try({
-          try: () => {
-            const { id, value } = decodeReply(frame);
-            const pending = state.pending;
-            if (pending?.id !== id) throw new FeatureResourceError({ code: "invalid-output" });
-            state.pending = undefined;
-            state.answered = true;
-            Deferred.doneUnsafe(pending.reply, Effect.succeed(value));
-          },
-          catch: () => {
-            state.closing = true;
-            return new FeatureResourceError({ code: "invalid-output" });
-          },
+      Stream.runForEach(
+        Effect.fnUntraced(function* (frame) {
+          const received = yield* Effect.try({ try: () => decodeReply(frame), catch: refuse });
+          const pending = state.pending;
+          if (pending?.id !== received.id) return yield* refuse();
+          if ("read" in received) {
+            if (pending.cancelled) return;
+            if (pending.reading || ++pending.reads > MAX_HOST_READS) return yield* refuse();
+            const read = received.read;
+            const isBytes = "checkoutBytes" in read;
+            const page = isBytes ? undefined : pending.read?.(read);
+            const response = isBytes
+              ? pending.readBytes?.(read.checkoutBytes)
+              : page && Stream.fromEffect(page);
+            if (!response) return yield* refuse();
+            pending.reading = isBytes ? "bytes" : "page";
+            pending.readFiber = yield* Stream.runForEach(response, (line) =>
+              pending.cancelled || state.pending !== pending
+                ? Effect.interrupt
+                : Queue.offer(lines, line),
+            ).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  pending.reading = undefined;
+                }),
+              ),
+              // A worker exit must also stop a read that never got a reply.
+              Effect.forkChild,
+            );
+            return;
+          }
+          if (pending.reading === "bytes" && !pending.cancelled) return yield* refuse();
+          state.pending = undefined;
+          state.answered = true;
+          Deferred.doneUnsafe(pending.reply, Effect.succeed(received.value));
+          if (pending.readFiber) yield* Fiber.interrupt(pending.readFiber);
         }),
       ),
       Effect.forkIn(owner),
@@ -122,11 +239,14 @@ export const makeWorkerQueryChannel = ({
     worktreePath,
     input,
     repositoryRoot,
+    readBytes,
+    readExclusions,
   ) {
     const limit = limitFor(resourceId);
     if (limit === undefined || owner.state._tag === "Closed") {
       return yield* new FeatureResourceError({ code: "unavailable" });
     }
+    const checkoutGit = yield* CheckoutGit.BoundRead;
     const id = ++nextId;
     const line = yield* Effect.try({
       try: () =>
@@ -134,6 +254,7 @@ export const makeWorkerQueryChannel = ({
           id,
           worktreePath,
           ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
+          ...(checkoutGit && { checkoutGit: 1 }),
           input,
         }) + "\n",
       catch: () => new FeatureResourceError({ code: "invalid-input" }),
@@ -141,6 +262,22 @@ export const makeWorkerQueryChannel = ({
     if (encoder.encode(line).byteLength > limit) {
       return yield* new FeatureResourceError({ code: "invalid-input" });
     }
+    // Fork hook, keep when merging upstream. When a disk is too slow for a code plugin to read the
+    // checkout's folders, T3's file index is all it can answer from without another scan. Remove it
+    // only once upstream gives workers a file index or TraceDecay no longer declares `query-v2`.
+    const readFiles = readFilesFor?.(resourceId);
+    if (readBytes && limit < FEATURE_CHECKOUT_BYTES_MIN_FRAME) {
+      return yield* new FeatureResourceError({ code: "invalid-input" });
+    }
+    // A query-v2 worker must be able to receive even the smallest refusal.
+    const unavailable = encodePage({ id, read: { state: "unavailable" } }) + "\n";
+    if ((readFiles || checkoutGit) && encoder.encode(unavailable).byteLength > limit) {
+      return yield* new FeatureResourceError({ code: "invalid-input" });
+    }
+    const encodeRead = (read: HostPage) => {
+      const page = encodePage({ id, read }) + "\n";
+      return encoder.encode(page).byteLength <= limit ? page : unavailable;
+    };
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         // Queries are serialized, so a request still pending here was abandoned. Wait only for a
@@ -178,7 +315,74 @@ export const makeWorkerQueryChannel = ({
               ),
             );
             if (current.state.closing || current.fiber.pollUnsafe()) return awaitExit;
-            current.state.pending = { id, reply };
+            let remainingBytes = MAX_HOST_READ_BYTES;
+            const bytesLine = (checkoutBytes: FeatureCheckoutBytesFrame) =>
+              encodeBytes({ id, read: { checkoutBytes } }) + "\n";
+            current.state.pending = {
+              id,
+              reply,
+              reads: 0,
+              reading: undefined,
+              cancelled: false,
+              ...(readBytes && {
+                readBytes: (query: FeatureCheckoutBytesQuery) =>
+                  Stream.unwrap(
+                    readBytes.verify.pipe(
+                      Effect.andThen(
+                        readBytes.read({
+                          ...query,
+                          maxBytes: Math.min(query.maxBytes, remainingBytes),
+                        }),
+                      ),
+                      Effect.tap(() => readBytes.verify),
+                      Effect.orElseSucceed(() => null),
+                      Effect.map((batch) => {
+                        if (batch === null) return Stream.make(bytesLine({ state: "denied" }));
+                        const buffers: Array<Buffer> = [];
+                        const results = batch.map((result) => {
+                          if (result.state !== "read") return result;
+                          const { bytes, ...metadata } = result;
+                          buffers.push(bytes);
+                          return metadata;
+                        });
+                        const bytes = Buffer.concat(buffers);
+                        remainingBytes -= bytes.length;
+                        // Base64 sends three raw bytes per four wire bytes. Reserve space for framing.
+                        const chunkSize = 3 * Math.floor((limit - PAGE_OVERHEAD_BYTES) / 4);
+                        const chunks = function* () {
+                          for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+                            yield bytesLine({
+                              data: bytes.subarray(offset, offset + chunkSize).toString("base64"),
+                            });
+                          }
+                          yield bytesLine({ state: "ready", results });
+                        };
+                        return Stream.fromIterable(chunks(), { chunkSize: 1 });
+                      }),
+                    ),
+                  ),
+              }),
+              ...((readFiles || checkoutGit) && {
+                read: (request: typeof HostRead.Type) => {
+                  const pageLimit = Math.max(0, limit - PAGE_OVERHEAD_BYTES);
+                  const response: Effect.Effect<HostPage> | undefined =
+                    "checkoutGit" in request
+                      ? checkoutGit?.read(request.checkoutGit, pageLimit)
+                      : "checkoutExclusions" in request
+                        ? readExclusions?.(request.checkoutExclusions)
+                        : readFiles &&
+                          (pageLimit === 0
+                            ? Effect.succeed({ state: "unavailable" as const })
+                            : readFiles(
+                                worktreePath,
+                                repositoryRoot,
+                                request.checkoutFiles,
+                                pageLimit,
+                              ));
+                  return response?.pipe(Effect.map(encodeRead));
+                },
+              }),
+            };
             if (!Queue.offerUnsafe(current.lines, line)) {
               return Fiber.interrupt(current.fiber).pipe(
                 Effect.andThen(new FeatureResourceError({ code: "invalid-output" })),
@@ -187,10 +391,25 @@ export const makeWorkerQueryChannel = ({
             return Effect.raceFirst(Deferred.await(reply), awaitExit);
           }),
         ).pipe(
-          Effect.onInterrupt(() => {
-            const { pending } = current.state;
-            return pending ? abandon(current, pending) : Effect.void;
-          }),
+          Effect.onInterrupt(() =>
+            Effect.gen(function* () {
+              const { pending } = current.state;
+              if (!pending) return;
+              pending.cancelled = true;
+              if (pending.readFiber) yield* Fiber.interrupt(pending.readFiber);
+              // A query-v2 worker can stop its own children before the abandonment deadline.
+              // On Windows, killing the worker alone can leave Git running.
+              if (pending.read || pending.readBytes) {
+                const cancel = encodeCancel({ id: pending.id, cancel: true }) + "\n";
+                if (!Queue.offerUnsafe(current.lines, cancel)) {
+                  // Both slots can still hold chunks from the interrupted read.
+                  yield* Queue.clear(current.lines);
+                  Queue.offerUnsafe(current.lines, cancel);
+                }
+              }
+              yield* abandon(current, pending);
+            }),
+          ),
         );
       }),
     );

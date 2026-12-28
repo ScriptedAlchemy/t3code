@@ -140,6 +140,7 @@
     "./managedPolicyFile": "./src/managedPolicyFile.ts",
     "./FeatureFlags": "./src/FeatureFlags.ts",
     "./HostProcess": "./src/HostProcess.ts",
+    "./linuxLibc": "./src/linuxLibc.ts",
     "./testing/gitRepositoryEnv": "./src/testing/gitRepositoryEnv.ts",
     "./testing/longTempDir": "./src/testing/longTempDir.ts",
     "./testing/symlinks": "./src/testing/symlinks.ts",

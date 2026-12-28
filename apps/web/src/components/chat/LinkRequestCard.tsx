@@ -429,14 +429,6 @@ function LinkRequestDialog(props: {
                     ) : null}
                   </label>
                 ) : null}
-                {useExisting ? (
-                  <p className="text-xs text-muted-foreground">
-                    <T>
-                      This environment is already linked to <Var>{targetName}</Var>. The agent can
-                      use that link as it is; change its access in Settings → Connections.
-                    </T>
-                  </p>
-                ) : null}
                 {/* Reconnecting may find an address, so it is offered before one is asked for. */}
                 {asksAddress && !machineReady && waiting !== null && machine !== undefined ? (
                   <LinkPairingWait machine={machine} pairing={waiting} disabled={busy} />

@@ -502,6 +502,7 @@ describe("V2 preview upgrade", () => {
         [210, "ResumingMessageIndex"],
         [211, "RunningNativeSubagentIndex"],
         [212, "RefreshMultilineInlineCodeSearchText"],
+        [213, "LatestCompactionIndex"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

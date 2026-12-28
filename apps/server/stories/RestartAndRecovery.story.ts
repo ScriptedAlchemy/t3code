@@ -72,6 +72,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       const parent = Thread.ref("cut-blocking-parent");
       const waited = Thread.ref("cut-blocking-waited");
       const asyncTask = Thread.ref("cut-blocking-async");
+      const finished = Thread.ref("cut-blocking-finished");
       return autoContinueStory(
         Story.runningTurn(parent, "coordinate tasks"),
         Story.when(
@@ -81,6 +82,14 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
           }),
         ),
         Story.turnStarts(waited, /blocking child/),
+        Story.when(
+          Thread.delegate(parent, "finished child", {
+            as: finished,
+            completionWake: "settled_only",
+          }),
+        ),
+        Story.turnStarts(finished, /finished child/),
+        Story.emit(Provider.turnCompleted(finished)),
 
         Story.when(
           Thread.delegate(parent, "async child", {
@@ -97,6 +106,8 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
           const asyncSub = p.subagents.find((task) => task.prompt === "async child");
           assert.equal(waitedTask?.completionWake, "always");
           assert.equal(asyncSub?.completionWake, "always");
+          const finishedTask = p.subagents.find((task) => task.prompt === "finished child");
+          assert.equal(finishedTask?.completionWake, "settled_only");
         }),
 
         // Answer continuations spawned by startup recovery.
@@ -148,6 +159,41 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       }),
     );
   });
+
+  // An agent cannot run native commands, so its text is an ordinary cut request.
+  it.effect.each([
+    { text: "/compact", createdBy: "user", continues: false },
+    { text: " /LOGOUT ", createdBy: "user", continues: false },
+    { text: "/compact", createdBy: "agent", continues: true },
+    { text: "/logout", createdBy: "agent", continues: true },
+    { text: "/compact later", createdBy: "user", continues: true },
+  ] as const)(
+    "continues a cut $text turn from the $createdBy: $continues",
+    ({ text, createdBy, continues }) => {
+      const t1 = Thread.ref("restart-maintenance");
+      const compacts = text === "/compact" && createdBy === "user";
+      return autoContinueStory(
+        Story.runningTurn(t1, "first task"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(
+          Thread.send(t1, text, {
+            createdBy,
+            creationSource: createdBy === "user" ? "web" : "mcp",
+          }),
+        ),
+        ...(compacts
+          ? [
+              Story.call(Provider.compactThread, { threadId: t1 }),
+              Story.succeed(Provider.compactThread),
+              Story.emit(Provider.turnRunning(t1)),
+            ]
+          : Story.turnStarts(t1)),
+        Story.reconcile("startup"),
+        ...(continues ? Story.turnStarts(t1, /Continue where you left off/) : []),
+        Story.runs(t1, ["completed", "cancelled", ...(continues ? (["running"] as const) : [])]),
+      );
+    },
+  );
 
   it.effect(
     "stops auto-continuing after 3 consecutive process losses even across 22+ minutes",

@@ -10,15 +10,15 @@ import { isMacPlatform } from "~/lib/utils";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import { ZoomableImage } from "./ZoomableImage";
-import { accessibleName, asLocator, pressKeys, typeKeys } from "../../../test/browserActions";
+import { asLocator, pressKeys, typeKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 describe("ExpandedImageDialog", () => {
   it("cancels unfinished images when advancing and closing the gallery", async () => {
-    await commands.traceRequests("*/gallery-pending-*.png");
+    await commands.tracePendingRequests();
     try {
-      const first = { src: "/gallery-pending-one.png", name: "one.png" };
-      const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
+      const first = { src: "/__test-pending/gallery-one.png", name: "one.png" };
+      const images = [first, { src: "/__test-pending/gallery-two.png", name: "two.png" }];
       // A discarded render must not keep the first slide's request alive.
       const Pending = lazy(() => Promise.withResolvers<never>().promise);
       await using screen = await render(
@@ -98,12 +98,12 @@ describe("ExpandedImageDialog", () => {
       });
     const strokeCount = () =>
       within(document.body)
-        .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+        .getByRole("img", { name: "Draw on shot.png" })
         .querySelectorAll(":scope > path").length;
     const drawStroke = async (yOffset: number) => {
       const before = strokeCount();
       const box = within(document.body)
-        .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+        .getByRole("img", { name: "Draw on shot.png" })
         .getBoundingClientRect();
       await mouse("mousePressed", box.left + 10, box.top + yOffset);
       await mouse("mouseMoved", box.left + 40, box.top + yOffset);
@@ -118,7 +118,7 @@ describe("ExpandedImageDialog", () => {
     await asLocator(erase).click();
     await expect.element(erase).toBeFocused();
     const box = within(document.body)
-      .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+      .getByRole("img", { name: "Draw on shot.png" })
       .getBoundingClientRect();
     await mouse("mousePressed", box.left + 25, box.top + 36);
     await mouse("mouseReleased", box.left + 25, box.top + 36);
@@ -251,7 +251,7 @@ describe("ExpandedImageDialog", () => {
     const overlay = page.getByRole("img", { name: "Draw on shot.png" });
     await expect.element(overlay).toBeVisible();
     const box = within(document.body)
-      .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+      .getByRole("img", { name: "Draw on shot.png" })
       .getBoundingClientRect();
     const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
     await commands.sendCdp("Input.dispatchMouseEvent", {
@@ -277,7 +277,7 @@ describe("ExpandedImageDialog", () => {
     await typeKeys(input, " here");
     await rs.waitFor(() => {
       const label = within(document.body)
-        .getByRole("img", { name: accessibleName("Draw on shot.png", false) })
+        .getByRole("img", { name: "Draw on shot.png" })
         .querySelector("text");
       expect(label?.textContent).toBe("Bug here");
       expect(label?.getAttribute("fill")).toBe("#ef4444");

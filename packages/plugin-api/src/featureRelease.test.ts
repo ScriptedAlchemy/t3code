@@ -118,6 +118,47 @@ describe("format 29 feature declarations", () => {
   });
   const decode = (candidate: unknown) => decodeFeaturePluginSelection(selection(candidate));
 
+  it("requires strict manifests for a shared finalization queue", () => {
+    const task = {
+      localId: "prepare",
+      version: 1,
+      lane: "maintenance",
+      recovery: "replay-safe",
+      maxAttempts: 2,
+      timeoutMs: 1000,
+      retryDelayMs: 0,
+    };
+    const declaration = {
+      localId: "finished",
+      version: 1,
+      phase: "terminal",
+      statuses: ["completed"],
+      domainId: "reports",
+      taskId: task.localId,
+      taskVersion: task.version,
+      serializationKey: "reports",
+    };
+    const candidate = {
+      ...release,
+      format: 29,
+      domains: [
+        {
+          localId: "reports",
+          stateVersion: 1,
+          commands: [{ localId: "queue", version: "1" }],
+          events: [],
+          tasks: [task],
+        },
+      ],
+      finalizations: [declaration],
+    };
+    expect(decode(candidate).plugins[0]?.release.finalizations).toEqual([declaration]);
+    expect(() => decode({ ...candidate, format: 4 })).toThrow(/format 29/);
+    expect(() =>
+      decode({ ...candidate, finalizations: [{ ...declaration, serializationKey: "" }] }),
+    ).toThrow();
+  });
+
   it("reserves history access for the declared reader and requires both implementations", () => {
     const history = {
       ...release,
@@ -711,12 +752,26 @@ describe("paired feature release admission", () => {
         .projectWorkers,
     ).toEqual([executionWorker]);
     expect(() => decode({ ...canonical, projectWorkers: [executionWorker] })).toThrow("format 29");
+    const latestCompaction = { ...execution, evidence: { version: "3", latestCompaction: true } };
+    expect(decode(latestCompaction).plugins[0]?.release.evidence).toEqual(
+      latestCompaction.evidence,
+    );
+    expect(() =>
+      decode({ ...canonical, evidence: { version: "2", latestCompaction: true } }),
+    ).toThrow("Latest compaction evidence requires version 3.");
     const openIssues = { ...execution, evidence: { version: "3", openIssues: true } };
     expect(decode(openIssues).plugins[0]?.release.evidence).toEqual(openIssues.evidence);
     expect(() => decode({ ...canonical, evidence: { version: "2", openIssues: true } })).toThrow(
       "version 3",
     );
-    const reads = { openPullRequests: true, projectWorktrees: true, projectFolder: true };
+    const reads = {
+      openPullRequests: true,
+      projectWorktrees: true,
+      projectFolder: true,
+      checkoutExclusions: true,
+      messageTurnItems: true,
+      checkpointFileVersions: true,
+    };
     const indexWorker = { localId: "index", version: 1 };
     const projectReads = {
       ...execution,
@@ -729,6 +784,8 @@ describe("paired feature release admission", () => {
       "projectWorktrees",
       "projectFolder",
       "projectThreads",
+      "messageTurnItems",
+      "checkpointFileVersions",
     ]) {
       expect(() =>
         decode({
@@ -738,6 +795,9 @@ describe("paired feature release admission", () => {
         }),
       ).toThrow("version 3");
     }
+    expect(() =>
+      decode({ ...projectReads, evidence: { version: "3", checkoutExclusions: true } }),
+    ).toThrow("project folder evidence");
     // These reads return ids that only a project worker can query.
     for (const name of ["projectWorktrees", "projectFolder"]) {
       expect(() => decode({ ...execution, evidence: { version: "3", [name]: true } })).toThrow(

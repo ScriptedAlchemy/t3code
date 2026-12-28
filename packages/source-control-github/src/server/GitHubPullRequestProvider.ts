@@ -142,22 +142,11 @@ function gitHubProviderFailure(
     case "GitHubApiAuthenticationError":
       return { reason: "unauthenticated" };
     case "GitHubApiRateLimitError":
+    case "SourceControlRateLimitPausedError":
       return {
         rateLimitResource: error.resource,
         reason: "rate-limited",
         ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
-        pauseReason: error.resource === undefined ? "rate-limited" : "quota-exhausted",
-        ...(error.resource === undefined ? {} : { resource: error.resource }),
-      };
-    case "SourceControlRateLimitPausedError":
-      return {
-        reason: "rate-limited",
-        retryAt: error.retryAt,
-        rateLimitResource: error.resource,
-        ...(error.pauseReason === undefined ? {} : { pauseReason: error.pauseReason }),
-        ...(error.resource === undefined ? {} : { resource: error.resource }),
-        ...(error.remaining === undefined ? {} : { remaining: error.remaining }),
-        ...(error.limit === undefined ? {} : { limit: error.limit }),
       };
     case "GitHubApiResponseError":
       return {

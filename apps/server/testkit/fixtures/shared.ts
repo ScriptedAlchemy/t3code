@@ -117,41 +117,6 @@ export const THREAD_ROLLBACK_FIRST_PROMPT =
 export const THREAD_ROLLBACK_SECOND_PROMPT =
   "Respond with exactly: rollback fixture second turn complete";
 export const THREAD_ROLLBACK_AFTER_PROMPT = "Repeat the conversation verbatim.";
-const THREAD_MERGE_BACK_SIBLINGS_SOURCE_MARKER = "merge-sibling-source-3C7K";
-const THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER = "merge-sibling-first-6V2J";
-const THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER = "merge-sibling-second-9X5B";
-export const THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT = `Remember the opaque marker ${THREAD_MERGE_BACK_SIBLINGS_SOURCE_MARKER} for later in this conversation. Respond with exactly: merge sibling source stored`;
-export const THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT = `Remember the fork-local marker ${THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER}. Respond with exactly: first merge sibling stored`;
-export const THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT = `Remember the fork-local marker ${THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER}. Respond with exactly: second merge sibling stored`;
-export const THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT = [
-  "Context handoff (merge_back / fork_delta_summary):",
-  "Merge-back context from first forked conversation.",
-  "",
-  "Fork delta:",
-  `- User introduced opaque marker ${THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER}.`,
-  "- Assistant confirmed: first merge sibling stored",
-  "",
-  "User message:",
-  "Retain the first transferred marker for later. Respond with exactly: first merge delta stored",
-].join("\n");
-export const THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT = [
-  "Context handoff (merge_back / fork_delta_summary):",
-  "Merge-back context from second forked conversation.",
-  "",
-  "Fork delta:",
-  `- User introduced opaque marker ${THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER}.`,
-  "- Assistant confirmed: second merge sibling stored",
-  "",
-  "User message:",
-  "Retain the second transferred marker for later. Respond with exactly: second merge delta stored",
-].join("\n");
-export const THREAD_MERGE_BACK_SIBLINGS_RECALL = [
-  THREAD_MERGE_BACK_SIBLINGS_SOURCE_MARKER,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER,
-].join("|");
-export const THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT =
-  "Return the source marker followed by both transferred fork markers in merge order, separated by single | characters. Respond with only the markers and separators.";
 export const THREAD_FORK_NATIVE_PRIOR_TURN_ALPHA_PROMPT =
   "For this fork-boundary fixture, respond with exactly: fork boundary alpha";
 export const THREAD_FORK_NATIVE_PRIOR_TURN_BETA_PROMPT =
@@ -1397,6 +1362,8 @@ export function assertChildApprovalShowsOnParent(input: {
   /** The parent's own subagent that leads to the thread that asked. */
   readonly subagent: OrchestrationV2Subagent;
   readonly descendants: ReadonlyArray<OrchestrationV2ThreadProjection>;
+  /** The thread the request names as its asker, on providers that record one. */
+  readonly initiatorThreadId?: ThreadId;
   readonly prompt: string;
   readonly pendingShellKey: string;
 }) {
@@ -1442,6 +1409,14 @@ export function assertChildApprovalShowsOnParent(input: {
   );
   assert.isAtLeast(waitingItemIndex, 0);
   assert.isAbove(pendingRequestIndex, waitingItemIndex);
+  const pendingRequest = result.domainEvents[pendingRequestIndex];
+  assert.equal(
+    pendingRequest?.type === "runtime-request.updated"
+      ? pendingRequest.payload.initiatorThreadId
+      : undefined,
+    input.initiatorThreadId,
+  );
+  assert.equal(request.initiatorThreadId, input.initiatorThreadId, "answering keeps the asker");
 
   const pendingThreads = result.capturedShellSnapshots.get(input.pendingShellKey)?.threads ?? [];
   const parentShell = pendingThreads.find((thread) => thread.id === projection.thread.id);

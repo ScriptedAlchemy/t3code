@@ -8,7 +8,10 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts/settings";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import {
   ProviderNativeHistoryError,
@@ -16,7 +19,10 @@ import {
   type ProviderNativeHistoryThread,
 } from "@t3tools/provider-core/server/nativeHistory";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as PubSub from "effect/PubSub";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -138,12 +144,14 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
     instances: [instance] as Array<ProviderInstance>,
     settings: { enabled: true } as ExternalHistorySettings,
     registryReads: 0,
+    discovering: Effect.void as Effect.Effect<void>,
     installed: true,
     pluginQuery: undefined as
       | Parameters<NonNullable<FeatureRuntime["Service"]["bindHistory"]>>[0]
       | undefined,
     providerInstances: DEFAULT_SERVER_SETTINGS.providerInstances,
   };
+  const settingsChanges = yield* PubSub.unbounded<ServerSettingsValue>();
   const fs = yield* FileSystem.FileSystem;
   const enumerations: string[] = [];
   const countingFs = FileSystem.make({
@@ -176,12 +184,15 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
                 externalHistory: state.settings,
                 providerInstances: state.providerInstances,
               })),
+              subscribeChanges: PubSub.subscribe(settingsChanges).pipe(
+                Effect.map((subscription) => Stream.fromSubscription(subscription)),
+              ),
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({ findOwnedNativeThreadIds }),
             Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-              listInstances: Effect.sync(() => {
+              listInstances: Effect.suspend(() => {
                 state.registryReads++;
-                return state.instances;
+                return Effect.as(state.discovering, state.instances);
               }),
             }),
           ).pipe(Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, countingFs))),
@@ -189,7 +200,14 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
       ),
     ),
   );
-  return { service, state, calls, instance, native, home, enumerations };
+  const optOut = Effect.suspend(() => {
+    state.settings = { enabled: false };
+    return PubSub.publish(settingsChanges, {
+      ...DEFAULT_SERVER_SETTINGS,
+      externalHistory: state.settings,
+    });
+  });
+  return { service, state, calls, instance, native, home, enumerations, optOut };
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history service", (it) => {
@@ -440,6 +458,94 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
         .pipe(Effect.flip);
       expect(disabledRead.reason).toBe("disabled");
       expect(calls.read).toEqual([]);
+    }),
+  );
+
+  it.effect("withholds sources, a search or a message being read when the user opted out", () =>
+    Effect.gen(function* () {
+      const { service, state, instance, native } = yield* makeFixture();
+      const optOut = Effect.sync(() => {
+        state.settings = { enabled: false };
+      });
+      state.instances = [
+        {
+          ...instance,
+          nativeHistory: {
+            ...native,
+            items: (input) => native.items(input).pipe(Effect.tap(() => optOut)),
+            readSource: (input) => native.readSource(input).pipe(Effect.tap(() => optOut)),
+          },
+        },
+      ];
+      const catalog = yield* service.query({ operation: "sources" });
+      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
+      const sourceId = catalog.sources[0]!.id;
+      const { readCursor, digest } = item;
+      const ref = { sourceId, threadId: thread.nativeThreadId, readCursor, digest };
+      for (const input of [
+        { operation: "search", sourceId, query: "needle" },
+        { operation: "read", ref },
+      ] as const) {
+        state.settings = { enabled: true };
+        expect((yield* service.query(input).pipe(Effect.flip)).reason).toBe("disabled");
+      }
+      state.settings = { enabled: true };
+      state.discovering = optOut;
+      const sources = { operation: "sources", catalogVersion: 2 } as const;
+      expect((yield* service.query(sources).pipe(Effect.flip)).reason).toBe("disabled");
+      expect(yield* service.query(sources)).toMatchObject({ enabled: false, sources: [] });
+    }),
+  );
+
+  it.effect("stops a read that is still going when the user opts out", () =>
+    Effect.gen(function* () {
+      const { service, state, instance, native, optOut } = yield* makeFixture();
+      const reading = yield* Deferred.make<void>();
+      const ended = yield* Deferred.make<void>();
+      const readSource = () =>
+        Deferred.succeed(reading, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(ended, undefined)),
+        );
+      state.instances = [{ ...instance, nativeHistory: { ...native, readSource } }];
+      const catalog = yield* service.query({ operation: "sources" });
+      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
+      const { readCursor, digest } = item;
+      const sourceId = catalog.sources[0]!.id;
+      const read = yield* service
+        .query({
+          operation: "read",
+          ref: { sourceId, threadId: thread.nativeThreadId, readCursor, digest },
+        })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(reading);
+      yield* optOut;
+      expect((yield* Fiber.join(read)).reason).toBe("disabled");
+      yield* Deferred.await(ended);
+    }),
+  );
+
+  it.effect("stops discovery when the user opts out, even if they opt back in before it ends", () =>
+    Effect.gen(function* () {
+      const { service, state, home, enumerations, optOut } = yield* makeFixture();
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(`${home}/.claude/projects/p`, { recursive: true });
+      const sources = { operation: "sources", catalogVersion: 2 } as const;
+      const discovering = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      state.discovering = Deferred.succeed(discovering, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      const discovery = yield* service.query(sources).pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(discovering);
+      yield* optOut;
+      state.settings = { enabled: true };
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(discovery)).reason).toBe("disabled");
+      expect(enumerations).toEqual([]);
+      const catalog = yield* service.query(sources);
+      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
+      expect(catalog.sources.map((source) => source.provider)).toContain("claudeAgent");
     }),
   );
 

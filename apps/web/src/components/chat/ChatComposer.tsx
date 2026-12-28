@@ -1454,7 +1454,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : undefined))
     : undefined;
   const resolvedCompactDisabledReason =
-    compactDisabledReason ?? (noProviderAvailable ? "Compacting is unavailable right now" : null);
+    compactDisabledReason ?? (noProviderAvailable ? gt`Compacting is unavailable right now` : null);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   // One object per open, so a late close from an earlier wizard cannot clear a newer one.
   const [addProviderRequest, setAddProviderRequest] = useState<{
@@ -3939,7 +3939,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
-        composerControlsHidden={composerControlsHidden}
+        composerControlsHidden={composerMenusClosed}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
         showProviderUnavailable={showProviderUnavailable}
@@ -5855,6 +5855,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       key={`${environmentId}:${activeThreadId ?? "new"}`}
       compact={isComposerPrimaryActionsCompact}
       canOperateThread={canOperateThread}
+      menusClosed={composerMenusClosed}
       activeContextWindow={settings.contextWindowMeterEnabled ? activeContextWindow : null}
       reserveContextWindowMeter={reserveContextWindowMeter}
       activeThreadModelDisplayName={activeThreadModelDisplayName}

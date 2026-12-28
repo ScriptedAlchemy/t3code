@@ -7,9 +7,9 @@ import {
   type PluginProjectScope,
 } from "@t3tools/contracts/plugins";
 import {
+  PluginScreenCommandRequest,
   PluginScreenCommandResult,
   PluginScreenProblem,
-  PluginScreenRequest,
 } from "@t3tools/contracts/pluginScreens";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
@@ -183,6 +183,8 @@ const projectWrites = Schema.NonEmptyArray(FeatureProjectStorageWrite).check(
 );
 
 export const FeatureDomainPlan = Schema.Struct({
+  /** A thread command may queue jobs and save its receipt without changing the snapshot or its revision. */
+  enqueueOnly: Schema.optionalKey(Schema.Literal(true)),
   state: FeatureStateJson,
   events: bounded(FeatureDomainEvent),
   intents: bounded(FeatureHostIntent),
@@ -343,7 +345,7 @@ export function defineFeatureScreenCommand<
 >(definition: Declaration) {
   return Object.freeze({
     ...definition,
-    input: PluginScreenRequest,
+    input: PluginScreenCommandRequest,
     output: PluginScreenCommandResult,
     error: PluginScreenProblem,
   });

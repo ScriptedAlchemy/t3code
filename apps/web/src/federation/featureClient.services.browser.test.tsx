@@ -441,10 +441,8 @@ it("runs healthy extensions beside a slow one, reports that one, and adds it onc
     },
   };
   // `act` has flushed every update, so these need no retrying and fail at once.
-  expect(within(screen.container).queryAllByText("example/healthy", { exact: false })).toHaveLength(
-    1,
-  );
-  expect(within(screen.container).queryAllByText("example/slow", { exact: false })).toHaveLength(0);
+  expect(within(screen.container).queryAllByText("example/healthy")).toHaveLength(1);
+  expect(within(screen.container).queryAllByText("example/slow")).toHaveLength(0);
   expect(installed.registry.validate(intent)).toMatchObject(refusal);
   expect(events).toEqual(["example/healthy"]);
   expect(within(screen.container).queryAllByRole("status")).toHaveLength(0);

@@ -1,17 +1,22 @@
-import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type RunId,
+  type ThreadId,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ShellSnapshot,
-} from "@t3tools/contracts/orchestrationV2";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
 
 import { translatableMessage } from "../errors/translatable.ts";
 import {
@@ -34,7 +39,6 @@ import {
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
-  type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -53,6 +57,7 @@ import {
   reorderQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
+  stopWorktreeSetup,
   linkThreadPullRequest,
   linkThreadIssue,
   respondToThreadApproval,
@@ -191,22 +196,23 @@ export function createThreadEnvironmentAtoms<R, E>(
   // settles when Stop had nothing to interrupt; the interrupt's own failure still surfaces.
   // The repair is detached: its lookups must not hold the thread's serial command key, and
   // closing the thread cancels the repair, not the Stop that triggered it.
-  const interruptTurn = Effect.fn("ThreadCommands.interruptTurn")(function* (
-    input: InterruptThreadTurnInput,
-  ) {
-    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-    const threads = yield* EnvironmentThreads.EnvironmentThreads;
-    return yield* interruptThreadTurn(input).pipe(
-      Effect.ensuring(
-        threads
-          .reconcilePendingWork({
-            environmentId: supervisor.target.environmentId,
-            threadId: input.threadId,
-          })
-          .pipe(Effect.forkDetach, Effect.asVoid),
-      ),
-    );
-  });
+  const reconcilingPendingWork = <Input extends { readonly threadId: ThreadId }, A, E, R>(
+    stop: (input: Input) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.fnUntraced(function* (input: Input) {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const threads = yield* EnvironmentThreads.EnvironmentThreads;
+      return yield* stop(input).pipe(
+        Effect.ensuring(
+          threads
+            .reconcilePendingWork({
+              environmentId: supervisor.target.environmentId,
+              threadId: input.threadId,
+            })
+            .pipe(Effect.forkDetach, Effect.asVoid),
+        ),
+      );
+    });
 
   const armTitleRegeneration = Effect.fn("ThreadCommands.armTitleRegeneration")(function* (input: {
     readonly threadId: ThreadId;
@@ -305,7 +311,11 @@ export function createThreadEnvironmentAtoms<R, E>(
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
     confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
     startTurn: threadCommand("start-turn", startThreadTurn),
-    interruptTurn: threadCommand("interrupt-turn", interruptTurn),
+    interruptTurn: threadCommand("interrupt-turn", reconcilingPendingWork(interruptThreadTurn)),
+    stopWorktreeSetup: threadCommand(
+      "stop-worktree-setup",
+      reconcilingPendingWork(stopWorktreeSetup),
+    ),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),
     dismissUserInput: threadCommand("dismiss-user-input", dismissThreadUserInput),

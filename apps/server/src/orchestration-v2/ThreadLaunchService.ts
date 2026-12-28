@@ -754,6 +754,7 @@ const make = Effect.gen(function* () {
     if (input.workspaceStrategy.type === "worktree") {
       yield* setupTracker.begin({
         threadId,
+        runId,
         branch: input.workspaceStrategy.branch ?? null,
         baseRef: input.workspaceStrategy.baseRef,
         stages: WORKTREE_SETUP_STAGE_ORDER,
@@ -763,6 +764,7 @@ const make = Effect.gen(function* () {
     } else if (reused !== undefined) {
       yield* setupTracker.begin({
         threadId,
+        runId,
         branch: input.workspaceStrategy.branch ?? null,
         baseRef: reused.baseRef,
         stages: ["setup-script", "agent"],

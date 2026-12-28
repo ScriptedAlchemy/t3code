@@ -1,4 +1,3 @@
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { type M, msg, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
@@ -44,8 +43,9 @@ import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { type SetStateAction, useState } from "react";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { type SetStateAction, useRef, useState } from "react";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -57,20 +57,27 @@ import { AlarmClockIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { getClientSettings } from "../../hooks/useSettings";
-import { eventDocument } from "../../lib/ownerWindow";
+import { eventDocument, useOwnerWindow } from "../../lib/ownerWindow";
 import { popOutThread, useReturnToMainWindow } from "../../threadPopoutActions";
 import { threadPopoutsSupported } from "../../threadPopoutStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
+import { readLinkedThreadOpen } from "../../state/linkedThreadView";
+import { threadTitlesRead } from "../../state/orchestration";
+import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
-import { useChildThreadInputs, readThreadShell } from "../../state/entities";
+import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
+import { environmentShell } from "../../state/shell";
 import {
   SettledThreadStatusLine,
   SnoozedThreadStatusLine,
   ThreadStatusLine,
 } from "./ThreadStatusLine";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -88,8 +95,10 @@ import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import * as Atom from "effect/reactivity/Atom";
 import { environmentThreadDetails } from "../../state/threads";
+import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
-import { useOpenRelatedThread } from "./useOpenRelatedThread";
+const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
 function actionErrorMessage(error: unknown, m: M): string {
   return (
@@ -202,6 +211,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
+  const navigate = useNavigate();
+  const view = useOwnerWindow();
+  const router = useRouter();
   const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
   const returnToMainWindow = useReturnToMainWindow();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -488,26 +500,98 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
   };
   const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
-  const onOpenRelatedThread = useOpenRelatedThread({
-    environmentId,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    panelRef: activeThreadRef,
-    parentThreadId: activeThread?.lineage?.parentThreadId ?? null,
-    cameFrom: (originEnvironmentId, originThreadId) => {
+  const openRelatedThreadGenerationRef = useRef(0);
+  const readThreadTitles = useAtomCommand(threadTitlesRead, { reportFailure: false });
+  // A task delegated to a linked environment opens there; the default is this thread's own.
+  // `intent` comes from the rows that open a subagent, and says the thread is one. Without it the
+  // link leads to any thread, such as where a message came from, which may be out of reach or gone.
+  const onOpenRelatedThread = async (
+    threadId: ThreadId,
+    threadEnvironmentId: EnvironmentId = environmentId,
+    intent?: SideThreadOpenIntent,
+  ) => {
+    const generation = ++openRelatedThreadGenerationRef.current;
+    const threadRef = scopeThreadRef(threadEnvironmentId, threadId);
+    const location = router.latestLocation;
+    const superseded = () =>
+      generation !== openRelatedThreadGenerationRef.current ||
+      currentRouteThreadKeyRef.current !== routeThreadKey ||
+      router.latestLocation !== location;
+    if (intent === undefined) {
+      const open = await readLinkedThreadOpen(environmentId, threadEnvironmentId);
+      if (superseded()) return;
+      // Work from there took a link from there to here, which never promised one back.
       const detail =
         threadDetailRef === null
           ? null
           : appAtomRegistry.get(environmentThreadDetails.threadAtom(threadDetailRef))?.projection;
-      return [
+      const cameFromThere = [
         activeThread?.delegatedFrom,
         detail?.thread.launchedFrom,
         ...(detail?.messages.map((message) => message.linkedSender) ?? []),
-      ].some(
-        (from) => from?.environmentId === originEnvironmentId && from.threadId === originThreadId,
-      );
-    },
-  });
+      ].some((from) => from?.environmentId === threadEnvironmentId && from.threadId === threadId);
+      if (open === "linked" || (open === "unavailable" && !cameFromThere)) {
+        void navigate({
+          to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+          params: linkedThreadRouteParams({ viaEnvironmentId: environmentId, ...threadRef }),
+        });
+        return;
+      }
+    }
+    const isEnvironmentLive = () =>
+      appAtomRegistry.get(environmentShell.stateValueAtom(threadEnvironmentId)).status === "live";
+    // The shell can leave idle subagent children out, so absence is not deletion there: the
+    // route decides from the thread's own detail.
+    const shellOmitsChildren =
+      appAtomRegistry.get(serverEnvironment.configValueAtom(threadEnvironmentId))
+        ?.shellThreadFamilies === true;
+    // A just-launched child can reach this timeline before its shell syncs.
+    if (!shellOmitsChildren && isEnvironmentLive() && readThreadShell(threadRef) === null) {
+      await waitForThreadShell(threadRef, RELATED_THREAD_SHELL_WAIT_MS);
+      if (superseded()) return;
+    }
+    const shell = readThreadShell(threadRef);
+    let missing =
+      shell === null ? !shellOmitsChildren && isEnvironmentLive() : shell.deletedAt != null;
+    // Shells leave archived threads out too, so any thread they lack is asked for.
+    if (shell === null && intent === undefined && isEnvironmentLive()) {
+      const titles = await readThreadTitles({
+        environmentId: threadEnvironmentId,
+        input: { threadIds: [threadId] },
+      });
+      if (superseded()) return;
+      // Deleted and unknown threads are absent from the titles; a failed read says nothing.
+      missing = titles._tag === "Success" && titles.value[threadId] === undefined;
+    }
+    if (missing) {
+      toastManager.add({
+        type: "info",
+        title: messages(msg("This thread is no longer available")),
+      });
+      return;
+    }
+    // A subagent or side chat opens beside this thread or in its place; its own parent, like any
+    // other thread, only in its place.
+    if (
+      (intent !== undefined || sideThreadKindOf(shell) !== null) &&
+      activeThread?.lineage?.parentThreadId !== threadId
+    ) {
+      openSideThread({
+        threadRef,
+        panelRef: activeThreadRef,
+        intent: intent ?? "primary",
+        navigate: (ref) =>
+          void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
+      });
+      return;
+    }
+    const routeRef = resolveThreadOpenRoute(threadRef, shell, view !== window);
+    if (scopedThreadKey(routeRef) === routeThreadKey) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(routeRef),
+    });
+  };
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);
   const childThreadInputs = useChildThreadInputs(activeThreadRef);
   const childInputNow = childInputNowItem(

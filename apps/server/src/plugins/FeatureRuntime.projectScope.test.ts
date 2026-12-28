@@ -394,8 +394,10 @@ const access = {
     readWorkspace: "workspaceAccess",
     readWorkspaceWithRepositories: "threadRepositories",
     readCheckoutIdentity: "workspaceAccess",
+    readCheckpointFileVersion: "workspaceAccess",
     // Only the live thread row includes a current checkout. Other record kinds are history.
     query: "workspaceAccess",
+    readLatestCompaction: "thread history",
     readRecord: "workspaceAccess",
     readRecords: "workspaceAccess",
     readChanges: "thread history",
@@ -424,7 +426,12 @@ const access = {
     queryDeliveries: "plugin state",
     readDeliveryObservations: "plugin state",
   },
-  generation: { provider: "invocation", capabilities: "invocation", generate: "workspaceAccess" },
+  generation: {
+    withDispatchAdmission: "invocation",
+    provider: "invocation",
+    capabilities: "invocation",
+    generate: "workspaceAccess",
+  },
 } as const satisfies { [K in keyof Surfaces]: Record<keyof Surfaces[K], Source> };
 
 describe("project-scoped feature operations", () => {

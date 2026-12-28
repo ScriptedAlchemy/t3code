@@ -319,6 +319,10 @@ const services = Layer.merge(DomainCommit.layer, FeatureEvidenceHost.layer).pipe
             verify: Effect.void,
             checkoutIds: [],
           }),
+        checkoutExclusions: () => ({
+          read: () => Effect.succeed({ state: "unavailable" }),
+          verify: Effect.void,
+        }),
         workspaceAccess: () => Effect.die("unexpected workspace grant"),
         projectRepositories: () => Effect.succeed([]),
         isPlainFolder: () => Effect.succeed(true),

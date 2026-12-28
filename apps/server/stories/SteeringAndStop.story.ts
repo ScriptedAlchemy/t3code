@@ -887,6 +887,128 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect.each(["local", "linked", "unattributed"] as const)(
+    "steers native control text from a %s agent as an attributed message",
+    (source) => {
+      const t = Thread.ref(`agent-controls-${source}`);
+      const agent = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        ...(source === "local" ? { senderThreadId: Thread.ref("peer") } : {}),
+        ...(source === "linked"
+          ? {
+              linkedSender: {
+                environmentId: EnvironmentId.make("remote"),
+                threadId: Thread.ref("peer"),
+                title: "Coordinator",
+              },
+            }
+          : {}),
+      } as const;
+      const steered = (text: string) => [
+        Story.call(Provider.steerTurn, {
+          threadId: t,
+          text: new RegExp(`^\\[T3 message source: agent[\\s\\S]*\\n${text}$`),
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.runs(t, ["running"]),
+      ];
+      return story(
+        Story.runningTurn(t, "first"),
+        ...["/goal all tests pass", "/compact", "/logout"].flatMap((text) => [
+          Story.when(Thread.send(t, text, { ...agent, deliveryIntent: "auto" })),
+          ...steered(text),
+        ]),
+        // A raw steer target carries no delivery intent.
+        Story.when(Thread.steer(t, "/goal ship it", agent)),
+        ...steered("/goal ship it"),
+      );
+    },
+  );
+
+  it.effect.each(["/goal ship it", "/goal resume"])(
+    "queues %s until promoted by stopping the running turn",
+    (goal) => {
+      const t = Thread.ref("promoted-goal");
+      return story(
+        Story.runningTurn(t, "first"),
+        Story.when(Thread.queue(t, "queued")),
+        Story.when(Thread.queue(t, goal)),
+        Story.runs(t, ["running", "queued", "queued"]),
+        Story.when(Thread.promoteQueued(t, 1)),
+        Story.turnInterrupts(t),
+        Story.turnStarts(t, goal),
+        Story.runs(t, ["interrupted", "queued", "running"]),
+      );
+    },
+  );
+
+  it.effect.each(["waiting", "held"] as const)(
+    "an agent's restart stops the running turn and starts ahead of an older %s message",
+    (queue) => {
+      const noInterruptRestart = Story.make({
+        name: `restart-past-${queue}-queue`,
+        providers: {
+          codex: { capabilities: { turns: { supportsSteeringByInterruptRestart: false } } },
+        },
+      });
+      const t = Thread.ref("restart-past-queue");
+      const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+      return noInterruptRestart(
+        Story.runningTurn(t, "first"),
+        Story.when(Thread.queue(t, "queued")),
+        ...(queue === "held"
+          ? [
+              Story.when(Thread.stop(t)),
+              ...Story.turnInterrupts(t),
+              Story.when(Thread.send(t, "second", agent)),
+              ...Story.turnStarts(t, /agent \(mcp;[\s\S]*\nsecond$/),
+            ]
+          : []),
+        Story.when(Thread.restart(t, "do this instead", agent)),
+        Story.turnInterrupts(t),
+        Story.turnStarts(t, /agent \(mcp;[\s\S]*\ndo this instead$/),
+        Story.runs(
+          t,
+          queue === "held"
+            ? ["interrupted", "queued:held", "interrupted", "running"]
+            : ["interrupted", "queued", "running"],
+        ),
+      );
+    },
+  );
+
+  it.effect("steers a promoted scheduled delivery and keeps the thread's new selection", () => {
+    const t = Thread.ref("promoted-scheduled");
+    const running = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "test-model",
+      options: [{ id: "effort", value: "xhigh" }],
+    };
+    const selected = {
+      ...running,
+      options: [...running.options, { id: "fastMode", value: false }],
+    };
+    const scheduledStory = Story.make({ name: "promoted-scheduled", defaultModel: running });
+    return scheduledStory(
+      Story.runningTurn(t, "first"),
+      Story.when(
+        Thread.queue(t, "scheduled", { scheduledTaskId: ScheduledTaskId.make("task:scheduled") }),
+      ),
+      Story.when(Thread.setModel(t, selected)),
+      Story.when(Thread.promoteQueued(t)),
+      Story.call(Provider.applyModelSelection, { threadId: t, modelSelection: selected }),
+      Story.succeed(Provider.applyModelSelection),
+      Story.call(Provider.steerTurn, {
+        threadId: t,
+        text: /^\[T3 message source: system event \(web\)[\s\S]*\nscheduled$/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(t, ["running", "cancelled"]),
+      Story.projection(t, (p) => assert.deepEqual(p.thread.modelSelection, selected)),
+    );
+  });
+
   it.effect("a linked agent's queued message only holds back its own auto sends", () => {
     const target = Thread.ref("target");
     const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;

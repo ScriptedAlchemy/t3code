@@ -18,6 +18,8 @@ import {
   PluginOperationJson,
   PluginSubscriptionError,
   PluginSubscriptionInput,
+  PluginProjectCollectionWatchInput,
+  type PluginProjectCollectionWatchFrame,
   type PluginSubscriptionDeclaration,
   type PluginSubscriptionFrame,
   type PluginOperationResult,
@@ -126,7 +128,7 @@ import { registerFeatureContributions, type ReadDomain } from "./FeatureContribu
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
 import { DomainStore } from "./DomainStore.ts";
-import { subscribeFeatureDomain } from "./FeatureSubscriptions.ts";
+import { subscribeFeatureDomain, subscribeProjectCollection } from "./FeatureSubscriptions.ts";
 import {
   FeatureEvidenceHost,
   unavailableEvidence,
@@ -300,6 +302,10 @@ export class FeatureRuntime extends Context.Service<
       input: PluginSubscriptionInput,
       principal: FeaturePrincipal,
     ) => Stream.Stream<PluginSubscriptionFrame, PluginSubscriptionError>;
+    readonly watchProjectCollection: (
+      input: PluginProjectCollectionWatchInput,
+      principal: FeaturePrincipal,
+    ) => Stream.Stream<PluginProjectCollectionWatchFrame, PluginSubscriptionError>;
     /** Folders of this project that plugins are refused until someone repairs them. */
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
   }
@@ -364,6 +370,7 @@ interface Activation {
   readonly operations: ReadonlyMap<string, ReturnType<typeof compileOperation>>;
   readonly queryWorker: ProjectWorkers.QueryProjectWorker | undefined;
   readonly projectStorage?: ProjectStorageBinding;
+  readonly watchedCollections?: NonNullable<ServerFeaturePlugin["projectStorageWatch"]>;
   readonly readDomain?: ReadDomain;
   readonly openIssues?: boolean;
   readonly openPullRequests?: boolean;
@@ -374,6 +381,7 @@ interface Activation {
   readonly bindEvidence?: (
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
+    checkpointFiles?: boolean,
   ) => FeatureEvidence["Service"];
   readonly bindProjectEvidence?: (
     projectId: ProjectId,
@@ -962,6 +970,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             hostApiVersion: release.hostApiVersion,
             workers: plugin.projectWorkers,
             projectFolder: release.evidence?.projectFolder === true,
+            checkoutExclusions: release.evidence?.checkoutExclusions === true,
+            latestCompaction: release.evidence?.latestCompaction === true,
             resourceRoot: resourceRoots.get(release.pluginId),
             state,
             projectStorage,
@@ -1060,6 +1070,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         isPublished: () => published,
         isOpen: () => !closed && scope.state._tag !== "Closed",
       }).pipe(Scope.provide(scope));
+      const [firstCollection, ...otherCollections] = release.projectStorage ?? [];
       return {
         releaseId: release.releaseId,
         generation,
@@ -1076,6 +1087,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         hasGenerationTasks: advertise(release).usesModels === true,
         queryWorker,
         projectStorage,
+        ...(release.projectStorageWatch &&
+          firstCollection !== undefined && {
+            watchedCollections: Object.freeze([
+              firstCollection.localId,
+              ...otherCollections.map(({ localId }) => localId),
+            ] as const),
+          }),
         subscriptions: new Map(release.subscriptions?.map((entry) => [entry.localId, entry])),
         ...provider,
         ...contributions,
@@ -1130,6 +1148,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           navigationPageSearchTerms: Object.freeze(navigationPageSearchTerms),
         }),
         ...(activation.domains && { domains: activation.domains }),
+        ...(activation.watchedCollections && {
+          projectStorageWatch: activation.watchedCollections,
+        }),
         ...(release.subscriptions && {
           subscriptions: Object.freeze(
             release.subscriptions.map((subscription) => Object.freeze({ ...subscription })),
@@ -1360,6 +1381,55 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         );
       }),
     );
+  const decodeCollectionWatch = Schema.decodeUnknownEffect(PluginProjectCollectionWatchInput);
+  const openCollectionWatch = Effect.fn("FeatureRuntime.watchProjectCollection")(function* (
+    input: PluginProjectCollectionWatchInput,
+    principal: FeaturePrincipal,
+  ) {
+    const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
+    const failure = (code: PluginSubscriptionError["code"]) =>
+      new PluginSubscriptionError({ requestId, code, retryable: false });
+    if (!principal.scopes.includes(AuthOrchestrationReadScope)) return yield* failure("forbidden");
+    const request = yield* decodeCollectionWatch(input).pipe(
+      Effect.mapError(() => failure("invalid-input")),
+    );
+    const { scope, pluginId, collectionId } = request;
+    const activation = activations.get(pluginId);
+    if (closed || activation === undefined || activation.projectStorage === undefined)
+      return yield* failure("unavailable");
+    if (
+      request.releaseId !== activation.releaseId ||
+      request.generation !== activation.generation ||
+      !activation.watchedCollections?.includes(collectionId)
+    )
+      return yield* failure("incompatible");
+    const authorize = Effect.fn("FeatureRuntime.authorizeCollectionWatch")(function* () {
+      if (!principal.scopes.includes(AuthOrchestrationReadScope))
+        return yield* failure("forbidden");
+      if (
+        closed ||
+        activation.scope.state._tag === "Closed" ||
+        activations.get(pluginId) !== activation
+      )
+        return yield* failure("unavailable");
+      if (scope.environmentId !== environmentId) return yield* failure("invalid-scope");
+      const project = yield* projects
+        .get(scope.projectId)
+        .pipe(Effect.mapError(() => failure("internal")));
+      if (Option.isNone(project)) return yield* failure("invalid-scope");
+      if (scope.threadId !== undefined) {
+        const thread = yield* threads
+          .findThread(scope.threadId)
+          .pipe(Effect.mapError(() => failure("internal")));
+        if (thread === null || thread.deletedAt !== null || thread.projectId !== scope.projectId)
+          return yield* failure("invalid-scope");
+      }
+    });
+    yield* authorize();
+    return subscribeProjectCollection(activation.projectStorage, request, authorize).pipe(
+      Stream.interruptWhen(Deferred.await(activation.closed)),
+    );
+  });
   const invokeEnvironmentService = Effect.fn("FeatureRuntime.invokeEnvironmentService")(function* <
     I,
     O,
@@ -1423,6 +1493,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     ...(distributionDefault && { distributionThreadPolicyDefault: distributionDefault }),
     distributionThreadPolicyDefaultAvailable,
     subscribe,
+    watchProjectCollection: (input, principal) =>
+      Stream.unwrap(openCollectionWatch(input, principal)),
     refusedFolders: Option.match(repositories, {
       onNone: () => noRefusedFolders,
       onSome: (service) => service.refusedFolders,
@@ -1438,10 +1510,13 @@ function makeEvidenceBinding(
 ): Activation["bindEvidence"] {
   const version = release.evidence?.version;
   if (!version || !host) return undefined;
-  return (scope, current) =>
+  return (scope, current, checkpointFiles) =>
     host.bind({
       scope,
       version,
+      latestCompaction: release.evidence?.latestCompaction === true,
+      checkpointFileVersions:
+        checkpointFiles === true && release.evidence?.checkpointFileVersions === true,
       ...(workspaceAccess && { workspaceAccess }),
       isCurrent: Effect.map(current, (ok) => ok && admitted()),
     });
@@ -1460,6 +1535,7 @@ function makeProjectEvidenceBinding(
       // Cursors name their reader. A worker's local ID cannot contain a space.
       workerId: `${release.pluginId} reads`,
       version: "2",
+      latestCompaction: release.evidence?.latestCompaction === true,
       ...(workspaceAccess && { workspaceAccess }),
       isCurrent: Effect.map(current, (ok) => ok && admitted()),
     });
@@ -2213,11 +2289,38 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               : yield* failure("unavailable")
             : undefined;
         if (!active()) return yield* failure("unavailable");
-        const boundEvidence =
+        const scopedEvidence =
           activation.bindEvidence?.(
             scope,
             verifyCheckout.pipe(Effect.match({ onFailure: () => false, onSuccess: active })),
+            authority?.admission.admitted === true,
           ) ?? unavailableEvidence("undeclared");
+        const readCheckpointFileVersion = scopedEvidence.readCheckpointFileVersion;
+        const boundEvidence =
+          readCheckpointFileVersion === undefined
+            ? scopedEvidence
+            : {
+                ...scopedEvidence,
+                readCheckpointFileVersion: Effect.fn("FeatureRuntime.readCheckpointFileVersion")(
+                  (query: Parameters<typeof readCheckpointFileVersion>[0]) =>
+                    verifyFileRead.pipe(
+                      Effect.matchEffect({
+                        onFailure: () => Effect.succeed({ _tag: "unavailable" as const }),
+                        onSuccess: () =>
+                          readCheckpointFileVersion(query).pipe(
+                            Effect.flatMap((result) =>
+                              verifyFileRead.pipe(
+                                Effect.match({
+                                  onFailure: () => ({ _tag: "stale" as const }),
+                                  onSuccess: () => result,
+                                }),
+                              ),
+                            ),
+                          ),
+                      }),
+                    ),
+                ),
+              };
         const readWorkspaceWithRepositories =
           authority?.admission.admitted && Option.isSome(repositories) && activation.bindEvidence
             ? Effect.gen(function* () {
@@ -2246,6 +2349,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                 readWorkspace: boundEvidence.readWorkspace,
                 query: boundEvidence.query,
                 readRecord: boundEvidence.readRecord,
+                ...(boundEvidence.readLatestCompaction && {
+                  readLatestCompaction: boundEvidence.readLatestCompaction,
+                }),
                 ...(boundEvidence.readRecords && { readRecords: boundEvidence.readRecords }),
                 readChanges: boundEvidence.readChanges,
               }
@@ -2566,6 +2672,8 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
   ),
   subscribe: ({ requestId }: PluginSubscriptionInput) =>
     Stream.fail(new PluginSubscriptionError({ requestId, code: "unavailable", retryable: false })),
+  watchProjectCollection: ({ requestId }) =>
+    Stream.fail(new PluginSubscriptionError({ requestId, code: "unavailable", retryable: false })),
   refusedFolders: noRefusedFolders,
 });
 
@@ -2578,15 +2686,16 @@ const layerInstalledSelection = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
-    const { stateDir, settingsPath, featureActivation, packagedPluginDefaults } =
+    const { stateDir, featureActivation, packagedPluginDefaults } =
       yield* ServerConfig.ServerConfig;
     const migrated = yield* Effect.flatMap(
       FeaturePluginInstaller.FeaturePluginInstaller,
-      (installer) => installer.migratePstackOptOut(settingsPath),
+      (installer) => installer.migratePstackOptOut,
     ).pipe(Effect.provide(FeaturePluginInstaller.layer(stateDir)));
+    if (migrated === "unavailable") return undefined;
     const installed = yield* readFeatureInstallation(
       stateDir,
-      migrated ?? featureActivation,
+      featureActivation,
       packagedPluginDefaults,
     ).pipe(
       Effect.catch((error) =>

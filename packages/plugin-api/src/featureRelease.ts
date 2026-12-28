@@ -81,6 +81,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   optionalServices: unsupportedDeclaration,
   threadKinds: unsupportedDeclaration,
   projectStorage: unsupportedDeclaration,
+  projectStorageWatch: unsupportedDeclaration,
   projectWorkers: unsupportedDeclaration,
   domains: unsupportedDeclaration,
   tools: unsupportedDeclaration,
@@ -165,6 +166,7 @@ const newerReleaseFields = {
   projectStorage: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureProjectCollectionDeclaration).check(Schema.isMaxLength(16)),
   ),
+  projectStorageWatch: Schema.optionalKey(Schema.Literal("1")),
   projectWorkers: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureProjectWorkerDeclaration).check(Schema.isMaxLength(16)),
   ),
@@ -462,6 +464,10 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   }
   if (release.projectStorage !== undefined && release.format < 23)
     throw new Error("Project collections require manifest format 23 or later.");
+  if (release.projectStorageWatch && (release.format < 29 || !release.projectStorage))
+    throw new Error(
+      "Project collection watches require format 29 and declared project collections.",
+    );
   const collectionIds = new Set<string>();
   for (const declaration of release.projectStorage ?? []) {
     validateFeatureProjectCollectionDeclaration(declaration);
@@ -547,14 +553,22 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     if (!release.projectWorkers?.length)
       throw new Error("Project worktree evidence requires a project worker to query.");
   }
+  if (release.evidence?.checkpointFileVersions && release.evidence.version !== "3")
+    throw new Error("Checkpoint file version evidence requires version 3.");
+  if (release.evidence?.latestCompaction && release.evidence.version !== "3")
+    throw new Error("Latest compaction evidence requires version 3.");
   if (release.evidence?.projectFolder) {
     if (release.evidence.version !== "3")
       throw new Error("Project folder evidence requires version 3.");
     if (!release.projectWorkers?.length)
       throw new Error("Project folder evidence requires a project worker for its repositories.");
   }
+  if (release.evidence?.checkoutExclusions && !release.evidence.projectFolder)
+    throw new Error("Checkout exclusions require project folder evidence.");
   if (release.evidence?.projectThreads && release.evidence.version !== "3")
     throw new Error("Project thread evidence requires version 3.");
+  if (release.evidence?.messageTurnItems && release.evidence.version !== "3")
+    throw new Error("Message turn item filtering requires evidence version 3.");
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.evidence?.version === "2" && release.format < 28)
@@ -644,6 +658,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       throw new Error("Feature finalizations require manifest format 4 or later.");
     const ids = new Set<string>();
     for (const finalization of release.finalizations) {
+      if (finalization.serializationKey !== undefined && release.format < 29)
+        throw new Error("Finalization serialization keys require manifest format 29 or later.");
       const domain = release.domains?.find((entry) => entry.localId === finalization.domainId);
       const task = domain?.tasks.find((entry) => entry.localId === finalization.taskId);
       if (

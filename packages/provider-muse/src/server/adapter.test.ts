@@ -438,7 +438,7 @@ describe("MuseAdapter", () => {
         },
       });
       yield* fake.emit("approval/requested", approval(nativeId));
-      yield* turn.awaitRequest();
+      const pending = yield* turn.awaitRequest();
       yield* fake.emit("turn/completed", {
         turnId: nativeId,
         terminal: "failed",
@@ -460,7 +460,21 @@ describe("MuseAdapter", () => {
           .eventsOf("message.updated")
           .some((event) => !event.message.streaming && event.message.text === "Partial answer"),
       );
-      assert.isTrue(harness.requests().some((request) => request.status === "cancelled"));
+      const settled = harness.eventsOf("runtime_request.updated").at(-1);
+      assert.strictEqual(settled?.runtimeRequest.status, "cancelled");
+      assert.strictEqual(settled?.cancelled?.node.status, "cancelled");
+      assert.strictEqual(settled?.cancelled?.turnItem.status, "cancelled");
+      // Sent separately, these would overwrite an answer stored while Stop ran.
+      assert.isFalse(
+        harness
+          .eventsOf("node.updated")
+          .some(({ node }) => node.id === pending.nodeId && node.status === "cancelled"),
+      );
+      assert.isFalse(
+        harness
+          .turnItems()
+          .some((item) => item.nodeId === pending.nodeId && item.status === "cancelled"),
+      );
       yield* startTurn(thread, fake);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );

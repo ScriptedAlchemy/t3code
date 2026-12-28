@@ -53,19 +53,21 @@ export function PluginGenerationSettings() {
       <GroupedSection
         separated
         title={m(msg("Plugin model use"))}
-        footer={m(
-          msg(
-            "Plugins call models on their own only when you turn them on here. Agent runs they start in threads are not paused, limited or counted.",
-          ),
-        )}
-      >
-        <ScopedSettingSwitch
-          title={m(msg("Pause plugin model use"))}
-          description={m(
+        footer={[
+          m(
             msg(
               "Stop every plugin's own model calls. Thread titles, commit messages and T3 Code's other text generation continue.",
             ),
-          )}
+          ),
+          m(
+            msg(
+              "Plugins call models on their own only when you turn them on here. Agent runs they start in threads are not paused, limited or counted.",
+            ),
+          ),
+        ].join("\n")}
+      >
+        <ScopedSettingSwitch
+          title={m(msg("Pause plugin model use"))}
           targets={pluginPauseTargets(environments)}
           write={(environment, on) => update(environment, { pausePluginGeneration: on })}
         />

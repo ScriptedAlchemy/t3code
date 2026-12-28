@@ -21,7 +21,11 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import type { PreparedConnection, SupervisorConnectionState } from "../connection/model.ts";
+import type {
+  ConnectionBlockedError,
+  PreparedConnection,
+  SupervisorConnectionState,
+} from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -163,6 +167,25 @@ export const transportSessionChanges = (environmentId: EnvironmentId) =>
     environmentId,
     (supervisor) => SubscriptionRef.changes(supervisor.session),
     Stream.make(Option.none<RpcSession>()),
+  );
+
+function hostRefusal(state: SupervisorConnectionState): Option.Option<ConnectionBlockedError> {
+  const failure = state.lastFailure;
+  return state.phase === "blocked" &&
+    failure?._tag === "ConnectionBlockedError" &&
+    failure.hop === "server" &&
+    (failure.reason === "authentication" || failure.reason === "permission")
+    ? Option.some(failure)
+    : Option.none();
+}
+
+/** Set while the connection is blocked because the host itself refused this device's access. */
+export const hostRefusalChanges = (environmentId: EnvironmentId) =>
+  supervisorChanges(
+    environmentId,
+    (supervisor) =>
+      SubscriptionRef.changes(supervisor.state).pipe(Stream.map(hostRefusal), Stream.changes),
+    Stream.make(Option.none<ConnectionBlockedError>()),
   );
 
 export type EnvironmentConnection = readonly [SupervisorConnectionState, Option.Option<RpcSession>];

@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -279,7 +280,7 @@ const make = Effect.gen(function* () {
     return { enabled: true, sources: [...result.values()] };
   }, catalogLock.withPermit);
 
-  const query = Effect.fn("ExternalHistory.query")(function* (
+  const answer = Effect.fn("ExternalHistory.answer")(function* (
     input: ExternalHistoryRequest,
   ): Effect.fn.Return<ExternalHistoryResponse, ExternalHistoryError> {
     const plugin = features.historySearch?.();
@@ -452,6 +453,28 @@ const make = Effect.gen(function* () {
       nextTextOffset: result.nextTextOffset,
     };
   });
+  const query = Effect.fn("ExternalHistory.query")(function* (input: ExternalHistoryRequest) {
+    const changes = yield* settings.subscribeChanges;
+    const turnedOff = changes.pipe(
+      Stream.filter((next) => !next.externalHistory.enabled),
+      Stream.runHead,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: () => Effect.fail(new ExternalHistoryError({ reason: "disabled" })),
+        }),
+      ),
+    );
+    // Turning the permission off also stops discovery and reads, even if it is back on by the end.
+    const response = yield* Effect.raceFirst(answer(input), turnedOff);
+    if (response.operation === "sources" && !response.enabled) return response;
+    // Reading takes a while, and the user can turn the permission off in the meantime.
+    const { externalHistory } = yield* settings.getSettings.pipe(
+      Effect.mapError((cause) => new ExternalHistoryError({ reason: "unavailable", cause })),
+    );
+    if (!externalHistory.enabled) return yield* new ExternalHistoryError({ reason: "disabled" });
+    return response;
+  }, Effect.scoped);
   features.bindHistory?.((input) =>
     query(input).pipe(
       Effect.map((response) =>

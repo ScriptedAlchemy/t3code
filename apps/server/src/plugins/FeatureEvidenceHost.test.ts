@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   EnvironmentId,
+  NodeId,
   EventId,
   GuestMessageId,
   MessageId,
@@ -17,9 +21,11 @@ import {
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2ProviderThreadJson,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Checkpoint,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
@@ -28,16 +34,28 @@ import type {
 } from "@t3tools/plugin-api/feature-evidence";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  makeDynamicToolItem,
+  makeRun,
+  makeTurnItem,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import {
   FeatureProjectRepositoryError,
@@ -263,6 +281,414 @@ const createSourceThread = commit([
 ]);
 
 describe("scope-bound canonical feature evidence", () => {
+  it.live("verifies saved bytes only in the authorized physical checkout", () =>
+    Effect.gen(function* () {
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-file-evidence-" });
+      const root = path.join(temp, "root");
+      const sibling = path.join(temp, "sibling");
+      const file = "same.txt";
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        vcs.run({ operation: "EvidenceTest.git", command: "git", cwd, args });
+      yield* fs.makeDirectory(root);
+      yield* git(root, ["init"]);
+      yield* fs.writeFileString(path.join(root, file), "same bytes");
+      yield* git(root, ["add", file]);
+      yield* git(root, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "base",
+      ]);
+      yield* git(root, ["worktree", "add", "--detach", sibling]);
+      const blobOid = (yield* git(root, ["hash-object", "--no-filters", file])).stdout.trim();
+
+      const other = ThreadId.make("checkpoint-sibling");
+      const ownerScopeId = (id: ThreadId) => CheckpointScopeId.make(`checkpoint:${id}`);
+      const nodeId = NodeId.make("checkpoint-test");
+      const threadEvents = (id: ThreadId, cwd: string) => [
+        {
+          ...event(`thread:${id}`, {
+            type: "thread.created",
+            payload: { ...thread(id), worktreePath: cwd },
+          }),
+          threadId: id,
+        },
+        {
+          ...event(`scope:${id}`, {
+            type: "checkpoint-scope.created",
+            payload: {
+              id: ownerScopeId(id),
+              threadId: id,
+              runId: null,
+              nodeId,
+              parentScopeId: null,
+              providerThreadId: null,
+              kind: "root_run",
+              ordinalWithinParent: 0,
+              advancesAppRunCount: true,
+              cwd,
+              createdAt: now,
+            },
+          }),
+          threadId: id,
+        },
+      ];
+      yield* createProject(scope.projectId, root);
+      yield* commit([...threadEvents(scope.threadId, root), ...threadEvents(other, sibling)]);
+
+      const recordEvent = (checkpoint: OrchestrationV2Checkpoint) => ({
+        ...event(`capture:${checkpoint.id}:${DateTime.formatIso(checkpoint.capturedAt)}`, {
+          type: "checkpoint.captured",
+          payload: checkpoint,
+        }),
+        threadId: checkpoint.threadId,
+      });
+      const capture = Effect.fnUntraced(function* (
+        id: ThreadId,
+        cwd: string,
+        ordinal: number,
+        capturedAt = now,
+      ) {
+        const scopeId = ownerScopeId(id);
+        const ref = yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: ordinal });
+        let treeObservation: OrchestrationV2Checkpoint["treeObservation"];
+        yield* driver.checkpoints.captureCheckpoint({
+          cwd,
+          checkpointRef: ref,
+          onTreeObservation: (value) => {
+            treeObservation = { ...value, projectId: scope.projectId };
+          },
+        });
+        if (!treeObservation) return yield* Effect.die("capture did not record tree provenance");
+        const checkpoint = {
+          id: CheckpointId.make(`capture:${id}:${ordinal}`),
+          threadId: id,
+          scopeId,
+          runId: null,
+          nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: ordinal,
+          appRunOrdinal: null,
+          ref,
+          status: "ready",
+          files: [],
+          capturedAt,
+          treeObservation,
+        } satisfies OrchestrationV2Checkpoint;
+        yield* commit([recordEvent(checkpoint)]);
+        return checkpoint;
+      });
+      const bind = (checkpointFileVersions: boolean) =>
+        host.bind({ scope, version: "3", checkpointFileVersions, isCurrent: Effect.succeed(true) });
+      const evidence = bind(true);
+      const readVersion = Effect.fnUntraced(function* (oid = blobOid) {
+        const { revision } = yield* evidence.readWorkspace;
+        const { binding } = yield* evidence.readCheckoutIdentity!(revision);
+        return yield* evidence.readCheckpointFileVersion!({
+          revision,
+          checkoutBinding: binding,
+          path: file,
+          blobOid: oid,
+        });
+      });
+
+      yield* capture(other, sibling, 1);
+      expect(bind(false).readCheckpointFileVersion).toBeUndefined();
+      expect(yield* readVersion()).toEqual({ _tag: "no-match" });
+      const first = yield* capture(scope.threadId, root, 1);
+      const match = yield* readVersion();
+      expect(match).toMatchObject({
+        _tag: "match",
+        capturedAt: DateTime.formatIso(first.capturedAt),
+      });
+
+      yield* fs.writeFileString(path.join(root, file), "changed bytes");
+      const changedOid = (yield* git(root, ["hash-object", "--no-filters", file])).stdout.trim();
+      expect(yield* readVersion(changedOid)).toEqual({ _tag: "no-match" });
+      const changed = yield* capture(scope.threadId, root, 2, DateTime.add(now, { seconds: 1 }));
+      const refs = yield* Effect.forEach(
+        Array.from({ length: 26 }, (_, index) => index + 3),
+        (ordinal) =>
+          checkpointRefForScopeOrdinal({ scopeId: changed.scopeId, ordinalWithinScope: ordinal }),
+      );
+      yield* commit(
+        refs.map((ref, index) =>
+          recordEvent({
+            ...changed,
+            ref,
+            id: CheckpointId.make(ref),
+            ordinalWithinScope: index + 3,
+            capturedAt: DateTime.add(now, { seconds: index + 2 }),
+          }),
+        ),
+      );
+      yield* vcs.run({
+        operation: "EvidenceTest.createCheckpointRefs",
+        command: "git",
+        cwd: root,
+        args: ["update-ref", "--stdin"],
+        stdin: refs.map((ref) => `create ${ref} ${changed.treeObservation.commit}\n`).join(""),
+      });
+      expect(yield* readVersion()).toEqual(match);
+      const refreshed = yield* capture(scope.threadId, root, 1, DateTime.add(now, { seconds: 60 }));
+      const recaptured = yield* readVersion(changedOid);
+      expect(recaptured).toMatchObject({
+        _tag: "match",
+        capturedAt: DateTime.formatIso(refreshed.capturedAt),
+      });
+      expect(recaptured).not.toEqual(match);
+      expect(yield* readVersion()).toEqual({ _tag: "no-match" });
+      yield* git(root, ["update-ref", "-d", first.ref]);
+      expect(yield* readVersion()).toEqual({ _tag: "partial" });
+
+      const { revision } = yield* evidence.readWorkspace;
+      const { binding } = yield* evidence.readCheckoutIdentity!(revision);
+      const query = { revision, checkoutBinding: binding, path: file, blobOid: changedOid };
+      const invalid = yield* Effect.flip(
+        evidence.readCheckpointFileVersion!({ ...query, path: "../same.txt" }),
+      );
+      expect(invalid.reason).toBe("invalid-input");
+      const arbitraryRef = { ...query, ref: first.ref };
+      expect((yield* Effect.flip(evidence.readCheckpointFileVersion!(arbitraryRef))).reason).toBe(
+        "invalid-input",
+      );
+      const overBudget = Array.from({ length: 64 }, (_, index) =>
+        recordEvent({
+          ...changed,
+          id: CheckpointId.make(`extra:${index}`),
+          ordinalWithinScope: index + 29,
+          capturedAt: DateTime.add(now, { seconds: index + 100 }),
+          // Missing retained evidence is enough for partial coverage. None of these records
+          // can supply a match for the changed bytes with a mismatched ref.
+        }),
+      );
+      yield* commit(overBudget);
+      expect(yield* evidence.readCheckpointFileVersion!(query)).toEqual({ _tag: "stale" });
+      expect(yield* readVersion(changedOid)).toEqual({ _tag: "partial" });
+
+      const displaced = path.join(temp, "displaced");
+      const stale = yield* Effect.gen(function* () {
+        const replacingHost = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        const siblingEvidence = replacingHost.bind({
+          scope: { ...scope, threadId: other },
+          version: "3",
+          checkpointFileVersions: true,
+          isCurrent: Effect.succeed(true),
+        });
+        const { revision } = yield* siblingEvidence.readWorkspace;
+        const { binding } = yield* siblingEvidence.readCheckoutIdentity!(revision);
+        return yield* siblingEvidence.readCheckpointFileVersion!({
+          revision,
+          checkoutBinding: binding,
+          path: file,
+          blobOid,
+        });
+      }).pipe(
+        Effect.provide(Layer.fresh(FeatureEvidenceHost.layer)),
+        Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(scope.environmentId),
+        }),
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            vcs.run(input).pipe(
+              Effect.tap(() =>
+                input.args.includes("ls-tree")
+                  ? Effect.gen(function* () {
+                      yield* fs.rename(sibling, displaced);
+                      yield* fs.makeDirectory(sibling);
+                      yield* fs.copyFile(path.join(displaced, ".git"), path.join(sibling, ".git"));
+                      yield* fs.copyFile(path.join(displaced, file), path.join(sibling, file));
+                    }).pipe(Effect.orDie)
+                  : Effect.void,
+              ),
+            ),
+        }),
+      );
+      expect(yield* fs.exists(displaced)).toBe(true);
+      expect(stale).toEqual({ _tag: "stale" });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layer.pipe(
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("reads the latest compaction status at one authorized revision", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const binding = { scope, version: "3", isCurrent: Effect.succeed(true) } as const;
+      expect(host.bind(binding).readLatestCompaction).toBeUndefined();
+      const evidence = host.bind({ ...binding, latestCompaction: true });
+      const read = evidence.readLatestCompaction!;
+      const revision = evidence.readWorkspace.pipe(Effect.map((workspace) => workspace.revision));
+      const initial = yield* revision;
+      expect(yield* read({ revision: initial })).toEqual({ _tag: "absent", revision: initial });
+
+      const owner = provider("compaction-owner");
+      const run = makeRun(scope.threadId, runId, now, {
+        providerInstanceId,
+        providerThreadId: owner.id,
+        modelSelection: thread().modelSelection,
+      });
+      yield* commit([
+        event("compaction-owner", {
+          type: "provider-thread.updated",
+          payload: { ...owner, appThreadId: scope.threadId },
+        }),
+        event("compaction-run", { type: "run.updated", payload: run }),
+      ]);
+      const at = (offset: number) => DateTime.add(now, { seconds: offset });
+      const compaction = (
+        eventId: string,
+        index: number,
+        status: OrchestrationV2TurnItemStatus,
+        updatedAt: DateTime.Utc,
+      ) => ({
+        ...event(eventId, {
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make(`compaction-${String(index).padStart(3, "0")}`),
+            threadId: scope.threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: owner.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index + 1,
+            status,
+            title: null,
+            startedAt: now,
+            completedAt: status === "running" ? null : updatedAt,
+            updatedAt,
+            type: "compaction",
+            driver: ProviderDriverKind.make("codex"),
+            summary: "Private provider summary",
+          },
+        }),
+        occurredAt: updatedAt,
+      });
+      const latestTime = at(101);
+      yield* commit(
+        Array.from({ length: 101 }, (_, index) =>
+          compaction(
+            `initial-compaction-${index}`,
+            index,
+            index === 49 ? "running" : "completed",
+            index === 49 ? latestTime : at(100 - index),
+          ),
+        ),
+      );
+      const running = yield* revision;
+      const observed = {
+        _tag: "observed",
+        revision: running,
+        status: "running",
+        updatedAt: DateTime.formatIso(latestTime),
+        providerInstanceId: null,
+      };
+      expect(yield* read({ revision: running })).toEqual(observed);
+      const history = yield* evidence.query({
+        kind: "turn-item",
+        turnItemFilter: "compactions",
+        limit: 100,
+        revision: running,
+      });
+      expect(history.completeness).toBe("more");
+      expect(history.items[0]?.id).toBe("compaction-000");
+      expect(history.items.at(-1)?.id).toBe("compaction-099");
+
+      yield* commit([
+        compaction("completed-in-place", 49, "completed", latestTime),
+        compaction("same-status-tie", 0, "completed", latestTime),
+      ]);
+      expect((yield* read({ revision: running }).pipe(Effect.flip)).reason).toBe("stale");
+      const completed = yield* revision;
+      expect(yield* read({ revision: completed })).toEqual({
+        ...observed,
+        revision: completed,
+        status: "completed",
+      });
+
+      const nextInstance = ProviderInstanceId.make("new-provider");
+      const modelSelection = { instanceId: nextInstance, model: "fixture" };
+      const switched = {
+        ...thread(),
+        updatedAt: latestTime,
+        providerInstanceId: nextInstance,
+        modelSelection,
+      };
+      yield* commit([
+        event("provider-switched", { type: "thread.provider-switched", payload: switched }),
+        event("run-switched", {
+          type: "run.updated",
+          payload: { ...run, providerInstanceId: nextInstance, modelSelection },
+        }),
+      ]);
+      const worker = host.bindProject({
+        projectId: scope.projectId,
+        workerId: "latest-compaction",
+        version: "2",
+        isCurrent: Effect.succeed(true),
+        latestCompaction: true,
+      });
+      const workerEvidence = yield* worker.thread(scope.threadId);
+      const switchedRevision = yield* revision;
+      expect(yield* workerEvidence.readLatestCompaction!({ revision: switchedRevision })).toEqual({
+        ...observed,
+        revision: switchedRevision,
+        status: "completed",
+        providerInstanceId: null,
+      });
+
+      yield* commit([compaction("conflicting-tie", 100, "failed", latestTime)]);
+      const ambiguous = yield* revision;
+      expect(yield* read({ revision: ambiguous })).toEqual({
+        _tag: "ambiguous",
+        revision: ambiguous,
+        updatedAt: DateTime.formatIso(latestTime),
+      });
+      const outside = host.bind({
+        ...binding,
+        latestCompaction: true,
+        scope: { ...scope, projectId: ProjectId.make("unauthorized-project") },
+      });
+      expect(
+        (yield* outside.readLatestCompaction!({ revision: ambiguous }).pipe(Effect.flip)).reason,
+      ).toBe("invalid-scope");
+      const revoked = host.bind({
+        ...binding,
+        latestCompaction: true,
+        isCurrent: Effect.succeed(false),
+      });
+      expect(
+        (yield* revoked.readLatestCompaction!({ revision: ambiguous }).pipe(Effect.flip)).reason,
+      ).toBe("stale");
+      yield* commit([
+        event("compaction-owner-deleted", {
+          type: "thread.deleted",
+          payload: { ...switched, deletedAt: latestTime },
+        }),
+      ]);
+      expect((yield* read({ revision: yield* revision }).pipe(Effect.flip)).reason).toBe(
+        "invalid-scope",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("versions the exact authorized turn-item body across reads and transfers", () =>
     Effect.gen(function* () {
       yield* createProject(scope.projectId);
@@ -358,6 +784,115 @@ describe("scope-bound canonical feature evidence", () => {
       ).toBe("not-found");
       current = false;
       expect((yield* evidence.query(query).pipe(Effect.flip)).reason).toBe("stale");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("pages message turn items before the limit within the authorized thread and run", () =>
+    Effect.gen(function* () {
+      yield* createProject(scope.projectId);
+      const otherRun = RunId.make("other-run");
+      const prompt = makeTurnItem(scope.threadId, TurnItemId.make("a-prompt"), now, {
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        runId,
+        messageId: MessageId.make("prompt"),
+        inputIntent: "turn_start",
+        text: "prompt",
+        attachments: [],
+      });
+      const answer = makeTurnItem(scope.threadId, TurnItemId.make("z-answer"), now, {
+        type: "assistant_message",
+        runId,
+        ordinal: 513,
+        status: "running",
+        parentItemId: prompt.id,
+        messageId: MessageId.make("answer"),
+        phase: "commentary",
+        text: "in progress",
+        streaming: true,
+      });
+      yield* commit([
+        threadCreatedEvent("created", thread()),
+        threadCreatedEvent("other", thread(sourceThreadId)),
+        turnItemUpdatedEvent("prompt", prompt),
+        ...Array.from({ length: 511 }, (_, i) =>
+          turnItemUpdatedEvent(
+            `tool:${i}`,
+            makeDynamicToolItem(scope.threadId, TurnItemId.make(`tool:${i}`), now, {
+              runId,
+              ordinal: i + 2,
+            }),
+          ),
+        ),
+        turnItemUpdatedEvent("other-run", {
+          ...prompt,
+          id: TurnItemId.make("b-run"),
+          runId: otherRun,
+        }),
+        turnItemUpdatedEvent("other-thread", {
+          ...prompt,
+          id: TurnItemId.make("c-thread"),
+          threadId: sourceThreadId,
+        }),
+        turnItemUpdatedEvent("answer", answer),
+      ]);
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const isCurrent = Effect.succeed(true);
+      const project = host.bindProject({
+        projectId: scope.projectId,
+        workerId: "summary",
+        version: "2",
+        isCurrent,
+      });
+      const evidence = yield* project.thread(scope.threadId);
+      const query = { kind: "turn-item", turnItemFilter: "messages", runId, limit: 1 } as const;
+      const all = yield* evidence.query({
+        kind: "turn-item",
+        turnItemFilter: "messages",
+        limit: 4,
+      });
+      expect(all.items.map((row) => row.id)).toEqual([prompt.id, "b-run", answer.id]);
+      const first = yield* evidence.query(query);
+      expect(first.items.map((row) => row.id)).toEqual([prompt.id]);
+      const next = { ...query, cursor: first.nextCursor! };
+      const last = yield* evidence.query(next);
+      expect(last.items.map((row) => row.id)).toEqual([answer.id]);
+      expect(last.nextCursor).toBeNull();
+      const record = yield* evidence.readRecord({
+        kind: "turn-item",
+        id: answer.id,
+        revision: first.revision,
+        offset: 0,
+        limit: 8192,
+      });
+      expect(JSON.parse(record.json)).toMatchObject({
+        parentItemId: prompt.id,
+        phase: "commentary",
+        status: "running",
+        ordinal: 513,
+      });
+      for (const invalid of [
+        { ...query, kind: "message" },
+        { ...next, runId: otherRun },
+        { ...next, turnItemFilter: "finished-tools" },
+      ] as const) {
+        expect((yield* Effect.flip(evidence.query(invalid))).reason).toBe("invalid-input");
+      }
+      const other = yield* project.thread(sourceThreadId);
+      expect((yield* Effect.flip(other.query(next))).reason).toBe("invalid-input");
+      const denied = host.bind({
+        scope: { ...scope, projectId: ProjectId.make("foreign") },
+        version: "3",
+        isCurrent,
+      });
+      expect((yield* Effect.flip(denied.query(query))).reason).toBe("invalid-scope");
+      const legacy = host.bind({ scope, version: "2", isCurrent });
+      expect((yield* Effect.flip(legacy.query(query))).reason).toBe("undeclared");
+      yield* commit([
+        event("changed", { type: "message.updated", payload: message("new", "update") }),
+      ]);
+      expect((yield* Effect.flip(evidence.query(next))).reason).toBe("stale");
     }).pipe(Effect.provide(layer)),
   );
 

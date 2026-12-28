@@ -9,9 +9,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
@@ -47,6 +49,62 @@ const restoreSelection = Effect.gen(function* () {
 
 const started = run("run:duplicates");
 const completed = run("run:duplicates", "completed");
+
+it.effect("persists a shared queue independently of finalization receipt identity", () =>
+  Effect.gen(function* () {
+    const filename = yield* scratchDatabase;
+    const shared = {
+      ...release,
+      format: 29,
+      releaseId: "fixture-v2",
+      finalizations: [{ ...release.finalizations![0]!, version: 2, serializationKey: "reports" }],
+    } as const;
+    const enabled = { format: 1, plugins: [{ enabled: true, release: shared }] } as const;
+    const queued = yield* reopen(
+      filename,
+      Effect.gen(function* () {
+        const contributions = yield* FinalizationContributions.FinalizationContributions;
+        yield* seed;
+        yield* contributions.install(release, () => true);
+        yield* contributions.install(shared, () => true);
+        yield* commit([runEvent("started", started, "run.created")]);
+        const triggers = yield* commit([runEvent("completed", completed)]);
+        yield* contributions.enqueue(triggers);
+        yield* commit([runEvent("next", run("run:next", "completed", null, 2), "run.created")]);
+        yield* contributions.reconcile({
+          format: 1,
+          plugins: [{ enabled: false, release: shared }],
+        });
+        return yield* receipts;
+      }),
+    );
+    assert.lengthOf(queued, 2);
+    assert.notEqual(queued[0]!.effectId, queued[1]!.effectId);
+    yield* reopen(
+      filename,
+      Effect.gen(function* () {
+        const contributions = yield* FinalizationContributions.FinalizationContributions;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        yield* contributions.reconcile(enabled);
+        for (const { effectId } of queued) {
+          const { request, attemptCount } = Option.getOrThrow(yield* outbox.get(effectId));
+          if (request.type !== "plugin.task") throw new Error("Expected a finalization task");
+          assert.equal(request.task.serializationKey, "reports");
+          assert.equal(request.task.key, effectId);
+          assert.equal(attemptCount, 0);
+          assert.equal(
+            yield* contributions.admit({
+              pluginId: shared.pluginId,
+              releaseId: shared.releaseId,
+              taskKey: effectId,
+            }),
+            "current",
+          );
+        }
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("deduplicates a terminal trigger replayed after the service reopens", () =>
   Effect.gen(function* () {

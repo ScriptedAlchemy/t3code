@@ -171,7 +171,10 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
 
         const started = run("start");
         expect(started.stderr).toBe("");
-        expect(JSON.parse(started.stdout).hubToken).toBe("printed-token");
+        expect(JSON.parse(started.stdout)).toMatchObject({
+          hostPlatform: platform,
+          hubToken: "printed-token",
+        });
         expect(
           JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8")).token,
         ).toBe("printed-token");

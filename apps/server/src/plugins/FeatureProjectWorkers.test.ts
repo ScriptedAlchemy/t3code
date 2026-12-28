@@ -204,6 +204,7 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly withThread?: boolean;
   readonly projectFolder?: boolean;
+  readonly checkoutExclusions?: boolean;
   readonly nestedOwner?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -242,6 +243,7 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
         evidence,
         resourceRoot: input.resourceRoot,
         ...(input.projectFolder && { projectFolder: true }),
+        ...(input.checkoutExclusions && { checkoutExclusions: true }),
         state,
         isCurrent: () => true,
       })
@@ -608,7 +610,8 @@ describe.skipIf(
   );
 });
 
-// Replies with its pid, or with a JSON string padded to an exact frame size; otherwise it hangs.
+// Replies with its pid, a string padded to an exact frame size, or the host's answer to a read;
+// otherwise it hangs.
 const scriptedWorker = `
 import { createInterface } from "node:readline";
 let launched = false;
@@ -616,6 +619,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (!launched) { launched = true; continue; }
   const frame = JSON.parse(line);
   const reply = (value) => JSON.stringify({ id: frame.id, value });
+  if (frame.read) process.stdout.write(reply(frame.read) + "\\n");
+  if (frame.input?.read) {
+    process.stdout.write(JSON.stringify({ id: frame.id, read: frame.input.read }) + "\\n");
+  }
   if (frame.input === "pid") process.stdout.write(reply(process.pid) + "\\n");
   if (typeof frame.input === "number") {
     const empty = reply("").length;
@@ -629,6 +636,8 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
   options: {
     readonly run?: Effect.Effect<never, never, FeatureProjectWorker>;
     readonly projectFolder?: boolean;
+    readonly checkoutExclusions?: boolean;
+    readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
     readonly withThread?: boolean;
     readonly nestedOwner?: boolean;
   } = {},
@@ -660,7 +669,7 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
       {
         localId: "engine",
         kind: "node-worker",
-        protocol: "query-v1",
+        protocol: options.checkoutExclusions ? "query-v2" : "query-v1",
         path: "scripted.mjs",
         sha256: yield* digest.digestHex(Digest.sha256, bytes),
         size: bytes.byteLength,
@@ -676,6 +685,8 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
     workers: [{ declaration, run: options.run ?? Effect.never }],
     resourceRoot,
     ...(options.projectFolder && { projectFolder: true }),
+    ...(options.checkoutExclusions && { checkoutExclusions: true }),
+    ...(options.trackedFolders && { trackedFolders: options.trackedFolders }),
     ...(options.withThread === false && { withThread: false }),
     ...(options.nestedOwner && { nestedOwner: true }),
   });
@@ -873,6 +884,58 @@ it.live.each([
         },
         query: "unavailable",
       },
+    );
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("applies an added repository's ignore rules in its task checkout", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const added = path.join(yield* fs.realPath(yield* fs.makeTempDirectoryScoped()), "added");
+    yield* repository(added);
+    const { tmp, root, query, registration } = yield* scriptedWorkers(4096, {
+      projectFolder: true,
+      checkoutExclusions: true,
+      trackedFolders: [{ path: added, name: "Added" }],
+      withThread: false,
+    });
+    yield* fs.writeFileString(
+      path.join(root, "t3.json"),
+      JSON.stringify({ ignoreRepositories: [path.join(added, "vendor")] }),
+    );
+    const task = path.join(tmp, "task");
+    const worktreePath = path.join(task, "added");
+    yield* git(added, "worktree", "add", "-b", "topic", worktreePath);
+    yield* repository(path.join(worktreePath, "vendor"));
+    const tasks = yield* TaskFolderStore.TaskFolderStore;
+    yield* tasks.put({
+      projectId,
+      projectRoot: root,
+      root: task,
+      anchor: task,
+      projectPath: task,
+      projectIsWorktree: false,
+      repositories: [{ name: "Added", repositoryPath: added, worktreePath }],
+    });
+    const request = { read: { checkoutExclusions: { paths: ["vendor", "src"] } } };
+    const threadQuery = makeThreadWorkerQuery({
+      scope: { environmentId, projectId, threadId },
+      workspaceRoot: root,
+      worktreePath,
+      projectFolder: true,
+      verifyScope: Effect.void,
+      checkouts: yield* CheckoutIdentity.FeatureCheckoutIdentity,
+      repositories: yield* ProjectRepositories.FeatureProjectRepositories,
+      query,
+    });
+    const expected = { state: "ready", decisions: ["excluded", "included"] };
+    assert.deepEqual(yield* threadQuery("project", "engine", request), expected);
+    // Context and domain reads call the worker directly with the thread's checkout.
+    assert.deepEqual(
+      yield* query(projectId, worktreePath, "project", "engine", request, undefined, Effect.void),
+      expected,
     );
     yield* Scope.close(registration, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),

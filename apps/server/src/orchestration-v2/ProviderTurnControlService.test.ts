@@ -879,6 +879,9 @@ it.effect.each([
 // A steer carries plugin context only through the coordinator's final source check.
 const pluginSteerCases = [
   "deliver",
+  "reference",
+  "edited-reference",
+  "child-reference",
   "policy-retired",
   "policy-rebound",
   "policy-already-unavailable",
@@ -919,7 +922,14 @@ it.effect.each(pluginSteerCases)(
         attemptId,
       });
       const steered: Array<ProviderAdapter.ProviderAdapterSteerInput> = [];
+      const child =
+        mode === "child-reference"
+          ? { parentRunId: runId, generation: 1, taskIds: [NodeId.make("task:child")] }
+          : undefined;
+      const reference = mode === "reference" || mode === "edited-reference" || child !== undefined;
+      const longText = "Review the outstanding changes. ".repeat(50);
       const runtime = {
+        prefersMessageReferences: reference,
         instanceId: providerInstanceId,
         driver,
         providerSessionId: sessionId,
@@ -1029,6 +1039,19 @@ it.effect.each(pluginSteerCases)(
                     attachments: [],
                     createdBy: "user",
                     creationSource: "web",
+                    ...(reference
+                      ? {
+                          threadId,
+                          createdBy: "agent",
+                          creationSource: child ? "server" : "mcp",
+                          ...(child
+                            ? { delegatedCompletion: child }
+                            : { senderThreadId: ThreadId.make("thread:sender") }),
+                          context: undefined,
+                          text:
+                            preparing && mode === "edited-reference" ? longText + "Edit" : longText,
+                        }
+                      : {}),
                   } as unknown as NonNullable<
                     ProjectionStore.ProjectionProviderControlContext["message"]
                   >,
@@ -1040,6 +1063,15 @@ it.effect.each(pluginSteerCases)(
                 }),
               thread,
               () => Effect.succeed(binding),
+              child && [
+                {
+                  id: child.parentRunId,
+                  delegatedCompletion: {
+                    disposition: "open",
+                    delivery: { messageId, generation: child.generation, taskIds: child.taskIds },
+                  },
+                } as unknown as OrchestrationV2Run,
+              ],
             ),
             Layer.mock(ThreadPolicyRegistry.ThreadPolicyRegistry)({
               resolve: (selected) =>
@@ -1082,6 +1114,26 @@ it.effect.each(pluginSteerCases)(
         });
       }).pipe(Effect.provide(layerControl), Effect.exit);
 
+      if (reference) {
+        assert.lengthOf(deliveries, 1);
+        const prompt = deliveries[0]!.turn.text;
+        assert.include(prompt, child ? "task_status" : "Read the message with t3_thread_read");
+        if (child) {
+          assert.include(prompt, child.taskIds[0]!);
+          assert.deepEqual(steered[0]?.message.delegatedCompletion, child);
+        }
+        if (mode === "edited-reference") {
+          assert.isTrue(Exit.isFailure(exit));
+          assert.isEmpty(steered);
+        } else {
+          assert.isTrue(Exit.isSuccess(exit));
+          assert.lengthOf(steered, 1);
+          assert.include(steered[0]!.message.text, "PLUGIN_STEER_CONTEXT");
+          assert.include(steered[0]!.message.text, prompt);
+          assert.notInclude(steered[0]!.message.text, longText);
+        }
+        return;
+      }
       if (mode === "deliver") {
         assert.isTrue(Exit.isSuccess(exit));
         assert.equal(steered.length, 1);

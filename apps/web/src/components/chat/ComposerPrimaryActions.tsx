@@ -31,6 +31,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
+import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
@@ -46,8 +47,11 @@ interface PendingActionState {
 }
 
 interface ComposerPrimaryActionsProps {
+  /** Footer controls (dictation) that always sit right before the primary button. */
+  children?: ReactNode;
   compact: boolean;
   canOperateThread: boolean;
+  menusClosed?: boolean;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
@@ -273,9 +277,51 @@ export function CollapsedComposerStopAction({
   );
 }
 
+// Owns its open state, so a menu unmounted while open comes back closed.
+function ImplementActionsMenu(props: {
+  closed: boolean;
+  disabled: boolean;
+  preserveComposerFocusOnPointerDown: boolean;
+  onImplementInNewThread: () => void;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useComposerMenuState(props.closed);
+  return (
+    <Menu open={open} onOpenChange={setOpen}>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            className={cn(
+              messageActionPillClassName,
+              "h-9 rounded-l-none border-l border-message-action-foreground/20 px-2 sm:h-8",
+            )}
+            aria-label={gt`Implementation actions`}
+            onMouseDown={
+              props.preserveComposerFocusOnPointerDown
+                ? (event) => event.preventDefault()
+                : undefined
+            }
+            disabled={props.disabled}
+          />
+        }
+      >
+        <ChevronDownIcon className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="end" side="top" {...composerFloatingLayerProps}>
+        <MenuItem disabled={props.disabled} onClick={props.onImplementInNewThread}>
+          <T>Implement in a new thread</T>
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+  children,
   compact,
   canOperateThread,
+  menusClosed = false,
   pendingAction,
   isRunning,
   canInterrupt,
@@ -412,6 +458,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             </Button>
           )
         ) : null}
+        {children}
         <button
           type="submit"
           className={cn(messageActionPillClassName, "h-8 sm:h-7", compact ? "px-3" : "px-4")}
@@ -450,60 +497,44 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   if (showPlanFollowUpPrompt && (promptHasText || !canResume)) {
     if (promptHasText) {
       return (
-        <button
-          type="submit"
-          onClick={onSubmitMessage}
-          className={cn(messageActionPillClassName, "h-9 sm:h-8", compact ? "px-3" : "px-4")}
-          {...pointerFocusProps}
-          disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-        >
-          {isSendBusy ? gt`Sending...` : gt`Refine`}
-        </button>
+        <>
+          {children}
+          <button
+            type="submit"
+            onClick={onSubmitMessage}
+            className={cn(messageActionPillClassName, "h-9 sm:h-8", compact ? "px-3" : "px-4")}
+            {...pointerFocusProps}
+            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
+          >
+            {isSendBusy ? gt`Sending...` : gt`Refine`}
+          </button>
+        </>
       );
     }
 
     return (
-      <div data-chat-composer-implement-actions="true" className="flex items-center justify-end">
-        <button
-          type="submit"
-          onClick={onSubmitMessage}
-          className={cn(messageActionPillClassName, "h-9 rounded-r-none px-4 sm:h-8")}
-          {...pointerFocusProps}
-          disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-        >
-          {isSendBusy ? gt`Sending...` : gt`Implement`}
-        </button>
-        <Menu>
-          <MenuTrigger
-            render={
-              <button
-                type="button"
-                className={cn(
-                  messageActionPillClassName,
-                  "h-9 rounded-l-none border-l border-message-action-foreground/20 px-2 sm:h-8",
-                )}
-                aria-label={gt`Implementation actions`}
-                onMouseDown={
-                  preserveComposerFocusOnPointerDown ? (event) => event.preventDefault() : undefined
-                }
-                disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-              />
-            }
+      <>
+        {children}
+        <div data-chat-composer-implement-actions="true" className="flex items-center justify-end">
+          <button
+            type="submit"
+            onClick={onSubmitMessage}
+            className={cn(messageActionPillClassName, "h-9 rounded-r-none px-4 sm:h-8")}
+            {...pointerFocusProps}
+            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
           >
-            <ChevronDownIcon className="size-3.5" />
-          </MenuTrigger>
-          <MenuPopup align="end" side="top" {...composerFloatingLayerProps}>
-            <MenuItem
-              disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-              onClick={() => {
-                if (canOperateThread) onImplementPlanInNewThread();
-              }}
-            >
-              <T>Implement in a new thread</T>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      </div>
+            {isSendBusy ? gt`Sending...` : gt`Implement`}
+          </button>
+          <ImplementActionsMenu
+            closed={menusClosed}
+            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
+            preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
+            onImplementInNewThread={() => {
+              if (canOperateThread) onImplementPlanInNewThread();
+            }}
+          />
+        </div>
+      </>
     );
   }
 
@@ -513,7 +544,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     !isEditingQueuedMessage &&
     !isSendHeld
   ) {
-    return renderStopGenerationButton(false);
+    return (
+      <>
+        {children}
+        {renderStopGenerationButton(false)}
+      </>
+    );
   }
 
   const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;
@@ -632,7 +668,14 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       <TooltipPopup>{submitTooltip}</TooltipPopup>
     </Tooltip>
   );
-  if (compactTokens === null || hideCompactToggle) return withStopButton(submit);
+  if (compactTokens === null || hideCompactToggle) {
+    return withStopButton(
+      <>
+        {children}
+        {submit}
+      </>,
+    );
+  }
 
   return withStopButton(
     <div data-chat-composer-compact-send="true" className="flex items-center gap-2">
@@ -669,6 +712,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         </span>
         <span className="text-muted-foreground">{compactTokens}</span>
       </SharedTooltipTrigger>
+      {children}
       {submit}
     </div>,
   );

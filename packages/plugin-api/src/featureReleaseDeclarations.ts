@@ -129,7 +129,11 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   openPullRequests: Schema.optionalKey(Schema.Literal(true)),
   projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
   projectFolder: Schema.optionalKey(Schema.Literal(true)),
+  checkoutExclusions: Schema.optionalKey(Schema.Literal(true)),
+  latestCompaction: Schema.optionalKey(Schema.Literal(true)),
   projectThreads: Schema.optionalKey(Schema.Literal(true)),
+  messageTurnItems: Schema.optionalKey(Schema.Literal(true)),
+  checkpointFileVersions: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 
@@ -177,4 +181,6 @@ export const FeatureFinalizationDeclaration = Schema.Struct({
   taskVersion: Schema.Int.check(Schema.isGreaterThan(0)),
   statuses: Schema.NonEmptyArray(FeatureFinalizationStatus).check(Schema.isMaxLength(4)),
   includeResultText: Schema.optionalKey(Schema.Literal(false)),
+  /** Join requests with this key in the same thread, plugin and domain. Defaults to the private finalization queue. */
+  serializationKey: Schema.optionalKey(FeatureDomainIdentifier),
 });

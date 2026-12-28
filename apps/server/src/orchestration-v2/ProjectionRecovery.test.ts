@@ -513,6 +513,200 @@ it.effect.each(["startup", "shutdown"] as const)(
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
+it.effect("a steer that cannot be settled leaves only its own thread for the next recovery", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const steeredThread = Effect.fnUntraced(function* (name: string) {
+      const threadId = yield* createThread(name);
+      const runId = yield* createRun(threadId, "running");
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:steer`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:${threadId}:steer`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "pending",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make(`message:${threadId}:steer`),
+          inputIntent: "steer",
+          text: "Change direction",
+          attachments: [],
+        },
+      });
+      return threadId;
+    });
+    const damaged = yield* steeredThread("a-damaged-steer");
+    const healthy = yield* steeredThread("b-healthy-steer");
+    const outcome = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const { runs, turnItems } = yield* projections.getThreadProjection(threadId);
+      return {
+        run: runs[0]?.status,
+        steer: turnItems.find((item) => item.type === "user_message")?.status,
+        notices: turnItems.filter((item) => item.title === "Steer delivery not confirmed").length,
+      };
+    });
+    const untouched = { run: "running", steer: "pending", notices: 0 } as const;
+    const recovered = { run: "cancelled", steer: "cancelled", notices: 1 } as const;
+    yield* sql`
+      CREATE TRIGGER refuse_damaged_steer BEFORE INSERT ON orchestration_events
+      WHEN NEW.stream_id = 'thread:recovery:a-damaged-steer'
+      BEGIN SELECT RAISE(ABORT, 'refused'); END
+    `;
+
+    yield* recovery.recover;
+    assert.deepEqual(yield* outcome(damaged), untouched);
+    assert.deepEqual(yield* outcome(healthy), recovered);
+
+    yield* sql`DROP TRIGGER refuse_damaged_steer`;
+    yield* recovery.recover;
+    assert.deepEqual(yield* outcome(damaged), recovered);
+    assert.deepEqual(yield* outcome(healthy), recovered);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect(
+  "recovery keeps a start parked for its thread policy but drops that policy's old Stop",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const now = yield* DateTime.now;
+      const threadId = yield* createThread("policy-parked");
+      const providerSessionId = ProviderSessionId.make("session:policy-parked");
+      const providerThreadId = ProviderThreadId.make("provider-thread:policy-parked");
+      const attemptId = RunAttemptId.make("attempt:policy-parked");
+      const policyWork = {
+        parentThreadId: ThreadId.make("thread:policy-parent"),
+        parentRunId: RunId.make("run:policy-parent"),
+        taskId: NodeId.make("node:policy-task"),
+        key: "initial",
+        queuedOrdinal: 1,
+        commandId: CommandId.make("command:policy-enqueue"),
+        owner: {
+          pluginId: "example/policy",
+          domainId: "work",
+          kindLocalId: "review",
+          kindContractVersion: "1",
+          bindingRevision: 1,
+          key: "child",
+        },
+      };
+      const runId = yield* createRun(threadId, "starting", {
+        startedAt: null,
+        activeAttemptId: attemptId,
+        policyWork,
+      });
+      const event = { threadId, driver, providerInstanceId, occurredAt: now };
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("event:policy-parked:attempt"),
+        type: "run-attempt.created",
+        runId,
+        payload: {
+          id: attemptId,
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: NodeId.make("node:policy-parked"),
+          providerInstanceId,
+          providerThreadId,
+          providerTurnId: null,
+          reason: "initial",
+          status: "pending",
+          startedAt: null,
+          completedAt: null,
+        },
+      });
+      // The open session gives recovery something to write for the thread.
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("event:policy-parked:session"),
+        type: "provider-session.attached",
+        payload: {
+          id: providerSessionId,
+          driver,
+          providerInstanceId,
+          status: "ready",
+          cwd: "/workspace",
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      const commandId = CommandId.make("command:policy-parked");
+      yield* outbox.enqueue([
+        {
+          id: "effect:policy-parked:start",
+          commandId,
+          threadId,
+          request: {
+            type: "provider-turn.start",
+            runId,
+            admissionWait: { reason: "thread-policy", attemptId, policyWork },
+          },
+        },
+        {
+          id: "effect:policy-parked:stop",
+          commandId,
+          threadId,
+          request: {
+            type: "provider-turn.interrupt-exact",
+            target: {
+              requestId: TurnItemId.make("item:policy-parked:stop"),
+              sourceCommandId: commandId,
+              runId: RunId.make("run:policy-parked:earlier"),
+              messageId: MessageId.make("message:policy-parked:earlier"),
+              policyWork,
+              attemptId: RunAttemptId.make("attempt:policy-parked:earlier"),
+              providerThreadId,
+              providerTurnId: ProviderTurnId.make("turn:policy-parked:earlier"),
+              providerSessionId,
+              nativeThreadId: "native-thread",
+              nativeTurnId: "native-turn",
+              runtimeGeneration: "lost-process",
+            },
+          },
+        },
+      ]);
+
+      const summary = yield* recovery.recover;
+
+      assert.equal(summary.stoppedSessions, 1);
+      assert.deepEqual(
+        (yield* outbox.listByCommandId(commandId)).map((effect) => [
+          effect.request.type,
+          effect.status,
+        ]),
+        [
+          ["provider-turn.start", "pending"],
+          ["provider-turn.interrupt-exact", "cancelled"],
+        ],
+      );
+      assert.equal((yield* projections.getThreadProjection(threadId)).runs[0]?.status, "starting");
+    }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 it.effect("selects unfinished recovery work without reading settled thread histories", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;

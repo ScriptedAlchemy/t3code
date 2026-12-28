@@ -580,6 +580,13 @@ function OpenCommandPaletteDialog(props: {
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
+  const canStopActiveThreadSession = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const canRefreshActiveThreadProviders = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(activeThread?.environmentId ?? null),
+  );
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
     fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
@@ -1866,7 +1873,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null) {
+  if (activeThread !== null && canStopActiveThreadSession && canRefreshActiveThreadProviders) {
     const thread = activeThread;
     actionItems.push({
       kind: "action",
@@ -3781,6 +3788,7 @@ function OpenCommandPaletteDialog(props: {
           highlightsFirstRow={autoHighlightsFirstRow}
           pendingItemValue={pendingBrowseItemValue}
           isActionsOnly={isActionsOnly}
+          emptyStateHints={isThreadSearchPending ? [] : pluginItems.emptyMessages}
           keybindings={keybindings}
           onExecuteItem={executeItem}
           onHoverItem={(value) => {

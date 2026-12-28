@@ -11,8 +11,10 @@ import {
   FeatureProjectStorageQuery,
   FeatureProjectStorageCommit,
   FeatureProjectStorageRecord,
+  FeatureProjectStorageScanEntry,
   type FeatureProjectCollectionImplementation,
   type FeatureProjectStoragePage,
+  type FeatureProjectStorageScanPage,
   type FeatureProjectStorageWrite,
 } from "@t3tools/plugin-api/feature-project-storage";
 import {
@@ -30,6 +32,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -166,7 +169,18 @@ export class ProjectStorageObservation extends Context.Service<
 export interface ProjectStorageBinding {
   readonly reader: FeatureProjectStorage["Service"];
   readonly writer: FeatureProjectStorageWriter["Service"];
-  /** Validate before entering EventSink; the returned host effect runs inside its transaction. */
+  readonly watchRevision: (
+    projectId: ProjectId,
+    collectionId: string,
+  ) => Effect.Effect<
+    {
+      readonly changed: Effect.Effect<void>;
+      readonly read: Effect.Effect<number, FeatureProjectStorageError>;
+    },
+    FeatureProjectStorageError,
+    Scope.Scope
+  >;
+  /** Validate before entering EventSink. The transaction returns an effect to run after COMMIT. */
   readonly compileWrites: (
     writes: ReadonlyArray<FeatureProjectStorageWrite>,
     owner: {
@@ -177,7 +191,7 @@ export interface ProjectStorageBinding {
         | { readonly type: "task"; readonly taskId: string };
       readonly isCurrent: () => boolean;
     },
-  ) => Effect.Effect<void, FeatureProjectStorageError>;
+  ) => Effect.Effect<Effect.Effect<void>, FeatureProjectStorageError>;
 }
 
 export class FeatureProjectStorageStore extends Context.Service<
@@ -217,6 +231,16 @@ const StoredRecord = Schema.Struct({
 });
 const decodeMetadata = Schema.decodeUnknownEffect(Schema.Array(Metadata));
 const decodeRecords = Schema.decodeUnknownEffect(Schema.Array(StoredRecord));
+const decodeStoredRecord = Schema.decodeUnknownSync(StoredRecord);
+const decodeScanRows = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      key: FeatureProjectStorageRecord.fields.key,
+      schemaVersion: Schema.Unknown,
+      value: Schema.Unknown,
+    }),
+  ),
+);
 const decodeQuery = Schema.decodeUnknownEffect(FeatureProjectStorageQuery);
 const decodeCommit = Schema.decodeUnknownSync(FeatureProjectStorageCommit);
 const decodeKey = Schema.decodeUnknownEffect(FeatureProjectStorageRecord.fields.key);
@@ -229,6 +253,7 @@ const validateStorageInput = <A>(decoded: Effect.Effect<A, Schema.SchemaError>) 
   );
 const decodeJson = Schema.decodeUnknownSync(FeatureProjectStorageJson);
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(FeatureProjectStorageRecord));
+const encodeScanEntry = Schema.encodeEffect(Schema.fromJsonString(FeatureProjectStorageScanEntry));
 const encodeMigrations = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Array(FeatureStateMigrationDeclaration)),
 );
@@ -250,8 +275,10 @@ export const unavailableProjectStorage: ProjectStorageBinding = {
   reader: {
     read: () => Effect.fail(new FeatureProjectStorageError({ reason: "undeclared" })),
     list: () => Effect.fail(new FeatureProjectStorageError({ reason: "undeclared" })),
+    scan: () => Effect.fail(new FeatureProjectStorageError({ reason: "undeclared" })),
   },
   writer: { commit: () => Effect.fail(new FeatureProjectStorageError({ reason: "undeclared" })) },
+  watchRevision: () => Effect.fail(new FeatureProjectStorageError({ reason: "undeclared" })),
   compileWrites: () => {
     throw new Error("Project collections are undeclared.");
   },
@@ -264,13 +291,16 @@ export const unavailableProjectStorage: ProjectStorageBinding = {
 export const leaveOnInterrupt = <A, E, R>(
   transaction: Effect.Effect<A, E, R>,
   farewell: (transaction: Fiber.Fiber<A, E>) => Effect.Effect<void> = () => Effect.void,
+  shouldInterrupt: () => boolean = () => true,
 ) =>
   Effect.uninterruptibleMask((restore) =>
     Effect.flatMap(Effect.forkDetach(transaction), (fiber) =>
       restore(Fiber.join(fiber)).pipe(
         Effect.onInterrupt(() =>
           Effect.andThen(
-            Effect.sync(() => fiber.interruptUnsafe()),
+            Effect.sync(() => {
+              if (shouldInterrupt()) fiber.interruptUnsafe();
+            }),
             Effect.suspend(() => farewell(fiber)),
           ),
         ),
@@ -283,6 +313,14 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
 
+  const watches = new Map<string, Set<Queue.Queue<void>>>();
+  const watchKey = (
+    environmentId: EnvironmentId,
+    pluginId: string,
+    projectId: ProjectId,
+    collectionId: string,
+  ) => canonicalJson([environmentId, pluginId, projectId, collectionId]);
+
   return FeatureProjectStorageStore.of({
     bind: ({ pluginId, environmentId, collections, isCurrent }) => {
       const declarations = new Map(
@@ -291,6 +329,7 @@ const make = Effect.gen(function* () {
           { ...implementation, decode: Schema.decodeUnknownSync(implementation.schema) },
         ]),
       );
+      type Collection = NonNullable<ReturnType<typeof declarations.get>>;
       const authorize = Effect.fn("FeatureProjectStorage.authorize")(function* (
         collectionId: string,
       ) {
@@ -376,8 +415,46 @@ const make = Effect.gen(function* () {
           return yield* new FeatureProjectStorageError({ reason: "migration-history" });
         return stored;
       });
+      const watchRevision = Effect.fn("FeatureProjectStorage.watchRevision")(function* (
+        projectId: ProjectId,
+        collectionId: string,
+      ) {
+        const collection = declarations.get(collectionId);
+        if (!collection) return yield* new FeatureProjectStorageError({ reason: "undeclared" });
+        const key = watchKey(environmentId, pluginId, projectId, collectionId);
+        const queue = yield* Queue.sliding<void>(1);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const queues = watches.get(key) ?? new Set();
+            queues.add(queue);
+            watches.set(key, queues);
+            return queues;
+          }),
+          (queues) =>
+            Effect.sync(() => {
+              queues.delete(queue);
+              if (queues.size === 0) watches.delete(key);
+            }).pipe(Effect.andThen(Queue.shutdown(queue))),
+        );
+        return {
+          changed: Queue.take(queue),
+          read: sql.withTransaction(readMetadata(projectId, collectionId, collection)).pipe(
+            Effect.map((metadata) => metadata?.revision ?? 0),
+            NodeSqliteClient.readOnly,
+            Effect.mapError(normalizeError),
+          ),
+        };
+      });
+      const publish = (projectId: CollectionOwner, collectionId: string) =>
+        Effect.suspend(() => {
+          if (projectId === "") return Effect.void;
+          const queues = watches.get(watchKey(environmentId, pluginId, projectId, collectionId));
+          return queues === undefined
+            ? Effect.void
+            : Effect.forEach(queues, (queue) => Queue.offer(queue, undefined), { discard: true });
+        });
       const materialize = (
-        collection: NonNullable<ReturnType<typeof declarations.get>>,
+        collection: Collection,
         row: typeof StoredRecord.Type,
       ): FeatureProjectStorageRecord => {
         let value = freezeJson(row.value);
@@ -433,8 +510,19 @@ const make = Effect.gen(function* () {
             .withTransaction(effect)
             .pipe(NodeSqliteClient.readOnly, Effect.mapError(normalizeError)),
       );
-      const list = Effect.fn("FeatureProjectStorage.list")(
-        function* (collectionId: string, input: FeatureProjectStorageQuery) {
+      const readPage = Effect.fn("FeatureProjectStorage.readPage")(
+        function* <Row, Entry extends { readonly key: string }>(
+          collectionId: string,
+          input: FeatureProjectStorageQuery,
+          decodeRows: (rows: unknown) => Effect.Effect<ReadonlyArray<Row>, Schema.SchemaError>,
+          readEntry: (
+            collection: Collection,
+            row: Row,
+          ) => Effect.Effect<
+            { readonly entry: Entry; readonly encoded: string },
+            FeatureProjectStorageError | Schema.SchemaError
+          >,
+        ) {
           const query = yield* decodeQuery(input).pipe(validateStorageInput);
           const { owner: projectId, collection, workerCurrent } = yield* authorize(collectionId);
           const metadata = yield* readMetadata(projectId, collectionId, collection);
@@ -457,27 +545,25 @@ const make = Effect.gen(function* () {
             AND project_id = ${projectId} AND record_key > ${query.cursor?.afterKey ?? ""}
             AND record_key >= ${prefix} AND substr(record_key, 1, length(${prefix})) = ${prefix}
           ORDER BY record_key LIMIT ${limit + 1}
-        `.pipe(Effect.flatMap(decodeRecords));
-          const records: Array<FeatureProjectStorageRecord> = [];
+        `.pipe(Effect.flatMap(decodeRows));
+          const entries: Array<Entry> = [];
+          const encoder = new TextEncoder();
           let bytes = 0;
           for (const row of rows) {
-            if (records.length === limit) break;
-            const record = yield* Effect.try({
-              try: () => materialize(collection, row),
-              catch: () => new FeatureProjectStorageError({ reason: "invalid-record" }),
-            });
-            const size = new TextEncoder().encode(yield* encodeRecord(record)).byteLength;
+            if (entries.length === limit) break;
+            const { entry, encoded } = yield* readEntry(collection, row);
+            const size = encoder.encode(encoded).byteLength;
             if (bytes + size > 524_288) break;
-            records.push(record);
+            entries.push(entry);
             bytes += size;
           }
           if (!isCurrent() || !(yield* workerCurrent))
             return yield* new FeatureProjectStorageError({ reason: "unavailable" });
           yield* observe(collectionId, projectId, revision);
-          const complete = records.length === rows.length;
+          const complete = entries.length === rows.length;
           return Object.freeze({
             revision,
-            records: Object.freeze(records),
+            entries: Object.freeze(entries),
             complete,
             ...(complete
               ? {}
@@ -488,17 +574,54 @@ const make = Effect.gen(function* () {
                     environmentId,
                     ...(projectId !== "" && { projectId }),
                     revision,
-                    afterKey: records.at(-1)!.key,
+                    afterKey: entries.at(-1)!.key,
                     prefix,
                   }),
                 }),
-          }) satisfies FeatureProjectStoragePage;
+          });
         },
         (effect) =>
           sql
             .withTransaction(effect)
             .pipe(NodeSqliteClient.readOnly, Effect.mapError(normalizeError)),
       );
+      const list = Effect.fn("FeatureProjectStorage.list")(function* (
+        collectionId: string,
+        input: FeatureProjectStorageQuery,
+      ) {
+        const { entries, ...page } = yield* readPage(
+          collectionId,
+          input,
+          decodeRecords,
+          (collection, row) =>
+            Effect.gen(function* () {
+              const entry = yield* Effect.try({
+                try: () => materialize(collection, row),
+                catch: () => new FeatureProjectStorageError({ reason: "invalid-record" }),
+              });
+              return { entry, encoded: yield* encodeRecord(entry) };
+            }),
+        );
+        return Object.freeze({ ...page, records: entries }) satisfies FeatureProjectStoragePage;
+      });
+      const scan = Effect.fn("FeatureProjectStorage.scan")(function* (
+        collectionId: string,
+        input: FeatureProjectStorageQuery,
+      ) {
+        return (yield* readPage(collectionId, input, decodeScanRows, (collection, row) =>
+          Effect.gen(function* () {
+            // Only decoding and materializing this row can produce an unreadable entry.
+            const decoded = yield* Effect.try({
+              try: () => materialize(collection, decodeStoredRecord(row)),
+              catch: () => Object.freeze({ type: "unreadable" as const, key: row.key }),
+            }).pipe(Effect.result);
+            const entry = Result.isSuccess(decoded)
+              ? Object.freeze({ type: "record" as const, ...decoded.success })
+              : decoded.failure;
+            return { entry, encoded: yield* encodeScanEntry(entry) };
+          }),
+        )) satisfies FeatureProjectStorageScanPage;
+      });
       const prepareWrite = (collectionId: string, input: FeatureProjectStorageCommit) => {
         const collection = declarations.get(collectionId);
         if (collection === undefined)
@@ -557,7 +680,10 @@ const make = Effect.gen(function* () {
             return yield* new FeatureProjectStorageError({ reason: "migration-history" });
           if (!isCurrent() || !(yield* owner.isCurrent))
             return yield* new FeatureProjectStorageError({ reason: "stale" });
-          return Object.freeze({ revision: receipt.revision, replayed: true });
+          return {
+            result: Object.freeze({ revision: receipt.revision, replayed: true }),
+            publish: Effect.void,
+          };
         }
         if (metadata !== null && metadata.schemaVersion > declaration.schemaVersion)
           return yield* new FeatureProjectStorageError({ reason: "incompatible" });
@@ -615,7 +741,10 @@ const make = Effect.gen(function* () {
         // The owner may have ended during the INSERT. Once claimed, its end waits for COMMIT.
         if (owner.claimCommit?.() === false)
           return yield* new FeatureProjectStorageError({ reason: "stale" });
-        return Object.freeze({ revision, replayed: false });
+        return {
+          result: Object.freeze({ revision, replayed: false }),
+          publish: publish(projectId, collectionId),
+        };
       });
       /** Commits for one attempt of a worker or task, which claims its COMMIT. */
       const commitOwned = (
@@ -626,19 +755,24 @@ const make = Effect.gen(function* () {
       ) =>
         Effect.suspend(() => {
           let settle: (() => void) | undefined;
-          return sql
-            .withTransaction(
-              commitPrepared(collectionId, request, {
-                ...receipt,
-                isCurrent: attempt.isCurrent,
-                claimCommit: () => (settle = attempt.claimCommit()) !== undefined,
-              }),
-            )
-            .pipe(
-              Effect.ensuring(Effect.sync(() => settle?.())),
-              leaveOnInterrupt,
-              Effect.mapError(normalizeError),
-            );
+          return leaveOnInterrupt(
+            sql
+              .withTransaction(
+                commitPrepared(collectionId, request, {
+                  ...receipt,
+                  isCurrent: attempt.isCurrent,
+                  claimCommit: () => (settle = attempt.claimCommit()) !== undefined,
+                }),
+              )
+              .pipe(
+                Effect.tap((committed) => committed.publish),
+                Effect.map((committed) => committed.result),
+                Effect.ensuring(Effect.sync(() => settle?.())),
+              ),
+            undefined,
+            // Once claimed, the detached attempt must publish if COMMIT lands.
+            () => settle === undefined,
+          ).pipe(Effect.mapError(normalizeError));
         });
       const commit = Effect.fn("FeatureProjectStorage.commit")(function* (
         collectionId: string,
@@ -705,25 +839,25 @@ const make = Effect.gen(function* () {
           };
         });
         const source = owner.source;
-        return Effect.forEach(
-          prepared,
-          ({ collectionId, request, expectedRecord }) =>
-            commitPrepared(
-              collectionId,
-              request,
-              {
-                key:
-                  source.type === "command"
-                    ? canonicalJson(["command", source.domainId, owner.commandId])
-                    : `task:${source.taskId}`,
-                commandId: owner.commandId,
-                ...(source.type === "command" ? { sessionId: source.sessionId } : {}),
-                isCurrent: Effect.sync(owner.isCurrent),
-              },
-              expectedRecord,
-            ),
-          { discard: true },
+        return Effect.forEach(prepared, ({ collectionId, request, expectedRecord }) =>
+          commitPrepared(
+            collectionId,
+            request,
+            {
+              key:
+                source.type === "command"
+                  ? canonicalJson(["command", source.domainId, owner.commandId])
+                  : `task:${source.taskId}`,
+              commandId: owner.commandId,
+              ...(source.type === "command" ? { sessionId: source.sessionId } : {}),
+              isCurrent: Effect.sync(owner.isCurrent),
+            },
+            expectedRecord,
+          ),
         ).pipe(
+          Effect.map((writes) =>
+            Effect.forEach(writes, (write) => write.publish, { discard: true }),
+          ),
           Effect.provideService(FeatureServiceInvocation, {
             scope: storageScope(owner.scope),
             principal:
@@ -737,9 +871,10 @@ const make = Effect.gen(function* () {
         );
       };
       return Object.freeze({
-        reader: FeatureProjectStorage.of({ read, list }),
+        reader: FeatureProjectStorage.of({ read, list, scan }),
         writer: FeatureProjectStorageWriter.of({ commit }),
         compileWrites,
+        watchRevision,
       });
     },
   });

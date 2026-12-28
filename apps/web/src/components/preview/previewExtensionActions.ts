@@ -24,7 +24,7 @@ export interface PreviewExtensionState {
 
 interface PreviewExtensionRoutes {
   readonly native: {
-    readonly navigate: (runtimeTabId: string, url: string) => Promise<void>;
+    readonly navigate: (runtimeTabId: string, url: string) => Promise<boolean | void>;
     readonly reload: (runtimeTabId: string) => Promise<void>;
   } | null;
   readonly streamed: () => {
@@ -128,7 +128,8 @@ export function createPreviewExtensionActions(
         if (!sent) return refused(signal.aborted ? "inactive" : refusal);
       } else if (state.renderer === "native" && routes.native !== null) {
         if (url === null) await routes.native.reload(binding.runtimeTabId);
-        else await routes.native.navigate(binding.runtimeTabId, url);
+        else if ((await routes.native.navigate(binding.runtimeTabId, url)) === false)
+          return dispatched;
       } else {
         return refused("unavailable");
       }

@@ -115,9 +115,10 @@ function AccountAvatar({
           String(account.driver)
         }
         accentColor={account.accentColor}
-        showBadge={account.instances.some(
-          (instance) => instance.instanceId !== defaultInstanceIdForDriver(account.driver),
-        )}
+        showBadge={
+          account.namedBy !== undefined &&
+          account.namedBy.instanceId !== defaultInstanceIdForDriver(account.driver)
+        }
         badgeText={badgeText}
         indicatorBackground="var(--popover)"
         className={cn("size-5", className)}
@@ -152,8 +153,8 @@ function AccountName({
 
 function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3">
-      <dt className="text-muted-foreground">{label}</dt>
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3">
+      <dt className="wrap-break-word text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-foreground tabular-nums">{children}</dd>
     </div>
   );
@@ -224,14 +225,6 @@ function SegmentPopover({
             }
           >
             {where}
-          </Row>
-        ) : null}
-        {account.instances.length > 1 ? (
-          <Row label={gt`Signed in on`}>
-            {[...new Set(account.instances.map((instance) => instance.displayName))].join(", ")}
-            <p className="text-muted-foreground">
-              <T>One login, one quota: these instances share this limit.</T>
-            </p>
           </Row>
         ) : null}
       </dl>
@@ -823,8 +816,6 @@ function PoolSection({
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
-  const accountCount = pool.accounts.length;
-  const instanceCount = pool.accounts.reduce((sum, account) => sum + account.instances.length, 0);
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
@@ -838,11 +829,6 @@ function PoolSection({
             iconClassName="size-4 text-foreground/80"
           />
           {label}
-          {accountCount > 1 || instanceCount > 1 ? (
-            <span className="font-normal text-muted-foreground">
-              {` · ${accountCount} ${accountCount === 1 ? "account" : "accounts"}`}
-            </span>
-          ) : null}
         </h2>
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />

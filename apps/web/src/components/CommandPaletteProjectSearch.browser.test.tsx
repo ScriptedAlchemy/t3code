@@ -158,7 +158,6 @@ import { OpenProjectSearchPalette, type ProjectSearchTarget } from "./CommandPal
 import { ThreadFindBar } from "./chat/ThreadFindBar";
 import { useThreadFind } from "./chat/useThreadFind";
 
-import { accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const target: ProjectSearchTarget = {
@@ -230,7 +229,7 @@ it("opens symbols and conversations", async () => {
     .element(screen.getByRole("status", { name: "Active match" }))
     .toContainText("message-b");
   const findBar = within(screen.container).getByRole("search", {
-    name: accessibleName("Find in thread", false),
+    name: "Find in thread",
   });
   await expect
     .element(page.elementLocator(findBar).locator("span[aria-hidden]"))

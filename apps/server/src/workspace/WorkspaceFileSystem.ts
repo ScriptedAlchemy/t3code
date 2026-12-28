@@ -14,6 +14,11 @@ import type {
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "@t3tools/contracts/project";
+import {
+  FEATURE_CHECKOUT_BYTES_MAX,
+  type FeatureCheckoutBytesQuery,
+  type FeatureCheckoutBytesResult,
+} from "@t3tools/plugin-api/feature-project-workers";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -156,6 +161,10 @@ export const WorkspaceFileSystemError = Schema.Union([
 ]);
 export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 
+export type CheckoutByteRead =
+  | Exclude<FeatureCheckoutBytesResult, { state: "read" }>
+  | (Extract<FeatureCheckoutBytesResult, { state: "read" }> & { readonly bytes: Buffer });
+
 export class WorkspaceFileSystem extends Context.Service<
   WorkspaceFileSystem,
   {
@@ -169,6 +178,11 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
+    /** The host has already authorized cwd for this invocation. */
+    readonly readCheckoutBytes: (
+      cwd: string,
+      query: FeatureCheckoutBytesQuery,
+    ) => Effect.Effect<ReadonlyArray<CheckoutByteRead>>;
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
@@ -203,10 +217,15 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   }
 }
 
-async function readStart(handle: NodeFSP.FileHandle, length: number): Promise<Buffer> {
+async function readStart(
+  handle: NodeFSP.FileHandle,
+  length: number,
+  signal?: AbortSignal,
+): Promise<Buffer> {
   const buffer = Buffer.alloc(length);
   let offset = 0;
   while (offset < length) {
+    signal?.throwIfAborted();
     const { bytesRead } = await handle.read(buffer, offset, length - offset, offset);
     if (bytesRead <= 0) break;
     offset += bytesRead;
@@ -270,6 +289,37 @@ async function replaceContents(
 }
 
 /** @public */
+const missingCheckoutFile = (error: NodeJS.ErrnoException) =>
+  error.code === "ENOENT" || error.code === "ENOTDIR";
+
+const checkoutReadFailure = (error: unknown): CheckoutByteRead => {
+  const cause = error as NodeJS.ErrnoException;
+  if (missingCheckoutFile(cause)) return { state: "missing" };
+  if (cause.code === "EACCES" || cause.code === "EPERM" || cause.code === "ELOOP") {
+    return { state: "denied" };
+  }
+  return { state: "unavailable" };
+};
+
+const checkoutFileVersion = (
+  root: string,
+  relativePath: string,
+  stat: NodeFS.BigIntStats,
+): string =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify([
+        root,
+        relativePath,
+        stat.dev.toString(),
+        stat.ino.toString(),
+        stat.size.toString(),
+        stat.mtimeNs.toString(),
+        stat.ctimeNs.toString(),
+      ]),
+    )
+    .digest("hex");
+
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -607,26 +657,19 @@ export const make = Effect.gen(function* () {
             });
           }
 
-          const bytesToRead = Math.min(stat.size, maxBytes);
-          const buffer = Buffer.alloc(bytesToRead);
-          let offset = 0;
-          while (offset < bytesToRead) {
-            const { bytesRead } = yield* Effect.tryPromise({
-              try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-              catch: (cause) =>
-                new WorkspaceFileSystemOperationError({
-                  workspaceRoot: input.cwd,
-                  relativePath: input.relativePath,
-                  resolvedPath: realTargetPath,
-                  operationPath: realTargetPath,
-                  operation: "read",
-                  cause,
-                }),
-            });
-            if (bytesRead <= 0) break;
-            offset += bytesRead;
-          }
-          const fileBytes = buffer.subarray(0, offset);
+          const fileBytes = yield* Effect.tryPromise({
+            try: () => readStart(handle, Math.min(stat.size, maxBytes)),
+            catch: (cause) =>
+              new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: realTargetPath,
+                operation: "read",
+                cause,
+              }),
+          });
+          const offset = fileBytes.byteLength;
           const truncated = stat.size > maxBytes;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
@@ -708,6 +751,134 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const target = yield* resolveReadTarget(input);
     return yield* readTarget(input, target, PROJECT_READ_FILE_MAX_BYTES);
+  });
+
+  const readCheckoutFile = Effect.fn("WorkspaceFileSystem.readCheckoutFile")(function* (
+    cwd: string,
+    file: FeatureCheckoutBytesQuery["files"][number],
+    remaining: number,
+    validateOnly: boolean,
+  ) {
+    const segments = file.path.split("/");
+    if (
+      file.path.includes("\0") ||
+      file.path.includes("\\") ||
+      /^[A-Za-z]:/.test(file.path) ||
+      segments.some(
+        (segment) =>
+          segment === "" ||
+          segment === "." ||
+          segment === ".." ||
+          isGitMetadataName(segment) ||
+          (path.sep === "\\" && segment.includes(":")),
+      )
+    )
+      return { state: "denied" } as const;
+
+    const resolveRealpath = yield* Realpath;
+    const signal = yield* Effect.abortSignal;
+    const read = Effect.gen(function* () {
+      const root = yield* Effect.tryPromise({
+        try: () => resolveRealpath(cwd),
+        catch: checkoutReadFailure,
+      });
+      const target = path.join(root, ...segments);
+      if (yield* isServerInternalPath(target)) return { state: "denied" } as const;
+
+      return yield* Effect.tryPromise({
+        try: async (): Promise<CheckoutByteRead> => {
+          signal.throwIfAborted();
+          if (path.relative(target, await resolveRealpath(target)) !== "")
+            return { state: "denied" };
+
+          const before = await NodeFSP.lstat(target, { bigint: true });
+          if (!before.isFile()) return { state: "denied" };
+          const size = Number(before.size);
+          if (size > FEATURE_CHECKOUT_BYTES_MAX) {
+            return {
+              state: "oversized",
+              size: Math.min(size, Number.MAX_SAFE_INTEGER),
+              reason: "file",
+            };
+          }
+
+          const matches = (stat: NodeFS.BigIntStats) =>
+            stat.isFile() &&
+            stat.dev === before.dev &&
+            stat.ino === before.ino &&
+            stat.size === before.size &&
+            stat.mtimeNs === before.mtimeNs &&
+            stat.ctimeNs === before.ctimeNs;
+          const stillCurrent = async () => {
+            try {
+              return (
+                path.relative(root, await resolveRealpath(cwd)) === "" &&
+                path.relative(target, await resolveRealpath(target)) === "" &&
+                matches(await NodeFSP.lstat(target, { bigint: true }))
+              );
+            } catch (error) {
+              if (missingCheckoutFile(error as NodeJS.ErrnoException)) return false;
+              throw error;
+            }
+          };
+
+          // Reuse still requires a readable descriptor. Metadata alone can outlive access.
+          signal.throwIfAborted();
+          const handle = await NodeFSP.open(
+            target,
+            NodeFS.constants.O_RDONLY |
+              (NodeFS.constants.O_NOFOLLOW ?? 0) |
+              (NodeFS.constants.O_NONBLOCK ?? 0),
+          );
+          try {
+            signal.throwIfAborted();
+            if (!matches(await handle.stat({ bigint: true })) || !(await stillCurrent())) {
+              return { state: "changed" };
+            }
+            const version = checkoutFileVersion(root, file.path, before);
+            if (file.version === version) return { state: "unchanged", size, version };
+            if (validateOnly) return { state: "changed" };
+            if (size > remaining) return { state: "oversized", size, reason: "budget" };
+
+            const bytes = await readStart(handle, size, signal);
+            signal.throwIfAborted();
+            if (
+              bytes.byteLength !== size ||
+              !matches(await handle.stat({ bigint: true })) ||
+              !(await stillCurrent())
+            )
+              return { state: "changed" };
+            const sha256 = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+            return { state: "read", size, version, sha256, bytes };
+          } finally {
+            await handle.close();
+          }
+        },
+        catch: checkoutReadFailure,
+      });
+    });
+    // An OS call can outlive cancellation and keeps its lane. Stop before starting more I/O.
+    return yield* inReadLane(read).pipe(
+      Effect.catchTags({
+        TimeoutError: () => Effect.succeed({ state: "unavailable" } as const),
+      }),
+      Effect.catch((result) => Effect.succeed(result)),
+    );
+  }, Effect.scoped);
+
+  const readCheckoutBytes: WorkspaceFileSystem["Service"]["readCheckoutBytes"] = Effect.fn(
+    "WorkspaceFileSystem.readCheckoutBytes",
+  )(function* (cwd, query) {
+    let remaining = query.maxBytes;
+    return yield* Effect.forEach(query.files, (file) =>
+      readCheckoutFile(cwd, file, remaining, query.validateOnly === true).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (result.state === "read") remaining -= result.size;
+          }),
+        ),
+      ),
+    );
   });
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
@@ -909,7 +1080,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  return WorkspaceFileSystem.of({ getMetadata, readFile, readCheckoutBytes, writeFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

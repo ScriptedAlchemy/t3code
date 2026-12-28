@@ -244,6 +244,13 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 plugins feature rollback",
   "t3 plugins feature companion",
   "t3 plugins feature forget-companion",
+  // Fork-only vault commands. Keep subjects limited to command names, without arguments.
+  "t3 plugins vault",
+  "t3 plugins vault install",
+  "t3 plugins vault status",
+  "t3 plugins vault enable",
+  "t3 plugins vault disable",
+  "t3 plugins vault rollback",
   "t3 policy",
   "t3 policy show",
   "t3 policy check",

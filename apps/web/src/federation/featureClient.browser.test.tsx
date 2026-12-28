@@ -27,7 +27,6 @@ import { act, render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { HostFeatureClientProvider } from "./featureClient";
 
-import { accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the socket is the only fake layer; a retained client needs a connected session to reach the server.
@@ -193,9 +192,7 @@ it("revokes a withdrawn browser contribution's retained feature client before Re
   await rs.waitFor(() => expect(pending).toHaveLength(1));
   unregister();
   // Still the same task: React has not re-rendered the surface yet.
-  expect(
-    within(screen.container).queryByRole("button", { name: accessibleName("Primary", false) }),
-  ).not.toBeNull();
+  expect(within(screen.container).queryByRole("button", { name: "Primary" })).not.toBeNull();
   expect(retained.availability(identity(primary), read, scope)).toEqual({
     available: false,
     code: "unavailable",

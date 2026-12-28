@@ -143,7 +143,7 @@ const trackedSelections = Effect.fn("FeatureProjectRepositoriesReplacementTest.t
     ]);
     assert.deepEqual(
       yield* authority.threadRepositories({ ...shared, repositoryId: threadEntry.id }),
-      [threadEntry],
+      [{ ...threadEntry, sourceRoot: tracked }],
     );
     return { projectEntry, threadEntry };
   },
@@ -254,7 +254,7 @@ it.live("retires a tracked folder's ids once the project stops tracking it", () 
     ]);
     assert.deepEqual(
       yield* authority.threadRepositories({ ...shared, repositoryId: primaryThread.id }),
-      [primaryThread],
+      [{ ...primaryThread, sourceRoot: root }],
     );
     assert.deepEqual(
       (yield* authority.projectRepositories(updated)).map(({ root }) => root),
@@ -298,7 +298,7 @@ it.live(
       const [primaryEntry, trackedEntry] = all as [(typeof all)[number], (typeof all)[number]];
       assert.deepEqual(
         yield* authority.threadRepositories({ ...shared, repositoryId: trackedEntry.id }),
-        [trackedEntry],
+        [{ ...trackedEntry, sourceRoot: tracked }],
       );
 
       yield* git(tracked, "worktree", "remove", trackedWorktree);
@@ -323,7 +323,7 @@ it.live(
       assert.equal(readded.projectRepositoryId, trackedEntry.projectRepositoryId);
       assert.deepEqual(
         yield* authority.threadRepositories({ ...shared, repositoryId: primaryEntry.id }),
-        [primaryEntry],
+        [{ ...primaryEntry, sourceRoot: root }],
       );
     }).pipe(Effect.provide(testLayer)),
 );

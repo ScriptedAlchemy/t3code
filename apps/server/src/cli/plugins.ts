@@ -18,7 +18,8 @@ import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
 import { packPluginBuild } from "../plugins/packPlugin.ts";
 import { ProviderAccountMode } from "../plugins/providerAccounts.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
-import { pluginCatalogCommands, withCatalog } from "./pluginCatalog.ts";
+import * as VaultPluginInstaller from "../plugins/VaultPluginInstaller.ts";
+import { pluginCatalogCommands, resolveStateDir, withCatalog } from "./pluginCatalog.ts";
 import { allowAccountsFlag, baseDirFlag } from "./serverFlags.ts";
 
 const description = "Package, install and manage locally trusted plugins.";
@@ -429,6 +430,100 @@ const feature = Command.make("feature").pipe(
   ]),
 );
 
+type VaultInstaller = VaultPluginInstaller.VaultPluginInstaller["Service"];
+type VaultStatus = Effect.Success<ReturnType<VaultInstaller["install"]>>;
+
+function formatVaultStatus(status: VaultStatus | undefined) {
+  if (!status) return "No installed vaults.";
+  return [
+    `Vault lock ${status.lockSha256}`,
+    status.canRollback ? "Previous vault selection saved." : "No previous vault selection.",
+    ...status.plugins.map(({ enabled, release }) => {
+      const unavailable = status.unavailable.find(({ pluginId }) => pluginId === release.pluginId);
+      const state = unavailable
+        ? `unavailable (${unavailable.reason})`
+        : enabled
+          ? "enabled"
+          : "disabled";
+      const vaults = release.providers.map(({ label, kind }) => `${label} (${kind})`).join(", ");
+      return `${release.pluginId} ${release.releaseId} ${state}: ${vaults}`;
+    }),
+  ].join("\n");
+}
+
+const runVault = Effect.fn("plugins.vault.run")(function* (
+  configuredBaseDir: Option.Option<string>,
+  use: (
+    installer: VaultInstaller,
+  ) => Effect.Effect<VaultStatus | undefined, ProviderInstallationError>,
+) {
+  const stateDir = yield* resolveStateDir(configuredBaseDir);
+  const result = yield* Effect.flatMap(VaultPluginInstaller.VaultPluginInstaller, use).pipe(
+    Effect.provide(VaultPluginInstaller.layer(stateDir)),
+    Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
+  );
+  yield* Console.log(formatVaultStatus(result));
+  const environment = yield* HostProcess.Environment;
+  if (environment.T3CODE_SECRET_PROVIDER_PLUGINS !== undefined) {
+    yield* Console.error(
+      "T3CODE_SECRET_PROVIDER_PLUGINS is set here. A server started with it ignores the vaults above.",
+    );
+  }
+});
+
+const vaultPluginId = Argument.String("plugin-id").pipe(
+  Argument.withDescription("Installed vault plugin ID."),
+);
+
+const vaultInstall = Command.make("install", {
+  source: Argument.String("path-or-url").pipe(
+    Argument.withDescription("Packed vault directory, or the HTTPS address of its lock.json."),
+  ),
+  lockSha256: lockSha256Flag,
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Add or update one vault from a trusted publisher and enable it. Keep other vaults. Restart T3 Code to load it.",
+  ),
+  Command.withHandler(({ source, lockSha256, baseDir }) =>
+    runVault(baseDir, (installer) => installer.install(source, lockSha256)),
+  ),
+);
+
+const vaultStatus = Command.make("status", { baseDir: baseDirFlag }).pipe(
+  Command.withDescription("Check the files of the installed vaults and show their state."),
+  Command.withHandler(({ baseDir }) => runVault(baseDir, (installer) => installer.status())),
+);
+
+const vaultEnable = Command.make("enable", { pluginId: vaultPluginId, baseDir: baseDirFlag }).pipe(
+  Command.withDescription("Enable one installed vault. Restart T3 Code to apply."),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    runVault(baseDir, (installer) => installer.setEnabled(pluginId, true)),
+  ),
+);
+
+const vaultDisable = Command.make("disable", {
+  pluginId: vaultPluginId,
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Disable one installed vault and keep its settings and references. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    runVault(baseDir, (installer) => installer.setEnabled(pluginId, false)),
+  ),
+);
+
+const vaultRollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
+  Command.withDescription("Restore the previous vault selection. Restart T3 Code to apply."),
+  Command.withHandler(({ baseDir }) => runVault(baseDir, (installer) => installer.rollback())),
+);
+
+const vault = Command.make("vault").pipe(
+  Command.withDescription("Install and manage vaults that supply secrets to this server."),
+  Command.withSubcommands([vaultInstall, vaultStatus, vaultEnable, vaultDisable, vaultRollback]),
+);
+
 const causeMessages = (cause: unknown): string[] =>
   cause instanceof Error ? [cause.message, ...causeMessages(cause.cause)] : [];
 
@@ -441,11 +536,14 @@ const installCommands = {
   provider: ["t3 plugins install", "--keep-remotes --lock-sha256"],
   feature: ["t3 plugins feature add", "--lock-sha256"],
   companion: ["t3 plugins feature enable", "--manifest-sha256"],
+  vault: ["t3 plugins vault install", "--lock-sha256"],
 } as const;
 
 const pack = Command.make("pack", {
   build: Argument.String("build-directory").pipe(
-    Argument.withDescription("Built plugin with provider.json or feature.json beside its files."),
+    Argument.withDescription(
+      "Built plugin with provider.json, feature.json or vault.json beside its files.",
+    ),
   ),
   output: Argument.String("new-output-directory").pipe(
     Argument.withDescription("New package directory in an existing parent directory."),
@@ -454,7 +552,7 @@ const pack = Command.make("pack", {
   Command.withDescription(
     [
       "Package a built plugin and print the command that installs it.",
-      "The build directory holds node/ and web/ Module Federation output and one release file: provider.json for a provider, or feature.json for a feature.",
+      "The build directory holds node/ and web/ Module Federation output and one release file: provider.json for a provider, or feature.json for a feature. A vault has only node/ and vault.json.",
       'For a feature with a build for each platform, feature.json is {"variants": [{"platform", "architecture", "libc", "files", "release"}]}. "files" names the subdirectory with that platform\'s node/, web/ and resources/. Only Linux needs "libc".',
     ].join("\n\n"),
   ),
@@ -495,6 +593,7 @@ export const pluginsCommand = Command.make("plugins").pipe(
     disable,
     rollback,
     feature,
+    vault,
     pack,
   ]),
 );

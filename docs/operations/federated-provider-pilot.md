@@ -565,7 +565,7 @@ const open = readOpenPullRequests ? yield * readOpenPullRequests : undefined;
 
 Treat a missing member as unavailable. Worktree and folder reads need the caller's `filesystem:read` scope, and linked callers get none of these. A host that predates a declaration refuses the whole release, so publish a release without it for those hosts. [Service API](../../packages/plugin-api/src/featureServices.ts)
 
-A command declared with `scope: "project"` runs without a thread, from a project page, an agent tool or an outside MCP client. It keeps no domain state: `implementFeatureProjectCommand` saves to project collections and can erase what it saved. It cannot queue jobs or publish notices, because both belong to a thread. An agent tool takes its scope from its operation or command. A thread's agent can use a project tool only in its own project, and linked environments cannot use one, as with built-in project memory. For a change that belongs to no project, use an [environment command](#change-something-for-the-whole-environment). [Command API](../../packages/plugin-api/src/featureDomain.ts)
+A command declared with `scope: "project"` runs without a thread, from a project page, an agent tool or an outside MCP client. It keeps no domain state: `implementFeatureProjectCommand` saves to project collections and can erase what it saved. It cannot queue jobs or publish notices, because both belong to a thread. An agent tool takes its scope from its operation or command. A thread's agent can use a project tool only in its own project, and linked environments cannot use one. For a change that belongs to no project, use an [environment command](#change-something-for-the-whole-environment). [Command API](../../packages/plugin-api/src/featureDomain.ts)
 
 Declare a tool that changes only the plugin's own data as `effects: "data"`. Agents can then run it in every mode without an approval. Its plan can write the plugin's project collections and use `context-source.erase`; any other intent or a job is refused. T3 keeps each command's result in a receipt that `context-source.erase` does not touch, so return an ID or a status, never the saved text. To answer "no such record", name the records a command needs in `reads` and check `records` in `decide`. Older hosts leave `records` undefined.
 
@@ -983,13 +983,37 @@ See the [browser and secret provider boundary](../internals/01_architecture.md#b
 
 ## Secret provider plugins
 
-The server loads Node secret-provider artifacts before Settings. Set
-`T3CODE_SECRET_PROVIDER_PLUGINS` to a format-1 secret-provider selection on the owning server; the
-selected release supplies the public field and reference metadata, and its Node artifact supplies
+The server loads Node secret-provider artifacts before Settings, from the vaults installed with
+`t3 plugins vault` or from a format-1 selection in `T3CODE_SECRET_PROVIDER_PLUGINS`. The selected
+release supplies the public field and reference metadata, and its Node artifact supplies
 the driver. Settings and clients use the existing transport, the resolver calls the loaded driver
 directly, and provider IDs and references keep their format. Selection changes take effect on
 restart. An unavailable or disabled release keeps its saved instances, private configuration and
 references.
+
+A set variable wins over the installed vaults, even when it is empty. Its selection has no artifact
+digest, so whoever controls the manifest URL controls code on the server. Installed vaults are pinned:
+the server verifies the saved copy at every start and loads it over loopback. The plugin registry,
+Settings and packaged desktop defaults carry provider and feature plugins only. Setup is in
+[Install another vault](../user/secrets.md#install-another-vault).
+
+An artifact that fails to load only makes its vault unavailable. A malformed variable or an ownership
+conflict in it stops the server from starting. The same trouble with installed vaults leaves the server
+running without them. Ownership outlives the selection: once a release has claimed a
+provider kind, another plugin ID cannot use that kind in the same T3 home, even after the variable is
+removed. Try a new plugin in a disposable home first.
+
+To package a vault, put its release in `vault.json` beside `node/`. There is no `web/`. Install the
+result with the digest that `pack` prints:
+
+```sh
+vp run --filter @t3tools/secret-provider-fixture build:federation
+t3 plugins pack examples/secret-provider-fixture/dist/federation ./vault
+t3 plugins vault install ./vault --lock-sha256 "$TRUSTED_LOCK_SHA256" --base-dir <disposable-home>
+```
+
+An installed vault cannot use the `t3/builtin` owner. Replacing the bundled 1Password driver still
+needs the variable. T3 versions without `t3 plugins vault` ignore the installed vaults.
 
 Build and exercise the independent vault fixture with:
 
@@ -1071,6 +1095,8 @@ Linux SDK package and archive names include the build machine's libc, for exampl
 
 Before importing native tools, read `feature-sdk.json` and call `featureSdkTargetProblem(descriptor, currentFeatureSdkTarget(process))` from the extracted SDK's `feature-sdk-target.mjs`. Stop if it returns a diagnostic. A matching build machine returns `undefined`. Reject older Linux descriptors without libc and hosts that cannot identify their libc. The [isolated consumer](../../scripts/fixtures/feature-sdk-consumer/build.mjs) shows the import order.
 
+The host uses the same libc check when it selects a companion build. It refuses to install or load a companion on a Linux host it cannot identify.
+
 ## Environment operations and host-drawn screens
 
 An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope, and can read the environment's own part of the declared `projectStorage` collections. It has no evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, and linked environments and delegated reads cannot, so return only what any of this environment's clients may see. An operation only reads. Make changes with a command.
@@ -1097,6 +1123,10 @@ screens: [
 ```
 
 A `link` opens another screen with its parameters. A `submit` reads the same screen again with every input's value, under its own parameters. Parameters come from the client, so check them. Fail with `{ message }` to tell the user why a screen cannot open. A view must fit the 64 KB operation limit, so page long text, as [the example](../../examples/plugin-thread-context/src/archiveServer.ts) does. [Screen contract](../../packages/contracts/src/pluginScreens.ts)
+
+A read that scans for a long time can answer in steps. When the request has `canContinue: true`, return what you have with `continues`, the parameters of the next step. T3 shows the view, reads the same screen again with those parameters and offers **Stop**, then **Resume**. Carry every total in the parameters, so a resumed read counts nothing twice. After 100 steps T3 waits for **Resume**. Without `canContinue`, answer in full and link to the rest, since an older client or server drops `continues`.
+
+Every read, and every step of one, carries `locale`, the language of the app that asked, such as `pt-BR`. T3 draws your text as it is, so answer in that language, or in English when you do not have it or `locale` is missing. Two clients of one server can ask in different languages, so never keep the language between requests. Leave text out of `continues` and of a command's parameters, since the next request can come in another language. A command gets no `locale`.
 
 ### Change something for the whole environment
 
@@ -1191,4 +1221,4 @@ An embedded build with OTA updates disabled reports no `runtimeVersion` to JS. T
 
 ## Remaining limits
 
-Feature operations support individual thread reads. Mutations, streams, signatures and code isolation are outside this pilot.
+Plugin releases are not signed, and T3 does not isolate their code. Plugins run as trusted code.

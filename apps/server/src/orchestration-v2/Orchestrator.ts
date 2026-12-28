@@ -9527,8 +9527,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
-      readonly preserveQueueHold: boolean;
+      readonly preserveQueueHold?: boolean;
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
+      readonly holdFollowUp?: boolean;
     },
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
@@ -10880,6 +10881,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         stoppedFollowUp ||
+        options?.holdFollowUp === true ||
         steerFollowUpSource?.status === "cancelled" ||
         stoppingRun !== undefined ||
         (heldRunsToRelease.length === 0 &&
@@ -21573,6 +21575,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     pendingRestartStop: PendingRestartStop | undefined,
     selectedPolicy: ThreadPolicyBinding | undefined,
     stoppedChildren: ReadonlyArray<StoppedChild> = [],
+    holdFollowUp = false,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -22004,7 +22007,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
-        cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
+        cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects, {
+          holdFollowUp,
+        });
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }
@@ -22571,6 +22576,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   creationSource: "mcp" as const,
                 }
               : undefined;
+    // A restart can requeue an unread steer before its plugin starts. The steer was admitted when it
+    // was sent, so it waits in the held queue. Delegated wakes retry until delivered instead, and
+    // launch notices are requeued with the next send.
+    const canHoldFollowUp =
+      command.type === "message.dispatch" &&
+      command.steerFollowUpOfRunId !== undefined &&
+      command.delegatedCompletion === undefined &&
+      command.notification === undefined;
+    let holdFollowUp = false;
     // These commands can promote queued work before dispatchOnce runs.
     if (
       command.type === "message.dispatch" ||
@@ -22580,11 +22594,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       checkedPolicyThreads.add(command.threadId);
       const thread = yield* findThread(command.threadId);
-      if (thread !== null)
-        policyPins.set(
-          command.threadId,
-          yield* resolveThreadPolicy(command.threadId, yield* loadPolicy(thread)),
+      if (thread !== null) {
+        const policy = yield* resolveThreadPolicy(command.threadId, yield* loadPolicy(thread)).pipe(
+          Effect.result,
         );
+        if (Result.isSuccess(policy)) policyPins.set(command.threadId, policy.success);
+        else if (canHoldFollowUp) holdFollowUp = true;
+        else return yield* policy.failure;
+      }
     }
     if (
       routingMessage !== undefined &&
@@ -22655,6 +22672,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       pendingRestartStop,
       selectedPolicy?.binding,
       stoppedChildren,
+      holdFollowUp,
     ).pipe(
       Effect.flatMap((planned) =>
         Effect.gen(function* () {
@@ -22894,7 +22912,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     for (const threadId of policyThreadIds) {
-      if (policyPins.has(threadId)) continue;
+      if (policyPins.has(threadId) || (holdFollowUp && checkedPolicyThreads.has(threadId)))
+        continue;
       const thread = yield* findThread(threadId);
       if (thread !== null)
         policyPins.set(threadId, yield* resolveThreadPolicy(threadId, yield* loadPolicy(thread)));

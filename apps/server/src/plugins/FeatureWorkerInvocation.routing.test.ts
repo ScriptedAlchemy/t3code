@@ -179,6 +179,8 @@ it.live("routes an explicit repository id to the issuing thread's project and re
       "engine",
       input,
       a.workspaceRoot,
+      expect.anything(),
+      a.workspaceRoot,
     );
   }).pipe(Effect.provide(testLayer)),
 );
@@ -198,6 +200,8 @@ it.live.each(["worktree", "workspace"] as const)(
         "project",
         "engine",
         input,
+        undefined,
+        expect.anything(),
       );
     }).pipe(Effect.provide(testLayer)),
 );

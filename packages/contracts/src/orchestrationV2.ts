@@ -1727,6 +1727,11 @@ export function isQueuedProviderThreadPlaceholder(
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
+  /**
+   * The subagent thread that asked, when its provider reported it and another thread owns the
+   * request. Attribution only: the owning thread still answers. Absent means not recorded.
+   */
+  initiatorThreadId: Schema.optional(ThreadId),
   providerTurnId: Schema.NullOr(ProviderTurnId),
   nativeRequestRef: Schema.NullOr(OrchestrationV2ProviderRef),
   kind: Schema.Union([
@@ -2020,6 +2025,14 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   status: Schema.Literals(["ready", "missing", "error", "stale"]),
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),
   filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+  /** Immutable provenance for tree evidence. Baselines and older captures may omit it. */
+  treeObservation: Schema.optionalKey(
+    Schema.Struct({
+      projectId: ProjectId,
+      checkout: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+      commit: Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)),
+    }),
+  ),
   capturedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;

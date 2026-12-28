@@ -553,27 +553,34 @@ describe("verified project worker resources", () => {
     ),
   );
 
-  it.live("streams query-v1 followups and refuses a one-shot open for that resource", () =>
-    live(
-      Effect.gen(function* () {
-        const { worker, add, prepare } = yield* setup();
-        const resource = yield* add("query", "query.mjs", query, { protocol: "query-v1" });
-        const prepared = yield* prepare([resource]);
-        const resources = prepared.bind(worker, () => true, yield* Effect.scope);
-        expect(resources.queryInputLimit("query")).toBe(resource.maxInputBytes);
-        expect(
-          yield* resources
-            .openQuery("query", Stream.make('"first"\n', '"second"\n'))
-            .pipe(Stream.runCollect),
-        ).toEqual([
-          { input: "first", launchInput: null },
-          { input: "second", launchInput: null },
-        ]);
-        expect((yield* resources.open("query", null).pipe(Stream.runDrain, Effect.flip)).code).toBe(
-          "unavailable",
-        );
-      }),
-    ),
+  it.live.each(["query-v1", "query-v2", "query-v3"] as const)(
+    "streams %s followups only",
+    (protocol) =>
+      live(
+        Effect.gen(function* () {
+          const { worker, add, prepare } = yield* setup();
+          const resource = yield* add("query", "query.mjs", query, {
+            protocol,
+            maxInputBytes: 8192,
+          });
+          const prepared = yield* prepare([resource]);
+          const resources = prepared.bind(worker, () => true, yield* Effect.scope);
+          expect(resources.queryInputLimit("query")).toBe(resource.maxInputBytes);
+          expect(resources.queryReadsFiles("query")).toBe(protocol !== "query-v1");
+          expect(resources.queryReadsBytes("query")).toBe(protocol === "query-v3");
+          expect(
+            yield* resources
+              .openQuery("query", Stream.make('"first"\n', '"second"\n'))
+              .pipe(Stream.runCollect),
+          ).toEqual([
+            { input: "first", launchInput: null },
+            { input: "second", launchInput: null },
+          ]);
+          expect(
+            (yield* resources.open("query", null).pipe(Stream.runDrain, Effect.flip)).code,
+          ).toBe("unavailable");
+        }),
+      ),
   );
 
   it.live("restages a worker once after its temporary directory is deleted", () =>

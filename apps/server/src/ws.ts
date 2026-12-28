@@ -482,6 +482,7 @@ const withSettingsIssues = (
 
 interface FeaturePluginsUpdated {
   readonly externalHistory: boolean;
+  readonly modelEvaluations: boolean;
   readonly type: "featurePluginsUpdated";
   readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
   readonly distributionDefaultAvailable: boolean | undefined;
@@ -643,6 +644,7 @@ const withLateConfigDiscovery = <E, R>(
             const { externalHistory, ...capabilities } = current.environment.capabilities;
             if (
               event.externalHistory === (externalHistory === 1) &&
+              event.modelEvaluations === (capabilities.modelEvaluations === true) &&
               event.featurePlugins === (current.featurePlugins ?? event.featurePlugins) &&
               event.distributionDefaultAvailable === available
             )
@@ -654,6 +656,7 @@ const withLateConfigDiscovery = <E, R>(
                 capabilities: {
                   ...capabilities,
                   ...(event.externalHistory && { externalHistory: 1 as const }),
+                  modelEvaluations: event.modelEvaluations,
                   skillsLibrary: SkillsLibrary.available(event.featurePlugins),
                 },
               },
@@ -3161,11 +3164,13 @@ export const layerServerConfigWsRpc = (options: {
               )
                 ? featureRuntime.catalogChanges.pipe(
                     Stream.mapEffect((featurePlugins) =>
-                      Effect.map(
+                      Effect.zipWith(
                         featureRuntime.distributionThreadPolicyDefaultAvailable,
-                        (distributionDefaultAvailable) => ({
+                        serverEnvironment.getDescriptor,
+                        (distributionDefaultAvailable, { capabilities }) => ({
                           type: "featurePluginsUpdated" as const,
                           externalHistory: Boolean(featureRuntime.historySearch?.()),
+                          modelEvaluations: capabilities.modelEvaluations === true,
                           featurePlugins,
                           distributionDefaultAvailable,
                         }),
@@ -4110,6 +4115,8 @@ const layerWsRpc = (
           [WS_METHODS.pluginsGenerationUsage]: () => FeatureProviderDispatches.usageToday(sql),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
+          [WS_METHODS.pluginsWatchProjectCollection]: (input) =>
+            featureRuntime.watchProjectCollection(input, currentSession),
           [WS_METHODS.pluginsPreviewWatch]: (input) =>
             featurePreviews.watch(input.environmentId, currentSession),
           [WS_METHODS.pluginsPreviewClick]: (input) => featurePreviews.click(input, currentSession),
@@ -5510,9 +5517,7 @@ const layerWsRpc = (
             vcsStatusBroadcaster.refreshBranchStatus(input).pipe(Effect.asVoid),
           [WS_METHODS.subscribeWorktreeSetup]: (input) => worktreeSetupTracker.stream(input),
           [WS_METHODS.worktreeSetupCancel]: (input) =>
-            worktreeSetupTracker
-              .cancel(input.threadId)
-              .pipe(Effect.map((cancelled) => ({ cancelled }))),
+            worktreeSetupTracker.cancel(input.threadId, input.attemptId),
           [WS_METHODS.vcsRefreshStatus]: (input) =>
             vcsStatusBroadcaster
               .refreshStatus(input.cwd, { localOnly: input.localOnly ?? false })

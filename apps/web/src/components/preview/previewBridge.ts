@@ -24,8 +24,8 @@ export const previewBridge = nativePreviewBridge
   ? {
       ...nativePreviewBridge,
       navigate: async (tabId: string, url: string) => {
-        await nativePreviewBridge.navigate(tabId, url);
-        guestRequests.get(tabId)?.(url);
+        const loaded = await nativePreviewBridge.navigate(tabId, url);
+        return guestRequests.get(tabId)?.(url) || loaded;
       },
       refresh: async (tabId: string) => {
         if (!guestRequests.get(tabId)?.()) await nativePreviewBridge.refresh(tabId);

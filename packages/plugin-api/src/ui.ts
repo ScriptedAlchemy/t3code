@@ -369,6 +369,10 @@ export interface PluginSearchRequest {
 export interface PluginSearchPage {
   readonly results: ReadonlyArray<PluginSearchResult>;
   readonly nextCursor?: string;
+  /** Plain text of up to 200 characters, such as what a search needs before it can find anything.
+   * Shown only when the whole palette has no matches. It is never a result, so Enter ignores it.
+   * Hosts without support ignore this field. */
+  readonly emptyMessage?: string;
 }
 
 export type PluginSearch = (request: PluginSearchRequest) => Promise<PluginSearchPage>;

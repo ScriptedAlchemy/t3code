@@ -9,8 +9,8 @@ import type {
   PeerLinkSummary,
 } from "@t3tools/contracts/peerLink";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
-import * as Option from "effect/Option";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import * as Option from "effect/Option";
 
 import {
   connectionErrorText,

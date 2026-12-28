@@ -323,6 +323,8 @@ export const layer = Layer.effect(
             workerId,
             resourceId,
             value,
+            undefined,
+            verifyCallback,
           );
           yield* verifyCallback;
           return yield* decodeJson(result);

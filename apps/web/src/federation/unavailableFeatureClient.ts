@@ -10,6 +10,8 @@ export const unavailableFeatureClient: FeatureClient = {
   invoke: async () => failed,
   subscriptionAvailability: () => unavailable,
   watch: async () => failed,
+  projectCollectionAvailability: () => unavailable,
+  watchProjectCollection: async () => failed,
   commandAvailability: () => unavailable,
   command: async (_identity, _domainId, _command, _input, { commandId }) => ({
     ...refused,

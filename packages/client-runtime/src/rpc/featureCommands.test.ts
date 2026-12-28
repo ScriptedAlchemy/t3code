@@ -573,7 +573,9 @@ describe("a change made from a plugin's screen", () => {
       expect(yield* press()).toMatchObject({ status: "failed", unanswered: { change } });
       // A plugin that stopped meanwhile says nothing about the first attempt.
       serve({ ...served, featurePlugins: [] });
-      expect(yield* press({ ...change })).toMatchObject({ unanswered: { change } });
+      // Nor does the app's language, which changes only what the plugin calls it.
+      const translated = { ...change, title: "Löschen" };
+      expect(yield* press(translated)).toMatchObject({ unanswered: { change: translated } });
       serve(served);
       expect(yield* press()).toEqual({ status: "done", message: "Deleted.", close: true });
       expect(yield* press()).toEqual({ status: "done" });
@@ -583,8 +585,10 @@ describe("a change made from a plugin's screen", () => {
       expect(sent[0]).toMatchObject({
         scope: { type: "environment", environmentId: scope.environmentId },
         confirmed: true,
-        input: { screenId: "note", parameters: { id: "one" } },
       });
+      // The server refuses a retry whose input differs at all.
+      for (const { input } of sent)
+        expect(input).toEqual({ screenId: "note", parameters: { id: "one" } });
     }),
   );
 

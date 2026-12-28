@@ -4,7 +4,7 @@ import {
   pickModelRoleSeat,
   resolveModelRoles,
   type ModelRoleEnvironment,
-} from "../provider/modelRoles.ts";
+} from "@t3tools/shared/modelRoles";
 import {
   providerConstraints,
   invalidOptionSelections,

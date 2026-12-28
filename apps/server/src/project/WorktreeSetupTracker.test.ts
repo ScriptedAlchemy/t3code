@@ -16,6 +16,7 @@ describe("WorktreeSetupTracker", () => {
       const tracker = yield* WorktreeSetupTracker.make;
       yield* tracker.begin({
         threadId,
+        runId: null,
         branch: "feature",
         baseRef: "main",
         stages: ["checkout", "fetch", "agent"],
@@ -50,6 +51,7 @@ describe("WorktreeSetupTracker", () => {
       const tracker = yield* WorktreeSetupTracker.make;
       yield* tracker.begin({
         threadId,
+        runId: null,
         branch: null,
         baseRef: null,
         stages: ["agent"],
@@ -78,6 +80,7 @@ describe("WorktreeSetupTracker", () => {
       const tracker = yield* WorktreeSetupTracker.make;
       yield* tracker.begin({
         threadId,
+        runId: null,
         branch: null,
         baseRef: "HEAD",
         stages: ["fetch", "checkout"],
@@ -103,15 +106,22 @@ describe("WorktreeSetupTracker", () => {
         Effect.forkChild,
       );
       yield* Deferred.await(started);
-      yield* tracker.begin({ threadId, branch: null, baseRef: null, stages: ["agent"], fiber });
+      yield* tracker.begin({
+        threadId,
+        runId: null,
+        branch: null,
+        baseRef: null,
+        stages: ["agent"],
+        fiber,
+      });
 
-      expect(yield* tracker.cancel(threadId)).toBe(true);
+      expect(yield* tracker.cancel(threadId)).toEqual({ cancelled: true });
       const exit = yield* Fiber.await(fiber);
       expect(Exit.hasInterrupts(exit)).toBe(true);
 
       yield* tracker.finish(threadId, "cancelled");
-      expect(yield* tracker.cancel(threadId)).toBe(false);
-      expect(yield* tracker.cancel(ThreadId.make("unknown"))).toBe(false);
+      expect(yield* tracker.cancel(threadId)).toEqual({ cancelled: false });
+      expect(yield* tracker.cancel(ThreadId.make("unknown"))).toEqual({ cancelled: false });
     }),
   );
 });

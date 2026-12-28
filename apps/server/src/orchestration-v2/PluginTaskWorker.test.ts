@@ -485,7 +485,10 @@ it.effect.each(["general", "generation"] as const)(
                   assert.isFalse(yield* revalidate("dispatch"));
                   latest = Effect.succeed(preparation);
                 } else {
-                  assert.notProperty(generationService, "withDispatchAdmission");
+                  const unavailable = yield* generationService
+                    .withDispatchAdmission(Effect.die("No dispatch to reserve"), models)
+                    .pipe(Effect.flip);
+                  assert.strictEqual(unavailable.code, "unavailable");
                 }
                 current = false;
                 const result = yield* Effect.result(models);
@@ -523,6 +526,7 @@ it.effect.each(["general", "generation"] as const)(
                     new FeatureGenerationError({ code: "unsupported", retryable: false }),
                   );
                 return FeatureGeneration.of({
+                  withDispatchAdmission: (_check, operation) => operation,
                   capabilities: unsupported,
                   generate: unsupported,
                   provider: {

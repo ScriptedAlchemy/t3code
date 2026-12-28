@@ -31,6 +31,8 @@ const thread = {
   unknown: ThreadId.make("thread:unknown-owner"),
   /** Owns R, which detaches and returns through events on C. */
   e: ThreadId.make("thread:e"),
+  /** Selected S and queued a message before S detached through an event on C. */
+  queued: ThreadId.make("thread:queued"),
   unrelated: ThreadId.make("thread:unrelated"),
 };
 const provider = {
@@ -39,6 +41,8 @@ const provider = {
   q: "provider:q",
   q2: "provider:q2",
   r: "provider:r",
+  s: "provider:s",
+  placeholder: "provider:placeholder",
   unrelated: "provider:unrelated",
 };
 const node = { n: "node:n", n2: "node:n2", m: "node:m" };
@@ -50,6 +54,7 @@ interface SeededSequences {
   readonly nodeArrival: number;
   readonly detach: number;
   readonly returned: number;
+  readonly detachAfterQueue: number;
   readonly newerSelection: number;
   readonly lastExecution: number;
   readonly streamMax: Readonly<Record<keyof typeof thread, number>>;
@@ -77,12 +82,13 @@ const seed = Effect.gen(function* () {
     providerThreadId: string,
     appThreadId: string | null,
     ownerNodeId: string | null = null,
+    status: Fixtures.EvidenceProviderThreadStatus = "active",
   ) =>
     Fixtures.providerThreadUpdated(thread[stream], {
       providerThreadId,
       appThreadId,
       ownerNodeId,
-      status: "active",
+      status,
       eventId: eventId(),
     }).pipe(track(stream));
   const nodeEvent = (stream: keyof typeof thread, nodeId: string) =>
@@ -95,6 +101,8 @@ const seed = Effect.gen(function* () {
   const ownedByA = yield* providerEvent("a", provider.p, thread.a);
   const unrelatedOwned = yield* providerEvent("unrelated", provider.unrelated, thread.unrelated);
   yield* providerEvent("e", provider.r, thread.e);
+  yield* providerEvent("queued", provider.s, thread.queued);
+  yield* providerEvent("queued", provider.placeholder, thread.queued, null, "not_loaded");
   yield* selectOn("d", provider.q);
   yield* selectOn("unknown", provider.q2);
   yield* providerEvent("c", provider.q, null, node.n);
@@ -103,6 +111,7 @@ const seed = Effect.gen(function* () {
   const nodeArrival = yield* nodeEvent("c", node.n);
   const detach = yield* providerEvent("c", provider.r, null);
   const returned = yield* providerEvent("c", provider.r, thread.e);
+  const detachAfterQueue = yield* providerEvent("c", provider.s, null);
   const newerSelection = yield* providerEvent("c", provider.p2, thread.a);
   const lastExecution = yield* nodeEvent("c", node.m);
 
@@ -114,6 +123,7 @@ const seed = Effect.gen(function* () {
     d: provider.q,
     unknown: provider.q2,
     e: provider.r,
+    queued: provider.s,
     unrelated: provider.unrelated,
   };
   for (const key of Object.keys(thread) as Array<keyof typeof thread>) {
@@ -129,6 +139,8 @@ const seed = Effect.gen(function* () {
     [provider.q, null, node.n],
     [provider.q2, null, node.n2],
     [provider.r, thread.e, null],
+    [provider.s, null, null],
+    [provider.placeholder, thread.queued, null],
     [provider.unrelated, thread.unrelated, null],
   ];
   for (const [providerThreadId, threadId, ownerNodeId] of providerRows) {
@@ -136,7 +148,7 @@ const seed = Effect.gen(function* () {
       providerThreadId,
       threadId,
       ownerNodeId,
-      status: "active",
+      status: providerThreadId === provider.placeholder ? "not_loaded" : "active",
     });
   }
   for (const nodeId of [node.n, node.m]) {
@@ -155,6 +167,7 @@ const seed = Effect.gen(function* () {
     nodeArrival,
     detach,
     returned,
+    detachAfterQueue,
     newerSelection,
     lastExecution,
     streamMax,
@@ -265,6 +278,8 @@ it.effect(
           change(thread.c, seq.lastExecution, null),
           change(thread.d, seq.nodeArrival, seq.nodeArrival),
           change(thread.e, seq.lastExecution, seq.returned),
+          // The queued placeholder does not replace S, so losing S still counts.
+          change(thread.queued, seq.lastExecution, seq.detachAfterQueue),
           change(thread.unrelated, seq.lastExecution, null),
           change(thread.x, seq.ownedByA, seq.ownedByA),
         ].toSorted((left, right) => left.thread_id.localeCompare(right.thread_id)),
@@ -283,6 +298,7 @@ it.effect(
       // Foreign stale selections with a known owner are cleared.
       expectSelection(thread.x, null);
       expectSelection(thread.d, null);
+      expectSelection(thread.queued, null);
       // The owner's selection, the newer selection, a returned provider and unrelated threads stay.
       expectSelection(thread.a, provider.p2);
       expectSelection(thread.b, provider.p);

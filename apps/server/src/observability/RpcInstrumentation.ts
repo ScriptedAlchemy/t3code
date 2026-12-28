@@ -23,6 +23,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pluginsGenerationUsage]: "plugins",
   [WS_METHODS.pluginsCommand]: "plugins",
   [WS_METHODS.pluginsSubscribe]: "plugins",
+  [WS_METHODS.pluginsWatchProjectCollection]: "plugins",
   [WS_METHODS.pluginsPreviewWatch]: "plugins",
   [WS_METHODS.pluginsPreviewClick]: "plugins",
   [WS_METHODS.pluginsPreviewStop]: "plugins",

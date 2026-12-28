@@ -4,7 +4,7 @@ import { page } from "@rstest/browser";
 import { act, render } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
-import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 it.each(["textbox", "button"] as const)(
@@ -34,7 +34,7 @@ it.each(["textbox", "button"] as const)(
     await act(() =>
       (
         within(document.body).getByRole("textbox", {
-          name: accessibleName("Comment on lines 3", false),
+          name: "Comment on lines 3",
         }) as HTMLElement
       ).focus(),
     );

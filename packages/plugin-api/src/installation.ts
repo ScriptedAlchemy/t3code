@@ -1,5 +1,6 @@
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import {
   type DesktopPackagedPluginDefaults,
@@ -7,6 +8,7 @@ import {
   LocalFeatureInstallPointer,
   LocalProviderInstallPointer,
   ProviderInstallPointer,
+  VaultInstallPointer,
 } from "@t3tools/contracts/desktopBootstrap";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -44,17 +46,23 @@ import {
   type ActiveFeatureSelection,
   type BrowserFeatureRelease,
   type FeaturePluginRelease,
-  type InstalledFeatureSelection,
+  InstalledFeatureSelection,
 } from "./featureRelease.ts";
 import type { FeatureCompanionFiles } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 import { uiContributionId, validateUiReleaseCompatibility } from "./uiMetadata.ts";
 import {
+  BUILT_IN_PROVIDER_PLUGIN_ID,
   ProviderPluginSelection,
   ProviderPluginRelease,
   resolveRemoteProviderRelease,
   validateRemoteProviderUrl,
 } from "./release.ts";
+import {
+  type SecretProviderPluginRelease,
+  decodeSecretProviderPluginSelection,
+} from "./secretProviderRelease.ts";
+import { validateSecretProviderCompatibility } from "./secretProviderSharing.ts";
 
 export {
   MAX_METADATA_BYTES,
@@ -83,7 +91,11 @@ const Inventory = Schema.Struct({
   ...identityFields,
   platforms: Schema.NonEmptyArray(Schema.Literals(["linux", "darwin", "win32"])),
   architectures: Schema.NonEmptyArray(Schema.Literals(["arm64", "x64"])),
-  targets: Schema.Struct({ node: Schema.optionalKey(ArtifactPath), web: ArtifactPath }),
+  /** Only a vault has no web target. */
+  targets: Schema.Struct({
+    node: Schema.optionalKey(ArtifactPath),
+    web: Schema.optionalKey(ArtifactPath),
+  }),
   files: Schema.NonEmptyArray(
     Schema.Struct({
       path: ArtifactPath,
@@ -112,6 +124,7 @@ const Lock = Schema.Struct({
 const FEATURE_COMPANION_DECLARATION = "node/t3-companion.json";
 /** Operator pins by feature. Kept out of the activation record, which older versions must read. */
 const FEATURE_COMPANION_PINS = "companions.json";
+const DISABLED_FEATURE_DEFAULTS = "disabled-defaults.json";
 
 const FeatureCompanionDeclaration = Schema.Struct({
   format: Schema.Literal(1),
@@ -131,6 +144,16 @@ const FeatureCompanionPins = Schema.Struct({
 const decodeCompanionPins = Schema.decodeUnknownSync(FeatureCompanionPins);
 const encodeCompanionPins = Schema.encodeEffect(Schema.fromJsonString(FeatureCompanionPins));
 
+const DisabledFeatureDefaults = Schema.Struct({
+  format: Schema.Literal(1),
+  plugins: Schema.Array(ProviderPluginRelease.fields.pluginId),
+});
+const decodeDisabledDefaults = Schema.decodeUnknownSync(DisabledFeatureDefaults);
+const encodeDisabledDefaults = Schema.encodeEffect(Schema.fromJsonString(DisabledFeatureDefaults));
+const encodeFeatureSelection = Schema.encodeEffect(
+  Schema.fromJsonString(InstalledFeatureSelection),
+);
+
 const Activation = Schema.Struct({
   format: Schema.Literal(1),
   active: Schema.Unknown,
@@ -146,6 +169,7 @@ type CompanionPointer = Extract<LocalFeatureInstallPointer, { format: 2 }>;
 const decodeFeatureDistributionPointer = Schema.decodeUnknownSync(
   LocalFeatureInstallPointer.members[0],
 );
+const decodeVaultPointer = Schema.decodeUnknownSync(VaultInstallPointer);
 const decodePointer = Schema.decodeUnknownSync(ProviderInstallPointer);
 const decodeActivation = Schema.decodeUnknownSync(Activation);
 const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
@@ -161,8 +185,8 @@ interface VerifiedRelease {
 
 export type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" | "artifacts">;
 type LocalFeatureRelease = Extract<FeaturePluginRelease, { format: 1 | 2 }> | BrowserFeatureRelease;
-type LocalArtifactRelease = LocalRelease | BrowserFeatureRelease;
-type PluginKind = "provider" | "feature";
+type LocalArtifactRelease = LocalRelease | BrowserFeatureRelease | SecretProviderPluginRelease;
+type PluginKind = "provider" | "feature" | "vault";
 export interface LocalSelection<Release extends LocalArtifactRelease | FeaturePluginRelease> {
   readonly format: 1;
   readonly plugins: ReadonlyArray<{ readonly enabled: boolean; readonly release: Release }>;
@@ -250,6 +274,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
         return bytes;
       };
       if ("node" in artifacts) checkManifest(artifacts.node.entry, artifacts.node.expose);
+      if (!("web" in artifacts) || inventory.targets.web === undefined) return;
       const web = checkManifest(inventory.targets.web, artifacts.web.expose);
       if (!("node" in artifacts) && "effectVersion" in release) {
         validateBrowserEffectVersion(web, release.effectVersion);
@@ -277,6 +302,12 @@ export const verifyFeatureArtifact = (
   release: LocalFeatureRelease,
   inventorySha256: string,
 ) => verifyArtifact("feature", directory, release, inventorySha256);
+
+export const verifyVaultArtifact = (
+  directory: string,
+  release: SecretProviderPluginRelease,
+  inventorySha256: string,
+) => verifyArtifact("vault", directory, release, inventorySha256);
 
 const decodeWebShares = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -314,7 +345,8 @@ function validateInventory(
     inventory.pluginId !== release.pluginId ||
     inventory.releaseId !== release.releaseId ||
     node !== ("node" in artifacts ? artifacts.node.entry : undefined) ||
-    artifacts.web.entry !== `${WEB_INSTALLED_PREFIX}${digest}/${web}`
+    ("web" in artifacts ? artifacts.web.entry : undefined) !==
+      (web === undefined ? undefined : `${WEB_INSTALLED_PREFIX}${digest}/${web}`)
   ) {
     throw new Error("Inventory identity or target differs from the descriptor.");
   }
@@ -326,6 +358,9 @@ function validateInventory(
   }
   if (node === undefined && inventory.files.some(({ path }) => !path.startsWith("web/"))) {
     throw new Error("Browser-only artifacts must contain only web files.");
+  }
+  if (web === undefined && inventory.files.some(({ path }) => !path.startsWith("node/"))) {
+    throw new Error("Server-only artifacts must contain only node files.");
   }
   return validateArtifactPaths(inventory.files, remainingBytes, false);
 }
@@ -342,6 +377,13 @@ export const featureInstallationRoot = Effect.fn("FeatureInstallation.root")(fun
 ) {
   const path = yield* Path.Path;
   return path.join(stateDir, "feature-artifacts");
+});
+
+export const vaultInstallationRoot = Effect.fn("VaultInstallation.root")(function* (
+  stateDir: string,
+) {
+  const path = yield* Path.Path;
+  return path.join(stateDir, "vault-artifacts");
 });
 
 const readActivation = Effect.fn("PluginInstallation.readActivation")(
@@ -395,6 +437,8 @@ export const readFeatureActivation = (
   root: string,
   options?: { readonly recoverMalformed: boolean },
 ) => readActivation("feature", root, options);
+
+export const readVaultActivation = (root: string) => readActivation("vault", root);
 
 const readDistributionPointer = Effect.fn("PluginInstallation.readDistributionPointer")(function* <
   Pointer extends { readonly lockSha256: string },
@@ -504,6 +548,79 @@ export const readFeatureDistribution = Effect.fn("FeatureInstallation.readDistri
   ),
 );
 
+export const readVaultDistribution = Effect.fn("VaultInstallation.readDistribution")(
+  function* (root: string, pin: string) {
+    if (!isSha256(pin)) {
+      return yield* new ProviderInstallationError({ problem: "Expected a trusted SHA-256 pin." });
+    }
+    const pointer = yield* readDistributionPointer(root, pin, decodeVaultPointer);
+    return yield* verifyLocalVaultInstallation(root, pointer, "distribution");
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({ problem: "Cannot read vault distribution.", cause }),
+  ),
+);
+
+const verifyLocalVaultInstallation = Effect.fn("VaultInstallation.verifyLocal")(function* (
+  root: string,
+  pointer: VaultInstallPointer,
+  mode: InstallationMode,
+) {
+  const requested = yield* decodeMetadata("Invalid vault selection.", () =>
+    decodeSecretProviderPluginSelection(
+      JSON.parse(pointer.environment.T3CODE_SECRET_PROVIDER_PLUGINS),
+    ),
+  );
+  if (requested.plugins.some(({ release }) => release.pluginId === BUILT_IN_PROVIDER_PLUGIN_ID)) {
+    return yield* new ProviderInstallationError({
+      problem: "An installed vault plugin cannot replace a built-in one.",
+    });
+  }
+  const verified = yield* verifyLocalInstallation(
+    "vault",
+    root,
+    pointer,
+    requested,
+    mode,
+    validateSecretProviderCompatibility,
+  );
+  const { selection } = verified.installation;
+  const digests = new Map(verified.artifacts.map(({ release, digest }) => [release, digest]));
+  const plugins = selection.plugins.map((plugin) => {
+    const digest = digests.get(plugin.release);
+    if (digest === undefined) return plugin;
+    const { node } = plugin.release.artifacts;
+    const entry = `${WEB_INSTALLED_PREFIX}${digest}/${node.entry}`;
+    return { ...plugin, release: { ...plugin.release, artifacts: { node: { ...node, entry } } } };
+  });
+  return {
+    ...verified,
+    installation: { ...verified.installation, selection: { ...selection, plugins } },
+  };
+});
+
+/** Verifies the saved vault selection offline. A damaged vault stays selected but disabled. */
+export const verifyVaultInstallation = Effect.fn("VaultInstallation.verify")(function* (
+  root: string,
+  input: unknown,
+) {
+  const pointer = yield* decodeMetadata("Invalid vault activation pointer.", () =>
+    decodeVaultPointer(input, strict),
+  );
+  return yield* verifyLocalVaultInstallation(root, pointer, "installed");
+});
+
+/** What a server starts with. Undefined when no vault was ever installed. */
+export const readVaultInstallation = Effect.fn("VaultInstallation.read")(function* (
+  stateDir: string,
+) {
+  const root = yield* vaultInstallationRoot(stateDir);
+  const activation = yield* readVaultActivation(root);
+  return activation && (yield* verifyVaultInstallation(root, activation.active)).installation;
+});
+
 const verifyLocalProviderInstallation = Effect.fn("ProviderInstallation.verifyLocal")(function* (
   root: string,
   pointer: LocalProviderInstallPointer,
@@ -601,7 +718,7 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
 const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
   function* <
     Release extends LocalArtifactRelease,
-    Pointer extends LocalProviderInstallPointer | LocalFeatureInstallPointer,
+    Pointer extends LocalProviderInstallPointer | LocalFeatureInstallPointer | VaultInstallPointer,
   >(
     kind: PluginKind,
     root: string,
@@ -652,6 +769,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
       const { release } = selected;
       const { artifacts: targets } = release;
       const node = "node" in targets ? targets.node : undefined;
+      const web = "web" in targets ? targets.web : undefined;
       const entry = locked.get(release.pluginId);
       const descriptorSha256 = yield* digest.digestHex(
         Digest.sha256,
@@ -661,9 +779,8 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
         !entry ||
         entry.releaseId !== release.releaseId ||
         entry.descriptorSha256 !== descriptorSha256 ||
-        !release.artifacts.web.entry.startsWith(
-          `${WEB_INSTALLED_PREFIX}${entry.inventorySha256}/web/`,
-        ) ||
+        (web !== undefined &&
+          !web.entry.startsWith(`${WEB_INSTALLED_PREFIX}${entry.inventorySha256}/web/`)) ||
         (node !== undefined && !node.entry.startsWith("node/"))
       ) {
         return yield* new ProviderInstallationError({
@@ -672,7 +789,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
       }
       yield* decodeMetadata(`Invalid ${kind} artifact path.`, () => {
         if (node !== undefined) assertArtifactPath(node.entry);
-        assertArtifactPath(release.artifacts.web.entry.slice(WEB_INSTALLED_PREFIX.length));
+        if (web !== undefined) assertArtifactPath(web.entry.slice(WEB_INSTALLED_PREFIX.length));
       });
       if (!selected.enabled) {
         plugins.push(selected);
@@ -804,7 +921,7 @@ const encodeActivation = Schema.encodeEffect(Schema.fromJsonString(Activation));
 const encodeLocalActivation = Effect.fn("PluginInstallation.encodeActivation")(
   function* (
     kind: PluginKind,
-    active: ProviderInstallPointer | FeatureInstallPointer,
+    active: ProviderInstallPointer | FeatureInstallPointer | VaultInstallPointer,
     previous: unknown,
   ) {
     const contents = yield* encodeActivation({
@@ -834,6 +951,9 @@ export const encodeProviderActivation = (active: ProviderInstallPointer, previou
 
 export const encodeFeatureActivation = (active: FeatureInstallPointer, previous: unknown) =>
   encodeLocalActivation("feature", active, previous);
+
+export const encodeVaultActivation = (active: VaultInstallPointer, previous: unknown) =>
+  encodeLocalActivation("vault", active, previous);
 
 export const PACKAGED_PLUGIN_DEFAULTS_DIR = "plugin-defaults";
 export const packagedPluginPinFile = (kind: PluginKind) => `t3code-${kind}-defaults.sha256`;
@@ -1250,6 +1370,138 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
   ),
 );
 
+/** Rewrites the entries of matching plugins. Unchanged entries keep their identity. */
+export const withFeaturesEnabled = Effect.fn("FeatureInstallation.withFeaturesEnabled")(function* (
+  current: Pick<
+    Effect.Success<ReturnType<typeof verifyFeatureInstallation>>,
+    "entries" | "requestedSelection"
+  >,
+  enabled: boolean,
+  matches: (pluginId: string) => boolean,
+) {
+  return yield* Effect.forEach(current.entries, (entry, index) => {
+    const plugin = current.requestedSelection.plugins[index]!;
+    if (plugin.enabled === enabled || !matches(plugin.release.pluginId)) {
+      return Effect.succeed(entry);
+    }
+    if (entry.format === 2) return Effect.succeed({ ...entry, enabled });
+    return encodeFeatureSelection({ format: 1, plugins: [{ ...plugin, enabled }] }).pipe(
+      Effect.map((selection) => ({
+        ...entry,
+        environment: { T3CODE_FEATURE_PLUGINS: selection },
+      })),
+    );
+  });
+});
+
+const readDisabledFeatureDefaults = Effect.fn("FeatureInstallation.readDisabledDefaults")(
+  function* (root: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(root, DISABLED_FEATURE_DEFAULTS);
+    if (!(yield* fs.exists(file))) return new Set<string>();
+    const { plugins } = yield* readPluginFile(file, MAX_METADATA_BYTES).pipe(
+      Effect.flatMap((bytes) =>
+        decodeMetadata("Invalid disabled plugin defaults.", () =>
+          decodeDisabledDefaults(parseJson(bytes), strict),
+        ),
+      ),
+    );
+    return new Set<string>(plugins);
+  },
+  Effect.mapError(
+    (cause) =>
+      new ProviderInstallationError({
+        problem: "Cannot read the disabled plugin defaults.",
+        cause,
+      }),
+  ),
+);
+
+/**
+ * Keeps a packaged default off while no user activation replaces the packaged selection.
+ * Call only while holding the feature activation lock.
+ */
+export const disableFeatureDefault = Effect.fn("FeatureInstallation.disableDefault")(function* (
+  root: string,
+  pluginId: string,
+) {
+  const path = yield* Path.Path;
+  const disabled = yield* readDisabledFeatureDefaults(root);
+  if (disabled.has(pluginId)) return;
+  yield* writeFileStringAtomically({
+    filePath: path.join(root, DISABLED_FEATURE_DEFAULTS),
+    contents: yield* encodeDisabledDefaults({ format: 1, plugins: [...disabled, pluginId] }),
+    mode: 0o600,
+  });
+});
+
+const withEntries = (
+  pointer: FeatureInstallPointer,
+  entries: ReadonlyArray<LocalFeatureInstallPointer>,
+): FeatureInstallPointer => {
+  const [first, ...rest] = entries;
+  return pointer.format === 2 && pointer.entries !== undefined
+    ? { ...pointer, entries: [first!, ...rest] }
+    : first!;
+};
+
+// Upstream has no pstack setting. A plugin cannot read host settings, so the host moves the retired
+// opt-out to the plugin selection once. Delete this with `migratePstackOptOut`.
+export const PSTACK_PLUGIN_ID = "t3/pstack";
+/** `previous` is the exact selection that still has to change once it can be read. */
+const PstackOptOut = Schema.fromJsonString(
+  Schema.Struct({ applied: Schema.Boolean, previous: Schema.optionalKey(Schema.Unknown) }),
+);
+const decodePstackOptOut = Schema.decodeUnknownEffect(PstackOptOut);
+const encodePstackOptOut = Schema.encodeEffect(PstackOptOut);
+const decodeSettings = Schema.decodeUnknownEffect(
+  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+export const readPstackSetting = Effect.fn("FeatureInstallation.readPstackSetting")(
+  function* (stateDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const raw = yield* fs.readFileString(path.join(stateDir, "settings.json"));
+    return (yield* decodeSettings(raw)).pstackEnabled;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+const pstackOptOutFile = (root: string) =>
+  Effect.map(Path.Path, (path) => path.join(root, "pstack-opt-out.json"));
+
+export const readPstackOptOut = Effect.fn("FeatureInstallation.readPstackOptOut")(
+  function* (root: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const file = yield* pstackOptOutFile(root);
+    if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) return undefined;
+    return yield* decodePstackOptOut(yield* fs.readFileString(file));
+  },
+  Effect.orElseSucceed((): typeof PstackOptOut.Type => ({ applied: false })),
+);
+
+/** Without a record, removes it. */
+export const savePstackOptOut = Effect.fn("FeatureInstallation.savePstackOptOut")(function* (
+  root: string,
+  optOut?: typeof PstackOptOut.Type,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const filePath = yield* pstackOptOutFile(root);
+  if (!optOut) return yield* fs.remove(filePath, { force: true });
+  const contents = yield* encodePstackOptOut(optOut);
+  yield* writeFileStringAtomically({ filePath, contents, mode: 0o600 });
+});
+
+/** The user turned pstack off, but the saved selection does not say so yet. */
+const isPstackOptOutPending = Effect.fnUntraced(function* (stateDir: string) {
+  const setting = yield* readPstackSetting(stateDir);
+  if (setting !== undefined && setting !== false) return false;
+  const optOut = yield* readPstackOptOut(yield* featureInstallationRoot(stateDir));
+  return optOut ? !optOut.applied : setting === false;
+});
+
 export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function* (
   stateDir: string,
 ) {
@@ -1259,6 +1511,30 @@ export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function*
     decodeFeaturePointer(activation.active, strict),
   );
 });
+
+/**
+ * The selection a desktop app keeps for its window and every backend it starts. It is read before
+ * the first backend can migrate a pstack opt-out, so it already includes that change.
+ */
+export const readFeatureLaunchPin = Effect.fn("FeatureInstallation.readLaunchPin")(
+  function* (stateDir: string) {
+    const pin = yield* readFeaturePin(stateDir);
+    if (pin === "none" || !(yield* isPstackOptOutPending(stateDir))) return pin;
+    const verified = yield* verifyFeatureInstallation(
+      yield* featureInstallationRoot(stateDir),
+      pin,
+    );
+    return withEntries(
+      pin,
+      yield* withFeaturesEnabled(verified, false, (id) => id === PSTACK_PLUGIN_ID),
+    );
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({ problem: "Cannot read feature activation.", cause }),
+  ),
+);
 
 export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(function* (
   stateDir: string,
@@ -1273,7 +1549,21 @@ export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(fun
     if (packagedDefaults === undefined) return undefined;
     const packaged = yield* readPackagedSelection("feature", packagedDefaults);
     if (packaged === undefined) return undefined;
-    return (yield* verifyFeatureInstallation(packaged.root, packaged.pointer)).installation;
+    const verified = yield* verifyFeatureInstallation(packaged.root, packaged.pointer);
+    const disabled = yield* readDisabledFeatureDefaults(yield* featureInstallationRoot(stateDir));
+    // A desktop window can read the defaults before the first backend has saved the opt-out.
+    if (yield* isPstackOptOutPending(stateDir)) disabled.add(PSTACK_PLUGIN_ID);
+    const entries = yield* withFeaturesEnabled(verified, false, (id) => disabled.has(id)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderInstallationError({ problem: "Cannot disable a packaged plugin.", cause }),
+      ),
+    );
+    if (entries.every((entry, index) => entry === verified.entries[index])) {
+      return verified.installation;
+    }
+    return (yield* verifyFeatureInstallation(packaged.root, withEntries(verified.pointer, entries)))
+      .installation;
   }
   const root = yield* featureInstallationRoot(stateDir);
   return (yield* verifyFeatureInstallation(root, pointer)).installation;

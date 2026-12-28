@@ -8,6 +8,7 @@ import {
   NodeId,
   ProjectId,
   ProviderSessionId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -22,9 +23,15 @@ import {
 import type { ProjectMutation } from "@t3tools/contracts/project";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  WorktreeSetupCancelInput,
+  WorktreeSetupCancelResult,
+  WorktreeSetupSnapshot,
+} from "@t3tools/contracts/worktreeSetup";
 import { assert, describe, expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -64,6 +71,7 @@ import {
   resumeThreadQueue,
   startThreadTurn,
   stopThreadSession,
+  stopWorktreeSetup,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -94,6 +102,12 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projectionRequests?: ThreadId[];
   readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
   readonly advertiseThreadStop?: boolean;
+  readonly worktreeSetup?: {
+    readonly latest: WorktreeSetupSnapshot | null;
+    readonly cancels: WorktreeSetupCancelInput[];
+    /** Set for a server that compares attempts. */
+    readonly result?: WorktreeSetupCancelResult;
+  };
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -117,6 +131,13 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
           projection: input.projection ?? v2Projection,
           resumed: false,
         };
+      }),
+    [WS_METHODS.subscribeWorktreeSetup]: () =>
+      Stream.succeed(input.worktreeSetup?.latest ?? null).pipe(Stream.concat(Stream.never)),
+    [WS_METHODS.worktreeSetupCancel]: (cancel: WorktreeSetupCancelInput) =>
+      Effect.sync(() => {
+        input.worktreeSetup?.cancels.push(cancel);
+        return input.worktreeSetup?.result ?? { cancelled: true };
       }),
     [WS_METHODS.projectsMutate]: (mutation: ProjectMutation) =>
       Effect.sync(() => {
@@ -143,6 +164,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         capabilities: {
           repositoryIdentity: true,
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
+          ...(input.worktreeSetup?.result ? { worktreeSetupAttemptCancel: true } : {}),
         },
       },
     } as never),
@@ -1038,6 +1060,142 @@ describe("V2 environment commands", () => {
               ],
         );
       }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  const stoppedSetup: WorktreeSetupSnapshot = {
+    threadId: v2ThreadId,
+    phase: "running",
+    startedAt: "2026-06-06T00:01:00.000Z",
+    endedAt: null,
+    branch: null,
+    baseRef: null,
+    worktreePath: null,
+    setupScript: null,
+    stages: [],
+    error: null,
+    sequence: 0,
+    attemptId: "attempt-a",
+  };
+  const replacementSetup = {
+    ...stoppedSetup,
+    attemptId: "attempt-b",
+    startedAt: "2026-06-06T00:03:00.000Z",
+  };
+  const setupRun: OrchestrationV2ThreadProjection["runs"][number] = {
+    id: RunId.make("run-setup"),
+    threadId: v2ThreadId,
+    ordinal: 1,
+    providerInstanceId: v2Projection.thread.providerInstanceId,
+    modelSelection: v2Projection.thread.modelSelection,
+    providerThreadId: null,
+    userMessageId: MessageId.make("message-setup"),
+    rootNodeId: null,
+    activeAttemptId: RunAttemptId.make("run-attempt-1"),
+    status: "running",
+    requestedAt: DateTime.makeUnsafe("2026-06-06T00:01:00.000Z"),
+    startedAt: null,
+    completedAt: null,
+    checkpointId: null,
+    contextHandoffId: null,
+    workspacePreparation: { type: "worktree", baseRef: "main" },
+  };
+  const laterRun = { ...setupRun, requestedAt: DateTime.makeUnsafe("2026-06-06T00:02:00.000Z") };
+  const retriedRun = { ...setupRun, activeAttemptId: RunAttemptId.make("run-attempt-2") };
+
+  it.effect.each<{
+    name: string;
+    /** What a server that compares attempts answers; omitted for an older server. */
+    answer?: WorktreeSetupCancelResult;
+    latest?: WorktreeSetupSnapshot | null;
+    run?: typeof setupRun;
+    knows?: "setup" | "setup and run" | "run";
+    sends: "nothing" | "interrupt" | "thread-wide cancel";
+  }>([
+    {
+      name: "interrupts the run its setup released",
+      answer: { cancelled: false, superseded: false, runId: setupRun.id },
+      sends: "interrupt",
+    },
+    {
+      name: "does nothing once the setup's run has finished",
+      answer: { cancelled: false, superseded: false, runId: setupRun.id },
+      run: { ...setupRun, status: "completed" },
+      sends: "nothing",
+    },
+    {
+      name: "leaves a replacement setup alone",
+      answer: { cancelled: false, superseded: true },
+      knows: "setup and run",
+      sends: "nothing",
+    },
+    {
+      name: "older server: interrupts the setup's own run",
+      latest: stoppedSetup,
+      sends: "interrupt",
+    },
+    {
+      name: "older server: finds the run after the setup is dropped",
+      latest: null,
+      sends: "interrupt",
+    },
+    {
+      name: "older server: leaves a replacement setup alone",
+      latest: replacementSetup,
+      run: laterRun,
+      sends: "nothing",
+    },
+    {
+      name: "older server: leaves a replacement's run alone after its setup is dropped",
+      latest: null,
+      run: laterRun,
+      sends: "nothing",
+    },
+    {
+      name: "older server: cancels a setup that has no run",
+      latest: stoppedSetup,
+      knows: "setup",
+      sends: "thread-wide cancel",
+    },
+    { name: "no setup shown: interrupts the run shown", knows: "run", sends: "interrupt" },
+    {
+      name: "no setup shown: leaves a retry alone",
+      run: retriedRun,
+      knows: "run",
+      sends: "nothing",
+    },
+  ])("Stop during setup: $name", ({ answer, latest = null, run, knows = "setup", sends }) =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const cancels: WorktreeSetupCancelInput[] = [];
+      const supervisor = yield* makeSupervisor({
+        commands,
+        projects: [],
+        projection: {
+          ...v2Projection,
+          runs: sends === "thread-wide cancel" ? [] : [run ?? setupRun],
+        },
+        worktreeSetup: { latest, cancels, ...(answer ? { result: answer } : {}) },
+      });
+
+      yield* stopWorktreeSetup({
+        threadId: v2ThreadId,
+        setup: knows === "run" ? null : stoppedSetup,
+        run: knows === "setup" ? null : setupRun,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands).toEqual(
+        sends === "interrupt"
+          ? [expect.objectContaining({ type: "run.interrupt", runId: setupRun.id })]
+          : [],
+      );
+      expect(cancels).toEqual(
+        answer
+          ? [{ threadId: v2ThreadId, attemptId: "attempt-a" }]
+          : sends === "thread-wide cancel"
+            ? [{ threadId: v2ThreadId }]
+            : [],
+      );
+    }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect(

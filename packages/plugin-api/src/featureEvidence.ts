@@ -5,6 +5,7 @@ import {
   OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { PluginOperationScope } from "@t3tools/contracts/plugins";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   PullRequestActivity,
   PullRequestChecks,
@@ -37,8 +38,16 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to file names and sizes in a project folder that is not in a Git repository. */
   projectFolder: Schema.optionalKey(Schema.Literal(true)),
+  /** Require invocation-scoped repository exclusion decisions for query-v2 workers. */
+  checkoutExclusions: Schema.optionalKey(Schema.Literal(true)),
+  /** Require the bounded latest compaction read (version 3). */
+  latestCompaction: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to `FeatureProjectEvidence` in operations and context: every thread of the project. */
   projectThreads: Schema.optionalKey(Schema.Literal(true)),
+  /** Require support for filtering turn items to user and assistant messages before paging. */
+  messageTurnItems: Schema.optionalKey(Schema.Literal(true)),
+  /** Opt in to verifying exact file versions in the operation’s authorized checkout (v3). */
+  checkpointFileVersions: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 
@@ -81,9 +90,9 @@ export const FeatureEvidenceQuery = Schema.Struct({
   activeOnly: Schema.optionalKey(Schema.Literal(true)),
   /** Version 3, turn-item only. File changes include checkpoints. Active tools
    * include open edits, commands, searches and dynamic tools. Finished tools
-   * exclude edits. Compactions include every observed status. */
+   * exclude edits. Compactions and messages include every observed status. */
   turnItemFilter: Schema.optionalKey(
-    Schema.Literals(["file-changes", "active-tools", "finished-tools", "compactions"]),
+    Schema.Literals(["file-changes", "active-tools", "finished-tools", "compactions", "messages"]),
   ),
   /** Version 3, message only. Requires the evidence revision. Sender IDs describe provenance. */
   messageMetadata: Schema.optionalKey(Schema.Literal(true)),
@@ -120,7 +129,7 @@ export const FeatureEvidencePage = Schema.Struct({
       runId: Schema.NullOr(RunId),
       characters: position,
       message: Schema.optionalKey(messageMetadata),
-      /** Opaque body revision on filtered tool and file rows. Compare within the same binding and item ID. */
+      /** Opaque body revision on filtered tool, file and message turn item rows. Compare within the same binding and item ID. */
       recordRevision: Schema.optionalKey(turnItemRecordRevision),
       /** Available on filtered compaction rows without materializing the provider summary. */
       turnItemStatus: Schema.optionalKey(OrchestrationV2TurnItemStatus),
@@ -131,6 +140,23 @@ export const FeatureEvidencePage = Schema.Struct({
   completeness: Schema.Literals(["complete", "more"]),
 });
 export type FeatureEvidencePage = typeof FeatureEvidencePage.Type;
+
+export const FeatureLatestCompactionQuery = Schema.Struct({ revision });
+export type FeatureLatestCompactionQuery = typeof FeatureLatestCompactionQuery.Type;
+
+export const FeatureLatestCompaction = Schema.Union([
+  Schema.TaggedStruct("absent", { revision }),
+  Schema.TaggedStruct("unavailable", { revision }),
+  Schema.TaggedStruct("ambiguous", { revision, updatedAt: IsoDateTime }),
+  Schema.TaggedStruct("observed", {
+    revision,
+    updatedAt: IsoDateTime,
+    status: OrchestrationV2TurnItemStatus,
+    /** Null when the original provider instance cannot be established across restarts. */
+    providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  }),
+]);
+export type FeatureLatestCompaction = typeof FeatureLatestCompaction.Type;
 
 export const FeatureEvidenceRecordQuery = Schema.Struct({
   kind: FeatureEvidenceKind,
@@ -251,6 +277,26 @@ export const FeatureLinkedPullRequestQuery = Schema.Struct({
 export type FeatureLinkedPullRequestQuery = typeof FeatureLinkedPullRequestQuery.Type;
 
 const gitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+
+export const FeatureCheckpointFileVersionQuery = Schema.Struct({
+  revision,
+  /** The binding returned by `readCheckoutIdentity` for this workspace revision. */
+  checkoutBinding: sha256,
+  /** A literal, checkout-relative Git path with forward slashes. */
+  path: Schema.NonEmptyString.check(Schema.isMaxLength(4_096)),
+  /** Git blob object ID of the exact bytes, computed without clean filters. */
+  blobOid: gitObjectId,
+});
+export type FeatureCheckpointFileVersionQuery = typeof FeatureCheckpointFileVersionQuery.Type;
+
+export const FeatureCheckpointFileVersion = Schema.Union([
+  Schema.TaggedStruct("match", { observationId: sha256, capturedAt: IsoDateTime }),
+  Schema.TaggedStruct("no-match", {}),
+  Schema.TaggedStruct("partial", {}),
+  Schema.TaggedStruct("stale", {}),
+  Schema.TaggedStruct("unavailable", {}),
+]);
+export type FeatureCheckpointFileVersion = typeof FeatureCheckpointFileVersion.Type;
 
 /** A commit the code host named for this part, or explicitly none. Never inferred from a branch. */
 export const FeatureLinkedPullRequestRevision = Schema.Union([
@@ -373,12 +419,22 @@ export class FeatureEvidence extends Context.Service<
     /**
      * Canonical records owned by this thread, ordered by id; inherited fork history is excluded.
      * Version 3 adds execution records; a provider without appThreadId belongs through its owner node.
-     * Requests stay owned by this scope; node ancestry identifies implicated work, not request authority.
+     * This scope owns its requests; node ancestry and initiatorThreadId (who asked) grant no authority.
      * runId filters apply only to message/run/turn-item/node/subagent.
      */
     readonly query: (
       query: FeatureEvidenceQuery,
     ) => Effect.Effect<FeatureEvidencePage, FeatureEvidenceError>;
+    /** A match proves that an authorized checkpoint saved these bytes. It gives no authorship.
+     * A no-match covers the retained checkpoints of this checkout and thread. */
+    readonly readCheckpointFileVersion?: (
+      query: FeatureCheckpointFileVersionQuery,
+    ) => Effect.Effect<FeatureCheckpointFileVersion, FeatureEvidenceError>;
+    /** The newest persisted compaction status at this revision. Same-time status conflicts
+     * are ambiguous. Requires `evidence.latestCompaction` and version 3. */
+    readonly readLatestCompaction?: (
+      query: FeatureLatestCompactionQuery,
+    ) => Effect.Effect<FeatureLatestCompaction, FeatureEvidenceError>;
     /**
      * Concatenate slices before decoding the public OrchestrationV2…Json schema for the kind.
      * Offsets count Unicode code points; follow nextOffset rather than JavaScript string.length.
