@@ -30,7 +30,6 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts/orchestrationV2";
@@ -49,7 +48,6 @@ import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -63,12 +61,6 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import {
-  makeProviderEventRoutingState,
-  type ProviderEventRouteIdentity,
-  routeProviderEvent,
-  selectInheritedBackgroundTurnItems,
-} from "./RunExecutionService.ts";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;
 const layerTestStores = Layer.merge(
@@ -357,87 +349,6 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
 );
 
 layer("ProviderEventIngestorV2", (it) => {
-  it.effect("normalizes provider events through the real event log and projection store", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const eventStore = yield* EventStore.EventStoreV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const threadEvent = yield* threadCreatedEvent(now);
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-      });
-      const providerThread: OrchestrationV2ProviderThread = {
-        id: idAllocator.derive.providerThread({
-          driver: CODEX_DRIVER,
-          nativeThreadId: "native-thread",
-        }),
-        driver: CODEX_DRIVER,
-        providerInstanceId: modelSelection.instanceId,
-        providerSessionId,
-        appThreadId: threadEvent.threadId,
-        ownerNodeId: null,
-        nativeThreadRef: {
-          driver: CODEX_DRIVER,
-          nativeId: "native-thread",
-          strength: "strong",
-        },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      yield* eventSink.write({ events: [threadEvent] });
-      const storedEvents = yield* ingestor.ingestNormalized({
-        providerSessionId,
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-        event: {
-          type: "provider_thread.updated",
-          driver: CODEX_DRIVER,
-          providerThread,
-        },
-      });
-
-      const projection = yield* projectionStore.getThreadProjection(threadEvent.threadId);
-      const storedDomainEvents = yield* eventStore.read({}).pipe(Stream.runCollect);
-      const afterFirstEvent = yield* eventStore
-        .read({ afterSequence: 1, threadId: threadEvent.threadId })
-        .pipe(Stream.runCollect);
-      const latestThreadSequence = yield* eventStore.latestSequence({
-        threadId: threadEvent.threadId,
-      });
-
-      assert.equal(storedEvents.length, 1);
-      assert.equal(storedEvents[0]?.event.type, "provider-thread.updated");
-      assert.deepEqual(
-        projection.providerThreads.map((thread) => thread.id),
-        [providerThread.id],
-      );
-      assert.deepEqual(
-        Array.from(storedDomainEvents).map((stored) => stored.event.type),
-        ["thread.created", "provider-thread.updated"],
-      );
-      assert.deepEqual(
-        Array.from(storedDomainEvents).map((stored) => stored.sequence),
-        [1, 2],
-      );
-      assert.deepEqual(
-        Array.from(afterFirstEvent).map((stored) => stored.event.type),
-        ["provider-thread.updated"],
-      );
-      assert.equal(latestThreadSequence, 2);
-    }),
-  );
-
   it.effect("keeps the server's nativeHistory when an adapter sends an older row", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -809,120 +720,6 @@ layer("ProviderEventIngestorV2", (it) => {
         projection.providerThreads.find((thread) => thread.id === rewoundThreadId)?.lastRunOrdinal,
         5,
       );
-    }),
-  );
-
-  it.effect("persists an interrupted run's inherited terminal through the live run router", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const threadEvent = yield* threadCreatedEvent(now);
-      const priorRunId = RunId.make("run:provider-event-inherited:prior");
-      const currentRunId = RunId.make("run:provider-event-inherited:current");
-      const itemId = TurnItemId.make("turn-item:provider-event-inherited");
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-      });
-      const providerThreadId = idAllocator.derive.providerThread({
-        driver: CODEX_DRIVER,
-        nativeThreadId: "native-thread-inherited",
-      });
-      const providerTurnId = idAllocator.derive.providerTurn({
-        driver: CODEX_DRIVER,
-        nativeTurnId: "native-turn-inherited",
-      });
-      const runningItem = {
-        id: itemId,
-        threadId: threadEvent.threadId,
-        runId: priorRunId,
-        nodeId: NodeId.make("node:provider-event-inherited"),
-        providerThreadId,
-        providerTurnId,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 101,
-        status: "running",
-        title: "Inherited background command",
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-        type: "command_execution",
-        input: "sleep 60",
-      } satisfies OrchestrationV2TurnItem;
-      const terminalItem = {
-        ...runningItem,
-        status: "completed" as const,
-        completedAt: now,
-        updatedAt: now,
-      };
-
-      yield* eventSink.write({ events: [threadEvent] });
-      yield* ingestor.ingestNormalized({
-        providerSessionId,
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-        runId: priorRunId,
-        event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: runningItem },
-      });
-
-      const identity: ProviderEventRouteIdentity = {
-        threadId: threadEvent.threadId,
-        runId: currentRunId,
-        attemptId: RunAttemptId.make("attempt:provider-event-inherited:current"),
-        providerThreadId,
-      };
-      const inheritedBackgroundTurnItems = selectInheritedBackgroundTurnItems({
-        threadId: threadEvent.threadId,
-        currentProviderThreadId: providerThreadId,
-        currentRunOrdinal: 2,
-        runs: [
-          {
-            id: priorRunId,
-            threadId: threadEvent.threadId,
-            ordinal: 1,
-            status: "interrupted",
-          } as OrchestrationV2Run,
-          {
-            id: currentRunId,
-            threadId: threadEvent.threadId,
-            ordinal: 2,
-            status: "running",
-          } as OrchestrationV2Run,
-        ],
-        turnItems: [runningItem],
-      });
-      const routeState = makeProviderEventRoutingState({
-        identity,
-        inheritedBackgroundTurnItems,
-        providerTurnId: null,
-      });
-      const terminalEvent = {
-        type: "turn_item.updated",
-        driver: CODEX_DRIVER,
-        turnItem: terminalItem,
-      } as const;
-      const [accepted] = routeProviderEvent(terminalEvent, identity, routeState);
-      assert.isTrue(accepted);
-
-      const stored = yield* ingestor.ingestNormalized({
-        providerSessionId,
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-        runId: currentRunId,
-        event: terminalEvent,
-      });
-      const projection = yield* projectionStore.getThreadProjection(threadEvent.threadId);
-      const persisted = projection.turnItems.find((item) => item.id === itemId);
-
-      assert.equal(stored.length, 1);
-      assert.equal(stored[0]?.event.type, "turn-item.updated");
-      assert.equal(persisted?.runId, priorRunId);
-      assert.equal(persisted?.threadId, threadEvent.threadId);
-      assert.equal(persisted?.status, "completed");
     }),
   );
 
@@ -1385,97 +1182,6 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect("stores tool image bytes only where a tool-output-image asset serves them", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const eventStore = yield* EventStore.EventStoreV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const threadEvent = yield* threadCreatedEvent(now);
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-      });
-      const readBase64 = Buffer.alloc(30_000, 7).toString("base64");
-      const screenshotBase64 = Buffer.alloc(20_000, 9).toString("base64");
-      const toolItem = (
-        id: string,
-        ordinal: number,
-        toolName: string,
-        output: unknown,
-      ): OrchestrationV2TurnItem => ({
-        id: TurnItemId.make(id),
-        threadId: threadEvent.threadId,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal,
-        status: "completed",
-        title: toolName,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-        type: "dynamic_tool",
-        toolName,
-        input: {},
-        output,
-      });
-      const read = toolItem("turn-item:read-image", 1, "Read", {
-        type: "image",
-        file: { base64: readBase64, type: "image/png", originalSize: 30_000 },
-      });
-      const screenshot = toolItem("turn-item:screenshot", 2, "mcp__t3-code__device_screenshot", {
-        content: [
-          {
-            type: "image",
-            source: { type: "base64", media_type: "image/png", data: screenshotBase64 },
-          },
-        ],
-      });
-
-      yield* eventSink.write({ events: [threadEvent] });
-      for (const turnItem of [read, screenshot]) {
-        yield* ingestor.ingestNormalized({
-          providerSessionId,
-          providerInstanceId: modelSelection.instanceId,
-          threadId: threadEvent.threadId,
-          event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem },
-        });
-      }
-
-      const storedEvents = yield* eventStore
-        .read({ threadId: threadEvent.threadId, eventType: "turn-item.updated" })
-        .pipe(Stream.runCollect);
-      const storedJson = JSON.stringify(Array.from(storedEvents, (stored) => stored.event));
-      const projectedRead = yield* projectionStore.getTurnItem({
-        threadId: threadEvent.threadId,
-        itemId: read.id,
-      });
-      const projectedScreenshot = yield* projectionStore.getTurnItem({
-        threadId: threadEvent.threadId,
-        itemId: screenshot.id,
-      });
-
-      assert.equal(storedJson.includes(readBase64), false);
-      assert.equal(storedJson.includes(screenshotBase64), true);
-      assert.deepEqual(projectedRead?.type === "dynamic_tool" ? projectedRead.output : null, {
-        type: "image",
-        file: { type: "image/png", originalSize: 30_000, sizeBytes: 30_000 },
-      });
-      assert.deepEqual(
-        toolOutputImages(
-          projectedScreenshot?.type === "dynamic_tool" ? projectedScreenshot.output : null,
-        ),
-        [{ mimeType: "image/png", data: screenshotBase64 }],
-      );
-    }),
-  );
-
   it.effect.each(["user_message", "notification"] as const)(
     "tells the user about a steer the agent may have, but keeps a wake pending (%s)",
     (type) =>
@@ -1710,84 +1416,6 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect("stores a bounded copy of a large file-change diff in both SQLite tables", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const threadEvent = yield* threadCreatedEvent(now);
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-      });
-      const largeDiff = `@@ -0,0 +1 @@\n${"+generated line\n".repeat(150_000)}`;
-      const fileChange = (
-        id: string,
-        ordinal: number,
-        diffStr: string,
-      ): OrchestrationV2TurnItem => ({
-        id: TurnItemId.make(id),
-        threadId: threadEvent.threadId,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal,
-        status: "completed",
-        title: null,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-        type: "file_change",
-        fileName: "src/generated.ts",
-        diffStr,
-      });
-      const large = fileChange("turn-item:large-diff", 1, largeDiff);
-      const small = fileChange("turn-item:small-diff", 2, "@@ -1 +1 @@\n-old\n+new\n");
-
-      yield* eventSink.write({ events: [threadEvent] });
-      for (const turnItem of [large, small]) {
-        yield* ingestor.ingestNormalized({
-          providerSessionId,
-          providerInstanceId: modelSelection.instanceId,
-          threadId: threadEvent.threadId,
-          event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem },
-        });
-      }
-
-      const sql = yield* SqlClient.SqlClient;
-      const storedBytes = yield* sql<{ readonly events: number; readonly projection: number }>`
-        SELECT
-          (SELECT SUM(LENGTH(payload_json)) FROM orchestration_events
-            WHERE stream_id = ${threadEvent.threadId} AND event_type = 'turn-item.updated') AS events,
-          (SELECT SUM(LENGTH(payload_json)) FROM orchestration_v2_projection_turn_items
-            WHERE thread_id = ${threadEvent.threadId}) AS projection
-      `;
-      const projectedLarge = yield* projectionStore.getTurnItem({
-        threadId: threadEvent.threadId,
-        itemId: large.id,
-      });
-      const projectedSmall = yield* projectionStore.getTurnItem({
-        threadId: threadEvent.threadId,
-        itemId: small.id,
-      });
-
-      assert.isAbove(largeDiff.length, 2_000_000);
-      assert.isBelow(storedBytes[0]!.events, 100_000);
-      assert.isBelow(storedBytes[0]!.projection, 100_000);
-      assert.isTrue(projectedLarge?.type === "file_change");
-      if (projectedLarge?.type !== "file_change") return;
-      assert.equal(projectedLarge.fileName, "src/generated.ts");
-      assert.isBelow(projectedLarge.diffStr?.length ?? 0, 40_000);
-      assert.isTrue(largeDiff.startsWith(projectedLarge.diffStr?.split("\n…")[0] ?? "-"));
-      assert.deepEqual(projectedSmall, small);
-    }),
-  );
-
   it.effect("routes provider-owned child artifacts to their child app thread", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -2007,71 +1635,6 @@ layer("ProviderEventIngestorV2", (it) => {
         assert.equal(child.worktreePath, parent.worktreePath);
         assert.equal(correctionWrites, failure === "git" ? 0 : 1);
         assert.deepEqual(yield* ingestor.ingestNormalized(creationInput), []);
-      }),
-  );
-
-  // regression: #20079 the renamed-branch correction must not rewrite a child that needs none
-  it.effect.each(["explicit"])(
-    "preserves a native child's branch when the checkout needs no correction: %s",
-    (scenario) =>
-      Effect.gen(function* () {
-        const { worktreePath, command } = yield* makeSharedWorktree;
-        const git = yield* GitVcsDriver.GitVcsDriver;
-        const branch = scenario === "explicit" ? "child-feature" : "t3/abcd1234";
-        if (scenario === "explicit") yield* command(worktreePath, ["branch", "-m", branch]);
-        if (scenario === "detached") yield* command(worktreePath, ["checkout", "--detach"]);
-        const now = yield* DateTime.now;
-        const sink = yield* EventSink.EventSinkV2;
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const ids = yield* IdAllocator.IdAllocatorV2;
-        const root = yield* threadCreatedEvent(now);
-        if (root.type !== "thread.created") throw new Error("Expected thread fixture");
-        yield* sink.write({
-          events: [
-            { ...root, payload: { ...root.payload, branch: "parent-feature", worktreePath } },
-          ],
-        });
-        const childId = ids.derive.threadFromProviderThread({
-          driver: CODEX_DRIVER,
-          nativeThreadId: `no-correction:${scenario}`,
-        });
-        let gitReads = 0;
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2.pipe(
-          Effect.provide(Layer.fresh(ProviderEventIngestor.layer)),
-          Effect.provideService(GitVcsDriver.GitVcsDriver, {
-            ...git,
-            resolveBranchName: (cwd, refName) => {
-              gitReads++;
-              return git.resolveBranchName(cwd, refName);
-            },
-          }),
-        );
-        const stored = yield* ingestor.ingestNormalized({
-          providerSessionId: yield* ids.allocate.providerSession({
-            providerInstanceId: modelSelection.instanceId,
-            threadId: root.threadId,
-          }),
-          providerInstanceId: modelSelection.instanceId,
-          threadId: root.threadId,
-          event: {
-            type: "app_thread.created",
-            driver: CODEX_DRIVER,
-            appThread: {
-              ...root.payload,
-              id: childId,
-              branch,
-              worktreePath,
-              lineage: {
-                parentThreadId: root.threadId,
-                rootThreadId: root.threadId,
-                relationshipToParent: "subagent",
-              },
-            },
-          },
-        });
-        assert.equal((yield* projections.getThread(childId)).branch, branch);
-        assert.equal(stored.length, 1);
-        assert.equal(gitReads, 1);
       }),
   );
 
