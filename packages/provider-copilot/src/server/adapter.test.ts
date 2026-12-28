@@ -541,6 +541,39 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("Stop cancels an unanswered approval as one event", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { harness, thread } = yield* open({
+            runtimeMode: "approval-required",
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              void askToWrite(session, `${CWD}/a.ts`);
+            },
+          });
+          const turn = yield* thread.startTurn("Write it");
+          const pending = yield* turn.awaitRequest();
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+          yield* turn.awaitTerminal();
+          const settled = harness.eventsOf("runtime_request.updated").at(-1);
+          assert.equal(settled?.runtimeRequest.status, "cancelled");
+          assert.equal(settled?.cancelled?.node.status, "cancelled");
+          assert.equal(settled?.cancelled?.turnItem.status, "cancelled");
+          // Sent separately, these would overwrite an answer stored while Stop ran.
+          assert.isFalse(
+            harness
+              .eventsOf("node.updated")
+              .some(({ node }) => node.id === pending.nodeId && node.status === "cancelled"),
+          );
+          assert.isFalse(
+            harness
+              .turnItems()
+              .some((item) => item.nodeId === pending.nodeId && item.status === "cancelled"),
+          );
+        }),
+      ),
+    );
+
     it.effect("asks for the consent an MCP server wants and passes the answer on", () =>
       Effect.scoped(
         Effect.gen(function* () {

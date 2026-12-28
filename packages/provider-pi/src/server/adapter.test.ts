@@ -650,13 +650,20 @@ describe("PiAdapter", () => {
         } else yield* fake.closeStdout;
 
         yield* awaitSession(harness, retirement === "transport death" ? "error" : "stopped", fresh);
-        assert.equal(harness.requests().find((r) => r.id === dialog.id)?.status, "cancelled");
-        assert.isTrue(
+        const settled = harness
+          .eventsOf("runtime_request.updated")
+          .find(
+            (e) => e.runtimeRequest.id === dialog.id && e.runtimeRequest.status === "cancelled",
+          );
+        assert.equal(settled?.cancelled?.node.status, "cancelled");
+        assert.equal(settled?.cancelled?.turnItem.status, "cancelled");
+        // Sent separately, these would overwrite an answer stored while Stop ran.
+        assert.isFalse(
           harness
             .eventsOf("node.updated")
             .some((e) => e.node.id === dialog.nodeId && e.node.status === "cancelled"),
         );
-        assert.isTrue(
+        assert.isFalse(
           harness
             .turnItems()
             .some((item) => item.nodeId === dialog.nodeId && item.status === "cancelled"),

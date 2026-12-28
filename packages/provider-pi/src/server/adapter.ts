@@ -1933,20 +1933,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           driver: PI_PROVIDER,
           threadId: pending.node.threadId,
           runtimeRequest: pending.runtimeRequest,
-        });
-        yield* emit({
-          type: "node.updated",
-          driver: PI_PROVIDER,
-          node: { ...pending.node, status: "cancelled", completedAt: resolvedAt },
-        });
-        yield* emit({
-          type: "turn_item.updated",
-          driver: PI_PROVIDER,
-          turnItem: {
-            ...pending.turnItem,
-            status: "cancelled",
-            completedAt: resolvedAt,
-            updatedAt: resolvedAt,
+          // Sent as one event so an answer already stored but not yet delivered keeps all three.
+          cancelled: {
+            node: { ...pending.node, status: "cancelled", completedAt: resolvedAt },
+            turnItem: {
+              ...pending.turnItem,
+              status: "cancelled",
+              completedAt: resolvedAt,
+              updatedAt: resolvedAt,
+            },
           },
         });
       });
