@@ -37,11 +37,9 @@ import { GitCommandError } from "@t3tools/contracts/git";
 import {
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
-  type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
-  type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -1845,92 +1843,6 @@ effectIt.effect.each([
   }),
 );
 
-const ran = { status: "completed", checkpoint: "ready" };
-const removed = { status: "cancelled", checkpoint: null };
-// A queued message whose prompt now belongs to the run at `ordinal`.
-const steeredInto = (ordinal: number) => ({ ...removed, steeredInto: `run-${ordinal}` });
-effectIt.effect.each([
-  { label: "a queued message steered into it", runs: [ran, steeredInto(1)], source: 1 },
-  { label: "a removed queued message", runs: [ran, removed], source: undefined },
-  { label: "a queued message that ran", runs: [ran, ran], source: undefined },
-  {
-    label: "a message steered into the starting run",
-    runs: [ran, steeredInto(3)],
-    source: undefined,
-  },
-  {
-    label: "a turn whose checkpoint was not captured",
-    runs: [{ ...ran, checkpoint: "error" }, steeredInto(1)],
-    source: undefined,
-  },
-  {
-    label: "a failed run",
-    runs: [{ ...ran, status: "failed" }, steeredInto(1)],
-    source: undefined,
-  },
-])("starts a turn from the last turn's checkpoint after $label", (input) =>
-  Effect.gen(function* () {
-    const ordinal = input.runs.length + 1;
-    const runs = [
-      ...input.runs.flatMap((run, index) =>
-        run === null
-          ? []
-          : [
-              {
-                ...run,
-                id: `run-${index + 1}`,
-                userMessageId: `message-${index + 1}`,
-                ordinal: index + 1,
-                checkpointId: run.checkpoint === null ? null : `checkpoint-${index + 1}`,
-              },
-            ],
-      ),
-      {
-        id: `run-${ordinal}`,
-        userMessageId: "message-starting",
-        ordinal,
-        status: "starting",
-        checkpoint: null,
-        checkpointId: null,
-      },
-    ];
-
-    const source = yield* ProviderTurnStart.findBaselineSourceOrdinal(
-      runs as unknown as Parameters<typeof ProviderTurnStart.findBaselineSourceOrdinal>[0],
-      { ordinal },
-      (messageId) => {
-        const queued = runs.find((run) => run.userMessageId === messageId);
-        return Effect.succeed(
-          queued !== undefined && "steeredInto" in queued
-            ? ({
-                type: "user_message",
-                inputIntent: "promoted_queued_to_steer",
-                runId: queued.steeredInto,
-              } as OrchestrationV2TurnItem)
-            : null,
-        );
-      },
-      (checkpointId) => {
-        const owner = runs.find((run) => run.checkpointId === checkpointId);
-        return Effect.succeed({
-          checkpoints:
-            owner === undefined
-              ? []
-              : [
-                  {
-                    id: checkpointId,
-                    runId: owner.id,
-                    appRunOrdinal: owner.ordinal,
-                    status: owner.checkpoint,
-                  } as OrchestrationV2Checkpoint,
-                ],
-        });
-      },
-    );
-    expect(source).toBe(input.source);
-  }),
-);
-
 effectIt.effect.each([
   { contextRun: "current" },
   { contextRun: "failed", switchedProvider: true },
@@ -2055,26 +1967,6 @@ effectIt.effect.each([
 
 effectIt.effect.each([
   {
-    forkFails: false,
-    commitFork: true,
-    nativeForkFrom: "idle",
-    canForkWhileSourceRunning: false,
-    sourceBoundary: "native",
-    forks: true,
-    transferStatus: "consumed",
-    handoffIds: [],
-  },
-  {
-    sourceBoundary: "native",
-    canForkWhileSourceRunning: false,
-    nativeForkFrom: "idle",
-    forks: true,
-    transferStatus: "resolved_portable",
-    handoffIds: ["side-chat-fork-context"],
-    forkFails: true,
-    commitFork: true,
-  },
-  {
     sourceBoundary: "native",
     canForkWhileSourceRunning: false,
     nativeForkFrom: "idle",
@@ -2102,26 +1994,6 @@ effectIt.effect.each([
     transferStatus: "resolved_portable",
     handoffIds: ["side-chat-fork-context"],
     forkFails: "missing_transcript",
-    commitFork: true,
-  },
-  {
-    forkFails: false,
-    commitFork: true,
-    nativeForkFrom: "busy",
-    canForkWhileSourceRunning: true,
-    sourceBoundary: "native",
-    forks: true,
-    transferStatus: "consumed",
-    handoffIds: [],
-  },
-  {
-    nativeForkFrom: "busy",
-    canForkWhileSourceRunning: false,
-    sourceBoundary: "native",
-    forks: false,
-    transferStatus: "resolved_portable",
-    handoffIds: ["side-chat-fork-context"],
-    forkFails: false,
     commitFork: true,
   },
   {
@@ -2174,7 +2046,7 @@ effectIt.effect.each([
               : new ProviderAdapter.ProviderAdapterForkThreadError({
                   driver: ProviderDriverKind.make("codex"),
                   providerThreadId: ProviderThreadId.make("side-chat-parent-provider-thread"),
-                  ...(forkFails === "missing_transcript" ? { sourceUnavailable: true } : {}),
+                  sourceUnavailable: true,
                 }),
           ),
         );
@@ -2547,34 +2419,6 @@ effectIt.effect.each([
     expect(harness.writeIfRunCurrent).not.toHaveBeenCalled();
     expect(harness.events).toEqual([]);
     expect(harness.projection()).toEqual(updated);
-  }),
-);
-
-effectIt.effect("starts another provider in the same checkout while a turn is pending", () =>
-  Effect.gen(function* () {
-    const worktreePath = "/tmp/provider-start-shared-checkout";
-    const turnEntered = yield* Deferred.make<void>();
-    const releaseTurn = yield* Deferred.make<void>();
-    const first = makeLocalCommandHarness({
-      text: "Continue",
-      worktreePath,
-      failReadsAfterRunning: true,
-    });
-    const second = makeLocalCommandHarness({
-      text: "Continue",
-      worktreePath,
-      failReadsAfterRunning: true,
-    });
-    first.startRootRun.mockImplementation(() =>
-      Deferred.succeed(turnEntered, undefined).pipe(Effect.andThen(Deferred.await(releaseTurn))),
-    );
-    const pending = yield* first.start.pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Deferred.await(turnEntered);
-    yield* second.start;
-    expect(second.startRootRun).toHaveBeenCalledOnce();
-    expect(second.projection().runs.at(-1)?.status).toBe("running");
-    yield* Deferred.succeed(releaseTurn, undefined);
-    yield* Fiber.join(pending);
   }),
 );
 

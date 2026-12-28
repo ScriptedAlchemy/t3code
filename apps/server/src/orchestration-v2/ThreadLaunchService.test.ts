@@ -879,6 +879,61 @@ it.live("a Stop for a replaced setup leaves the new setup and its run alone", ()
   ),
 );
 
+it.live("a Stop for a run's replaced attempt leaves its retry alone", () =>
+  withGitRepo("launch-stale-run-stop-", ({ repo }) =>
+    Effect.gen(function* () {
+      const entered = yield* Queue.unbounded<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () => Queue.offer(entered, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const { threadId, projection } = yield* launches.launch(
+          launchInput({
+            command: "command:launch:stale-run-stop",
+            thread: "thread:stale-run-stop",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const { id: runId, activeAttemptId: replaced } = projection.runs[0]!;
+        const currentRun = threads
+          .getThreadProjection(threadId)
+          .pipe(Effect.map(({ runs }) => runs[0]!));
+        const stop = (command: string, expectedAttemptId: typeof replaced) =>
+          threads.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make(command),
+            threadId,
+            runId,
+            expectedAttemptId: expectedAttemptId!,
+            holdQueue: true,
+          });
+        yield* Queue.take(entered);
+        assert.isTrue((yield* tracker.cancel(threadId)).cancelled);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        yield* launches.retryPreparation({
+          commandId: CommandId.make("command:retry"),
+          threadId,
+          runId,
+        });
+        yield* Queue.take(entered);
+        const retried = yield* currentRun;
+
+        assert.isEmpty((yield* stop("command:stop-replaced", replaced)).storedEvents);
+        assert.deepEqual(yield* currentRun, retried);
+        assert.equal((yield* tracker.get(threadId))?.phase, "running");
+
+        yield* stop("command:stop-current", retried.activeAttemptId);
+        assert.equal((yield* currentRun).status, "interrupted");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live.each([
   // The agent already works in the worktree, so its packages must still finish installing.
   {

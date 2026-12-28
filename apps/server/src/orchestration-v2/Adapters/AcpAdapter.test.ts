@@ -4025,6 +4025,48 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("Stop cancels an unanswered approval as one event", () =>
+    Effect.gen(function* () {
+      const cancelled = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        runtime: {
+          onCancel: () => Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
+          onPrompt: Effect.fn("approvalStop.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: { toolCallId: "tool-call-1", title: "Run cmd", kind: "execute" },
+              options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+            });
+            yield* Deferred.await(cancelled);
+            return { stopReason: "cancelled" as const };
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("turn 1");
+      const pending = yield* turn.awaitRequest();
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      const settled = acp.eventsOf("runtime_request.updated").at(-1);
+      assert.equal(settled?.runtimeRequest.status, "cancelled");
+      assert.equal(settled?.cancelled?.node.status, "cancelled");
+      assert.equal(settled?.cancelled?.turnItem.status, "cancelled");
+      // Sent separately, these would overwrite an answer stored while Stop ran.
+      assert.isFalse(
+        acp
+          .eventsOf("node.updated")
+          .some(({ node }) => node.id === pending.nodeId && node.status === "cancelled"),
+      );
+      assert.isFalse(
+        acp
+          .eventsOf("turn_item.updated")
+          .some(
+            ({ turnItem }) => turnItem.nodeId === pending.nodeId && turnItem.status === "cancelled",
+          ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #37368 open tool call must end as failed when agent exits or prompt RPC fails.
   it.effect.each(
     [false, true].flatMap((followAgentWorkState) => [

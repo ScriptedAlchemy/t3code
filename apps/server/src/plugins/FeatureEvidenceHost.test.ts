@@ -525,6 +525,49 @@ describe("scope-bound canonical feature evidence", () => {
     ),
   );
 
+  it.effect("reads the current workspace across a message but refuses a worktree move", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const services = yield* Effect.context<
+        | SqlClient.SqlClient
+        | OrchestrationEventStore.OrchestrationEventStore
+        | ProjectionStore.ProjectionStoreV2
+      >();
+      const binding = { scope, version: "3", isCurrent: Effect.succeed(true) } as const;
+      const duringVerification = (change: OrchestrationV2DomainEvent) =>
+        host.bind({
+          ...binding,
+          workspaceAccess: () =>
+            Effect.succeed({
+              checkout: undefined,
+              verify: commit([change]).pipe(Effect.provideContext(services), Effect.orDie),
+            }),
+        });
+      const evidence = host.bind(binding);
+      const before = yield* evidence.readWorkspace;
+      const updated = yield* duringVerification(
+        event("incoming", { type: "message.updated", payload: message("live", "new text") }),
+      ).readWorkspace;
+      expect(updated.revision).not.toBe(before.revision);
+      expect(updated).toEqual(yield* evidence.readWorkspace);
+
+      const pinned = duringVerification(
+        event("next", { type: "message.updated", payload: message("next", "another message") }),
+      );
+      const page = pinned.query({ kind: "thread", revision: updated.revision, limit: 1 });
+      expect((yield* Effect.flip(page)).reason).toBe("stale");
+
+      const moving = duringVerification(
+        event("moved", {
+          type: "thread.metadata-updated",
+          payload: { ...thread(), worktreePath: "/workspace/other" },
+        }),
+      );
+      expect((yield* Effect.flip(moving.readWorkspace)).reason).toBe("unavailable");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("reads the latest compaction status at one authorized revision", () =>
     Effect.gen(function* () {
       yield* seed;

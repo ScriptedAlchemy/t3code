@@ -1,5 +1,10 @@
 import { assert, describe, it } from "effect-rstest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  NodeId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -480,6 +485,279 @@ describe("Spec: Steering & Completion Races", () => {
           }),
         ),
         Story.rejected("OrchestratorDispatchError", /is expired/),
+      );
+    },
+  );
+});
+
+describe("Spec: Every Steer Is Sent Once, Runs Next, or Is Reported", () => {
+  const story = Story.make({
+    name: "steer-settlement",
+    expectedFailedEffects: ["provider-turn.steer"],
+  });
+  const t = Thread.ref("settled-steer");
+  const altModel = { instanceId: ProviderInstanceId.make("codex"), model: "alt-model" };
+
+  type SteerCall = Parameters<ReturnType<typeof Provider.steerError>>[0];
+  /** Omitting `deliveryUnknown` models an adapter that does not say whether the steer arrived. */
+  const failure = (deliveryUnknown?: boolean) => (call: SteerCall) =>
+    new ProviderAdapter.ProviderAdapterSteerRunError({
+      driver: call.driver,
+      providerThreadId: call.providerThreadId,
+      providerTurnId: call.providerTurnId,
+      ...(deliveryUnknown === undefined ? {} : { deliveryUnknown }),
+    });
+  const unmarked = Story.fail(Provider.steerTurn, failure());
+  const unsent = Story.fail(Provider.steerTurn, failure(false));
+  const lost = Story.fail(Provider.steerTurn, failure(true));
+  const refused = Story.fail(Provider.steerTurn, Provider.steerDeclined());
+  const accepted = Story.succeed(Provider.steerTurn);
+  const asked = Story.call(Provider.steerTurn, { threadId: t });
+  const pending = Story.emit(Provider.steerUpdated(t, { status: "pending" }));
+  const read = Story.emit(Provider.steerUpdated(t, { status: "completed" }));
+  const completed = Story.emit(Provider.turnCompleted(t));
+  const retry = Story.advance("30 seconds");
+
+  type Settled = "pending" | "completed" | "cancelled";
+  const settled = (status: Settled, notice?: "before Stop" | "without Stop") =>
+    Story.projection(t, (p) => {
+      assert.equal(
+        p.turnItems.find((item) => item.type === "user_message" && item.text === "redirect")
+          ?.status,
+        status,
+      );
+      assert.deepEqual(
+        p.turnItems.flatMap((item) =>
+          item.type === "system_notice" && item.title === "Steer delivery not confirmed"
+            ? [item.message.includes("before Stop") ? "before Stop" : "without Stop"]
+            : [],
+        ),
+        notice === undefined ? [] : [notice],
+      );
+    });
+
+  it.effect.each([
+    {
+      answer: "with an unmarked failure",
+      steps: [asked, unmarked, completed],
+      outcome: "reported",
+    },
+    {
+      answer: "unsent, then refused",
+      steps: [asked, unsent, retry, asked, refused, completed],
+      outcome: "next",
+    },
+    {
+      answer: "unsent when the turn ends",
+      steps: [asked, unsent, completed, retry],
+      outcome: "next",
+    },
+    {
+      answer: "unsent at every attempt",
+      steps: [...Array.from({ length: 5 }, () => [asked, unsent, retry]).flat(), completed],
+      outcome: "next",
+    },
+    {
+      answer: "with a lost reply",
+      // The user hears about it at once, not when the turn ends.
+      steps: [asked, pending, lost, settled("cancelled", "without Stop"), completed],
+      outcome: "reported",
+    },
+    {
+      answer: "with a reply lost as the turn ends",
+      steps: [asked, completed, lost],
+      outcome: "reported",
+    },
+    {
+      answer: "with an unmarked failure after the agent read it",
+      steps: [asked, pending, read, unmarked, completed],
+      outcome: "read",
+    },
+    {
+      answer: "with an unmarked failure before the agent read it",
+      steps: [asked, pending, unmarked, Story.advance("2 minutes"), read, completed],
+      outcome: "read",
+    },
+  ] as const)("a steer answered $answer is $outcome", ({ steps, outcome }) =>
+    story(
+      Story.runningTurn(t, "first"),
+      Story.when(Thread.steer(t, "redirect")),
+      ...steps,
+      ...(outcome === "next"
+        ? [
+            ...Story.turnStarts(t, "redirect"),
+            completed,
+            settled("completed"),
+            Story.runs(t, ["completed", "completed"]),
+          ]
+        : [
+            Story.advance("2 minutes"),
+            Story.resumeQueuedRuns(),
+            outcome === "read" ? settled("completed") : settled("cancelled", "without Stop"),
+            Story.runs(t, ["completed"]),
+          ]),
+    ),
+  );
+
+  it.effect.each([
+    { end: "stop", phase: "between attempts" },
+    { end: "stop", phase: "read" },
+    { end: "stop", phase: "refused" },
+    { end: "archive", phase: "accepted" },
+    { end: "archive", phase: "refused" },
+    { end: "delete", phase: "accepted" },
+    { end: "delete", phase: "refused" },
+  ] as const)("settles a steer $phase on $end before the provider answers", ({ end, phase }) => {
+    const held = end === "stop" && phase === "refused";
+    return story(
+      Story.runningTurn(t, "first"),
+      Story.when(Thread.steer(t, "redirect")),
+      asked,
+      ...{
+        "between attempts": [unsent],
+        accepted: [accepted, pending],
+        read: [accepted, read],
+        refused: [refused],
+      }[phase],
+      Story.when(Thread[end](t)),
+      phase === "read"
+        ? settled("completed")
+        : held
+          ? settled("pending")
+          : settled("cancelled", end === "stop" ? "before Stop" : "without Stop"),
+      ...(end === "delete" ? [] : Story.turnInterrupts(t)),
+      ...(end === "stop"
+        ? []
+        : [
+            Story.call(Provider.unloadThread, { threadId: t }),
+            Story.succeed(Provider.unloadThread),
+          ]),
+      Story.advance("2 minutes"),
+      // Deleting the thread also removes its runs.
+      ...(end === "delete"
+        ? []
+        : [
+            Story.runs(t, [
+              "interrupted",
+              ...(phase === "refused"
+                ? [held ? ("queued:held" as const) : ("cancelled" as const)]
+                : []),
+            ]),
+          ]),
+    );
+  });
+
+  it.effect.each(["completes", "completes after Stop", "completes after archive"] as const)(
+    "settles a steer the provider was never asked about when the turn %s",
+    (ending) =>
+      story(
+        Story.runningTurn(t, "first"),
+        {
+          _tag: "When",
+          commands: [
+            Thread.steer(t, "redirect", { modelSelection: altModel }),
+            Thread.queue(t, "later"),
+            ...(ending === "completes after Stop" ? [Thread.stop(t)] : []),
+            ...(ending === "completes after archive" ? [Thread.archive(t)] : []),
+          ],
+          beforeEffects: Provider.turnCompleted(t),
+        },
+        ...(ending === "completes"
+          ? [
+              ...Story.turnStarts(t, "redirect", { model: "alt-model" }),
+              Story.projection(t, (p) => assert.deepEqual(p.thread.modelSelection, altModel)),
+              Story.runs(t, ["completed", "queued", "running"]),
+            ]
+          : ending === "completes after Stop"
+            ? [
+                settled("cancelled", "before Stop"),
+                Story.call(Provider.interruptTurn, { threadId: t }),
+                Story.succeed(Provider.interruptTurn),
+                Story.runs(t, ["interrupted", "queued:held"]),
+              ]
+            : [
+                settled("cancelled", "without Stop"),
+                Story.call(Provider.unloadThread, { threadId: t }),
+                Story.succeed(Provider.unloadThread),
+                Story.runs(t, ["completed", "cancelled"]),
+              ]),
+      ),
+  );
+
+  it.effect("a failed run keeps a steer the provider was never asked about", () =>
+    story(
+      Story.runningTurn(t, "first"),
+      Story.whenBeforeEffects(
+        Thread.steer(t, "redirect"),
+        Provider.turnFailed(t, { message: "provider disconnected" }),
+      ),
+      settled("pending"),
+      Story.runs(t, ["failed", "queued:held"]),
+    ),
+  );
+
+  it.effect("a steer never sent before its run restarts runs after the replacement", () =>
+    story(
+      Story.runningTurn(t, "first"),
+      Story.when(Thread.steer(t, "redirect")),
+      asked,
+      unsent,
+      Story.when(Thread.restart(t, "start over")),
+      // The restart waits behind the steer's retries. They belong to the replaced attempt, so
+      // none may reach the provider.
+      ...Array.from({ length: 5 }, () => retry),
+      Story.turnInterrupts(t),
+      Story.turnStarts(t, "start over"),
+      completed,
+      Story.turnStarts(t, "redirect"),
+      completed,
+      settled("completed"),
+      Story.runs(t, ["completed", "completed"]),
+    ),
+  );
+
+  it.effect("a steer accepted without a receipt before its run restarts is reported", () =>
+    story(
+      Story.runningTurn(t, "first"),
+      Story.when(Thread.steer(t, "redirect")),
+      asked,
+      accepted,
+      // Acceptance alone does not prove that the agent read it.
+      settled("pending"),
+      Story.when(Thread.restart(t, "start over")),
+      Story.turnInterrupts(t),
+      Story.turnStarts(t, "start over"),
+      completed,
+      settled("cancelled", "without Stop"),
+      Story.runs(t, ["completed"]),
+    ),
+  );
+
+  it.effect.each(["Delegated task has a question", "/review is ready"])(
+    "steers a delegated task's question with its source, then queues it when refused: %s",
+    (summary) => {
+      const text = `${summary}\nName a branch.`;
+      const attributed = new RegExp(
+        `^\\[T3 message source: agent \\(server;[\\s\\S]*\\n\\n${text}$`,
+      );
+      return story(
+        Story.runningTurn(t, "first"),
+        Story.when(
+          Thread.queue(t, text, {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "delegated_task", taskIds: [NodeId.make("task:question")] },
+              outcome: "updated",
+              summary,
+            },
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: t, text: attributed }),
+        refused,
+        completed,
+        Story.turnStarts(t, attributed),
+        Story.runs(t, ["completed", "running"]),
       );
     },
   );

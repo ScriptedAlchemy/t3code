@@ -1,9 +1,10 @@
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunAttemptId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { describe, expect, it } from "effect-rstest";
 
 import {
+  resolveThreadStopRequest,
   resolveWorktreeSetupAnchorIndex,
   resolveWorktreeSetupSnapshot,
   worktreeSetupCardMode,
@@ -89,5 +90,42 @@ describe("resolveWorktreeSetupSnapshot", () => {
     expect(resolveWorktreeSetupAnchorIndex(feed, settled("2026-01-01T00:02:00.000Z"))).toBe(3);
     expect(resolveWorktreeSetupAnchorIndex(feed, settled("2026-01-01T00:00:30.000Z"))).toBe(0);
     expect(resolveWorktreeSetupAnchorIndex(feed, null)).toBe(0);
+  });
+});
+
+describe("resolveThreadStopRequest", () => {
+  const id = RunId.make("run-1");
+  const target = { key: `run:${id}`, runId: id };
+  const run = (attempt: string, status: "preparing" | "running" = "preparing") => ({
+    id,
+    status,
+    activeAttemptId: RunAttemptId.make(attempt),
+  });
+  const setup = (attemptId: string, phase: WorktreeSetupSnapshot["phase"] = "running") => ({
+    ...snapshot(ThreadId.make("thread-1"), 1, phase),
+    attemptId,
+  });
+
+  it("asks again and names the new attempt when Retry reuses the run", () => {
+    const first = resolveThreadStopRequest(target, [run("run-a")], setup("setup-a"));
+    const beforeNewSetup = resolveThreadStopRequest(
+      target,
+      [run("run-b")],
+      setup("setup-a", "cancelled"),
+    );
+    const retried = resolveThreadStopRequest(target, [run("run-b")], setup("setup-b"));
+
+    expect(first?.setup).toEqual({ setup: setup("setup-a"), run: run("run-a") });
+    expect(beforeNewSetup?.setup).toEqual({ setup: null, run: run("run-b") });
+    expect(retried?.setup).toEqual({ setup: setup("setup-b"), run: run("run-b") });
+    expect(new Set([first?.key, beforeNewSetup?.key, retried?.key]).size).toBe(3);
+  });
+
+  it("stops an ordinary run by its id, even after steering restarts it", () => {
+    for (const attempt of ["run-a", "run-b"]) {
+      expect(
+        resolveThreadStopRequest(target, [run(attempt, "running")], setup("setup-a", "done")),
+      ).toEqual({ ...target, setup: null });
+    }
   });
 });

@@ -3115,24 +3115,23 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         0,
         h.harness.events().findIndex((e) => e.type === "turn.terminal"),
       );
-      const lastStatus = (
-        type: "runtime_request.updated" | "node.updated" | "turn_item.updated",
-      ) => {
-        const statuses: Array<{ readonly type: string; readonly status: string }> = [];
-        for (const e of beforeTerminal) {
-          if (e.type === "runtime_request.updated" && e.runtimeRequest.id === pending.id) {
-            statuses.push({ type: e.type, status: e.runtimeRequest.status });
-          } else if (e.type === "node.updated" && e.node.id === pending.nodeId) {
-            statuses.push({ type: e.type, status: e.node.status });
-          } else if (e.type === "turn_item.updated" && e.turnItem.nodeId === pending.nodeId) {
-            statuses.push({ type: e.type, status: e.turnItem.status });
-          }
-        }
-        return statuses.findLast((entry) => entry.type === type)?.status;
-      };
-      assert.equal(lastStatus("runtime_request.updated"), "cancelled");
-      assert.equal(lastStatus("node.updated"), "cancelled");
-      assert.equal(lastStatus("turn_item.updated"), "cancelled");
+      const settled = beforeTerminal.findLast((e) => e.type === "runtime_request.updated");
+      assert.equal(settled?.runtimeRequest.id, pending.id);
+      assert.equal(settled?.runtimeRequest.status, "cancelled");
+      assert.equal(settled?.cancelled?.node.status, "cancelled");
+      assert.equal(settled?.cancelled?.turnItem.status, "cancelled");
+      // Sent separately, these would overwrite an answer stored before Claude heard it.
+      assert.isFalse(
+        beforeTerminal.some(
+          (e) =>
+            (e.type === "node.updated" &&
+              e.node.id === pending.nodeId &&
+              e.node.status === "cancelled") ||
+            (e.type === "turn_item.updated" &&
+              e.turnItem.nodeId === pending.nodeId &&
+              e.turnItem.status === "cancelled"),
+        ),
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 });
@@ -6943,14 +6942,11 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           const req5 = yield* nextReq();
           abort.abort();
           assert.deepEqual(yield* Fiber.join(aborted), { action: "cancel" });
-          yield* h.harness.awaitEventOf(
+          const withdrawn = yield* h.harness.awaitEventOf(
             "runtime_request.updated",
             (e) => e.runtimeRequest.id === req5.id && e.runtimeRequest.status === "cancelled",
           );
-          assert.equal(
-            h.harness.eventsOf("turn_item.updated").at(-1)?.turnItem.status,
-            "cancelled",
-          );
+          assert.equal(withdrawn.cancelled?.turnItem.status, "cancelled");
           yield* Effect.flip(
             h.runtime.respondToRuntimeRequest({ requestId: req5.id, decision: "accept" }),
           );

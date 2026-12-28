@@ -1185,7 +1185,14 @@ describe("V2 environment commands", () => {
 
       expect(commands).toEqual(
         sends === "interrupt"
-          ? [expect.objectContaining({ type: "run.interrupt", runId: setupRun.id })]
+          ? [
+              expect.objectContaining({
+                type: "run.interrupt",
+                runId: setupRun.id,
+                // A retry can still land between this client's check and the server's.
+                ...(knows === "run" ? { expectedAttemptId: setupRun.activeAttemptId } : {}),
+              }),
+            ]
           : [],
       );
       expect(cancels).toEqual(

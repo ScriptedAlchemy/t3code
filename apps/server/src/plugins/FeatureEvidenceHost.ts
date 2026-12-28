@@ -673,21 +673,19 @@ const make = Effect.gen(function* () {
     ) => {
       if (!workspaceAccess) return read(allowDeleted, callback);
       return Effect.gen(function* () {
-        const { snapshot, value } = yield* read(false, (snapshot) =>
-          callback(snapshot).pipe(Effect.map((value) => ({ snapshot, value }))),
-        );
+        const snapshot = yield* read(false, Effect.succeed);
         const grant = yield* workspaceAccess(scope.projectId, snapshot.worktreePath).pipe(
           Effect.mapError(checkoutUnavailable),
         );
         yield* grant.verify.pipe(Effect.mapError(checkoutUnavailable));
-        yield* read(false, (latest) =>
-          latest.revision === snapshot.revision &&
-          latest.cwd === snapshot.cwd &&
+        // Messages can advance the revision during verification. Read under the verified
+        // checkout and let revision-bound requests check their cursor against that snapshot.
+        return yield* read<A, E | FeatureEvidenceError>(false, (latest) =>
+          latest.worktreePath === snapshot.worktreePath &&
           latest.workspaceRoot === snapshot.workspaceRoot
-            ? Effect.void
+            ? callback(latest)
             : Effect.fail(checkoutUnavailable()),
         );
-        return value;
       });
     };
     const readEvidence = (kind: FeatureEvidenceKind) =>
