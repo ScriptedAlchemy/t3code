@@ -768,6 +768,7 @@ describe("paired feature release admission", () => {
       openPullRequests: true,
       projectWorktrees: true,
       projectFolder: true,
+      checkoutExclusions: true,
       messageTurnItems: true,
     };
     const indexWorker = { localId: "index", version: 1 };
@@ -792,6 +793,9 @@ describe("paired feature release admission", () => {
         }),
       ).toThrow("version 3");
     }
+    expect(() =>
+      decode({ ...projectReads, evidence: { version: "3", checkoutExclusions: true } }),
+    ).toThrow("project folder evidence");
     // These reads return ids that only a project worker can query.
     for (const name of ["projectWorktrees", "projectFolder"]) {
       expect(() => decode({ ...execution, evidence: { version: "3", [name]: true } })).toThrow(

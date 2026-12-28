@@ -38,6 +38,8 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to file names and sizes in a project folder that is not in a Git repository. */
   projectFolder: Schema.optionalKey(Schema.Literal(true)),
+  /** Require invocation-scoped repository exclusion decisions for query-v2 workers. */
+  checkoutExclusions: Schema.optionalKey(Schema.Literal(true)),
   /** Require the bounded latest compaction read (version 3). */
   latestCompaction: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to `FeatureProjectEvidence` in operations and context: every thread of the project. */

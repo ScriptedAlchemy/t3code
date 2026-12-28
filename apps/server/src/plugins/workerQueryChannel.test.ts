@@ -392,6 +392,33 @@ describe("workerQueryChannel", () => {
     }),
   );
 
+  it.effect("answers exclusion batches only for the invocation that granted them", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker({
+        readFiles: () => Effect.succeed({ state: "unavailable" }),
+      });
+      const query = yield* worker
+        .query("query", null, null, "/repo", ({ paths }) => {
+          expect(paths).toEqual(["vendor/lib", "other", "missing"]);
+          return Effect.succeed({ state: "ready", decisions: ["excluded", "included", "unknown"] });
+        })
+        .pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const { id } = yield* worker.takeRequest;
+      const read = { checkoutExclusions: { paths: ["vendor/lib", "other", "missing"] } };
+      yield* Queue.offer(session.frames, { id, read });
+      expect(yield* worker.takeRequest).toEqual({
+        id,
+        read: { state: "ready", decisions: ["excluded", "included", "unknown"] },
+      });
+      yield* Queue.offer(session.frames, { id, value: true });
+      expect(yield* Fiber.join(query)).toBe(true);
+      const next = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      yield* Queue.offer(session.frames, { id: (yield* worker.takeRequest).id, read });
+      yield* expectError(Fiber.join(next), "invalid-output");
+    }),
+  );
+
   it.effect("reads files only for the pending request and only from its checkout", () =>
     Effect.gen(function* () {
       const roots: Array<ReadonlyArray<string | null | undefined>> = [];

@@ -218,6 +218,68 @@ const withFixture = <Failure>(run: (built: Fixture) => Effect.Effect<void, Failu
 const complete = { truncated: false, partial: false };
 const ownFiles = ["notes.md", "docs/deep/plan.txt"];
 
+it.live("checks nested candidates against aliases, explicit registrations and current owners", () =>
+  withFixture(({ root, repositories, write, path, inside, fs }) =>
+    Effect.gen(function* () {
+      yield* write("vendor/nested/module/file");
+      yield* write("vendor/added/file");
+      yield* fs.symlink(path.join(root, "vendor"), path.join(root, "alias"));
+      yield* fs.symlink(inside("home"), path.join(root, "escape"));
+      yield* write("t3.json", '{ // project only\n "ignoreRepositories": ["alias", "beta",], }');
+      const project = yield* makeProject(root, primaryProjectId, [
+        path.join(root, "vendor/added"),
+        { path: path.join(root, "beta"), name: "Old discovery", discovered: true },
+      ]);
+      const open = () => repositories.checkoutExclusions(project.projectId, root, root);
+      const access = open();
+      expect(
+        yield* access.read({
+          paths: [
+            "vendor/nested/module",
+            "alias/nested/module",
+            "vendor/added",
+            "beta",
+            "alpha",
+            "../outside",
+            "/absolute",
+            "C:/outside",
+            "escape",
+            "gone",
+          ],
+        }),
+      ).toEqual({
+        state: "ready",
+        decisions: [
+          "excluded",
+          "excluded",
+          "included",
+          "excluded",
+          "included",
+          "unknown",
+          "unknown",
+          "unknown",
+          "unknown",
+          "unknown",
+        ],
+      });
+      yield* access.verify;
+      yield* write("t3.json", '{"ignoreRepositories":["alpha"]}');
+      expect(yield* Effect.isFailure(access.verify)).toBe(true);
+      const before = open();
+      expect(yield* before.read({ paths: ["alpha", "beta"] })).toEqual({
+        state: "ready",
+        decisions: ["excluded", "included"],
+      });
+      yield* makeProject(path.join(root, "beta"), ProjectId.make("project:private"));
+      expect(yield* Effect.isFailure(before.verify)).toBe(true);
+      expect(yield* open().read({ paths: ["beta"] })).toEqual({
+        state: "ready",
+        decisions: ["excluded"],
+      });
+    }),
+  ),
+);
+
 it.live("lists a plain folder's own files, and where its repositories are", () =>
   withFixture(({ read, repositories, root }) =>
     Effect.gen(function* () {
@@ -380,6 +442,20 @@ it.live("admits a managed worktree and scratch project under the test home", () 
       );
       const grant = yield* repositories.workspaceAccess(project.projectId, checkout);
       expect(grant.checkout?.root).toBe(checkout);
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        inside("home", "workspace", "alpha", "t3.json"),
+        '{"ignoreRepositories":["vendor"]}',
+      );
+      yield* fs.makeDirectory(inside("home", ".t3", "worktrees", "topic", "vendor", "module"), {
+        recursive: true,
+      });
+      const policy = repositories.checkoutExclusions(project.projectId, checkout, main);
+      expect(yield* policy.read({ paths: ["vendor/module"] })).toEqual({
+        state: "ready",
+        decisions: ["excluded"],
+      });
+      yield* policy.verify;
       yield* grant.verify;
       expect(
         yield* repositories.threadRepositories({

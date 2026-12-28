@@ -106,7 +106,15 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
       const [repository] = yield* select.pipe(Effect.catchIf(isUnproven, () => refused));
       if (repository === undefined) return yield* unavailable();
       const result = yield* Effect.result(
-        query(scope.projectId, input.worktreePath, workerId, resourceId, value, repository.root),
+        query(
+          scope.projectId,
+          input.worktreePath,
+          workerId,
+          resourceId,
+          value,
+          repository.root,
+          repository.sourceRoot,
+        ),
       );
       const [after] = yield* select;
       yield* admitted;
@@ -307,7 +315,15 @@ export const makeProjectWorktreeQueries = (
       const [worktree] = (yield* readWorktrees(worktreeId)).worktrees;
       if (worktree === undefined) return yield* serviceUnavailable();
       const result = yield* Effect.result(
-        query(project.projectId, null, workerId, resourceId, value, worktree.root),
+        query(
+          project.projectId,
+          null,
+          workerId,
+          resourceId,
+          value,
+          worktree.root,
+          worktree.sourceRoot,
+        ),
       );
       const [after] = (yield* readWorktrees(worktreeId)).worktrees;
       if (after?.root !== worktree.root) return yield* serviceUnavailable();

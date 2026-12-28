@@ -117,6 +117,30 @@ export interface FeatureProjectMemberPage {
 }
 
 /**
+ * A query-v2 worker declaring checkoutExclusions can send { id, read: { checkoutExclusions: { paths } } }.
+ * Each candidate is relative to the authorized checkout, using "/" separators. Like checkoutFiles,
+ * one batch must finish before another starts. Never reuse the answer in a later invocation.
+ */
+export const FeatureCheckoutExclusionsQuery = Schema.Struct({
+  paths: Schema.NonEmptyArray(
+    Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)),
+  ).check(Schema.isMaxLength(128)),
+});
+export type FeatureCheckoutExclusionsQuery = typeof FeatureCheckoutExclusionsQuery.Type;
+
+/** Decisions follow request order. Only "included" permits checking membership, which still needs proof. */
+export const FeatureCheckoutExclusionsPage = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("unavailable") }),
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    decisions: Schema.Array(Schema.Literals(["included", "excluded", "unknown"])).check(
+      Schema.isMaxLength(128),
+    ),
+  }),
+]);
+export type FeatureCheckoutExclusionsPage = typeof FeatureCheckoutExclusionsPage.Type;
+
+/**
  * Before it replies, a `query-v2` worker can write `{ id, read: { checkoutFiles } }` to read T3's file
  * index of that request's checkout. It gets one line `{ id, read: page }`, one read at a time.
  * Neither field starts a snapshot, `cursor` continues one, and `since` asks what changed.
