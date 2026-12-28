@@ -4057,6 +4057,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         };
         assert.equal(req?.config?.["model_reasoning_effort"], "high");
       }
+      const fork = controller.requests().find((r) => r.method === "thread/fork")?.params as {
+        readonly lastTurnId?: string;
+      };
+      assert.equal(fork?.lastTurnId, "native-turn-first");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
