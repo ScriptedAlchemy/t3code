@@ -15,23 +15,28 @@ function sfSymbolIcon(name: string): NativeHeaderIcon {
   return { type: "sfSymbol", name: name as never };
 }
 
-function toNativeHeaderMenuItems(items: ReadonlyArray<AppBarMenuItem>): NativeHeaderMenuItems {
-  return items.map((item) =>
-    "items" in item
+function toNativeHeaderMenuItems(
+  items: ReadonlyArray<AppBarMenuItem>,
+  menuId: string,
+): NativeHeaderMenuItems {
+  return items.map((item) => {
+    const id = `${menuId}:${item.id}`;
+    return "items" in item
       ? {
           type: "submenu" as const,
           label: item.title ?? "",
-          items: toNativeHeaderMenuItems(item.items),
+          items: toNativeHeaderMenuItems(item.items, id),
         }
       : {
           type: "action" as const,
+          id,
           label: item.title,
           icon: item.icon ? sfSymbolIcon(item.icon) : undefined,
           description: item.subtitle,
           onPress: item.onPress,
           state: item.selected ? ("on" as const) : undefined,
-        },
-  );
+        };
+  });
 }
 
 /** The sidebar column's bar items, as native header items so the title can size around them. */
@@ -55,7 +60,7 @@ export function createWorkspaceListHeaderItems(input: {
       icon: sfSymbolIcon(input.filter.icon),
       menu: {
         title: input.filter.title,
-        items: toNativeHeaderMenuItems(input.filter.items),
+        items: toNativeHeaderMenuItems(input.filter.items, "workspace-filter"),
       },
     }),
     ...(input.onOpenSettings
