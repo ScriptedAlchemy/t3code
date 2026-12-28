@@ -45,6 +45,7 @@ import { useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
+import type { ThreadStopRequest } from "../features/thread/worktreeSetupState.ts";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -173,7 +174,13 @@ export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
   });
 }
 
-export function stopThread(ref: ThreadRef, runId: RunId | null) {
+export function stopThread(ref: ThreadRef, { runId, setup }: ThreadStopRequest) {
+  if (setup !== null) {
+    return runAtomCommand(appAtomRegistry, threadEnvironment.stopWorktreeSetup, {
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, ...setup },
+    });
+  }
   return runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, ...(runId === null ? {} : { runId }) },
