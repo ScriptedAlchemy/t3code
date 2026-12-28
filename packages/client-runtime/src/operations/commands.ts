@@ -10,6 +10,7 @@ import {
   type NodeId,
   type PlanId,
   type ProjectId,
+  type RunAttemptId,
   type RunId,
   type RuntimeRequestId,
   type ThreadId,
@@ -266,6 +267,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly runId?: RunId;
+  /** With `runId`, leaves the run alone once a retry gives it another attempt. */
+  readonly expectedAttemptId?: RunAttemptId;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
 }
@@ -1178,6 +1181,9 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     commandId: yield* allocateCommandId(input),
     threadId,
     runId,
+    ...(input.expectedAttemptId === undefined || runId !== input.runId
+      ? {}
+      : { expectedAttemptId: input.expectedAttemptId }),
     holdQueue: true,
   });
 });
@@ -1242,7 +1248,11 @@ export const stopWorktreeSetup = Effect.fn("EnvironmentCommands.stopWorktreeSetu
   if (run !== null) {
     // Retry keeps the run's id but gives it a new attempt.
     if (current?.id === run.id && current.activeAttemptId === run.activeAttemptId) {
-      yield* interruptThreadTurn({ threadId, runId: run.id });
+      yield* interruptThreadTurn({
+        threadId,
+        runId: run.id,
+        ...(run.activeAttemptId === null ? {} : { expectedAttemptId: run.activeAttemptId }),
+      });
     }
     return;
   }

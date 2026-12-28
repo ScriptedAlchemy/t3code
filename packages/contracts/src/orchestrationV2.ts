@@ -4268,6 +4268,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** Does nothing once a retry gives the run another attempt. Older servers ignore this. */
+    expectedAttemptId: Schema.optional(RunAttemptId),
     reason: Schema.optional(Schema.String),
     stoppedBy: Schema.optional(OrchestrationV2ThreadReference),
     holdQueue: Schema.optional(Schema.Boolean),
