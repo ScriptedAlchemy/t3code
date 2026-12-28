@@ -35,6 +35,12 @@ layer("079_ThreadMessageSearch", (it) => {
       // Older rows carry no author; they were the user's.
       yield* insert("legacy", "user", 0, "needle from before authors", undefined);
       yield* insert("placeholder", "user", 0, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
+      yield* insert(
+        "mixed-case-placeholder",
+        "user",
+        0,
+        `uLtRaThInK:\u00a0\u2003\ufeff${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
+      );
       yield* insert("quoted", "user", 0, `quoted ${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`);
 
       yield* runMigrations();
