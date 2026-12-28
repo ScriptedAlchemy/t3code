@@ -295,6 +295,7 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as ContextCoordinator from "./plugins/ContextCoordinator.ts";
 import * as FeatureHostLayers from "./plugins/FeatureHostLayers.ts";
+import * as FeatureProjectWorkers from "./plugins/FeatureProjectWorkers.ts";
 import * as FeaturePreviewHttp from "./plugins/FeaturePreviewHttp.ts";
 import * as FeatureProviders from "./textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
@@ -876,7 +877,17 @@ const layerServerRestart = Layer.effect(
 
 const layerFeatureRuntime = FeatureRuntime.layer.pipe(
   Layer.provide(EvaluationPlugin.layer),
-  Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
+  Layer.provide(
+    FeatureHostLayers.layerProjects.pipe(
+      Layer.provide(layerPullRequestService),
+      Layer.provide(
+        Layer.effect(
+          FeatureProjectWorkers.CheckoutBytes,
+          Effect.map(WorkspaceFileSystem.WorkspaceFileSystem, (fs) => fs.readCheckoutBytes),
+        ).pipe(Layer.provide(layerWorkspaceFileSystem)),
+      ),
+    ),
+  ),
   Layer.provide(layerIssueService),
   Layer.provide(layerPullRequestService),
   Layer.provide(ProjectionStoreV2.layer),

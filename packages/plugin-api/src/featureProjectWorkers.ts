@@ -23,11 +23,12 @@ export const FeatureProjectWorkerResource = Schema.Struct({
   kind: Schema.Literals(["data", "node-worker", "native-worker"]),
   /**
    * Keep stdin open after the launch envelope for correlated, sequential operation requests.
-   * On cancellation, `query-v2` receives `{ id, cancel: true }`. Stop the matching request,
+   * On cancellation, `query-v2` and `query-v3` receive `{ id, cancel: true }`. Stop the matching request,
    * reply once with its ID and a null value, and ignore cancellation after replying.
-   * `query-v2` can also read T3's file index. A host without that index refuses the release.
+   * `query-v2` and `query-v3` can read T3's file index. `query-v3` also requires checkout
+   * byte reads. Older hosts reject the protocol during release validation.
    */
-  protocol: Schema.optionalKey(Schema.Literals(["query-v1", "query-v2"])),
+  protocol: Schema.optionalKey(Schema.Literals(["query-v1", "query-v2", "query-v3"])),
   path: FeatureResourceDeclaration.fields.path,
   sha256: FeatureResourceDeclaration.fields.sha256,
   /** Stage verified gzip data under its path with the .gz suffix removed. */
@@ -117,7 +118,7 @@ export interface FeatureProjectMemberPage {
 }
 
 /**
- * Before it replies, a `query-v2` worker can write `{ id, read: { checkoutFiles } }` to read T3's file
+ * Before it replies, a `query-v2` or `query-v3` worker can write `{ id, read: { checkoutFiles } }` to read T3's file
  * index of that request's checkout. It gets one line `{ id, read: page }`, one read at a time.
  * Neither field starts a snapshot, `cursor` continues one, and `since` asks what changed.
  */
@@ -153,6 +154,66 @@ export const FeatureCheckoutFilesPage = Schema.Union([
   }),
 ]);
 export type FeatureCheckoutFilesPage = typeof FeatureCheckoutFilesPage.Type;
+
+export const FEATURE_CHECKOUT_BYTES_MAX = 1024 * 1024;
+export const FEATURE_CHECKOUT_BYTES_MIN_FRAME = 8192;
+const checkoutSize = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: FEATURE_CHECKOUT_BYTES_MAX }),
+);
+
+/**
+ * A query-v3 worker writes `{ id, read: { checkoutBytes: query } }`. Paths are relative to
+ * the invocation's checkout. Versions are opaque and may be persisted alongside the bytes
+ * and digest from a completed batch. Use validateOnly to check them without fetching bytes.
+ */
+export const FeatureCheckoutBytesQuery = Schema.Struct({
+  files: Schema.NonEmptyArray(
+    Schema.Struct({
+      path: Schema.NonEmptyString.check(Schema.isMaxLength(4096)),
+      version: Schema.optionalKey(FeatureResourceDeclaration.fields.sha256),
+    }),
+  ).check(Schema.isMaxLength(32)),
+  maxBytes: checkoutSize,
+  validateOnly: Schema.optionalKey(Schema.Literal(true)),
+});
+export type FeatureCheckoutBytesQuery = typeof FeatureCheckoutBytesQuery.Type;
+
+export const FeatureCheckoutBytesResult = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("read"),
+    size: checkoutSize,
+    version: FeatureResourceDeclaration.fields.sha256,
+    sha256: FeatureResourceDeclaration.fields.sha256,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("unchanged"),
+    size: checkoutSize,
+    version: FeatureResourceDeclaration.fields.sha256,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("oversized"),
+    size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    reason: Schema.Literals(["file", "budget"]),
+  }),
+  Schema.Struct({ state: Schema.Literals(["missing", "denied", "changed", "unavailable"]) }),
+]);
+export type FeatureCheckoutBytesResult = typeof FeatureCheckoutBytesResult.Type;
+
+/**
+ * Each line is wrapped in `{ id, read: { checkoutBytes: frame } }`. Decode each data line
+ * individually, concatenate the bytes and split by the sizes of the 'read' results in order.
+ * Accept them only when the terminal frame is 'ready' and accounts for all bytes. Results match
+ * the paths by position. One read (bytes or index) may be in flight at a time.
+ */
+export const FeatureCheckoutBytesFrame = Schema.Union([
+  Schema.Struct({ data: Schema.String }),
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    results: Schema.Array(FeatureCheckoutBytesResult).check(Schema.isMaxLength(32)),
+  }),
+  Schema.Struct({ state: Schema.Literal("denied") }),
+]);
+export type FeatureCheckoutBytesFrame = typeof FeatureCheckoutBytesFrame.Type;
 
 export class FeatureProjectWorkerError extends Schema.TaggedError<
   FeatureProjectWorkerError,
@@ -277,6 +338,11 @@ export function validateFeatureProjectWorkerDeclaration(
   for (const [index, resource] of resources.entries()) {
     if (resource.protocol !== undefined && resource.kind === "data")
       throw new Error("Only workers can accept queries.");
+    if (
+      resource.protocol === "query-v3" &&
+      resource.maxInputBytes < FEATURE_CHECKOUT_BYTES_MIN_FRAME
+    )
+      throw new Error("Checkout byte reads require a larger input frame.");
     if (resource.gzip !== undefined) {
       if (
         resource.kind !== "data" ||

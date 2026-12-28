@@ -83,12 +83,21 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
                 .pipe(Effect.flatMap((owned) => (owned ? refused : Effect.fail(unavailable())))),
             ),
           );
+        const verify = checkouts
+          .verify(checkout)
+          .pipe(Effect.andThen(grant?.verify ?? Effect.void), Effect.andThen(admitted));
         const result = yield* Effect.result(
-          query(scope.projectId, input.worktreePath, workerId, resourceId, value),
+          query(
+            scope.projectId,
+            input.worktreePath,
+            workerId,
+            resourceId,
+            value,
+            undefined,
+            verify,
+          ),
         );
-        yield* checkouts.verify(checkout);
-        if (grant) yield* grant.verify;
-        yield* admitted;
+        yield* verify;
         return yield* deliver(input, result);
       }
       // Without a well-formed id the host would list every repository, which selects none.
@@ -105,12 +114,23 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
       );
       const [repository] = yield* select.pipe(Effect.catchIf(isUnproven, () => refused));
       if (repository === undefined) return yield* unavailable();
+      const verify = Effect.gen(function* () {
+        const [after] = yield* select;
+        yield* admitted;
+        if (after?.root !== repository.root) return yield* unavailable();
+      });
       const result = yield* Effect.result(
-        query(scope.projectId, input.worktreePath, workerId, resourceId, value, repository.root),
+        query(
+          scope.projectId,
+          input.worktreePath,
+          workerId,
+          resourceId,
+          value,
+          repository.root,
+          verify,
+        ),
       );
-      const [after] = yield* select;
-      yield* admitted;
-      if (after?.root !== repository.root) return yield* unavailable();
+      yield* verify;
       return yield* deliver(input, result);
     },
     Effect.mapError((error) =>
@@ -185,12 +205,16 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
     const checkout = yield* checkouts
       .capture(project.workspaceRoot)
       .pipe(Effect.catchIf(isUnproven, () => refused));
+    const verify = checkouts
+      .verify(checkout)
+      .pipe(
+        Effect.andThen(grant?.verify ?? Effect.void),
+        Effect.andThen(Effect.asVoid(verifyProject)),
+      );
     const result = yield* Effect.result(
-      query(project.projectId, null, workerId, resourceId, value),
+      query(project.projectId, null, workerId, resourceId, value, undefined, verify),
     );
-    yield* checkouts.verify(checkout);
-    if (grant) yield* grant.verify;
-    yield* verifyProject;
+    yield* verify;
     return yield* deliver(input, result);
   }, sealed);
   const readProjectRepositories = readRepositories().pipe(
@@ -219,11 +243,14 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
         Effect.catchIf(isUnproven, () => refused),
       );
       if (repository === undefined) return yield* serviceUnavailable();
+      const verify = Effect.gen(function* () {
+        const [after] = yield* readRepositories(repositoryId);
+        if (after?.root !== repository.root) return yield* serviceUnavailable();
+      });
       const result = yield* Effect.result(
-        query(project.projectId, null, workerId, resourceId, value, repository.root),
+        query(project.projectId, null, workerId, resourceId, value, repository.root, verify),
       );
-      const [after] = yield* readRepositories(repositoryId);
-      if (after?.root !== repository.root) return yield* serviceUnavailable();
+      yield* verify;
       return yield* deliver(input, result);
     },
     sealed,
@@ -306,11 +333,14 @@ export const makeProjectWorktreeQueries = (
       if (typeof worktreeId !== "string") return yield* serviceUnavailable();
       const [worktree] = (yield* readWorktrees(worktreeId)).worktrees;
       if (worktree === undefined) return yield* serviceUnavailable();
+      const verify = Effect.gen(function* () {
+        const [after] = (yield* readWorktrees(worktreeId)).worktrees;
+        if (after?.root !== worktree.root) return yield* serviceUnavailable();
+      });
       const result = yield* Effect.result(
-        query(project.projectId, null, workerId, resourceId, value, worktree.root),
+        query(project.projectId, null, workerId, resourceId, value, worktree.root, verify),
       );
-      const [after] = (yield* readWorktrees(worktreeId)).worktrees;
-      if (after?.root !== worktree.root) return yield* serviceUnavailable();
+      yield* verify;
       return yield* deliver(input, result);
     },
     Effect.mapError(serviceUnavailable),

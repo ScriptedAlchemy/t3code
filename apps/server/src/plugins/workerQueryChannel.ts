@@ -1,5 +1,8 @@
 import { PluginOperationJson } from "@t3tools/contracts/plugins";
 import {
+  FEATURE_CHECKOUT_BYTES_MIN_FRAME,
+  FeatureCheckoutBytesFrame,
+  FeatureCheckoutBytesQuery,
   FeatureCheckoutFilesPage,
   FeatureCheckoutFilesQuery,
 } from "@t3tools/plugin-api/feature-project-workers";
@@ -16,6 +19,8 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import type { CheckoutByteRead } from "../workspace/WorkspaceFileSystem.ts";
+
 type Json = typeof PluginOperationJson.Type;
 
 export type WorkerQuery = (
@@ -23,6 +28,7 @@ export type WorkerQuery = (
   worktreePath: string | null,
   input: Json,
   repositoryRoot?: string,
+  readBytes?: ReadCheckoutBytes,
 ) => Effect.Effect<Json, FeatureResourceError>;
 
 /** Reads the host's file index of the checkout that a request was authorized for. */
@@ -33,8 +39,17 @@ export type ReadCheckoutFiles = (
   maxPageBytes: number,
 ) => Effect.Effect<FeatureCheckoutFilesPage>;
 
+/** The caller supplies the read already bound to its checkout and admission checks. */
+interface ReadCheckoutBytes {
+  readonly read: (
+    query: FeatureCheckoutBytesQuery,
+  ) => Effect.Effect<ReadonlyArray<CheckoutByteRead>>;
+  readonly verify: Effect.Effect<void, { readonly _tag: string }>;
+}
+
 /** Reads one request may make. A page holds about 500 names, so this covers the largest snapshot. */
 const MAX_HOST_READS = 1_024;
+const MAX_HOST_READ_BYTES = 64 * 1024 * 1024;
 /** Room for the fields around the names on a page. */
 const PAGE_OVERHEAD_BYTES = 1_024;
 
@@ -51,6 +66,14 @@ const encodeRequest = Schema.encodeSync(
 const encodePage = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Int, read: FeatureCheckoutFilesPage })),
 );
+const encodeBytes = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Int,
+      read: Schema.Struct({ checkoutBytes: FeatureCheckoutBytesFrame }),
+    }),
+  ),
+);
 const encodeCancel = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Int, cancel: Schema.Literal(true) })),
 );
@@ -61,6 +84,10 @@ const decodeReply = Schema.decodeUnknownSync(
       id: Schema.Int,
       read: Schema.Struct({ checkoutFiles: FeatureCheckoutFilesQuery }),
     }),
+    Schema.Struct({
+      id: Schema.Int,
+      read: Schema.Struct({ checkoutBytes: FeatureCheckoutBytesQuery }),
+    }),
   ]),
   { onExcessProperty: "error" },
 );
@@ -70,8 +97,10 @@ type Pending = {
   readonly reply: Deferred.Deferred<Json>;
   /** Bound to this request's checkout. Absent when its worker does not read files. */
   readonly readFiles?: (query: FeatureCheckoutFilesQuery) => Effect.Effect<string>;
+  readonly readBytes?: (query: FeatureCheckoutBytesQuery) => Stream.Stream<string>;
+  cancelled: boolean;
   reads: number;
-  reading: boolean;
+  reading: "files" | "bytes" | undefined;
   readFiber?: Fiber.Fiber<void>;
 };
 
@@ -125,20 +154,31 @@ export const makeWorkerQueryChannel = ({
           const pending = state.pending;
           if (pending?.id !== received.id) return yield* refuse();
           if ("read" in received) {
-            if (!pending.readFiles || pending.reading || ++pending.reads > MAX_HOST_READS) {
-              return yield* refuse();
-            }
-            pending.reading = true;
-            pending.readFiber = yield* pending.readFiles(received.read.checkoutFiles).pipe(
-              Effect.map((line) => {
-                pending.reading = false;
-                if (state.pending === pending) Queue.offerUnsafe(lines, line);
-              }),
+            if (pending.cancelled) return;
+            if (pending.reading || ++pending.reads > MAX_HOST_READS) return yield* refuse();
+            const read = received.read;
+            const response =
+              "checkoutFiles" in read
+                ? pending.readFiles && Stream.fromEffect(pending.readFiles(read.checkoutFiles))
+                : pending.readBytes?.(read.checkoutBytes);
+            if (!response) return yield* refuse();
+            pending.reading = "checkoutFiles" in read ? "files" : "bytes";
+            pending.readFiber = yield* Stream.runForEach(response, (line) =>
+              pending.cancelled || state.pending !== pending
+                ? Effect.interrupt
+                : Queue.offer(lines, line),
+            ).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  pending.reading = undefined;
+                }),
+              ),
               // A worker exit must also stop a read that never got a reply.
               Effect.forkChild,
             );
             return;
           }
+          if (pending.reading === "bytes" && !pending.cancelled) return yield* refuse();
           state.pending = undefined;
           state.answered = true;
           Deferred.doneUnsafe(pending.reply, Effect.succeed(received.value));
@@ -173,6 +213,7 @@ export const makeWorkerQueryChannel = ({
     worktreePath,
     input,
     repositoryRoot,
+    readBytes,
   ) {
     const limit = limitFor(resourceId);
     if (limit === undefined || owner.state._tag === "Closed") {
@@ -196,6 +237,9 @@ export const makeWorkerQueryChannel = ({
     // checkout's folders, T3's file index is all it can answer from without another scan. Remove it
     // only once upstream gives workers a file index or TraceDecay no longer declares `query-v2`.
     const readFiles = readFilesFor?.(resourceId);
+    if (readBytes && limit < FEATURE_CHECKOUT_BYTES_MIN_FRAME) {
+      return yield* new FeatureResourceError({ code: "invalid-input" });
+    }
     // A query-v2 worker must be able to receive even the smallest refusal.
     const unavailable = encodePage({ id, read: { state: "unavailable" } }) + "\n";
     if (readFiles && encoder.encode(unavailable).byteLength > limit) {
@@ -238,11 +282,53 @@ export const makeWorkerQueryChannel = ({
               ),
             );
             if (current.state.closing || current.fiber.pollUnsafe()) return awaitExit;
+            let remainingBytes = MAX_HOST_READ_BYTES;
+            const bytesLine = (checkoutBytes: FeatureCheckoutBytesFrame) =>
+              encodeBytes({ id, read: { checkoutBytes } }) + "\n";
             current.state.pending = {
               id,
               reply,
               reads: 0,
-              reading: false,
+              reading: undefined,
+              cancelled: false,
+              ...(readBytes && {
+                readBytes: (query: FeatureCheckoutBytesQuery) =>
+                  Stream.unwrap(
+                    readBytes.verify.pipe(
+                      Effect.andThen(
+                        readBytes.read({
+                          ...query,
+                          maxBytes: Math.min(query.maxBytes, remainingBytes),
+                        }),
+                      ),
+                      Effect.tap(() => readBytes.verify),
+                      Effect.orElseSucceed(() => null),
+                      Effect.map((batch) => {
+                        if (batch === null) return Stream.make(bytesLine({ state: "denied" }));
+                        const buffers: Array<Buffer> = [];
+                        const results = batch.map((result) => {
+                          if (result.state !== "read") return result;
+                          const { bytes, ...metadata } = result;
+                          buffers.push(bytes);
+                          return metadata;
+                        });
+                        const bytes = Buffer.concat(buffers);
+                        remainingBytes -= bytes.length;
+                        // Base64 sends three raw bytes per four wire bytes. Reserve space for framing.
+                        const chunkSize = 3 * Math.floor((limit - PAGE_OVERHEAD_BYTES) / 4);
+                        const chunks = function* () {
+                          for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+                            yield bytesLine({
+                              data: bytes.subarray(offset, offset + chunkSize).toString("base64"),
+                            });
+                          }
+                          yield bytesLine({ state: "ready", results });
+                        };
+                        return Stream.fromIterable(chunks(), { chunkSize: 1 });
+                      }),
+                    ),
+                  ),
+              }),
               ...(readFiles && {
                 readFiles: (query: FeatureCheckoutFilesQuery) =>
                   limit <= PAGE_OVERHEAD_BYTES
@@ -268,19 +354,25 @@ export const makeWorkerQueryChannel = ({
             return Effect.raceFirst(Deferred.await(reply), awaitExit);
           }),
         ).pipe(
-          Effect.onInterrupt(() => {
-            const { pending } = current.state;
-            if (!pending) return Effect.void;
-            // A query-v2 worker can stop its own children before the abandonment deadline.
-            // On Windows, killing the worker alone can leave Git running.
-            if (pending.readFiles) {
-              Queue.offerUnsafe(
-                current.lines,
-                encodeCancel({ id: pending.id, cancel: true }) + "\n",
-              );
-            }
-            return abandon(current, pending);
-          }),
+          Effect.onInterrupt(() =>
+            Effect.gen(function* () {
+              const { pending } = current.state;
+              if (!pending) return;
+              pending.cancelled = true;
+              if (pending.readFiber) yield* Fiber.interrupt(pending.readFiber);
+              // A query-v2 worker can stop its own children before the abandonment deadline.
+              // On Windows, killing the worker alone can leave Git running.
+              if (pending.readFiles || pending.readBytes) {
+                const cancel = encodeCancel({ id: pending.id, cancel: true }) + "\n";
+                if (!Queue.offerUnsafe(current.lines, cancel)) {
+                  // Both slots can still hold chunks from the interrupted read.
+                  yield* Queue.clear(current.lines);
+                  Queue.offerUnsafe(current.lines, cancel);
+                }
+              }
+              yield* abandon(current, pending);
+            }),
+          ),
         );
       }),
     );
