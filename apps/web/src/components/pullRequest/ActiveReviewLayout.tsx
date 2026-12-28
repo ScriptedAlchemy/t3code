@@ -23,7 +23,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useMessages } from "gt-react";
 import { useContext, useInsertionEffect, useRef } from "react";
 
