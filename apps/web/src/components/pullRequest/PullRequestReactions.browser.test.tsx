@@ -9,7 +9,6 @@ rs.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => state.send })
 rs.mock("~/state/pullRequests", () => ({ pullRequestEnvironment: { setReaction: {} } }));
 
 import { PullRequestReactionBar } from "./PullRequestReactions";
-import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 it("shows a reaction removed on the host after its toggle synced", async () => {
@@ -40,7 +39,7 @@ it("shows a reaction removed on the host after its toggle synced", async () => {
   await screen.rerender(ui([others]));
   expect(
     within(screen.container).queryAllByRole("button", {
-      name: accessibleName("thumbs up, 2", true),
+      name: "thumbs up, 2",
     }).length,
   ).toBe(0);
   await expect

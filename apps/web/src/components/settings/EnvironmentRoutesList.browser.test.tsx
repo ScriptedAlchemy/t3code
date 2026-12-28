@@ -23,7 +23,6 @@ import { render } from "../../../test/render";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 
-import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
@@ -89,7 +88,7 @@ it("does not offer to remove the only route a found-automatically route depends 
 
   expect(
     within(screen.container).queryAllByRole("button", {
-      name: accessibleName("Remove LAN route", false),
+      name: "Remove LAN route",
     }),
   ).toHaveLength(0);
 });

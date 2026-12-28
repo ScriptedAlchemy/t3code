@@ -144,7 +144,7 @@ rs.mock(import("~/state/issues"), () => {
 });
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
-import { accessibleName, asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
+import { asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const reference = {
@@ -172,7 +172,7 @@ describe("IssueDetailPanel", () => {
       await act(() =>
         (
           within(document.body).getByRole("button", {
-            name: accessibleName("Edit title", false),
+            name: "Edit title",
           }) as HTMLElement
         ).click(),
       );
@@ -203,7 +203,7 @@ describe("IssueDetailPanel", () => {
     await act(() =>
       (
         within(document.body).getByRole("button", {
-          name: accessibleName("Edit title", false),
+          name: "Edit title",
         }) as HTMLElement
       ).click(),
     );
@@ -214,7 +214,7 @@ describe("IssueDetailPanel", () => {
     await act(() =>
       (
         within(document.body).getByRole("button", {
-          name: accessibleName("Edit description", false),
+          name: "Edit description",
         }) as HTMLElement
       ).focus(),
     );

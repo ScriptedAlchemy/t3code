@@ -443,6 +443,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
     }),
   );
 
+  it.effect("withholds a search or message that was being read when the user opted out", () =>
+    Effect.gen(function* () {
+      const { service, state, instance, native } = yield* makeFixture();
+      const optOut = Effect.sync(() => {
+        state.settings = { enabled: false };
+      });
+      state.instances = [
+        {
+          ...instance,
+          nativeHistory: {
+            ...native,
+            items: (input) => native.items(input).pipe(Effect.tap(() => optOut)),
+            readSource: (input) => native.readSource(input).pipe(Effect.tap(() => optOut)),
+          },
+        },
+      ];
+      const catalog = yield* service.query({ operation: "sources" });
+      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
+      const sourceId = catalog.sources[0]!.id;
+      const { readCursor, digest } = item;
+      const ref = { sourceId, threadId: thread.nativeThreadId, readCursor, digest };
+      for (const input of [
+        { operation: "search", sourceId, query: "needle" },
+        { operation: "read", ref },
+      ] as const) {
+        state.settings = { enabled: true };
+        expect((yield* service.query(input).pipe(Effect.flip)).reason).toBe("disabled");
+      }
+    }),
+  );
+
   it.effect("binds the native reader to the server cwd, request filter and page limits", () =>
     Effect.gen(function* () {
       const { service, calls } = yield* makeFixture();

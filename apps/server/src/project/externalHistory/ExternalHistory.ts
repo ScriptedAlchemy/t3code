@@ -279,7 +279,7 @@ const make = Effect.gen(function* () {
     return { enabled: true, sources: [...result.values()] };
   }, catalogLock.withPermit);
 
-  const query = Effect.fn("ExternalHistory.query")(function* (
+  const answer = Effect.fn("ExternalHistory.answer")(function* (
     input: ExternalHistoryRequest,
   ): Effect.fn.Return<ExternalHistoryResponse, ExternalHistoryError> {
     const plugin = features.historySearch?.();
@@ -451,6 +451,16 @@ const make = Effect.gen(function* () {
       totalChars: result.item.totalChars,
       nextTextOffset: result.nextTextOffset,
     };
+  });
+  const query = Effect.fn("ExternalHistory.query")(function* (input: ExternalHistoryRequest) {
+    const response = yield* answer(input);
+    if (response.operation === "sources" && !response.enabled) return response;
+    // Reading takes a while, and the user can turn the permission off in the meantime.
+    const { externalHistory } = yield* settings.getSettings.pipe(
+      Effect.mapError((cause) => new ExternalHistoryError({ reason: "unavailable", cause })),
+    );
+    if (!externalHistory.enabled) return yield* new ExternalHistoryError({ reason: "disabled" });
+    return response;
   });
   features.bindHistory?.((input) =>
     query(input).pipe(

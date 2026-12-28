@@ -1273,7 +1273,7 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("treats a load superseded by a page redirect as a successful navigation", () =>
+  effectIt.effect("reports whether a superseded load showed its page, without failing", () =>
     withManager((manager) =>
       Effect.gen(function* () {
         // Same shape Electron's loadURL rejects with in lib/browser/api/web-contents.ts.
@@ -1287,12 +1287,29 @@ describe("PreviewManager", () => {
         preview.loadURL.mockRejectedValueOnce(
           loadError(-3, "ERR_ABORTED", "https://example.com/target"),
         );
-        yield* manager.navigate("tab_redirect", "https://example.com/");
+        expect(yield* manager.navigate("tab_redirect", "https://example.com/")).toBe(false);
 
-        preview.loadURL.mockRejectedValueOnce(
-          loadError(-3, "ERR_ABORTED", "https://example.com/reload"),
-        );
-        yield* manager.navigate("tab_redirect", "https://example.com/reload");
+        // A page shown before its own script moves on still counts as loaded.
+        const emit = (event: string, ...args: unknown[]) =>
+          (preview.listeners.get(event) as unknown as (...args: unknown[]) => void)(...args);
+        const start = (url: string) =>
+          emit("did-start-navigation", { url, isMainFrame: true, isSameDocument: false });
+        preview.loadURL.mockImplementationOnce(async (url: string) => {
+          start(url);
+          emit("did-redirect-navigation", { url: `${url}?hop`, isMainFrame: true });
+          emit("did-navigate", {}, `${url}?hop`);
+          start("https://example.com/target");
+          throw loadError(-3, "ERR_ABORTED", url);
+        });
+        expect(yield* manager.navigate("tab_redirect", "https://example.com/shown")).toBe(true);
+
+        preview.loadURL.mockImplementationOnce(async (url: string) => {
+          start(url);
+          start("https://example.com/target");
+          emit("did-navigate", {}, "https://example.com/target");
+          throw loadError(-3, "ERR_ABORTED", url);
+        });
+        expect(yield* manager.navigate("tab_redirect", "https://example.com/slow")).toBe(false);
 
         // The page blocks the unload and the person chooses Stay: no navigation and no error.
         const stayEvent = { preventDefault: rs.fn() };
@@ -1303,7 +1320,7 @@ describe("PreviewManager", () => {
           );
           throw loadError(-3, "ERR_ABORTED", "https://example.com/blocked");
         });
-        yield* manager.navigate("tab_redirect", "https://example.com/blocked");
+        expect(yield* manager.navigate("tab_redirect", "https://example.com/blocked")).toBe(false);
         expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
         expect(stayEvent.preventDefault).not.toHaveBeenCalled();
 

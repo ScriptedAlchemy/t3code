@@ -7,7 +7,6 @@ import { render } from "../../test/render";
 import { RightPanelSheet } from "../components/RightPanelSheet";
 import { BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
 import { browserSurfaceElementId, useBrowserSurfaceStore } from "./browserSurfaceStore";
-import { accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 it("presents a webview in the right panel sheet above the sheet, and its overlays above the webview", async () => {
@@ -36,7 +35,7 @@ it("presents a webview in the right panel sheet above the sheet, and its overlay
   const find = page.getByRole("button", { name: "Find in page" });
   await expect.element(find).toBeVisible();
   const layer = within(document.body)
-    .getByRole("button", { name: accessibleName("Find in page", false) })
+    .getByRole("button", { name: "Find in page" })
     .closest<HTMLElement>("[data-browser-surface-overlay]");
   expect(Number(layer && getComputedStyle(layer).zIndex)).toBeGreaterThan(webviewZIndex);
 

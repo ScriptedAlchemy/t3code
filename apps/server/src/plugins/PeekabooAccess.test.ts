@@ -9,16 +9,19 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { installer, writeCompanion } from "./featureCompanionFixture.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
 import { boot } from "./PeekabooAccess.testkit.ts";
+import { holdFeatureSelectionLock } from "./pluginChangeLock.ts";
 
 const observeOnly = { action: "set-level", level: "observe" } as const;
 const environmentId = EnvironmentId.make("environment:mac");
-const layer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+const layer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NodeCrypto.layerDigest);
 
 it.layer(layer)("Peekaboo access", (it) => {
   it.effect(
@@ -407,6 +410,107 @@ it.layer(layer)("Peekaboo access", (it) => {
         const restarted = yield* boot(baseDir);
         expect(restarted.current()).toBeUndefined();
         expect(restarted.pendingRestriction()).toBeUndefined();
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["enable", "raise", "observe"] as const)(
+    "a delayed %s cannot save access from before a command-line disable and re-enable",
+    (action) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const random = yield* SecureRandom.SecureRandom;
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
+          Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
+        );
+        const file = stateDir + "/" + PEEKABOO_ACCESS_FILE;
+        const source = yield* fs.makeTempDirectoryScoped();
+        const { pin } = yield* writeCompanion(source, {
+          hosted: true,
+          pluginId: PEEKABOO_PLUGIN_ID,
+        });
+        // Its own file system: the command line is another process.
+        const cli = yield* installer(stateDir);
+        yield* cli.enable(source, pin);
+
+        const reached = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        let stall: "id" | "marker" | undefined;
+        const hold = (at: typeof stall) =>
+          Effect.suspend(() => {
+            if (stall !== at) return Effect.void;
+            stall = undefined;
+            return Deferred.succeed(reached, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+            );
+          });
+        let lockedOut = false;
+        const access = yield* boot(baseDir).pipe(
+          Effect.provideService(SecureRandom.SecureRandom, {
+            ...random,
+            uuidV4: (() =>
+              hold("id").pipe(Effect.andThen(random.uuidV4()))) as typeof random.uuidV4,
+          }),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (path, text, options) =>
+              (path === file + ".pending" ? hold("marker") : Effect.void).pipe(
+                Effect.andThen(fs.writeFileString(path, text, options)),
+              ),
+            rename: (from, to) =>
+              Effect.gen(function* () {
+                if (to === file)
+                  lockedOut = yield* holdFeatureSelectionLock(stateDir, 0, () => false).pipe(
+                    Effect.scoped,
+                    Effect.provide(NodeServices.layer),
+                    Effect.isFailure,
+                  );
+                yield* fs.rename(from, to);
+              }),
+          }),
+        );
+        const host = (yield* access.executionHost)!;
+        const enable = access.enable(host, Effect.void);
+        if (action !== "enable") yield* enable;
+        if (action === "raise") yield* access.setLevel(observeOnly, Effect.void);
+        const change =
+          action === "enable"
+            ? enable
+            : access.setLevel(
+                action === "observe"
+                  ? observeOnly
+                  : {
+                      action: "set-level",
+                      level: "full",
+                      environmentId,
+                      executionHost: host.id,
+                      grantId: access.current()!.id,
+                    },
+                Effect.void,
+              );
+        stall = action === "observe" ? "marker" : "id";
+        const delayed = yield* Effect.forkChild(Effect.result(change));
+        yield* Deferred.await(reached);
+        yield* cli.disable(PEEKABOO_PLUGIN_ID);
+        yield* cli.enable(source, pin);
+        yield* Deferred.succeed(resume, undefined);
+
+        expect((yield* Fiber.join(delayed))._tag).toBe("Failure");
+        expect(access.current()).toBeUndefined();
+        const restarted = yield* boot(baseDir);
+        expect(restarted.current()).toBeUndefined();
+        expect(restarted.pendingRestriction()).toBeUndefined();
+
+        // A new choice saves, and no selection change can run between its check and its write.
+        const fresh = yield* enable;
+        expect(lockedOut).toBe(true);
+        expect((yield* boot(baseDir)).current()).toEqual(fresh);
+        // So does one made while this server still remembers access the command line removed.
+        yield* cli.disable(PEEKABOO_PLUGIN_ID);
+        yield* cli.enable(source, pin);
+        const again = yield* enable;
+        expect(again.id).not.toBe(fresh.id);
+        expect((yield* boot(baseDir)).current()).toEqual(again);
       }).pipe(Effect.scoped),
   );
 

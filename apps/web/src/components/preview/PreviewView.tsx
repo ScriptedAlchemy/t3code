@@ -418,8 +418,8 @@ export function PreviewView({
     }
     if (runtimeTabId && previewBridge) {
       cancelPendingVisit();
-      await previewBridge.navigate(runtimeTabId, resolvedUrl);
-      onNavigate(resolvedUrl, historyUrl);
+      if ((await previewBridge.navigate(runtimeTabId, resolvedUrl)) !== false)
+        onNavigate(resolvedUrl, historyUrl);
       // A clicked card unmounts and focus recovery lands in the address field, so there a
       // focused field does not mean the user is typing.
       if (!keepEditableFocus || !isEditableFocused()) focusPreviewPage(runtimeTabId);

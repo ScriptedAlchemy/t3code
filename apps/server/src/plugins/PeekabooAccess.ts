@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/peekabooAccess";
 import {
   type FeatureInstallation,
+  featureInstallationRoot,
   ProviderInstallationError,
 } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -30,6 +31,7 @@ import type * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { BeforeChange } from "./PluginCatalog.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID, peekabooSelection } from "./Peekaboo.ts";
+import { holdFeatureSelectionLock } from "./pluginChangeLock.ts";
 
 /** One user's consent on one execution Mac. Every change issues a new id. */
 export interface PeekabooGrant {
@@ -82,6 +84,7 @@ export class PeekabooAccess extends Context.Service<
   }
 >()("t3/plugins/PeekabooAccess") {}
 
+const LOCK_PATIENCE_MS = 5_000;
 const IOPLATFORM_UUID = /"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]{36})"/;
 
 const make = Effect.gen(function* () {
@@ -98,6 +101,7 @@ const make = Effect.gen(function* () {
   const hostname = yield* HostProcess.Hostname;
   const file = path.join(stateDir, PEEKABOO_ACCESS_FILE);
   const pendingFile = file + ".pending";
+  const activationFile = path.join(yield* featureInstallationRoot(stateDir), "activation.json");
   const serial = yield* Semaphore.make(1);
 
   // The hardware UUID keeps a copied or migrated profile from carrying consent to another Mac.
@@ -140,12 +144,15 @@ const make = Effect.gen(function* () {
       });
       yield* fs.writeFileString(temp, text);
       yield* fs.rename(temp, file);
+      savedId = next.id;
     },
     Effect.scoped,
     Effect.tapError((error) => Effect.logWarning("Cannot save Peekaboo access", { error })),
   );
 
   let grant: PeekabooGrant | undefined;
+  // The grant this server last read from or wrote to the file. A failed save leaves it behind `grant`.
+  let savedId: string | undefined;
   let disabled = false;
   // Write the restriction first. A crash or failed replacement must never reload the old full grant.
   let pending = yield* fs.readFileString(pendingFile).pipe(
@@ -163,8 +170,10 @@ const make = Effect.gen(function* () {
       executionHost: savedHost,
       ...rest
     } = saved.value;
-    if (host !== null && savedEnvironment === environmentId && savedHost === host.id) grant = rest;
-    else yield* Effect.logInfo("Ignoring Peekaboo access saved for another Mac or user.");
+    if (host !== null && savedEnvironment === environmentId && savedHost === host.id) {
+      grant = rest;
+      savedId = rest.id;
+    } else yield* Effect.logInfo("Ignoring Peekaboo access saved for another Mac or user.");
   }
 
   if (pending === "observe" && grant) grant = { ...grant, level: "observe" };
@@ -189,13 +198,45 @@ const make = Effect.gen(function* () {
   const changed = () =>
     failure("The execution Mac or access changed. Review it in Settings again.");
 
+  // The command line changes the selection and removes access under this lock, so a check made here
+  // still holds when the file is replaced.
+  const withSelectionLock = <A, E>(expected: number, body: Effect.Effect<A, E>) =>
+    holdFeatureSelectionLock(stateDir, LOCK_PATIENCE_MS, () => expected === revision).pipe(
+      Effect.provideService(Path.Path, path),
+      Effect.andThen(body),
+      Effect.scoped,
+    );
+  // Every selection change replaces this file, so a disable and re-enable never looks unchanged.
+  const selectionVersion = fs.stat(activationFile).pipe(
+    Effect.map(
+      ({ ino, mtime }) =>
+        `${Option.getOrUndefined(ino)}:${Option.getOrUndefined(mtime)?.getTime()}`,
+    ),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed("none"),
+    ),
+  );
+  const holdsSaved = fs.readFileString(file).pipe(
+    Effect.flatMap((text) =>
+      decodeSaved(text).pipe(
+        Effect.match({ onFailure: () => false, onSuccess: ({ id }) => id === savedId }),
+      ),
+    ),
+    Effect.catchIf(
+      (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+      () => Effect.succeed(false),
+    ),
+  );
+
   const grantFullAccess = Effect.fn("PeekabooAccess.grantFullAccess")(
     function* (
       expected: number,
       host: ExecutionHost,
       retire: Effect.Effect<void>,
-      raise?: Extract<LevelChange, { level: "full" }>,
+      basis: Extract<LevelChange, { level: "full" }> | { readonly selection: string },
     ) {
+      const raise = "selection" in basis ? undefined : basis;
       if (expected !== revision) return yield* changed();
       if (disabled)
         return yield* failure("The Peekaboo companion is disabled. Enable it and restart first.");
@@ -219,10 +260,28 @@ const make = Effect.gen(function* () {
       );
       if (expected !== revision) return yield* changed();
       savingFull = true;
-      yield* save(next, host).pipe(
-        Effect.mapError(() => failure("Could not save Peekaboo access.")),
+      const unchanged =
+        "selection" in basis
+          ? selectionVersion.pipe(Effect.map((version) => version === basis.selection))
+          : holdsSaved;
+      const written = yield* withSelectionLock(
+        expected,
+        Effect.gen(function* () {
+          if (expected !== revision || !(yield* unchanged)) return false;
+          yield* save(next, host);
+          return true;
+        }),
+      ).pipe(
+        Effect.mapError(() =>
+          expected === revision ? failure("Could not save Peekaboo access.") : changed(),
+        ),
       );
       if (expected !== revision) return yield* changed();
+      if (!written) {
+        grant = undefined;
+        yield* retire;
+        return yield* changed();
+      }
       yield* retire;
       if (expected !== revision) return yield* changed();
       grant = next;
@@ -241,11 +300,20 @@ const make = Effect.gen(function* () {
     confirmed: Pick<ExecutionHost, "environmentId" | "id">,
     retire: Effect.Effect<void>,
   ) {
-    const expected = revision;
+    let expected = revision;
+    const selection = yield* selectionVersion.pipe(
+      Effect.mapError(() => failure("Could not read the installed plugins.")),
+    );
+    // Keeping a grant the command line removed would report access that the next start lacks.
+    if (grant && (yield* isForgotten)) {
+      if (expected !== revision) return yield* changed();
+      expected++;
+      yield* revoke(retire);
+    }
     const host = yield* requireHost;
     if (confirmed.environmentId !== host.environmentId || confirmed.id !== host.id)
       return yield* failure("The execution Mac changed. Review it in Settings again.");
-    return yield* grantFullAccess(expected, host, retire);
+    return yield* grantFullAccess(expected, host, retire, { selection });
   });
 
   // The command line forgets access by removing the file. Saving a level must not restore it.
@@ -258,30 +326,49 @@ const make = Effect.gen(function* () {
     next: { grant: PeekabooGrant; host: ExecutionHost } | undefined,
   ) {
     if (expected !== revision) return yield* changed();
-    const forgotten = next !== undefined && (yield* isForgotten);
-    if (expected !== revision) return yield* changed();
-    if (forgotten) {
-      next = undefined;
-      grant = undefined;
-      pending = "revoke";
-    }
-    // If the directory cannot accept a new file, still try to remove or replace the old grant.
-    yield* fs
+    const marked = yield* fs
       .writeFileString(pendingFile, next ? "observe" : "revoke", { mode: 0o600 })
-      .pipe(Effect.catch(() => fs.truncate(file).pipe(Effect.ignore)));
-    const persist = next ? save(next.grant, next.host) : fs.remove(file, { force: true });
-    yield* persist.pipe(
-      Effect.andThen(() =>
-        expected === revision ? fs.remove(pendingFile, { force: true }) : Effect.void,
-      ),
-      Effect.mapError(() =>
-        failure(
-          next
-            ? "Peekaboo is limited to observation now, but the change could not be saved."
-            : "Peekaboo access is off now, but the change could not be saved.",
+      .pipe(Effect.isSuccess);
+    let forgotten = false;
+    if (next) {
+      const { grant: limited, host } = next;
+      yield* withSelectionLock(
+        expected,
+        Effect.gen(function* () {
+          if (expected !== revision) return;
+          forgotten = !(yield* holdsSaved);
+          if (forgotten) grant = undefined;
+          else yield* save(limited, host);
+          if (expected === revision) yield* fs.remove(pendingFile, { force: true });
+        }),
+      ).pipe(
+        // With no marker and no new file, only emptying the old grant keeps it from loading again.
+        Effect.tapError(() =>
+          marked
+            ? Effect.void
+            : holdsSaved.pipe(
+                Effect.orElseSucceed(() => true),
+                Effect.flatMap((holds) => (holds ? fs.truncate(file) : Effect.void)),
+                Effect.ignore,
+              ),
         ),
-      ),
-    );
+        Effect.mapError(() =>
+          expected === revision
+            ? failure("Peekaboo is limited to observation now, but the change could not be saved.")
+            : changed(),
+        ),
+      );
+    } else {
+      if (!marked) yield* fs.truncate(file).pipe(Effect.ignore);
+      yield* fs.remove(file, { force: true }).pipe(
+        Effect.andThen(() =>
+          expected === revision ? fs.remove(pendingFile, { force: true }) : Effect.void,
+        ),
+        Effect.mapError(() =>
+          failure("Peekaboo access is off now, but the change could not be saved."),
+        ),
+      );
+    }
     if (expected !== revision) return yield* changed();
     pending = undefined;
     if (forgotten) return yield* failure("Peekaboo access is off.");

@@ -30,7 +30,6 @@ import {
   type OpenSession,
 } from "./fakeEnvironment";
 import { act, render } from "./render";
-import { accessibleName } from "./browserActions";
 import { within } from "@testing-library/dom";
 
 const details = {
@@ -196,12 +195,8 @@ it("withholds a dropped session's held reply and shows the reconnected session's
   // The prior session's reply lands only after the reconnected search has published.
   answer(1, ["lookup:stale"]);
   await act(() => Promise.resolve());
-  expect(
-    within(document.body).queryAllByRole("option", { name: accessibleName("lookup:stale", false) }),
-  ).toEqual([]);
-  expect(
-    within(document.body).queryAllByRole("option", { name: accessibleName("lookup:first", false) }),
-  ).toEqual([]);
+  expect(within(document.body).queryAllByRole("option", { name: "lookup:stale" })).toEqual([]);
+  expect(within(document.body).queryAllByRole("option", { name: "lookup:first" })).toEqual([]);
   await expect.element(fresh).toBeVisible();
   expect(dispatchedCommands().filter((command) => command.type === "thread.create")).toEqual([]);
 });

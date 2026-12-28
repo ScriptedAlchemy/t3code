@@ -1326,8 +1326,25 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const navigationStarted = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
+      const load = submittedLoads.get(wc.id);
+      if (load && event.isMainFrame && !event.isSameDocument) {
+        // A second start replaces the submitted navigation; redirects do not start again.
+        load.target = load.started ? null : event.url;
+        load.started = true;
+      }
       if (event.isMainFrame) leavingGuests.delete(wc.id);
       if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
+    };
+    const navigationRedirected = (
+      event: Electron.Event<Electron.WebContentsDidRedirectNavigationEventParams>,
+    ) => {
+      const load = submittedLoads.get(wc.id);
+      if (load?.target && event.isMainFrame) load.target = event.url;
+    };
+    const navigated = (_event: Electron.Event, url: string) => {
+      const load = submittedLoads.get(wc.id);
+      if (load && load.target === url) load.shown = true;
+      syncNavigation();
     };
     // Electron drops a blocked unload unless this prevents the default before it returns, so the
     // box is synchronous. Only for this window's own toolbar: a viewer or agent is asked by the server.
@@ -1787,7 +1804,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.setIgnoreMenuShortcuts(true);
         wc.on("did-start-navigation", navigationStarted);
         wc.on("will-prevent-unload", unloadBlocked);
-        wc.on("did-navigate", syncNavigation);
+        wc.on("did-redirect-navigation", navigationRedirected);
+        wc.on("did-navigate", navigated);
         wc.on("did-navigate-in-page", syncInPageNavigation);
         wc.on("page-title-updated", sync);
         wc.on("page-favicon-updated", faviconUpdated as never);
@@ -2304,6 +2322,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     });
   });
 
+  const submittedLoads = new Map<
+    number,
+    { started: boolean; target: string | null; shown: boolean }
+  >();
   const navigate = Effect.fn("PreviewManager.navigate")(function* (tabId: string, rawUrl: string) {
     const url = yield* attempt({ operation: "navigate.normalizeUrl", tabId }, () =>
       normalizePreviewUrl(rawUrl),
@@ -2347,12 +2369,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       ] as const;
     });
     yield* emitIfCurrent(tabId, pending);
-    if (pending.webContentsId == null) return;
+    if (pending.webContentsId == null) return true;
     const webContentsId = pending.webContentsId;
     const wc = webContents.fromId(webContentsId);
     if (!wc || wc.isDestroyed()) {
       yield* detachDestroyedWebContents(tabId, webContentsId);
-      return;
+      return true;
     }
     yield* leaveBusyPage(wc);
     leavingGuests.add(wc.id);
@@ -2361,15 +2383,24 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       yield* attempt({ operation: "navigate.reload", tabId, webContentsId: wc.id }, () =>
         wc.reload(),
       );
-      return;
+      return true;
     }
-    yield* attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, () =>
-      wc.loadURL(url),
+    const load = { started: false, target: null, shown: false };
+    submittedLoads.set(webContentsId, load);
+    return yield* attemptPromise(
+      { operation: "navigate.loadURL", tabId, webContentsId: wc.id },
+      () => wc.loadURL(url),
     ).pipe(
+      Effect.as(true),
       // Choosing to stay and superseding navigations both reject with ERR_ABORTED.
       Effect.catchIf(
         (error) => Predicate.hasProperty(error.cause, "errno") && error.cause.errno === -3,
-        () => Effect.void,
+        () => Effect.sync(() => load.shown),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (submittedLoads.get(webContentsId) === load) submittedLoads.delete(webContentsId);
+        }),
       ),
     );
   });
@@ -4230,7 +4261,7 @@ export class PreviewManager extends Context.Service<
       webContentsId: number,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly prepareWebview: (webContents: Electron.WebContents) => Effect.Effect<void>;
-    readonly navigate: (tabId: string, url: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly navigate: (tabId: string, url: string) => Effect.Effect<boolean, PreviewManagerError>;
     readonly goBack: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly goForward: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly refresh: (tabId: string) => Effect.Effect<void, PreviewManagerError>;

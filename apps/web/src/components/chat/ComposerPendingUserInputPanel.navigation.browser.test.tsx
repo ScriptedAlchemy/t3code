@@ -36,7 +36,7 @@ import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
-import { accessibleName, asLocator, pressKeys } from "../../../test/browserActions";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -307,15 +307,13 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
     const queries = within(screen.container);
     expect(
       queries
-        .getByRole("group", { name: /Choose for question 2/i })
+        .getByRole("group", { name: "Choose for question 2" })
         .contains(queries.getByRole("button", { name: /Incremental/ })),
     ).toBe(true);
   });
 
   const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
-  within(screen.container)
-    .getByRole("button", { name: accessibleName("Elsewhere", false) })
-    .focus();
+  within(screen.container).getByRole("button", { name: "Elsewhere" }).focus();
   await pressKeys("1");
   await act(() => rs.advanceTimersByTime(200));
   await expect.element(screen.getByText("Choose for question 3")).toBeVisible();

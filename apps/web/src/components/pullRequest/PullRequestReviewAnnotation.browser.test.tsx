@@ -5,7 +5,7 @@ import { expect, it, rs } from "@rstest/core";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
-import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 import { usePullRequestReviewStore } from "./pullRequestReviewStore";
 
@@ -74,7 +74,7 @@ it("leaves IME keys in a review reply to the composition", async () => {
       });
       await act(() =>
         within(screen.container)
-          .getByRole("textbox", { name: accessibleName("Reply to this conversation", false) })
+          .getByRole("textbox", { name: "Reply to this conversation" })
           .dispatchEvent(event),
       );
       expect(event.defaultPrevented, label).toBe(false);

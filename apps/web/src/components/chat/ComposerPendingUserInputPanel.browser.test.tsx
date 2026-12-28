@@ -68,7 +68,7 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
       </>,
     );
     await expect.element(screen.getByText("Incremental")).toBeVisible();
-    within(screen.container).getByLabelText("Focused", { exact: false }).focus();
+    within(screen.container).getByLabelText("Focused").focus();
 
     await pressKeys("1");
 
@@ -88,18 +88,18 @@ it("picks an option with Alt+1 from the answer box while keeping bare digits typ
   const optionButton = screen.getByRole("button", { name: /Incremental/ });
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 
-  within(screen.container).getByLabelText("Answer", { exact: false }).focus();
+  within(screen.container).getByLabelText("Answer").focus();
   await expect.element(optionButton.getByText(/^(?:⌥|Alt\+)1$/)).toBeVisible();
 
   await pressKeys("{Alt>}1{/Alt}");
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-  expect(within(screen.container).getByLabelText("Answer", { exact: false }).textContent).toBe("");
+  expect(within(screen.container).getByLabelText("Answer").textContent).toBe("");
 
   await pressKeys("{Meta>}1{/Meta}{Alt>}{Shift>}1{/Shift}{/Alt}1");
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-  expect(within(screen.container).getByLabelText("Answer", { exact: false }).textContent).toBe("1");
+  expect(within(screen.container).getByLabelText("Answer").textContent).toBe("1");
 
-  within(screen.container).getByLabelText("Outside", { exact: false }).focus();
+  within(screen.container).getByLabelText("Outside").focus();
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 });
 

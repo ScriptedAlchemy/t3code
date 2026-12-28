@@ -73,7 +73,6 @@ rs.mock(
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { CodeExplorerDialogHost } from "./CodeExplorerDialogHost";
 import { codeExplorerRequestAtom } from "./openCodeExplorer";
-import { accessibleName } from "../../../test/browserActions";
 import { within as within2 } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("explorer-browser");
@@ -291,7 +290,7 @@ it("centers the symbol with callers left and callees right, and lists the same s
     left(
       within2(
         within2(document.body).getByRole("group", {
-          name: accessibleName("Call graph around greet", false),
+          name: "Call graph around greet",
         }),
       ).getByRole("button", { name: /Re-center on caller, caller 1 hop/ }),
     ),
@@ -299,7 +298,7 @@ it("centers the symbol with callers left and callees right, and lists the same s
     left(
       within2(
         within2(document.body).getByRole("group", {
-          name: accessibleName("Call graph around greet", false),
+          name: "Call graph around greet",
         }),
       ).getByRole("button", { name: /Open greet at src\/defs\.ts:4/ }),
     ),
@@ -308,7 +307,7 @@ it("centers the symbol with callers left and callees right, and lists the same s
     left(
       within2(
         within2(document.body).getByRole("group", {
-          name: accessibleName("Call graph around greet", false),
+          name: "Call graph around greet",
         }),
       ).getByRole("button", { name: /Open greet at src\/defs\.ts:4/ }),
     ),
@@ -316,7 +315,7 @@ it("centers the symbol with callers left and callees right, and lists the same s
     left(
       within2(
         within2(document.body).getByRole("group", {
-          name: accessibleName("Call graph around greet", false),
+          name: "Call graph around greet",
         }),
       ).getByRole("button", { name: /Re-center on format, callee 1 hop/ }),
     ),
@@ -325,7 +324,7 @@ it("centers the symbol with callers left and callees right, and lists the same s
   // Each connector carries its evidence grade.
   const grades = [
     ...within2(document.body)
-      .getByRole("group", { name: accessibleName("Call graph around greet", false) })
+      .getByRole("group", { name: "Call graph around greet" })
       .querySelectorAll("path[data-grade]"),
   ].map((path) => path.getAttribute("data-grade"));
   expect(grades.toSorted()).toEqual(["compiler-indexed", "static-candidate"]);
@@ -362,9 +361,9 @@ it("expands to two hops and stops drawing at the cap, saying what it left out", 
     )
     .toBeVisible();
   expect(
-    within2(
-      within2(document.body).getByRole("region", { name: accessibleName("Callees", false) }),
-    ).queryAllByRole("listitem"),
+    within2(within2(document.body).getByRole("region", { name: "Callees" })).queryAllByRole(
+      "listitem",
+    ),
   ).toHaveLength(30);
   expect(state.queries).toContainEqual(
     expect.objectContaining({ operation: "callees", depth: 2, limit: 30 }),
@@ -407,7 +406,7 @@ it("answers a path query and states the bound of a miss", async () => {
   expect(
     within2(
       within2(document.body).getByRole("list", {
-        name: accessibleName("Call path from main to greet", false),
+        name: "Call path from main to greet",
       }),
     )
       .queryAllByRole("button")
@@ -451,7 +450,7 @@ it("says the index is not ready instead of drawing an empty graph", async () => 
   await expect.element(page.getByText(/No static callers or callees found/)).toBeVisible();
   expect(
     within2(document.body).queryByRole("group", {
-      name: accessibleName("Call graph around greet", false),
+      name: "Call graph around greet",
     }),
   ).toBeNull();
   await expect.element(page.getByText("Not indexed")).toBeVisible();
@@ -465,7 +464,7 @@ it("keeps the legacy explorer usable without sending unsupported path or freshne
   await expect.element(page.getByText("Update the server to use call paths.")).toBeVisible();
   expect(
     within2(document.body).queryByRole("searchbox", {
-      name: accessibleName("Path target symbol", false),
+      name: "Path target symbol",
     }),
   ).toBeNull();
   expect(state.queries).not.toContainEqual(expect.objectContaining({ operation: "path" }));

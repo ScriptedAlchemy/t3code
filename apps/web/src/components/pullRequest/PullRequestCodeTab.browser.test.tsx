@@ -194,7 +194,7 @@ rs.mock(import("~/state/pullRequests"), () => {
 import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
-import { accessibleName, pressKeys, requiredElement } from "../../../test/browserActions";
+import { pressKeys, requiredElement } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const detail: PullRequestDetailView = {
@@ -338,15 +338,11 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
 
   await screen.getByRole("button", { name: "Expand diff", exact: true }).click();
   await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  within(screen.container)
-    .getByRole("checkbox", { name: accessibleName("Viewed", false) })
-    .focus();
+  within(screen.container).getByRole("checkbox", { name: "Viewed" }).focus();
   await pressKeys(" ");
   await expect.element(screen.getByRole("checkbox", { name: "Viewed" })).not.toBeChecked();
   await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
-  within(screen.container)
-    .getByRole("checkbox", { name: accessibleName("Viewed", false) })
-    .focus();
+  within(screen.container).getByRole("checkbox", { name: "Viewed" }).focus();
   await pressKeys(" ");
   await expect
     .element(screen.getByRole("button", { name: "Expand diff", exact: true }))

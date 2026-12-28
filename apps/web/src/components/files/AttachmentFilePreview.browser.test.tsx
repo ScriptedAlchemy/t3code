@@ -81,7 +81,7 @@ import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewPro
 import { ToastProvider } from "~/components/ui/toast";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 
-import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
@@ -299,7 +299,7 @@ describe("bounded binary previews", () => {
         () =>
           expect(
             within(screen.container).queryByRole("button", {
-              name: accessibleName("Demo.app", false),
+              name: "Demo.app",
             }),
           ).not.toBeNull(),
         10_000,
@@ -1005,9 +1005,7 @@ it("reports a denied clipboard write when copying an attached file's contents", 
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith("attached notes\n");
-  expect(
-    within(screen.container).queryByRole("button", { name: accessibleName("Copied", false) }),
-  ).toBeNull();
+  expect(within(screen.container).queryByRole("button", { name: "Copied" })).toBeNull();
 });
 
 it("copies every indexed line rather than the mounted preview rows", async () => {
@@ -1167,7 +1165,7 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   // Where focus is after "Show rendered markdown": on the header, outside the rendered text.
   (
     within(screen.container).getByRole("button", {
-      name: accessibleName("Show markdown source", false),
+      name: "Show markdown source",
     }) as HTMLElement
   ).focus();
   await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");

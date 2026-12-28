@@ -7,7 +7,7 @@ import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
-import { accessibleName, pressKeys } from "../../test/browserActions";
+import { pressKeys } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const settings = rs.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
@@ -176,8 +176,8 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     </>,
   );
   for (const control of [
-    within(screen.container).getByRole("textbox", { name: accessibleName("Search", false) }),
-    within(screen.container).getByRole("button", { name: accessibleName("Submit", false) }),
+    within(screen.container).getByRole("textbox", { name: "Search" }),
+    within(screen.container).getByRole("button", { name: "Submit" }),
   ]) {
     if (!(control instanceof HTMLElement)) throw new Error("expected a focusable control");
     control.focus();
@@ -220,7 +220,7 @@ it.each([
     const speech = recording();
     await using screen = await render(<StashComposer speech={speech} />);
     const control = within(screen.container).getByRole(role, {
-      name: accessibleName(name, false),
+      name,
     }) as HTMLElement;
     await act(async () => control.focus());
     await pressKeys("{Escape}");
@@ -236,7 +236,7 @@ it("cancels dictation on Escape from a control the open stash drawer does not se
   const speech = recording();
   await using screen = await render(<StashComposer speech={speech} />);
   const row = within(screen.container).getByRole("button", {
-    name: accessibleName("Thread row", false),
+    name: "Thread row",
   }) as HTMLElement;
   await act(async () => row.focus());
   await pressKeys("{Escape}");

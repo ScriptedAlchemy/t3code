@@ -42,7 +42,7 @@ import {
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, fakeTimers, render, stubGlobal } from "./render";
-import { accessibleName, pressKeys } from "./browserActions";
+import { pressKeys } from "./browserActions";
 import { within } from "@testing-library/dom";
 
 const threadRef = {
@@ -270,7 +270,7 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   await using screen = await render(view(), { container: panel });
   const url = screen.getByRole("textbox", { name: "Search or enter URL" });
   const input = within(screen.container).getByRole("textbox", {
-    name: accessibleName("Search or enter URL", false),
+    name: "Search or enter URL",
   }) as HTMLInputElement;
   const open = screen.getByRole("button", { name: "Open test page" });
   const reload = screen.getByRole("button", { name: "Reload test page" });
@@ -318,9 +318,9 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expectToolbarFits(
     panel,
     input,
-    within(screen.container).getByRole("button", { name: accessibleName("Open test page", false) }),
+    within(screen.container).getByRole("button", { name: "Open test page" }),
     within(screen.container).getByRole("button", {
-      name: accessibleName("Reload test page", false),
+      name: "Reload test page",
     }),
     within(screen.container).getByRole("status"),
   );
@@ -329,9 +329,9 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expectToolbarFits(
     panel,
     input,
-    within(screen.container).getByRole("button", { name: accessibleName("Open test page", false) }),
+    within(screen.container).getByRole("button", { name: "Open test page" }),
     within(screen.container).getByRole("button", {
-      name: accessibleName("Reload test page", false),
+      name: "Reload test page",
     }),
     within(screen.container).getByRole("status"),
   );
@@ -343,9 +343,9 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expectToolbarFits(
     panel,
     input,
-    within(screen.container).getByRole("button", { name: accessibleName("Stop", true) }),
+    within(screen.container).getByRole("button", { name: "Stop" }),
     within(screen.container).getByRole("button", {
-      name: accessibleName("Float preview over chat", false),
+      name: "Float preview over chat",
     }),
   );
   await stop.click();
@@ -384,9 +384,9 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expectToolbarFits(
     panel,
     input,
-    within(screen.container).getByRole("button", { name: accessibleName("Open test page", false) }),
+    within(screen.container).getByRole("button", { name: "Open test page" }),
     within(screen.container).getByRole("button", {
-      name: accessibleName("Reload test page", false),
+      name: "Reload test page",
     }),
     within(screen.container).getByRole("status"),
   );
@@ -1251,14 +1251,14 @@ it.each(["desktop", "server"] as const)(
     await expect.element(panel).toBeVisible();
     expect(
       within(document.body).getByRole("region", {
-        name: accessibleName("Browser extension panels", false),
+        name: "Browser extension panels",
       }).parentElement,
     ).toBe(within(screen.container).getByTestId("extension-panel-outlet"));
     await expect.element(panel.getByText("Example", { exact: true })).toBeVisible();
     expect(
       Array.from(
         within(document.body).getByRole("region", {
-          name: accessibleName("Browser extension panels", false),
+          name: "Browser extension panels",
         }).children,
         (child) => child.textContent,
       ),

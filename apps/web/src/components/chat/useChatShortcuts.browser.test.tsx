@@ -333,9 +333,7 @@ it("stops its own thread from a thread pop-out window", async () => {
   }
   await using screen = await render(<PopOut />, options);
 
-  const frame = within(screen.container).getByTitle("Pop-out", {
-    exact: false,
-  }) as HTMLIFrameElement;
+  const frame = within(screen.container).getByTitle("Pop-out") as HTMLIFrameElement;
   const popout = frame.contentDocument!;
   const composer = popout.querySelector<HTMLElement>("[aria-label='Pop-out composer']")!;
   composer.focus();
