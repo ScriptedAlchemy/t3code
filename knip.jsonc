@@ -33,6 +33,7 @@
       // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
+        "rstack.config.ts",
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         // The Expo fixture installs outside the workspace and Metro discovers these entries by path.
