@@ -109,6 +109,9 @@ ones you haven't installed, and the options of installed ones.
 - **Roll back**, in the menu beside **Check for updates**, undoes the last change, such as
   an install or an update. It applies to all provider plugins or all app plugins together, and
   appears once there is an earlier setup to return to.
+  Rolling back can turn on a plugin you disabled. The confirmation lists each change, such as
+  **Disabled** → **Enabled**. To turn the plugin off again, open it after the rollback, select
+  **Disable**, then restart T3 Code.
 
 Keys you enter in a plugin's options are stored on the environment and are never shown again. You can
 also read a key from a [secret provider](./secrets.md).
