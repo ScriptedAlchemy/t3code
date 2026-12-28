@@ -825,6 +825,7 @@ function PoolSection({
   const windows = displayLimitWindows(pool);
   const accountCount = pool.accounts.length;
   const instanceCount = pool.accounts.reduce((sum, account) => sum + account.instances.length, 0);
+  const gt = useGT();
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
@@ -840,7 +841,14 @@ function PoolSection({
           {label}
           {accountCount > 1 || instanceCount > 1 ? (
             <span className="font-normal text-muted-foreground">
-              {` · ${accountCount} ${accountCount === 1 ? "account" : "accounts"}`}
+              {" · "}
+              {gt`${plural(
+                { count: accountCount },
+                {
+                  one: part`${{ count: accountCount }} account`,
+                  other: part`${{ count: accountCount }} accounts`,
+                },
+              )}`}
             </span>
           ) : null}
         </h2>
