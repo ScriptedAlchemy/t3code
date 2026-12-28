@@ -141,6 +141,17 @@ const resolveTest = Effect.fn("mergeUpstreamTests.resolveTest")(function* (
         ...checked.diagnostics.map(({ line, message }) => `merged:${line}: ${message}`),
       );
     }
+    if (checked.code.includes(".toHaveClass(")) {
+      // Vitest matches one class and Rstest the whole attribute, so a merged line can change meaning.
+      const ours = yield* git(root, ["show", `HEAD:${file}`]);
+      const known = new Set(ours.stdout.toString().split("\n"));
+      const added = checked.code
+        .split("\n")
+        .flatMap((line, i) => (line.includes(".toHaveClass(") && !known.has(line) ? [i + 1] : []));
+      if (added.length) {
+        return review(...added.map((line) => `merged:${line}: review browser matcher toHaveClass`));
+      }
+    }
     return checked.code === code
       ? { status: "unchanged" }
       : { status: "ready", code: checked.code };
