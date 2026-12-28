@@ -51,18 +51,20 @@ function titleMenu(items: ReadonlyArray<AppBarMenuItem>, id: string): StackHeade
 }
 
 type MailMenu = NonNullable<HeaderBarButtonMailSearchToolbarItem["filterMenu"]>;
-function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] {
-  return items.map((item) =>
-    "items" in item
-      ? { type: "submenu", title: item.title ?? "", items: mailMenuItems(item.items) }
+function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>, menuId: string): MailMenu["items"] {
+  return items.map((item) => {
+    const id = `${menuId}:${item.id}`;
+    return "items" in item
+      ? { type: "submenu", title: item.title ?? "", items: mailMenuItems(item.items, id) }
       : {
           type: "action",
+          id,
           title: item.title,
           state: item.selected ? "on" : "off",
           disabled: item.disabled,
           onPress: item.onPress,
-        },
-  );
+        };
+  });
 }
 
 export function AppBar(props: AppBarProps) {
@@ -223,7 +225,10 @@ export function AppBar(props: AppBarProps) {
                             ? {
                                 filterButtonId: `${headerId}-filter`,
                                 filterSystemImageName: iosIcon(menu.icon),
-                                filterMenu: { title: menu.title, items: mailMenuItems(menu.items) },
+                                filterMenu: {
+                                  title: menu.title,
+                                  items: mailMenuItems(menu.items, `${headerId}-filter`),
+                                },
                               }
                             : undefined),
                         },
