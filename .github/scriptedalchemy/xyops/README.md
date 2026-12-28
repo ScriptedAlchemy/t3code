@@ -48,3 +48,8 @@ Fork CI. A hosted decision runs the regular Ubuntu matrices. A local decision
 must match a successful owner status for that exact xyOps job before Fork CI
 can skip Linux tests. Both routes still require Fork Check, including affected
 Mac jobs. The existing `run-ci` label remains a manual hosted run.
+
+`Fork Check` is the required result for both routes. It verifies the
+affected jobs in the same workflow. The bridge reads that result and
+`Checks and build` directly for hosted builds. No separate workflow
+needs to copy the result to a commit status.
