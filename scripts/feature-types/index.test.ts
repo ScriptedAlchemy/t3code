@@ -82,8 +82,11 @@ const copyPublished = Effect.gen(function* () {
 
 // Generating and consuming each run in their own setup hook, so neither spends a test's time.
 describe.each(["web", "node"] as const)("%s feature types", (target) => {
+  // One generate compiles for about 45s on CI and has run about 3x slower when the host is overloaded.
+  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CPU-bound compile, not a hidden wait.
   it.layer(layerArchive(target).pipe(Layer.provideMerge(NodeServices.layer)), {
     excludeTestServices: true,
+    timeout: 180_000,
   })("generated archive", (it) => {
     it.layer(layerConsumer(target))("consumed by a plugin", (it) => {
       it.effect(`types only the ${target} t3_api exports in a standalone plugin`, () =>
