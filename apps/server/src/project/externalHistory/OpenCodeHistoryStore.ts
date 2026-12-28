@@ -52,6 +52,12 @@ const isHistoryError = Schema.is(ExternalHistoryError);
 const mapError = (cause: unknown) =>
   isHistoryError(cause) ? cause : new ExternalHistoryError({ reason: "unavailable", cause });
 
+// Read per query: upgrading OpenCode adds this table to a database that is already open here.
+const partTable = (db: NodeSqlite.DatabaseSync) =>
+  db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'session_part'").get()
+    ? "session_part"
+    : "(SELECT '' AS session_id, '' AS message_id, 0 AS ordinal, '' AS type, '' AS data WHERE 0)";
+
 export const makeOpenCodeHistoryStore = Effect.fn("ExternalHistory.openOpenCodeStore")(function* (
   filePath: string,
   cache: ThreadCache,
@@ -138,6 +144,7 @@ export const makeOpenCodeHistoryStore = Effect.fn("ExternalHistory.openOpenCodeS
             .all(ref.key),
         )[0];
         if (!session) throw new ExternalHistoryError({ reason: "missing" });
+        // Like OpenCode, read a message's part rows first and then any parts still stored inline.
         const rows = decodeMessages(
           db
             .prepare(`SELECT id, type, CASE WHEN json_valid(data) THEN
@@ -148,9 +155,13 @@ export const makeOpenCodeHistoryStore = Effect.fn("ExternalHistory.openOpenCodeS
             'id', c.value ->> '$.id', 'name', c.value ->> '$.name',
             'output', json((SELECT coalesce(json_group_array(p.value ->> '$.text'), '[]')
               FROM json_each(c.value, '$.state.content') p WHERE p.value ->> '$.type' = 'text'))
-          )), '[]') FROM json_each(data, '$.content') c WHERE c.value ->> '$.type' IN ('text', 'tool')
+          ) ORDER BY c.inline, c.position), '[]') FROM (
+            SELECT 0 AS inline, ordinal AS position, data AS value FROM ${partTable(db)}
+              WHERE session_id = m.session_id AND message_id = m.id
+            UNION ALL SELECT 1, key, value FROM json_each(m.data, '$.content')
+          ) c WHERE c.value ->> '$.type' IN ('text', 'tool')
         ))) END END AS visible
-        FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq, id LIMIT 100001`)
+        FROM session_message m WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq, id LIMIT 100001`)
             .all(ref.key),
         );
         if (rows.length > 100_000) throw new ExternalHistoryError({ reason: "limit_exceeded" });
@@ -197,11 +208,14 @@ export const makeOpenCodeHistoryStore = Effect.fn("ExternalHistory.openOpenCodeS
           (db) =>
             db
               .prepare(
-                `SELECT 1 FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant')
-                 AND (instr(lower(data), ?) > 0 OR instr(data, ?) > 0 OR instr(data, ?) > 0
+                `SELECT 1 FROM (
+                   SELECT data FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant')
+                   UNION ALL
+                   SELECT data FROM ${partTable(db)} WHERE session_id = ? AND type IN ('text', 'tool')
+                 ) WHERE (instr(lower(data), ?) > 0 OR instr(data, ?) > 0 OR instr(data, ?) > 0
                    OR instr(data, ?) > 0 OR instr(data, ?) > 0) LIMIT 1`,
               )
-              .get(ref.key, query.toLowerCase(), "\\u", "\\/", "K", "ſ") !== undefined,
+              .get(ref.key, ref.key, query.toLowerCase(), "\\u", "\\/", "K", "ſ") !== undefined,
         ).pipe(Effect.orElseSucceed(() => true))
       : Effect.succeed(true);
   return {
