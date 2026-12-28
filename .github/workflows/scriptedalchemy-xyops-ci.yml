@@ -8,9 +8,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: t3-code-ci-${{ github.event.sha || github.event.workflow_run.head_sha }}
-
 jobs:
   report:
     if: >-
@@ -18,6 +15,10 @@ jobs:
       (github.event.workflow_run.event == 'pull_request' ||
        (github.event_name == 'status' && github.event.sender.id == github.repository_owner_id &&
         github.event.context == 'xyOps / T3 Code Linux CI'))
+    # On the job, not the workflow: a run for an unrelated status is skipped, and
+    # must not replace a queued run that has a result to report.
+    concurrency:
+      group: t3-code-ci-${{ github.event.sha || github.event.workflow_run.head_sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
