@@ -38,9 +38,9 @@ t3 plugins vault enable <plugin-id>
 t3 plugins vault rollback
 ```
 
-- `status` checks the installed files and says why a vault can't run. It doesn't show what a running server has loaded. Vaults don't appear in `t3 plugins list`.
+- `status` checks the files of each enabled vault and says why one can't run. It skips the files of disabled vaults, which `enable` checks. It doesn't show what a running server has loaded. Vaults don't appear in `t3 plugins list`.
 - `disable` keeps the vault's settings and your references. Fields that use them stop working until you enable it again. They never switch to another vault. To clear them, remove the provider in **Settings → Secrets**.
-- `rollback` restores the whole previous selection, including which vaults were on. Run it again to undo it.
+- `rollback` restores the whole previous selection, including which vaults were on. Run it again to undo it. A vault that already can't run stays unavailable and doesn't block the others. If the rollback would change that vault or turn it on, T3 Code refuses and names it.
 
 A new package with the same plugin ID takes over that vault's settings and references, even from another publisher. A plugin with another ID can't use a vault type that is already taken.
 
@@ -58,7 +58,7 @@ The variable holds one line of JSON from the publisher. Never put credentials in
 
 ### If a vault doesn't work
 
-- **The vault is missing or unavailable:** run `t3 plugins vault status`, then check the server log for `Selected secret provider plugin is unavailable` or `Cannot use the installed secret provider plugins`. Install the same package again to repair damaged files.
+- **The vault is missing or unavailable:** run `t3 plugins vault status`, then check the server log for `Selected secret provider plugin is unavailable` or `Cannot use the installed secret provider plugins`. Install the same package again to repair damaged files. If `status` says the plugin was built for a different version of T3 Code, get a package from its publisher built for the same Effect version as your T3 Code. The versions must match exactly, so a T3 Code update can make an installed vault unavailable.
 - **The server doesn't start:** the variable is invalid or claims a vault type that another plugin has. Remove it and start again. A damaged or conflicting installed vault doesn't stop the server.
 
 ## Use secret references
