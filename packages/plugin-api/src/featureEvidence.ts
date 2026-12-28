@@ -5,6 +5,7 @@ import {
   OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { PluginOperationScope } from "@t3tools/contracts/plugins";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   PullRequestActivity,
   PullRequestChecks,
@@ -37,6 +38,8 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to file names and sizes in a project folder that is not in a Git repository. */
   projectFolder: Schema.optionalKey(Schema.Literal(true)),
+  /** Require the bounded latest compaction read (version 3). */
+  latestCompaction: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to `FeatureProjectEvidence` in operations and context: every thread of the project. */
   projectThreads: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
@@ -131,6 +134,23 @@ export const FeatureEvidencePage = Schema.Struct({
   completeness: Schema.Literals(["complete", "more"]),
 });
 export type FeatureEvidencePage = typeof FeatureEvidencePage.Type;
+
+export const FeatureLatestCompactionQuery = Schema.Struct({ revision });
+export type FeatureLatestCompactionQuery = typeof FeatureLatestCompactionQuery.Type;
+
+export const FeatureLatestCompaction = Schema.Union([
+  Schema.TaggedStruct("absent", { revision }),
+  Schema.TaggedStruct("unavailable", { revision }),
+  Schema.TaggedStruct("ambiguous", { revision, updatedAt: IsoDateTime }),
+  Schema.TaggedStruct("observed", {
+    revision,
+    updatedAt: IsoDateTime,
+    status: OrchestrationV2TurnItemStatus,
+    /** Null when the original provider instance cannot be established across restarts. */
+    providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  }),
+]);
+export type FeatureLatestCompaction = typeof FeatureLatestCompaction.Type;
 
 export const FeatureEvidenceRecordQuery = Schema.Struct({
   kind: FeatureEvidenceKind,
@@ -379,6 +399,11 @@ export class FeatureEvidence extends Context.Service<
     readonly query: (
       query: FeatureEvidenceQuery,
     ) => Effect.Effect<FeatureEvidencePage, FeatureEvidenceError>;
+    /** The newest persisted compaction status at this revision. Same-time status conflicts
+     * are ambiguous. Requires `evidence.latestCompaction` and version 3. */
+    readonly readLatestCompaction?: (
+      query: FeatureLatestCompactionQuery,
+    ) => Effect.Effect<FeatureLatestCompaction, FeatureEvidenceError>;
     /**
      * Concatenate slices before decoding the public OrchestrationV2…Json schema for the kind.
      * Offsets count Unicode code points; follow nextOffset rather than JavaScript string.length.

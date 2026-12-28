@@ -210,6 +210,7 @@ import m209 from "./Migrations/209_FewerEventIndexWrites.ts";
 import m210 from "./Migrations/210_ResumingMessageIndex.ts";
 import m211 from "./Migrations/211_RunningNativeSubagentIndex.ts";
 import m212 from "./Migrations/212_RefreshMultilineInlineCodeSearchText.ts";
+import m213 from "./Migrations/213_LatestCompactionIndex.ts";
 import f134 from "./FederationMigrations/134_FeaturePluginState.ts";
 import f135 from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import f136 from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
@@ -449,6 +450,7 @@ export const core = new Map([
   [210, m210],
   [211, m211],
   [212, m212],
+  [213, m213],
 ]);
 
 export const federation = new Map([

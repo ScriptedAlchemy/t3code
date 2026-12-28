@@ -240,6 +240,7 @@ const migrationEntries = [
   [210, "ResumingMessageIndex", migrationProgram("core", 210)],
   [211, "RunningNativeSubagentIndex", migrationProgram("core", 211)],
   [212, "RefreshMultilineInlineCodeSearchText", migrationProgram("core", 212)],
+  [213, "LatestCompactionIndex", migrationProgram("core", 213)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -87,6 +87,7 @@ export interface ProjectWorkerStatus {
 export interface ProjectWorkersRegistration extends FeaturePluginIdentity {
   readonly workers: ReadonlyArray<FeatureProjectWorkerImplementation>;
   readonly projectFolder?: boolean;
+  readonly latestCompaction?: boolean;
   /** Verified resource root; this release's files are under its `featureResourceDirectory`. */
   readonly resourceRoot: string | undefined;
   readonly state: FeatureState["Service"];
@@ -555,6 +556,7 @@ const make = Effect.gen(function* () {
                       ...(input.projectFolder && { workspaceAccess: repositories.workspaceAccess }),
                       workerId,
                       version: declaration.evidence.version,
+                      latestCompaction: input.latestCompaction === true,
                       isCurrent: current.pipe(
                         Effect.tapError(logAdmissionError),
                         Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),

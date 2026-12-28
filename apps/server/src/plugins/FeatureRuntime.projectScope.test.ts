@@ -396,6 +396,7 @@ const access = {
     readCheckoutIdentity: "workspaceAccess",
     // Only the live thread row includes a current checkout. Other record kinds are history.
     query: "workspaceAccess",
+    readLatestCompaction: "thread history",
     readRecord: "workspaceAccess",
     readRecords: "workspaceAccess",
     readChanges: "thread history",

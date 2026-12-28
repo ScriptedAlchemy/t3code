@@ -4,7 +4,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { OrchestrationV2ConversationMessageJson } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2ConversationMessageJson,
+  OrchestrationV2TurnItemStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import { PluginOperationScope } from "@t3tools/contracts/plugins";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
@@ -22,6 +25,7 @@ import {
   FeatureEvidenceRecords,
   FeatureEvidenceRecordsQuery,
   FeatureEvidenceWorkspace,
+  FeatureLatestCompactionQuery,
   FeatureLinkedPullRequest,
   FeatureLinkedPullRequestQuery,
   FeatureProjectEvidence,
@@ -145,6 +149,8 @@ const decodeMessageItems = Schema.decodeUnknownEffect(
 const decodeMessageTimestamp = Schema.decodeUnknownOption(
   OrchestrationV2ConversationMessageJson.fields.createdAt,
 );
+const decodeLatestCompactionQuery = Schema.decodeUnknownEffect(FeatureLatestCompactionQuery);
+const isTurnItemStatus = Schema.is(OrchestrationV2TurnItemStatus);
 const decodeRecord = Schema.decodeEffect(FeatureEvidenceRecord);
 const decodeRecords = Schema.decodeEffect(FeatureEvidenceRecords);
 const decodeChanges = Schema.decodeEffect(FeatureEvidenceChanges);
@@ -255,6 +261,7 @@ export class FeatureEvidenceHost extends Context.Service<
     readonly bind: (input: {
       readonly scope: PluginOperationScope;
       readonly version?: "1" | "2" | "3";
+      readonly latestCompaction?: boolean;
       readonly workspaceAccess?: WorkspaceAccess;
       readonly isCurrent: Effect.Effect<boolean, FeatureEvidenceError>;
     }) => FeatureEvidence["Service"];
@@ -262,6 +269,7 @@ export class FeatureEvidenceHost extends Context.Service<
       readonly projectId: ProjectId;
       readonly workerId: string;
       readonly version?: "1" | "2";
+      readonly latestCompaction?: boolean;
       readonly workspaceAccess?: WorkspaceAccess;
       readonly isCurrent: Effect.Effect<boolean, FeatureEvidenceError>;
       readonly awaitClosed?: Effect.Effect<void>;
@@ -559,6 +567,7 @@ const make = Effect.gen(function* () {
     workspaceAccess,
     isCurrent,
     version = "1",
+    latestCompaction = false,
   }) => {
     const scope = Object.freeze({ ...inputScope });
     const current = Effect.gen(function* () {
@@ -649,6 +658,57 @@ const make = Effect.gen(function* () {
     };
     const readEvidence = (kind: FeatureEvidenceKind) =>
       kind === "thread" ? readWorkspaceRecord : read;
+    const readLatestCompaction = Effect.fn("FeatureEvidence.readLatestCompaction")(function* (
+      input: FeatureLatestCompactionQuery,
+    ) {
+      const { revision } = yield* decodeLatestCompactionQuery(input).pipe(
+        asInvalidEvidence("invalid-input"),
+      );
+      return yield* read(false, (snapshot) =>
+        Effect.gen(function* () {
+          if (revision !== snapshot.revision)
+            return yield* new FeatureEvidenceError({ reason: "stale" });
+          const [latest] = yield* sql<{
+            readonly updatedAt: string;
+            readonly status: string;
+            readonly conflicting: number;
+          }>`
+            WITH latest AS (
+              SELECT updated_at, status
+              FROM orchestration_v2_projection_turn_items
+              INDEXED BY orchestration_v2_projection_turn_items_compaction_idx
+              WHERE thread_id = ${scope.threadId} AND type = 'compaction'
+              ORDER BY updated_at DESC, status ASC
+              LIMIT 1
+            )
+            SELECT latest.updated_at AS "updatedAt", latest.status,
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items AS tied
+                INDEXED BY orchestration_v2_projection_turn_items_compaction_idx
+                WHERE tied.thread_id = ${scope.threadId} AND tied.type = 'compaction'
+                  AND tied.updated_at = latest.updated_at AND tied.status > latest.status
+              ) AS conflicting
+            FROM latest
+          `;
+          if (latest === undefined) return { _tag: "absent" as const, revision };
+          const { updatedAt, status, conflicting } = latest;
+          const at = DateTime.make(updatedAt);
+          if (Option.isNone(at) || DateTime.formatIso(at.value) !== updatedAt)
+            return { _tag: "unavailable" as const, revision };
+          if (conflicting) return { _tag: "ambiguous" as const, revision, updatedAt };
+          if (!isTurnItemStatus(status)) return { _tag: "unavailable" as const, revision };
+          // Run and provider-thread records can change across attempts. The item does
+          // not independently persist the provider instance that emitted it.
+          return {
+            _tag: "observed" as const,
+            revision,
+            updatedAt,
+            status,
+            providerInstanceId: null,
+          };
+        }),
+      );
+    });
     const requireRecordKind = (kind: FeatureEvidenceKind) =>
       (kind === "thread" && version === "1") || (executionKinds.has(kind) && version !== "3")
         ? Effect.fail(new FeatureEvidenceError({ reason: "undeclared" }))
@@ -994,6 +1054,7 @@ const make = Effect.gen(function* () {
           }),
         );
       }),
+      ...(version === "3" && latestCompaction ? { readLatestCompaction } : {}),
       readRecord: Effect.fn("FeatureEvidence.readRecord")(function* (input) {
         const query = yield* decodeRecordQuery(input).pipe(asInvalidEvidence("invalid-input"));
         yield* requireRecordKind(query.kind);
@@ -1109,6 +1170,7 @@ const make = Effect.gen(function* () {
       workspaceAccess,
       workerId,
       version = "1",
+      latestCompaction = false,
       isCurrent,
       awaitClosed = Effect.never,
     }) => {
@@ -1170,6 +1232,7 @@ const make = Effect.gen(function* () {
             scope: { environmentId, projectId, threadId },
             isCurrent,
             version: version === "2" ? "3" : "2",
+            latestCompaction,
             ...(workspaceAccess && { workspaceAccess }),
           });
           // Thread history belongs to this project even if its former checkout is now withheld.

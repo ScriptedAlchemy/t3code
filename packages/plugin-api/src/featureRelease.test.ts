@@ -711,6 +711,13 @@ describe("paired feature release admission", () => {
         .projectWorkers,
     ).toEqual([executionWorker]);
     expect(() => decode({ ...canonical, projectWorkers: [executionWorker] })).toThrow("format 29");
+    const latestCompaction = { ...execution, evidence: { version: "3", latestCompaction: true } };
+    expect(decode(latestCompaction).plugins[0]?.release.evidence).toEqual(
+      latestCompaction.evidence,
+    );
+    expect(() =>
+      decode({ ...canonical, evidence: { version: "2", latestCompaction: true } }),
+    ).toThrow("Latest compaction evidence requires version 3.");
     const openIssues = { ...execution, evidence: { version: "3", openIssues: true } };
     expect(decode(openIssues).plugins[0]?.release.evidence).toEqual(openIssues.evidence);
     expect(() => decode({ ...canonical, evidence: { version: "2", openIssues: true } })).toThrow(
