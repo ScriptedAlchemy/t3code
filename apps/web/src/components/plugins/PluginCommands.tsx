@@ -19,7 +19,7 @@ import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandShortcut } from "../ui/command";
-import { toastManager } from "../ui/toastManager";
+import { toastManager } from "../ui/toast";
 import { pluginPaletteScope } from "./pluginPageNavigation";
 
 function shortcutLabel(shortcut: UiCommandShortcut) {

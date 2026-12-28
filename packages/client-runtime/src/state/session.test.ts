@@ -16,6 +16,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   PrimaryConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
@@ -58,9 +59,10 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
   let requestCount = 0;
   const originChecks = yield* Ref.make(0);
   const transport = yield* SubscriptionRef.make(Option.some(rpcSession()));
+  const state = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
-    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+    state,
     session: transport,
     prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
     connect: Effect.void,
@@ -104,7 +106,7 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
       if (!result.waiting && result._tag !== "Initial") return result;
     }
   });
-  return { transport, originChecks, nextSettled };
+  return { transport, state, originChecks, results, nextSettled };
 });
 
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
@@ -165,6 +167,39 @@ describe("environment session state", () => {
       yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
       expect(sessionDeniesScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
       expect(yield* Ref.get(harness.originChecks)).toBe(1);
+    }),
+  );
+
+  it.effect("keeps a grant through a dropped connection but not once the host refuses access", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(() => Promise.resolve(Response.json(SESSION)));
+      expect((yield* harness.nextSettled())._tag).toBe("Success");
+
+      yield* SubscriptionRef.set(harness.transport, Option.none());
+      expect(yield* Queue.take(harness.results)).toMatchObject({ _tag: "Success", waiting: true });
+
+      const revoked = new ConnectionBlockedError({
+        reason: "authentication",
+        detail: "The environment session was revoked.",
+        hop: "server",
+        failureCause: "session_revoked",
+      });
+      yield* SubscriptionRef.set(harness.state, {
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "blocked",
+        lastFailure: revoked,
+      });
+      expect((yield* harness.nextSettled())._tag).toBe("Failure");
+
+      yield* SubscriptionRef.set(harness.state, {
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "connecting",
+        lastFailure: revoked,
+      });
+      expect(yield* Queue.take(harness.results)).toMatchObject({ _tag: "Failure", waiting: true });
+
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      expect(yield* harness.nextSettled()).toMatchObject({ _tag: "Success", value: SESSION });
     }),
   );
 });

@@ -87,7 +87,7 @@ import {
 } from "~/lib/voiceRecordingStore";
 import { useOperatorPresenceSnapshot } from "~/components/plugins/useOperatorPresence";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { toastManager } from "~/components/ui/toastManager";
+import { toastManager } from "~/components/ui/toast";
 import { releaseAttachmentUpload, useAttachmentUploadStore } from "~/lib/attachmentUploadQueue";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { AppRoot } from "~/AppRoot";

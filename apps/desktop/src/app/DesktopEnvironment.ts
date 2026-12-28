@@ -11,9 +11,10 @@ import type {
 } from "@t3tools/contracts/ipc";
 import {
   readProviderPin,
-  readFeaturePin,
+  readFeatureLaunchPin,
   type ProviderInstallationError,
 } from "@t3tools/plugin-api/installation";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -241,7 +242,12 @@ const make = Effect.fn("desktop.environment.make")(function* (
       !isDevelopment && {
         packagedPluginDefaults: { appPath: input.appPath, resourcesPath },
       }),
-    featureActivation: yield* Effect.cached(readFeaturePin(stateDir).pipe(Effect.provide(files))),
+    featureActivation: yield* Effect.cached(
+      readFeatureLaunchPin(stateDir).pipe(
+        Effect.provide(files),
+        Effect.provide(NodeCrypto.layerDigest),
+      ),
+    ),
     providerActivation: yield* Effect.cached(readProviderPin(stateDir).pipe(Effect.provide(files))),
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
     clientSettingsPath: path.join(stateDir, CLIENT_SETTINGS_FILE_NAME),

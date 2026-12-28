@@ -714,7 +714,7 @@ describe("a project folder that only holds repositories", () => {
       ]),
     );
   /** `alpha` and `beta` sit in the folder, `sibling` is registered from outside it. */
-  const folder = Effect.fnUntraced(function* (inTask = false) {
+  const folder = Effect.fnUntraced(function* (inTask = false, extraFolders = 0) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const vcs = yield* VcsProcess.VcsProcess;
@@ -732,12 +732,15 @@ describe("a project folder that only holds repositories", () => {
         cwd,
         args: ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args],
       });
+    const extra = Array.from({ length: extraFolders }, (_, i) => path.join(root, `repo-${i}`));
     for (const cwd of [
+      ...extra,
       ...["alpha", "beta", "theirs"].map((name) => path.join(root, name)),
       sibling,
     ]) {
       yield* fs.makeDirectory(cwd, { recursive: true });
       yield* git(cwd, "init", "--template=", "-b", "main");
+      if (extraFolders) yield* fs.writeFileString(path.join(cwd, "index.ts"), path.basename(cwd));
     }
     const theirs = ProjectId.make("project:theirs");
     const reads: Array<string> = [];
@@ -747,15 +750,22 @@ describe("a project folder that only holds repositories", () => {
         trackedFolders: [{ path: sibling, name: "sibling" }],
         ...(inTask && { worktreePath: taskProject }),
       },
-      worker: (project, worktreePath, workerId, resourceId, _input, repositoryRoot) =>
+      worker: (project, worktreePath, workerId, resourceId, input, repositoryRoot) =>
         Effect.sync(() => {
           expect([workerId, resourceId]).toEqual(["project", "engine"]);
           const read =
             repositoryRoot ??
             worktreePath ??
             (project === theirs ? path.join(root, "theirs") : root);
+          if (extraFolders) {
+            expect(input).toEqual({ projectCode: { operation: "symbols", filePath: "index.ts" } });
+          }
           reads.push(read);
-          return { ...answer(1), checkoutPath: read } as unknown as Schema.Json;
+          return {
+            ...answer(1),
+            operation: extraFolders ? "symbols" : "search",
+            checkoutPath: read,
+          } as unknown as Schema.Json;
         }),
     });
     const theirThread = ThreadId.make("thread:theirs");
@@ -832,6 +842,41 @@ describe("a project folder that only holds repositories", () => {
         "outside the registered project checkout",
       );
       expect(reads).toHaveLength(3);
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  );
+
+  it.live("can select the 33rd repository only while it belongs to the requested scope", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { checkouts, query, reads, root, tmp } = yield* folder(false, 30);
+      const choices = (text: string) => {
+        const { message } = JSON.parse(text);
+        expect(message).not.toContain(tmp);
+        return ids(message);
+      };
+      const project = choices(yield* query({ threadId: undefined }));
+      const thread = choices(yield* query({ repositoryId: "unknown" }));
+      expect(Object.keys(project)).toHaveLength(33);
+      expect(Object.keys(thread)).toHaveLength(33);
+      const name = Object.keys(project).at(-1)!;
+      const checkout = checkouts[name] ?? path.join(root, name);
+      for (const [id, listed, other] of [
+        [undefined, project, thread],
+        [threadId, thread, project],
+      ] as const) {
+        const rejected = yield* query({ threadId: id, repositoryId: other[name] });
+        expect(choices(rejected)).toEqual(listed);
+        const selected = yield* query({
+          threadId: id,
+          repositoryId: listed[name],
+          query: { operation: "symbols", filePath: "index.ts" },
+        });
+        expect(JSON.parse(selected).checkoutPath).toBe(checkout);
+      }
+      yield* fs.remove(path.join(checkout, ".git"), { recursive: true });
+      expect(choices(yield* query({ repositoryId: thread[name] }))).not.toHaveProperty(name);
+      expect(reads).toEqual([checkout, checkout]);
     }).pipe(Effect.provide(layer), Effect.scoped),
   );
 

@@ -1605,6 +1605,13 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
   closedCommandItemIds?: ReadonlySet<string>;
+  /** Approvals this subagent turn asked for. They show on the root turn, which can end first. */
+  nestedApprovals?: Array<{
+    readonly node: OrchestrationV2ExecutionNode;
+    readonly request: OrchestrationV2RuntimeRequest;
+    readonly turnItem: OrchestrationV2TurnItem;
+    readonly decision: Deferred.Deferred<ProviderApprovalDecision>;
+  }>;
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
   autoReviewDenials?: Map<string, string>;
   recoveredProviderRetries?: number;
@@ -6323,6 +6330,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const request: OrchestrationV2RuntimeRequest = {
             id: requestId,
             nodeId,
+            ...(input.context.subagent === null
+              ? {}
+              : { initiatorThreadId: input.context.subagent.childThreadId }),
             providerTurnId: owner.providerTurnId,
             nativeRequestRef: {
               driver: CODEX_PROVIDER,
@@ -6364,7 +6374,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
             ...(input.options === undefined ? {} : { options: input.options }),
           };
-          return { node, request, turnItem };
+          const decision = yield* Deferred.make<ProviderApprovalDecision>();
+          const approval = { node, request, turnItem, decision };
+          if (subagent !== null) (input.context.nestedApprovals ??= []).push(approval);
+          return approval;
         });
 
         const buildUserInputRequestArtifacts = Effect.fn(
@@ -7647,7 +7660,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               prompt: codexCommandApprovalPrompt(payload) ?? null,
               reason: payload.reason,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const { decision } = artifacts;
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7720,7 +7733,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }) ?? null,
               reason: payload.reason,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const { decision } = artifacts;
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7784,7 +7797,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               prompt: codexPermissionsApprovalPrompt(payload.permissions) ?? null,
               reason: payload.reason,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const { decision } = artifacts;
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7928,7 +7941,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     : [{ ...option, label: "Always allow in this project", scope: "project" }],
               ),
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const { decision } = artifacts;
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -8028,7 +8041,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }) ?? null,
               reason: payload.reason,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const { decision } = artifacts;
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -8097,7 +8110,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               prompt: codexFileChangeApprovalPrompt(payload) ?? null,
               reason: payload.reason,
             });
-            const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const { decision } = artifacts;
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -8769,6 +8782,29 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* planDeltas.flushTurn(input.nativeTurnId);
               for (const [key, part] of reasoningParts) {
                 if (part.turnId === input.nativeTurnId) reasoningParts.delete(key);
+              }
+              for (const approval of input.context.nestedApprovals ?? []) {
+                // An answer already on its way to Codex wins.
+                if (!(yield* Deferred.interrupt(approval.decision))) continue;
+                yield* emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: approval.node.threadId,
+                  runtimeRequest: {
+                    ...approval.request,
+                    status: "cancelled",
+                    resolvedAt: input.completedAt,
+                  },
+                  cancelled: {
+                    node: { ...approval.node, status: "cancelled", completedAt: input.completedAt },
+                    turnItem: {
+                      ...approval.turnItem,
+                      status: "cancelled",
+                      completedAt: input.completedAt,
+                      updatedAt: input.completedAt,
+                    },
+                  },
+                });
               }
               // Failed compaction can end the turn without item/completed.
               for (const nativeItemId of input.context.compactionStartUsage.keys()) {

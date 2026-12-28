@@ -39,6 +39,7 @@ export function assertSubagentV2ApprovalOutput(
     projection,
     subagent,
     descendants: [child],
+    initiatorThreadId: child.thread.id,
     prompt: "subagent-approval.txt",
     pendingShellKey: SUBAGENT_APPROVAL_PENDING_SHELL_KEY,
   });

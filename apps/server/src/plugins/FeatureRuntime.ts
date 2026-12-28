@@ -2578,15 +2578,16 @@ const layerInstalledSelection = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
-    const { stateDir, settingsPath, featureActivation, packagedPluginDefaults } =
+    const { stateDir, featureActivation, packagedPluginDefaults } =
       yield* ServerConfig.ServerConfig;
     const migrated = yield* Effect.flatMap(
       FeaturePluginInstaller.FeaturePluginInstaller,
-      (installer) => installer.migratePstackOptOut(settingsPath),
+      (installer) => installer.migratePstackOptOut,
     ).pipe(Effect.provide(FeaturePluginInstaller.layer(stateDir)));
+    if (migrated === "unavailable") return undefined;
     const installed = yield* readFeatureInstallation(
       stateDir,
-      migrated ?? featureActivation,
+      featureActivation,
       packagedPluginDefaults,
     ).pipe(
       Effect.catch((error) =>

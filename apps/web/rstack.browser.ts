@@ -1,5 +1,6 @@
 import * as NodeURL from "node:url";
 
+import type { RsbuildPlugin } from "@rsbuild/core";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
 import * as Hash from "effect/Hash";
@@ -19,6 +20,17 @@ import { realTabFixture } from "./test/realTabFixture";
 
 const root = import.meta.dirname;
 const fromWeb = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
+
+// Requests under this path never answer, so a test can hold a download open without CDP Fetch
+// interception (Fetch.enable can reply before the test frame's requests pass through it).
+const pendingResponseFixture = (): RsbuildPlugin => ({
+  name: "t3code:test-pending-response",
+  setup(api) {
+    api.onBeforeStartDevServer(({ server }) => {
+      server.middlewares.use("/__test-pending", () => {});
+    });
+  },
+});
 
 export const browserProject = defineInlineProject({
   name: "browser",
@@ -47,6 +59,7 @@ export const browserProject = defineInlineProject({
     pluginReactCompiler(),
     realTabFixture(root),
     browserWorkerFixture(root),
+    pendingResponseFixture(),
   ],
   tools: {
     swc: { jsc: { transform: { react: { runtime: "automatic" } } } },

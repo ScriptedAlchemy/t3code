@@ -10,7 +10,11 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeWorkerQueryChannel, type WorkerQuery } from "./workerQueryChannel.ts";
+import {
+  makeWorkerQueryChannel,
+  type ReadCheckoutFiles,
+  type WorkerQuery,
+} from "./workerQueryChannel.ts";
 
 type Json = Parameters<WorkerQuery>[2];
 type Request = {
@@ -23,7 +27,8 @@ type Request = {
 const makeWorker = Effect.fnUntraced(function* ({
   idleTimeout,
   limit = 1024,
-}: { idleTimeout?: "1 minute"; limit?: number } = {}) {
+  readFiles,
+}: { idleTimeout?: "1 minute"; limit?: number; readFiles?: ReadCheckoutFiles } = {}) {
   const owner = yield* Scope.fork(yield* Effect.scope);
   const startCount = yield* Queue.unbounded<{
     resourceId: string;
@@ -35,6 +40,7 @@ const makeWorker = Effect.fnUntraced(function* ({
   const query = makeWorkerQueryChannel({
     owner,
     ...(idleTimeout === undefined ? {} : { idleTimeout }),
+    readFilesFor: () => readFiles,
     limitFor: (id) => (id === "query" || id === "other" ? limit : undefined),
     start: (resourceId, lines) =>
       Stream.unwrap(
@@ -314,6 +320,107 @@ describe("workerQueryChannel", () => {
       yield* Deferred.await(first.session.stopped);
       yield* answer(worker);
       expect(worker.launches()).toBe(2);
+    }),
+  );
+
+  it.effect("interrupts the checkout read when its worker exits without a reply", () =>
+    Effect.gen(function* () {
+      const began = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const worker = yield* makeWorker({
+        limit: 65_536,
+        readFiles: () =>
+          Deferred.succeed(began, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.ensuring(Deferred.succeed(stopped, undefined)),
+          ),
+      });
+      const query = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const { id } = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, { id, read: { checkoutFiles: {} } });
+      yield* Deferred.await(began);
+      yield* Queue.end(session.frames);
+      yield* expectError(Fiber.join(query), "process");
+      expect(yield* Deferred.isDone(stopped)).toBe(true);
+    }),
+  );
+
+  it.effect("reads files only for the pending request and only from its checkout", () =>
+    Effect.gen(function* () {
+      const roots: Array<ReadonlyArray<string | null | undefined>> = [];
+      const began = yield* Deferred.make<void>();
+      const stuck = yield* Deferred.make<void>();
+      const worker = yield* makeWorker({
+        limit: 65_536,
+        readFiles: (worktreePath, repositoryRoot, { since }) =>
+          Effect.gen(function* () {
+            roots.push([worktreePath, repositoryRoot]);
+            if (since === "stuck") {
+              yield* Deferred.succeed(began, undefined);
+              return yield* Effect.never.pipe(Effect.ensuring(Deferred.succeed(stuck, undefined)));
+            }
+            return { state: "rescan" as const };
+          }),
+      });
+      const read = (id: number, since?: string) => ({
+        id,
+        read: { checkoutFiles: since === undefined ? {} : { since } },
+      });
+      const first = yield* worker.query("query", "/one", null, "/repo").pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const request = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, read(request.id, "revision"));
+      expect(yield* worker.takeRequest).toEqual({ id: request.id, read: { state: "rescan" } });
+      // The worker may stop waiting for a read. Its answer ends the read and keeps the process.
+      yield* Queue.offer(session.frames, read(request.id, "stuck"));
+      yield* Deferred.await(began);
+      yield* Queue.offer(session.frames, { id: request.id, value: "done" });
+      expect(yield* Fiber.join(first)).toBe("done");
+      yield* Deferred.await(stuck);
+
+      const second = yield* worker.query("query", "/two", null).pipe(Effect.forkChild);
+      const next = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, read(next.id));
+      yield* worker.takeRequest;
+      expect(roots).toEqual([
+        ["/one", "/repo"],
+        ["/one", "/repo"],
+        ["/two", undefined],
+      ]);
+      // A read under an earlier request's ID could reach another checkout.
+      yield* Queue.offer(session.frames, read(request.id));
+      yield* expectError(Fiber.join(second), "invalid-output");
+      expect(roots).toHaveLength(3);
+    }),
+  );
+
+  it.effect("tells a query-v2 worker which read to cancel and accepts its next request", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker({ readFiles: () => Effect.succeed({ state: "rescan" }) });
+      const { session } = yield* answer(worker);
+      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const { id } = yield* worker.takeRequest;
+      yield* Fiber.interrupt(caller);
+      expect(yield* worker.takeRequest).toEqual({ id, cancel: true });
+      yield* Queue.offer(session.frames, { id, value: null });
+      const next = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const request = yield* worker.takeRequest;
+      expect(request.id).not.toBe(id);
+      yield* Queue.offer(session.frames, { id: request.id, value: "fresh" });
+      expect(yield* Fiber.join(next)).toBe("fresh");
+      expect(worker.launches()).toBe(1);
+    }),
+  );
+
+  it.effect("ends a query-v1 worker that reads files", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker({ limit: 65_536 });
+      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const request = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, { id: request.id, read: { checkoutFiles: {} } });
+      yield* expectError(Fiber.join(caller), "invalid-output");
     }),
   );
 });

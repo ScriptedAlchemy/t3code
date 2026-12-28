@@ -373,7 +373,7 @@ export class FeatureEvidence extends Context.Service<
     /**
      * Canonical records owned by this thread, ordered by id; inherited fork history is excluded.
      * Version 3 adds execution records; a provider without appThreadId belongs through its owner node.
-     * Requests stay owned by this scope; node ancestry identifies implicated work, not request authority.
+     * This scope owns its requests; node ancestry and initiatorThreadId (who asked) grant no authority.
      * runId filters apply only to message/run/turn-item/node/subagent.
      */
     readonly query: (

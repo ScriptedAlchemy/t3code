@@ -45,9 +45,10 @@ import type {
   PullRequestViewerPermissions,
   PullRequestVisibility,
 } from "@t3tools/contracts/pullRequest";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { SourceControlProviderKind as SourceControlProviderKindSchema } from "@t3tools/contracts/sourceControl";
-import { SourceControlPauseReason } from "./SourceControlRateLimit.ts";
+import {
+  type SourceControlProviderKind,
+  SourceControlProviderKind as SourceControlProviderKindSchema,
+} from "@t3tools/contracts/sourceControl";
 
 export class PullRequestProviderError extends Schema.TaggedError<PullRequestProviderError>()(
   "PullRequestProviderError",
@@ -64,10 +65,6 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
     ]),
     detail: Schema.String,
     retryAt: Schema.optional(Schema.Number),
-    pauseReason: Schema.optional(SourceControlPauseReason),
-    resource: Schema.optional(Schema.String),
-    remaining: Schema.optional(Schema.Finite),
-    limit: Schema.optional(Schema.Finite),
     /** The provider already enforces this quota for the credential that spent it. */
     rateLimitResource: Schema.optional(Schema.String),
     /**
@@ -95,10 +92,6 @@ export interface PullRequestProviderFailure {
   readonly retryAt?: number | undefined;
   readonly rateLimitResource?: string | undefined;
   readonly accessHint?: string | undefined;
-  readonly pauseReason?: PullRequestProviderError["pauseReason"];
-  readonly resource?: string | undefined;
-  readonly remaining?: number | undefined;
-  readonly limit?: number | undefined;
 }
 
 export interface ProviderChangeRequest {

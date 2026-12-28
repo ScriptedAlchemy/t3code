@@ -991,6 +991,16 @@ directly, and provider IDs and references keep their format. Selection changes t
 restart. An unavailable or disabled release keeps its saved instances, private configuration and
 references.
 
+The variable is the only way to load a vault plugin. The plugin registry, `t3 plugins` and packaged
+desktop defaults carry provider and feature plugins only. The selection has no artifact digest, so
+whoever controls the manifest URL controls code on the server. Setup for each kind of server is in
+[Load another vault](../user/secrets.md#load-another-vault).
+
+An artifact that fails to load only makes its vault unavailable. A malformed selection or an ownership
+conflict stops the server from starting. Ownership outlives the selection: once a release has claimed a
+provider kind, another plugin ID cannot use that kind in the same T3 home, even after the variable is
+removed. Try a new plugin in a disposable home first.
+
 Build and exercise the independent vault fixture with:
 
 ```sh

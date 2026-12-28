@@ -2,21 +2,30 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
 import {
   encodeProviderActivation,
+  PACKAGED_PLUGIN_DEFAULTS_DIR,
+  packagedPluginPinFile,
   providerInstallationRoot,
   readFeatureInstallation,
+  readFeatureLaunchPin,
+  readFeaturePin,
   readProviderInstallation,
 } from "@t3tools/plugin-api/installation";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
 import { installer, writeCompanion } from "./featureCompanionFixture.ts";
+import * as FeatureRuntime from "./FeatureRuntime.ts";
+import { PluginSettingsLock } from "./pluginPermissions.ts";
 
 const onHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -162,18 +171,26 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const otherSource = yield* fs.makeTempDirectoryScoped();
           const stateDir = yield* fs.makeTempDirectoryScoped();
           const settingsPath = path.join(stateDir, "settings.json");
+          const updateSource = yield* fs.makeTempDirectoryScoped();
           const pstack = yield* writeCompanion(source, { hosted: true, pluginId: "t3/pstack" });
+          const update = yield* writeCompanion(updateSource, {
+            hosted: true,
+            pluginId: "t3/pstack",
+            releaseId: "companion-v2",
+          });
           const other = yield* writeCompanion(otherSource, { hosted: true });
           const service = yield* installer(stateDir);
           yield* service.enable(source, pstack.pin);
           yield* service.enable(otherSource, other.pin);
+          // The CLI can update pstack before the new server first starts.
+          yield* service.enable(updateSource, update.pin);
           yield* fs.writeFileString(
             settingsPath,
             JSON.stringify({ pstackEnabled: false, defaultAutoPull: true }),
           );
 
-          const migrated = yield* service.migratePstackOptOut(settingsPath);
-          const installation = yield* onHost(readFeatureInstallation(stateDir, migrated));
+          yield* service.migratePstackOptOut;
+          const installation = yield* onHost(readFeatureInstallation(stateDir));
           expect(
             installation?.selection.plugins.map(({ enabled, release }) => [
               release.pluginId,
@@ -187,9 +204,286 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             defaultAutoPull: true,
           });
 
+          for (const releaseId of [pstack.releaseId, update.releaseId]) {
+            expect(identities(yield* service.rollback())).toEqual([
+              { enabled: false, pluginId: "t3/pstack", releaseId },
+              { enabled: true, pluginId: other.pluginId, releaseId: other.releaseId },
+            ]);
+          }
+
           yield* service.enableInstalled(pstack.pluginId);
-          expect(yield* service.migratePstackOptOut(settingsPath)).toBeUndefined();
+          expect(yield* service.migratePstackOptOut).toBeUndefined();
           expect((yield* service.status())?.plugins.every(({ enabled }) => enabled)).toBe(true);
+        }).pipe(Effect.scoped),
+      );
+
+      describe("pstack opt-out that cannot be applied at once", () => {
+        const setup = Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const [home, source, updateSource, otherSource] = yield* Effect.all(
+            Array.from({ length: 4 }, () => fs.makeTempDirectoryScoped()),
+          );
+          const pstack = yield* writeCompanion(source!, { hosted: true, pluginId: "t3/pstack" });
+          const update = yield* writeCompanion(updateSource!, {
+            hosted: true,
+            pluginId: "t3/pstack",
+            releaseId: "companion-v2",
+          });
+          const other = yield* writeCompanion(otherSource!, { hosted: true });
+          const config = yield* ServerConfig.ServerConfig.pipe(
+            Effect.provide(ServerConfig.layerTest(home!, path.join(home!, "state"))),
+          );
+          const { settingsPath, stateDir } = config;
+          const service = yield* installer(stateDir);
+          const root = path.join(stateDir, "feature-artifacts");
+          const startWith = (running: typeof config) =>
+            FeatureRuntime.InstalledFeatures.pipe(
+              Effect.provide(FeatureRuntime.layerInstalled),
+              Effect.provideService(ServerConfig.ServerConfig, running),
+              Effect.provideService(HostProcess.Environment, {}),
+              onHost,
+              Effect.map(
+                (installation) =>
+                  installation &&
+                  Object.fromEntries(
+                    installation.selection.plugins.map(({ enabled, release }) => [
+                      release.pluginId,
+                      enabled,
+                    ]),
+                  ),
+              ),
+            );
+          return {
+            fs,
+            path,
+            service,
+            root,
+            settingsPath,
+            pstack: { ...pstack, source: source! },
+            update: { ...update, source: updateSource! },
+            other: { ...other, source: otherSource! },
+            optOut: fs.writeFileString(settingsPath, JSON.stringify({ pstackEnabled: false })),
+            // Any settings save drops the retired key.
+            saveSettings: fs.writeFileString(settingsPath, "{}"),
+            stateDir,
+            /** Every plugin of the started selection. Undefined when none is loaded. */
+            start: startWith(config),
+            /** One backend start of a desktop app that read its selection at launch. */
+            startPinned: (featureActivation: typeof config.featureActivation) =>
+              startWith({ ...config, featureActivation }),
+            /** Hides a file until the returned effect puts it back. */
+            hide: (file: string) =>
+              fs.rename(file, `${file}-hidden`).pipe(Effect.as(fs.rename(`${file}-hidden`, file))),
+          };
+        });
+        const off = { "example/companion": true, "t3/pstack": false };
+        const on = { "example/companion": true, "t3/pstack": true };
+
+        it.effect.each(["locked", "unreadable"] as const)(
+          "survives a settings save while the selection is %s",
+          (state) =>
+            Effect.gen(function* () {
+              const { fs, path, service, root, other, pstack, update, ...t } = yield* setup;
+              yield* service.enable(other.source, other.pin);
+              yield* service.enable(pstack.source, pstack.pin);
+              yield* service.enable(update.source, update.pin);
+              yield* t.optOut;
+              // A file where the lock directory goes fails the lock at once.
+              const lock = path.join(root, "activation.json.selection-lock");
+              const restore =
+                state === "locked"
+                  ? yield* fs.writeFileString(lock, "").pipe(Effect.as(fs.remove(lock)))
+                  : yield* t.hide(path.join(root, "locks"));
+
+              expect(yield* t.start).toBeUndefined();
+              yield* t.saveSettings;
+              expect(yield* t.start).toBeUndefined();
+              yield* restore;
+              expect(yield* t.start).toEqual(off);
+              yield* service.rollback();
+              expect(yield* t.start).toEqual(off);
+              yield* service.enableInstalled("t3/pstack");
+              expect(yield* t.start).toEqual(on);
+            }).pipe(Effect.scoped),
+        );
+
+        it.effect(
+          "keeps an unreadable previous selection and turns pstack off before its use",
+          () =>
+            Effect.gen(function* () {
+              const { path, service, root, other, pstack, update, ...t } = yield* setup;
+              yield* service.enable(other.source, other.pin);
+              yield* service.enable(pstack.source, pstack.pin);
+              yield* service.enable(update.source, update.pin);
+              yield* t.optOut;
+              const restore = yield* t.hide(path.join(root, "locks", `${pstack.pin}.json`));
+
+              expect(yield* t.start).toEqual(off);
+              expect(yield* t.start).toEqual(off);
+              yield* restore;
+              // Rollback can come before the next start.
+              expect(identities(yield* service.rollback())).toEqual([
+                { enabled: true, pluginId: other.pluginId, releaseId: other.releaseId },
+                { enabled: false, pluginId: "t3/pstack", releaseId: pstack.releaseId },
+              ]);
+              yield* service.enableInstalled("t3/pstack");
+              expect(yield* t.start).toEqual(on);
+            }).pipe(Effect.scoped),
+        );
+
+        it.effect("keeps the rollback of other plugins when their files are briefly missing", () =>
+          Effect.gen(function* () {
+            const { fs, path, service, root, other, ...t } = yield* setup;
+            const dir = yield* fs.makeTempDirectoryScoped();
+            const third = yield* writeCompanion(dir, { hosted: true, releaseId: "companion-v2" });
+            yield* service.enable(other.source, other.pin);
+            yield* service.enable(dir, third.pin);
+            yield* t.optOut;
+            const restore = yield* t.hide(path.join(root, "locks", other.pin + ".json"));
+            expect(yield* t.start).toEqual({ "example/companion": true });
+            yield* restore;
+            expect(identities(yield* service.rollback())).toEqual([
+              { enabled: true, pluginId: other.pluginId, releaseId: other.releaseId },
+            ]);
+            expect(yield* t.start).toEqual({ "example/companion": true });
+          }).pipe(Effect.scoped),
+        );
+        it.effect("stays off when a desktop backend restarts with its launch selection", () =>
+          Effect.gen(function* () {
+            const { service, other, pstack, ...t } = yield* setup;
+            yield* service.enable(other.source, other.pin);
+            yield* service.enable(pstack.source, pstack.pin);
+            yield* t.optOut;
+            const launch = onHost(readFeatureLaunchPin(t.stateDir));
+            const pin = yield* launch;
+            expect(yield* t.startPinned(pin)).toEqual(off);
+            expect(yield* t.startPinned(pin)).toEqual(off);
+            // The migration saves the same selection, so Settings asks for no restart.
+            expect(yield* readFeaturePin(t.stateDir)).toEqual(pin);
+
+            // Until the app relaunches, a restarted backend must match its open window.
+            yield* service.enableInstalled("t3/pstack");
+            expect(yield* t.startPinned(pin)).toEqual(off);
+            expect(yield* t.startPinned(yield* launch)).toEqual(on);
+          }).pipe(Effect.scoped),
+        );
+
+        it.effect("starts when only the retired key cannot be removed", () =>
+          Effect.gen(function* () {
+            const { service, other, pstack, ...t } = yield* setup;
+            yield* service.enable(other.source, other.pin);
+            yield* service.enable(pstack.source, pstack.pin);
+            yield* t.optOut;
+            const start = t.start.pipe(
+              Effect.provideService(PluginSettingsLock, () =>
+                Effect.fail(
+                  new ServerSettingsError({
+                    settingsPath: t.settingsPath,
+                    operation: "write-file",
+                    cause: "read-only",
+                  }),
+                ),
+              ),
+            );
+            expect(yield* start).toEqual(off);
+            // The key that is still there must not undo a later choice.
+            yield* service.enableInstalled("t3/pstack");
+            expect(yield* start).toEqual(on);
+          }).pipe(Effect.scoped),
+        );
+      });
+
+      it.effect.each([
+        { state: "packaged defaults", defaultsAtUpgrade: true, otherInstalled: false },
+        {
+          state: "no plugin until a later update",
+          defaultsAtUpgrade: false,
+          otherInstalled: false,
+        },
+        { state: "only another plugin", defaultsAtUpgrade: true, otherInstalled: true },
+      ])("keeps a pstack opt-out saved with $state", ({ defaultsAtUpgrade, otherInstalled }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const digest = yield* Digest.Digest;
+          const home = yield* fs.makeTempDirectoryScoped();
+          const [source, otherSource, build, appPath, resourcesPath] = yield* Effect.all(
+            Array.from({ length: 5 }, () => fs.makeTempDirectoryScoped()),
+          );
+          const pstack = yield* writeCompanion(source!, { hosted: true, pluginId: "t3/pstack" });
+          const other = yield* writeCompanion(otherSource!, { hosted: true });
+
+          const packager = yield* installer(build!);
+          yield* packager.enable(source!, pstack.pin);
+          yield* packager.enable(otherSource!, other.pin);
+          const selection = new TextEncoder().encode(
+            JSON.stringify((yield* featureState(build!)).activation.active),
+          );
+          const packaged = path.join(resourcesPath!, PACKAGED_PLUGIN_DEFAULTS_DIR, "feature");
+          yield* fs.makeDirectory(path.dirname(packaged), { recursive: true });
+          yield* fs.rename(path.join(build!, "feature-artifacts"), packaged);
+          yield* fs.writeFile(path.join(packaged, "selection.json"), selection);
+          const pinDirectory = path.join(appPath!, "apps/desktop/dist-electron");
+          yield* fs.makeDirectory(pinDirectory, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(pinDirectory, packagedPluginPinFile("feature")),
+            yield* digest.digestHex(Digest.sha256, selection),
+          );
+
+          const config = yield* ServerConfig.ServerConfig.pipe(
+            Effect.provide(ServerConfig.layerTest(home, path.join(home, "state"))),
+          );
+          const start = (withDefaults = true) =>
+            FeatureRuntime.InstalledFeatures.pipe(
+              Effect.provide(FeatureRuntime.layerInstalled),
+              Effect.provideService(ServerConfig.ServerConfig, {
+                ...config,
+                ...(withDefaults && {
+                  packagedPluginDefaults: { appPath: appPath!, resourcesPath: resourcesPath! },
+                }),
+              }),
+              Effect.provideService(HostProcess.Environment, {}),
+              onHost,
+              Effect.map((installation) =>
+                Object.fromEntries(
+                  installation?.selection.plugins.map(({ enabled, release }) => [
+                    release.pluginId,
+                    enabled,
+                  ]) ?? [],
+                ),
+              ),
+            );
+          const service = yield* installer(config.stateDir);
+          if (otherInstalled) yield* service.enable(otherSource!, other.pin);
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({ pstackEnabled: false, defaultAutoPull: true }),
+          );
+
+          // A desktop window can read the defaults before its backend saves the opt-out.
+          const shown = yield* onHost(
+            readFeatureInstallation(config.stateDir, "none", {
+              appPath: appPath!,
+              resourcesPath: resourcesPath!,
+            }),
+          );
+          expect(
+            shown?.selection.plugins.find(({ release }) => release.pluginId === "t3/pstack")
+              ?.enabled,
+          ).toBe(false);
+          const upgraded = yield* start(defaultsAtUpgrade);
+          expect(upgraded["t3/pstack"] ?? false).toBe(false);
+          expect(JSON.parse(yield* fs.readFileString(config.settingsPath))).toEqual({
+            defaultAutoPull: true,
+          });
+          // Uninstalling the last plugin brings the packaged defaults back.
+          if (otherInstalled) yield* service.uninstall(other.pluginId);
+          expect(yield* start()).toEqual({ "t3/pstack": false, [other.pluginId]: true });
+
+          yield* service.enable(source!, pstack.pin);
+          expect(yield* start()).toEqual({ "t3/pstack": true });
+          expect(yield* start()).toEqual({ "t3/pstack": true });
         }).pipe(Effect.scoped),
       );
 

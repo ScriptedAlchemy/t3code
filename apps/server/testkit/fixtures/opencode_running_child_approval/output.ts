@@ -36,6 +36,7 @@ export function assertOpenCodeRunningChildApprovalOutput(
     projection,
     subagent,
     descendants: [child],
+    initiatorThreadId: child.thread.id,
     prompt: "running-child.txt",
     pendingShellKey: OPENCODE_RUNNING_CHILD_APPROVAL_PENDING_SHELL_KEY,
   });

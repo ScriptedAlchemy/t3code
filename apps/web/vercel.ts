@@ -69,6 +69,7 @@ export const config: VercelConfig = {
       "/.well-known/apple-app-site-association",
       "/.well-known/apple-app-site-association.json",
     ),
-    routes.rewrite("/(.*)", "/index.html"),
+    // A missing build file must be a 404: browsers accept HTML as an empty stylesheet.
+    routes.rewrite("/((?!assets/).*)", "/index.html"),
   ],
 };

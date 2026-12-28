@@ -1397,6 +1397,8 @@ export function assertChildApprovalShowsOnParent(input: {
   /** The parent's own subagent that leads to the thread that asked. */
   readonly subagent: OrchestrationV2Subagent;
   readonly descendants: ReadonlyArray<OrchestrationV2ThreadProjection>;
+  /** The thread the request names as its asker, on providers that record one. */
+  readonly initiatorThreadId?: ThreadId;
   readonly prompt: string;
   readonly pendingShellKey: string;
 }) {
@@ -1442,6 +1444,14 @@ export function assertChildApprovalShowsOnParent(input: {
   );
   assert.isAtLeast(waitingItemIndex, 0);
   assert.isAbove(pendingRequestIndex, waitingItemIndex);
+  const pendingRequest = result.domainEvents[pendingRequestIndex];
+  assert.equal(
+    pendingRequest?.type === "runtime-request.updated"
+      ? pendingRequest.payload.initiatorThreadId
+      : undefined,
+    input.initiatorThreadId,
+  );
+  assert.equal(request.initiatorThreadId, input.initiatorThreadId, "answering keeps the asker");
 
   const pendingThreads = result.capturedShellSnapshots.get(input.pendingShellKey)?.threads ?? [];
   const parentShell = pendingThreads.find((thread) => thread.id === projection.thread.id);

@@ -27,6 +27,7 @@ const CHUNK_LOAD_ERROR_PREFIXES = [
   "error loading dynamically imported module", // Firefox
   "Importing a module script failed", // Safari
   "Unable to preload CSS for ", // Vite
+  "Loading CSS chunk ", // Rspack, which names only JS failures ChunkLoadError
 ];
 
 export function isChunkLoadError(error: unknown): boolean {

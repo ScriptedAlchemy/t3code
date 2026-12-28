@@ -12,19 +12,16 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { ProjectCodeToolkit } from "./tools.ts";
 
-const MAX_LISTED_REPOSITORIES = 32;
-
 const describeRepositories = ({
   owner,
   repositories,
 }: CodeIntelligence.CodeIntelligenceRepositoryRequired) => {
   if (repositories.length === 0)
     return `No readable Git repository is registered for this ${owner}. Add one to the project in T3 Code, or search the files directly.`;
-  const more = repositories.length - MAX_LISTED_REPOSITORIES;
+  // The host already bounds the eligible folders. A second cutoff strands IDs on retry.
   return [
     `Retry with the repositoryId of the one you mean. These ids work only for this ${owner}:`,
-    ...repositories.slice(0, MAX_LISTED_REPOSITORIES).map(({ id, name }) => `- ${name}: ${id}`),
-    ...(more > 0 ? [`(${more} more not shown)`] : []),
+    ...repositories.map(({ id, name }) => `- ${name}: ${id}`),
   ].join("\n");
 };
 

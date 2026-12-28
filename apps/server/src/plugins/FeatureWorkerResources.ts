@@ -35,13 +35,15 @@ import * as WorkerProcessStreams from "./workerProcessStreams.ts";
 type Json = typeof PluginOperationJson.Type;
 
 export type BoundWorkerResources = FeatureProjectWorkerResources["Service"] & {
-  /** Opens a query-v1 worker: launch envelope then lines on stdin; frames are newline-delimited JSON. */
+  /** Opens a query worker: launch envelope then lines on stdin; frames are newline-delimited JSON. */
   readonly openQuery: (
     localId: string,
     lines: Stream.Stream<string>,
   ) => Stream.Stream<Json, FeatureResourceError>;
-  /** maxInputBytes of a current query-v1 worker resource, else undefined. */
+  /** maxInputBytes of a current query worker resource, else undefined. */
   readonly queryInputLimit: (localId: string) => number | undefined;
+  /** Whether a query worker speaks the protocol that reads T3's file index. */
+  readonly queryReadsFiles: (localId: string) => boolean;
 };
 
 export interface PreparedWorkerResources {
@@ -367,7 +369,7 @@ const make = Effect.gen(function* () {
               if (
                 resource === undefined ||
                 resource.declaration.kind === "data" ||
-                resource.declaration.protocol !== (followup === undefined ? undefined : "query-v1")
+                (resource.declaration.protocol === undefined) !== (followup === undefined)
               ) {
                 return yield* new FeatureResourceError({ code: "unavailable" });
               }
@@ -434,10 +436,11 @@ const make = Effect.gen(function* () {
           openQuery: (localId, lines) => open(localId, null, lines),
           queryInputLimit: (localId) => {
             const resource = resources.get(localId)?.declaration;
-            return current() && resource?.protocol === "query-v1"
+            return current() && resource?.protocol !== undefined
               ? resource.maxInputBytes
               : undefined;
           },
+          queryReadsFiles: (localId) => resources.get(localId)?.declaration.protocol === "query-v2",
           dataPath: Effect.fn("FeatureWorkerResources.dataPath")(function* (localId) {
             if (!current()) return yield* new FeatureResourceError({ code: "stale" });
             if (resources.get(localId)?.declaration.kind !== "data") {
