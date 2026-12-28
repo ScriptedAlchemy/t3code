@@ -43,6 +43,11 @@ the simulator only for that label, so Linux overflow cannot. GitHub still runs t
 original job for manual dispatches and everyone else, so dispatch
 native-federation-build.yml on the branch if the MacBook is unavailable.
 
+`ios-xyops` counts only a status posted after its own request. The bridge runs a
+finished commit again only after a retry request, described in TraceDecay's
+`.github/tools/xyops/README.md`. Make that request before adding `run-ci` again.
+Without a new run, the job fails after 10 minutes.
+
 ## Automatic Linux overflow
 
 The bridge gives xyOps 90 seconds to start an owner PR's Linux job. Only a
