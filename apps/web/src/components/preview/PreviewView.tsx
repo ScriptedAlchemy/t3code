@@ -22,6 +22,7 @@ import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewAdjustInput,
 } from "@t3tools/contracts/preview";
+import { createPreviewVisitTracker } from "@t3tools/client-runtime/preview/visit-tracker";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   isAtomCommandInterrupted,
@@ -35,7 +36,7 @@ import {
   resolveSearchUrlTemplate,
 } from "@t3tools/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
@@ -52,6 +53,7 @@ import { getClientSettings } from "~/hooks/useSettings";
 import { textDirection } from "~/textDirection";
 import {
   previewNavStatus,
+  previewStateAtom,
   readThreadPreviewState,
   rememberPreviewUrl,
   updatePreviewServerSnapshot,
@@ -69,6 +71,7 @@ import {
   useEnvironmentMachine,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -210,6 +213,19 @@ function focusPreviewPage(runtimeTabId: string) {
     return;
   }
   focusPreviewWebview(runtimeTabId);
+}
+
+interface TabVisits {
+  readonly runtimeTabId: string;
+  readonly tracker: ReturnType<
+    typeof createPreviewVisitTracker<{ readonly url: string; readonly historyUrl: string }>
+  >;
+}
+
+function visitsForTab(ref: RefObject<TabVisits | null>, runtimeTabId: string) {
+  if (ref.current?.runtimeTabId !== runtimeTabId)
+    ref.current = { runtimeTabId, tracker: createPreviewVisitTracker() };
+  return ref.current.tracker;
 }
 
 export function PreviewView({
@@ -354,35 +370,30 @@ export function PreviewView({
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
 
-  const pendingVisit = useRef<{
-    tab: string;
-    url: string;
-    historyUrl: string;
-    thread: ScopedThreadRef;
-  } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the browser host can confirm a streamed or newly opened visit for project history
+  const visitsRef = useRef<TabVisits | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the browser host can confirm a streamed or newly opened visit, and a render can skip its reports
   useEffect(() => {
-    const pending = pendingVisit.current;
-    if (!pending) return;
-    const sameTab = pending.tab === runtimeTabId;
-    if (sameTab && navStatus._tag === "Loading") return;
-    pendingVisit.current = null;
-    if (
-      sameTab &&
-      activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID &&
-      navStatus._tag === "Success" &&
-      pending.url === url
-    ) {
-      recordVisitForThread(pending.thread, pending.historyUrl);
-    }
-  }, [activeProfileId, navStatus._tag, runtimeTabId, url]);
+    if (!tabId || !runtimeTabId) return;
+    const visits = visitsForTab(visitsRef, runtimeTabId);
+    return appAtomRegistry.subscribe(
+      previewStateAtom(scopedThreadKey(threadRef)),
+      (state) => {
+        const session = state.sessions[tabId] ?? null;
+        const visit = visits.observe(
+          previewNavStatus(session, state.desktopByTabId[tabId] ?? null),
+        );
+        if (visit && session?.profileId !== INCOGNITO_BROWSER_PROFILE_ID)
+          recordVisitForThread(threadRef, visit.historyUrl);
+      },
+      { immediate: true },
+    );
+  }, [runtimeTabId, tabId, threadRef]);
+  const cancelPendingVisit = () => visitsRef.current?.tracker.cancel();
 
   const onNavigate = (resolvedUrl: string, historyUrl = resolvedUrl) => {
     if (isServerTab && runtimeTabId) {
-      pendingVisit.current =
-        activeProfileId === INCOGNITO_BROWSER_PROFILE_ID
-          ? null
-          : { tab: runtimeTabId, url: resolvedUrl, historyUrl, thread: threadRef };
+      if (activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID)
+        visitsForTab(visitsRef, runtimeTabId).submit({ url: resolvedUrl, historyUrl });
       return;
     }
     rememberPreviewUrl(threadRef, resolvedUrl);
@@ -406,6 +417,7 @@ export function PreviewView({
       return;
     }
     if (runtimeTabId && previewBridge) {
+      cancelPendingVisit();
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
       onNavigate(resolvedUrl, historyUrl);
       // A clicked card unmounts and focus recovery lands in the address field, so there a
@@ -425,15 +437,12 @@ export function PreviewView({
         live.desktopByTabId[opened.tabId] ?? null,
       );
       if (status._tag === "Loading") {
-        pendingVisit.current = {
-          tab: previewRuntimeTabId(threadRef, live.serverEpoch, opened.tabId),
-          url: resolvedUrl,
-          historyUrl,
-          thread: threadRef,
-        };
+        visitsForTab(
+          visitsRef,
+          previewRuntimeTabId(threadRef, live.serverEpoch, opened.tabId),
+        ).submitInNewTab({ url: resolvedUrl, historyUrl });
       }
-      if (status._tag !== "Success" || status.url !== resolvedUrl) return;
-      recordVisitForThread(threadRef, historyUrl);
+      if (status._tag === "Success") recordVisitForThread(threadRef, historyUrl);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
@@ -480,11 +489,13 @@ export function PreviewView({
   };
 
   const handleRefresh = () => {
+    cancelPendingVisit();
     if (isServerTab) serverSurfaceRef.current?.reload();
     else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
   };
 
   const handleStopLoading = () => {
+    visitsRef.current?.tracker.stop();
     if (isServerTab) serverSurfaceRef.current?.stopLoading();
     else if (previewBridge && runtimeTabId) void previewBridge.stopLoading(runtimeTabId);
   };
@@ -580,11 +591,13 @@ export function PreviewView({
   };
 
   const handleBack = () => {
+    cancelPendingVisit();
     if (isServerTab) serverSurfaceRef.current?.history(-1);
     else if (previewBridge && runtimeTabId) void previewBridge.goBack(runtimeTabId);
   };
 
   const handleForward = () => {
+    cancelPendingVisit();
     if (isServerTab) serverSurfaceRef.current?.history(1);
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
   };
@@ -656,7 +669,10 @@ export function PreviewView({
         hardReload:
           nativeServerTab && previewBridge
             ? desktopCall(previewBridge.hardReload)
-            : () => void adjustServerTab({ hardReload: true }),
+            : () => {
+                cancelPendingVisit();
+                void adjustServerTab({ hardReload: true });
+              },
         setColorScheme: (colorScheme) => void adjustServerTab({ colorScheme }),
         zoomIn: handleZoomIn,
         zoomOut: handleZoomOut,
@@ -673,7 +689,10 @@ export function PreviewView({
       }
     : previewBridge
       ? {
-          hardReload: desktopCall(previewBridge.hardReload),
+          hardReload: () => {
+            cancelPendingVisit();
+            desktopCall(previewBridge?.hardReload)();
+          },
           setColorScheme: (colorScheme) => {
             if (runtimeTabId)
               void previewBridge?.setColorScheme(runtimeTabId, colorScheme).catch(() => undefined);
@@ -1178,6 +1197,7 @@ export function PreviewView({
           snapshot && runtimeTabId ? (
             <BrowserExtensionSurface
               onNavigate={onNavigate}
+              onLeavePage={cancelPendingVisit}
               panelContainer={extensionPanels}
               threadRef={threadRef}
               session={snapshot}

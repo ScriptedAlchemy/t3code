@@ -281,6 +281,7 @@ export function BrowserExtensionSurface(props: {
   readonly visible: boolean;
   readonly serverSurfaceRef: RefObject<ServerBrowserHandle | null>;
   readonly onNavigate: (url: string) => void;
+  readonly onLeavePage: () => void;
 }) {
   const registry = useUiComposition();
   const { browserToolbar, browserMenu, browserPanels } = useSyncExternalStore(
@@ -397,8 +398,14 @@ function SelectedBrowserExtensions(props: Parameters<typeof BrowserExtensionSurf
   const actions = createPreviewExtensionActions(binding, readState, {
     native: previewBridge
       ? {
-          navigate: previewBridge.navigate,
-          reload: previewBridge.refresh,
+          navigate: (id, url) => {
+            props.onLeavePage();
+            return previewBridge!.navigate(id, url);
+          },
+          reload: (id) => {
+            props.onLeavePage();
+            return previewBridge!.refresh(id);
+          },
         }
       : null,
     streamed: () => props.serverSurfaceRef.current,

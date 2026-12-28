@@ -137,6 +137,7 @@ function Chrome({
             visible={visible}
             serverSurfaceRef={streamRef}
             onNavigate={() => {}}
+            onLeavePage={() => {}}
           />
         ) : null
       }
