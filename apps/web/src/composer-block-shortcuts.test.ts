@@ -12,13 +12,7 @@ import {
   ComposerTaskItemExtension,
   ComposerTaskListExtension,
   serializeEditorDoc,
-  type ComposerChipResolver,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
-
-const knownChips: ComposerChipResolver = {
-  skill: (name) => ({ label: name, description: null }),
-  model: () => false,
-};
 
 const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
 
@@ -60,7 +54,7 @@ function createEditor(value: string, extra: Extensions = []) {
       ComposerTaskItemExtension,
       ...extra,
     ],
-    content: buildDocJson(value, knownChips),
+    content: buildDocJson(value, (name) => ({ label: name, description: null })),
   });
   // Headless editors need the plugins installed explicitly because there is no mounted view.
   editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
@@ -71,7 +65,9 @@ function createEditor(value: string, extra: Extensions = []) {
 
 function expectViewMatchesMarkdown(editor: Editor) {
   const markdown = serializeEditorDoc(editor.state.doc).value;
-  const rebuilt = editor.schema.nodeFromJSON(buildDocJson(markdown, knownChips));
+  const rebuilt = editor.schema.nodeFromJSON(
+    buildDocJson(markdown, (name) => ({ label: name, description: null })),
+  );
   expect(editor.state.doc.toString()).toBe(rebuilt.toString());
 }
 
@@ -222,7 +218,9 @@ describe("composer list normalization", () => {
     editor.view.dispatch(editor.state.tr.insertText("-"));
     editor.view.updateState(
       EditorState.create({
-        doc: editor.schema.nodeFromJSON(buildDocJson("", knownChips)),
+        doc: editor.schema.nodeFromJSON(
+          buildDocJson("", (name) => ({ label: name, description: null })),
+        ),
         plugins: editor.state.plugins,
       }),
     );

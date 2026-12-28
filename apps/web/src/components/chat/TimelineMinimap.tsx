@@ -43,16 +43,6 @@ function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () 
   return stop;
 }
 
-interface MinimapPosition {
-  readonly currentIndex: number | null;
-  readonly atEnd: boolean;
-}
-
-export interface TimelineMinimapHandle {
-  step(direction: "previous" | "next"): boolean;
-  readonly updatePosition: (position: MinimapPosition) => void;
-}
-
 type MinimapControl = "rail" | "previous" | "next";
 
 export function TimelineMinimap({
@@ -67,18 +57,20 @@ export function TimelineMinimap({
   scrollNode: HTMLElement;
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
-  ref: Ref<TimelineMinimapHandle>;
+  ref: Ref<{
+    setCurrentIndex(index: number | null): void;
+    setAtEnd(atEnd: boolean): void;
+    step(direction: "previous" | "next"): boolean;
+  }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
-  // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
-  const [{ currentIndex, atEnd }, setPosition] = useState<MinimapPosition>({
-    currentIndex: null,
-    atEnd: false,
-  });
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
+  const [currentIndex, setCurrentIndex] = useState<number | null>(null);
+  const [atEnd, setAtEnd] = useState(false);
 
   const [railHeight, setRailHeight] = useState(0);
   const railRef = (node: HTMLDivElement | null) => {
@@ -135,12 +127,8 @@ export function TimelineMinimap({
     setFocus(null);
   }
   useImperativeHandle(ref, () => ({
-    updatePosition: (position) =>
-      setPosition((current) =>
-        current.currentIndex === position.currentIndex && current.atEnd === position.atEnd
-          ? current
-          : position,
-      ),
+    setCurrentIndex,
+    setAtEnd,
     step: (direction) => {
       const item = direction === "previous" ? previousItem : nextItem;
       if (item) onSelect(item);

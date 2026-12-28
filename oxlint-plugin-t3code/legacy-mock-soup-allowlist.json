@@ -297,7 +297,6 @@
   "apps/web/src/components/chat/useComposerSelection.browser.test.tsx",
   "apps/web/src/components/chat/useComposerStash.browser.test.tsx",
   "apps/web/src/components/chat/useDraftEnvironmentRouting.browser.test.tsx",
-  "apps/web/src/components/chat/useOpenRelatedThread.browser.test.tsx",
   "apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx",
   "apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx",
   "apps/web/src/components/chat/useTimelineRewind.browser.test.tsx",

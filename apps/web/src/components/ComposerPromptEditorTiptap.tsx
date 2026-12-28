@@ -116,11 +116,11 @@ import {
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
-  composerChipReplacements,
+  skillChipReplacements,
   splitOrLiftListItem,
   surroundSelectionWithMark,
   stepCaretAcrossStyledEdge,
-  type ComposerChipResolver,
+  type IsKnownModel,
   type RichDocMap,
   type RichRun,
   type SkillMeta,
@@ -548,16 +548,6 @@ function composerSkillMeta(
   return {
     label: formatProviderSkillDisplayName(skill),
     description: shortDescription || skill.description?.trim() || null,
-  };
-}
-
-function composerChips(
-  skills: ReadonlyArray<ServerProviderSkill>,
-  modelKeys: ReadonlySet<string>,
-): ComposerChipResolver {
-  return {
-    skill: (name) => composerSkillMeta(skills, name),
-    model: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
   };
 }
 
@@ -1215,9 +1205,9 @@ const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
 const isPersistentDraftKey = (draftKey: string) =>
   draftKey.length > 0 && !draftKey.endsWith("\u0000answer");
 
-function replaceChips(
+function replaceSkillChips(
   editor: TiptapEditor,
-  replacements: ReturnType<typeof composerChipReplacements>,
+  replacements: ReturnType<typeof skillChipReplacements>,
 ): void {
   const transaction = editor.state.tr.setMeta("addToHistory", false);
   for (const { from, to, node } of replacements) transaction.replaceWith(from, to, node);
@@ -1467,13 +1457,9 @@ function ComposerPromptEditorTiptapInner(
   const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId ?? ""));
   // Stable so a skills or models refresh does not rerun the controlled-value effect.
   const skillLabelFor = useStableCallback((name: string) => composerSkillMeta(skills, name));
-  const modelResolves = useStableCallback((instanceId: string, model: string) =>
+  const isKnownModel = useStableCallback((instanceId: string, model: string) =>
     modelKeys.has(modelMentionKey(instanceId, model)),
   );
-  const [chips] = useState<ComposerChipResolver>(() => ({
-    skill: skillLabelFor,
-    model: modelResolves,
-  }));
 
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));
   // Lazy: an inline read would reparse the whole draft on every render.
@@ -1681,7 +1667,7 @@ function ComposerPromptEditorTiptapInner(
       token?.type === "secret" ||
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
-      (token?.type === "model" && chips.model(token.instanceId, token.model));
+      (token?.type === "model" && isKnownModel(token.instanceId, token.model));
     const lastToken = tokens.at(-1);
     if (isChip(lastToken) && lastToken?.end === text.length) {
       text += " ";
@@ -1704,22 +1690,22 @@ function ComposerPromptEditorTiptapInner(
       const nested = ["listItem", "taskItem", "blockquote"].some((name) =>
         hasAncestor($paste, name),
       );
-      const options = { styling: richText, literalText, literalLength };
+      const options = { styling: richText, literalText, literalLength, isKnownModel };
       const pastedList =
         !onNewLine &&
         $paste.parentOffset === 0 &&
         $paste.depth >= 3 &&
         ["listItem", "taskItem"].includes($paste.node(-1).type.name)
           ? listToPaste(
-              buildTiptapContent(text, chips, options) as JSONContent[],
+              buildTiptapContent(text, skillLabelFor, options) as JSONContent[],
               $paste.node(-2),
               $paste.node(-1),
             )
           : undefined;
       insertMarkdownParagraphs(
         text,
-        chips,
-        { styling: richText, blocks: !nested, literalText, literalLength },
+        skillLabelFor,
+        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
         (content) => {
           editorInstance
             .chain()
@@ -2201,11 +2187,13 @@ function ComposerPromptEditorTiptapInner(
       onUpdate: ({ editor: updated, transaction }) => {
         // Undo can restore a chip for a skill or model the environment no longer offers.
         if (!literalText && isHistoryTransaction(transaction)) {
-          const stale = composerChipReplacements(updated.state.doc, chips).filter(
-            ({ node }) => node.isText,
-          );
+          const stale = skillChipReplacements(
+            updated.state.doc,
+            skillLabelFor,
+            isKnownModel,
+          ).filter(({ node }) => node.isText);
           if (stale.length > 0) {
-            replaceChips(updated, stale);
+            replaceSkillChips(updated, stale);
             return;
           }
         }
@@ -2403,8 +2391,8 @@ function ComposerPromptEditorTiptapInner(
       editor.view.updateState(restoredState);
       // Edits from another draft or answer were grouped last, so the next edit starts its own step.
       editor.view.dispatch(closeHistory(editor.state.tr));
-      const replacements = composerChipReplacements(editor.state.doc, chips);
-      if (replacements.length > 0) replaceChips(editor, replacements);
+      const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
+      if (replacements.length > 0) replaceSkillChips(editor, replacements);
     };
 
     isApplyingControlledUpdateRef.current = true;
@@ -2436,9 +2424,10 @@ function ComposerPromptEditorTiptapInner(
         editor.view.updateState(
           EditorState.create({
             doc: editor.schema.nodeFromJSON(
-              buildDocJson(value, chips, {
+              buildDocJson(value, skillLabelFor, {
                 styling: richText,
                 literalText,
+                isKnownModel,
               }),
             ),
             plugins: editor.state.plugins,
@@ -2454,9 +2443,10 @@ function ComposerPromptEditorTiptapInner(
         editor.view.updateState(
           EditorState.create({
             doc: editor.schema.nodeFromJSON(
-              buildDocJson(value, chips, {
+              buildDocJson(value, skillLabelFor, {
                 styling: richText,
                 literalText,
+                isKnownModel,
               }),
             ),
             plugins: editor.state.plugins,
@@ -2465,9 +2455,12 @@ function ComposerPromptEditorTiptapInner(
       }
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value, draftKey);
-      editor.commands.setContent(buildDocJson(value, chips, { styling: richText, literalText }), {
-        emitUpdate: false,
-      });
+      editor.commands.setContent(
+        buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+        {
+          emitUpdate: false,
+        },
+      );
     }
     selectMarkdownOffset(editor, value, start, end);
     const map = serializeEditorDoc(editor.state.doc);
@@ -2512,7 +2505,8 @@ function ComposerPromptEditorTiptapInner(
     initialExpandedCursor,
     literalText,
     richText,
-    chips,
+    skillLabelFor,
+    isKnownModel,
     value,
   ]);
 
@@ -2559,11 +2553,12 @@ function ComposerPromptEditorTiptapInner(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces skill and model chip nodes in the Tiptap document when the provider skill or model list loads or changes
   useEffect(() => {
     if (!editor || literalText) return;
-    const replacements = composerChipReplacements(
+    const replacements = skillChipReplacements(
       editor.state.doc,
-      composerChips(skills, modelKeys),
+      (name) => composerSkillMeta(skills, name),
+      (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
     );
-    if (replacements.length > 0) replaceChips(editor, replacements);
+    if (replacements.length > 0) replaceSkillChips(editor, replacements);
   }, [editor, literalText, modelKeys, skills]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted editor's visible text anchored while its DOM width changes
@@ -2822,11 +2817,17 @@ function ComposerPromptEditorTiptapInner(
 /** Split newlines into paragraphs; trailing hard breaks render no visible line. */
 function insertMarkdownParagraphs(
   value: string,
-  chips: ComposerChipResolver,
-  options: { styling: boolean; blocks?: boolean; literalText?: boolean; literalLength?: number },
+  skillLabelFor: (name: string) => SkillMeta | null,
+  options: {
+    styling: boolean;
+    blocks?: boolean;
+    literalText?: boolean;
+    literalLength?: number;
+    isKnownModel?: IsKnownModel;
+  },
   insertContent: (content: JSONContent[] | JSONContent) => void,
 ): void {
-  const blocks = buildTiptapContent(value, chips, options);
+  const blocks = buildTiptapContent(value, skillLabelFor, options);
   if (blocks.length === 1 && blocks[0]?.type === "paragraph") {
     const inline = (blocks[0]?.content ?? []) as JSONContent[];
     if (inline.length === 0) return;
