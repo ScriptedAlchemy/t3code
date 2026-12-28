@@ -437,23 +437,25 @@ const readIosMenuActions = Effect.fn("device.readIosMenuActions")(function* (
   const isCell = (node: AxNode) => node.type === "Cell" || node.kind === "cell";
   const isAvailable = (node: AxNode) =>
     node.enabled === true && node.hittable === true && node.ref !== undefined;
+  const parentsOf = (node: AxNode) =>
+    node.parentIndex === undefined ? [] : nodes.filter(({ index }) => index === node.parentIndex);
   const items = nodes.filter((node) => node.label === label && isCell(node));
   for (const button of nodes.filter(
     (node) =>
       node.label === label &&
       (node.type === "Button" || node.kind === "button") &&
-      node.role === "_UIContextMenuCellContentView",
+      // Some snapshots carry no roles. The owning cell then identifies the menu item.
+      (node.role === "_UIContextMenuCellContentView" ||
+        (node.role === undefined && parentsOf(node).some(isCell))),
   )) {
-    const parents =
-      button.parentIndex === undefined
-        ? []
-        : nodes.filter((node) => node.index === button.parentIndex);
+    const parents = parentsOf(button);
     const parent = parents[0];
     if (
       parents.length !== 1 ||
       parent === undefined ||
       !isCell(parent) ||
-      parent.role !== "_UIContextMenuCell" ||
+      (parent.role !== "_UIContextMenuCell" &&
+        (button.role !== undefined || parent.role !== undefined)) ||
       (parent.label !== undefined && parent.label !== "" && parent.label !== label)
     )
       return yield* new DeviceError({
