@@ -1,5 +1,7 @@
 import {
   PLUGIN_SUBSCRIPTION_MAX_BYTES,
+  type PluginProjectCollectionWatchFrame,
+  type PluginProjectCollectionWatchInput,
   type PluginSubscriptionDeclaration,
   PluginSubscriptionError,
   PluginSubscriptionFrame,
@@ -13,6 +15,7 @@ import * as Stream from "effect/Stream";
 import { freezeSnapshot, stableId } from "./DomainPlanner.ts";
 import type { PinnedDomainRegistration } from "./DomainRegistry.ts";
 import type * as DomainStore from "./DomainStore.ts";
+import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 
 const Position = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Cursor = Schema.Struct({
@@ -164,3 +167,76 @@ export const subscribeFeatureDomain = (
   registration: PinnedDomainRegistration,
 ): Stream.Stream<PluginSubscriptionFrame, PluginSubscriptionError> =>
   Stream.unwrap(open(store, input, definition, registration));
+
+const CollectionCursor = Schema.Struct({
+  binding: Cursor.fields.binding,
+  revision: Position,
+});
+const decodeCollectionCursor = Schema.decodeUnknownOption(Schema.fromJsonString(CollectionCursor));
+const encodeCollectionCursor = Schema.encodeSync(Schema.fromJsonString(CollectionCursor));
+
+export const subscribeProjectCollection = (
+  storage: ProjectStorageBinding,
+  input: PluginProjectCollectionWatchInput,
+  authorize: () => Effect.Effect<void, PluginSubscriptionError>,
+): Stream.Stream<PluginProjectCollectionWatchFrame, PluginSubscriptionError> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const { requestId, scope, collectionId } = input;
+      // A new activation forces a snapshot, including after a restart or database restore.
+      const binding = stableId(
+        "project-collection-watch",
+        input.pluginId,
+        input.releaseId,
+        input.generation,
+        scope.environmentId,
+        scope.projectId,
+        scope.threadId ?? "",
+        collectionId,
+      );
+      const resync = (reason: "expired" | "invalid-cursor") =>
+        ({ type: "resync", requestId, reason }) as const;
+      let previous: number | undefined;
+      if (input.cursor !== undefined) {
+        const cursor = decodeCollectionCursor(input.cursor);
+        if (cursor._tag === "None" || cursor.value.binding !== binding)
+          return Stream.succeed(resync("invalid-cursor"));
+        previous = cursor.value.revision;
+      }
+      const mapError = (error: { readonly reason: string }) =>
+        new PluginSubscriptionError({
+          requestId,
+          code:
+            error.reason === "incompatible" || error.reason === "undeclared"
+              ? "incompatible"
+              : "internal",
+          retryable: false,
+        });
+      // Subscribe before reading committed metadata so a racing commit cannot be missed.
+      const watch = yield* storage
+        .watchRevision(scope.projectId, collectionId)
+        .pipe(Effect.mapError(mapError));
+      let first = true;
+      const next = Effect.gen(function* () {
+        if (!first) yield* watch.changed;
+        yield* authorize();
+        const revision = yield* watch.read.pipe(Effect.mapError(mapError));
+        yield* authorize();
+        if (previous !== undefined && revision < previous) return resync("expired");
+        if (!first && revision === previous) return undefined;
+        const type = first ? (input.cursor === undefined ? "snapshot" : "resume") : "update";
+        first = false;
+        previous = revision;
+        return {
+          type,
+          requestId,
+          cursor: encodeCollectionCursor({ binding, revision }),
+          revision,
+        } as const;
+      });
+      return Stream.fromEffectRepeat(next).pipe(
+        Stream.filter((frame) => frame !== undefined),
+        Stream.takeUntil((frame) => frame.type === "resync"),
+      );
+    }),
+  );

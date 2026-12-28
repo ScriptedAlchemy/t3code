@@ -8,11 +8,15 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { PluginSubscriptionInput } from "@t3tools/contracts/plugins";
+import type {
+  PluginProjectCollectionWatchInput,
+  PluginSubscriptionInput,
+} from "@t3tools/contracts/plugins";
 import {
   defineFeatureDomainCommand,
   validateFeatureDomainImplementation,
 } from "@t3tools/plugin-api/feature-domain";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -22,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -43,6 +48,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import * as ProjectStorage from "./FeatureProjectStorageStore.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { FeatureRuntime, layerFromSelection } from "./FeatureRuntime.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
@@ -50,13 +56,30 @@ import * as TaskRegistry from "./TaskRegistry.ts";
 const environmentId = EnvironmentId.make("environment:subscriptions");
 const projectId = ProjectId.make("project:subscriptions");
 const threadId = ThreadId.make("thread:subscriptions");
+const writerThread = ThreadId.make("thread:writer");
+const otherProject = ProjectId.make("project:unrelated");
+const otherThread = ThreadId.make("thread:unrelated");
+const collections = ["facts", "decisions"].map((localId) => ({
+  declaration: { localId, schemaVersion: 1, minimumReaderVersion: 1, migrations: [] },
+  schema: Schema.String,
+  migrations: [],
+}));
+const write = (collectionId: string, mutationId: string, expectedRevision: number) => ({
+  collectionId,
+  mutationId,
+  expectedRevision,
+  changes: [{ type: "put", key: "private-key", value: "private-value" }] as const,
+});
 const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
 const reader = { sessionId: "session:read", scopes: [AuthOrchestrationReadScope] };
 const operator = { sessionId: "session:operate", scopes: [AuthOrchestrationOperateScope] };
 const declaration = {
   localId: "counter",
   stateVersion: 1,
-  commands: [{ localId: "add", version: "1" }],
+  commands: [
+    { localId: "add", version: "1" },
+    { localId: "save", version: "1" },
+  ],
   tasks: [],
   events: [{ localId: "added", version: 1 }],
 };
@@ -85,6 +108,25 @@ const domain = validateFeatureDomainImplementation(
           });
         },
       }),
+      defineFeatureDomainCommand({
+        localId: "save",
+        version: "1",
+        input: Schema.Struct({ expectedRevision: Schema.Int, rollback: Schema.Boolean }),
+        output: Schema.Int,
+        error: Schema.Never,
+        decide: ({ command, snapshot }) =>
+          Result.succeed({
+            state: snapshot.state,
+            events: [],
+            intents: [],
+            jobs: [],
+            result: command.expectedRevision + 1,
+            projectWrites: [
+              write("facts", "facts-mutation", command.expectedRevision),
+              ...(command.rollback ? [write("decisions", "decisions-mutation", 100)] : []),
+            ],
+          }),
+      }),
     ],
   },
   declaration,
@@ -104,6 +146,8 @@ const release = {
   contributions: [],
   domains: [declaration],
   subscriptions: [subscription],
+  projectStorage: collections.map(({ declaration }) => declaration),
+  projectStorageWatch: "1",
 } as const;
 const module = {
   featurePlugin: {
@@ -112,6 +156,7 @@ const module = {
     hostApiVersion: release.hostApiVersion,
     target: "node",
     domains: [domain],
+    projectStorage: collections,
     activate: Effect.succeed([]),
   },
 };
@@ -128,10 +173,11 @@ const stores = Layer.mergeAll(
   ThreadViewers.layer,
   TurnItemPositionStore.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const storage = ProjectStorage.layer.pipe(Layer.provideMerge(stores));
 const host = DomainCommit.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      EventSink.layerFromStoresWithDomains.pipe(Layer.provideMerge(stores)),
+      EventSink.layerFromStoresWithDomains.pipe(Layer.provideMerge(storage)),
       DomainRegistry.layer,
       TaskRegistry.layer,
       SecureRandom.layerWebCrypto,
@@ -142,9 +188,12 @@ const host = DomainCommit.layer.pipe(
   ),
 );
 
-const seed = Effect.gen(function* () {
+const seedProject = Effect.fn("test.seedProject")(function* (
+  projectId: ProjectId,
+  threadId: ThreadId,
+) {
   const sink = yield* EventSink.EventSinkV2;
-  const commandId = CommandId.make("create:subscriptions");
+  const commandId = CommandId.make(`create:${projectId}`);
   const at = DateTime.formatIso(now);
   yield* sink.commitProjectCommand({
     commandId,
@@ -152,7 +201,7 @@ const seed = Effect.gen(function* () {
     commandType: "project.create",
     acceptedAt: now,
     event: {
-      eventId: EventId.make("created:project"),
+      eventId: EventId.make(`created:${projectId}`),
       aggregateKind: "project",
       aggregateId: projectId,
       commandId,
@@ -164,7 +213,7 @@ const seed = Effect.gen(function* () {
       payload: {
         projectId,
         title: "Subscriptions",
-        workspaceRoot: "/project",
+        workspaceRoot: `/${projectId}`,
         defaultModelSelection: null,
         scripts: [],
         createdAt: at,
@@ -173,9 +222,11 @@ const seed = Effect.gen(function* () {
     },
   });
   yield* sink.write({
-    events: [threadCreatedEvent("created:thread", makeThread(threadId, now, { projectId }))],
+    events: [threadCreatedEvent(`created:${threadId}`, makeThread(threadId, now, { projectId }))],
   });
 });
+
+const seed = seedProject(projectId, threadId);
 
 const activate = Effect.fn("test.activate")(function* (scope: Scope.Scope) {
   const context = yield* Layer.buildWithScope(
@@ -260,6 +311,146 @@ describe("FeatureRuntime subscriptions", () => {
         ),
       ).toMatchObject({ code: "invalid-scope" });
     }).pipe(Effect.provide(host), Effect.scoped),
+  );
+
+  it.effect(
+    "watches committed project revisions across conversations and fences revoked readers",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* seedProject(otherProject, otherThread);
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("created:writer", makeThread(writerThread, now, { projectId })),
+          ],
+        });
+        const lifetime = yield* Effect.scope;
+        const runtime = yield* activate(lifetime);
+        expect(runtime.catalog[0]).toMatchObject({ projectStorageWatch: ["facts", "decisions"] });
+        const store = yield* ProjectStorage.FeatureProjectStorageStore;
+        const commits = yield* DomainCommit.DomainCommit;
+        const { pluginId, releaseId, generation, scope } = request(runtime);
+        const watched: PluginProjectCollectionWatchInput = {
+          pluginId,
+          releaseId,
+          generation,
+          scope,
+          collectionId: "facts",
+          requestId: "request:facts",
+        };
+        const watch = (input = watched, principal = reader) =>
+          runtime.watchProjectCollection(input, principal);
+        const pull = yield* Stream.toPull(watch());
+        const read = (input = watched) =>
+          Stream.runHead(watch(input)).pipe(Effect.map(Option.getOrThrow));
+        const initial = (yield* pull)[0];
+        expect(initial).toEqual({
+          type: "snapshot",
+          requestId: watched.requestId,
+          revision: 0,
+          cursor: expect.any(String),
+        });
+
+        const save = (id: string, expectedRevision: number, rollback = false) =>
+          commits.execute(
+            {
+              pluginId,
+              releaseId,
+              generation,
+              scope: { environmentId, projectId, threadId: writerThread },
+              domainId: declaration.localId,
+              commandName: "save",
+              commandVersion: "1",
+              commandId: CommandId.make(id),
+              requestId: `request:${id}`,
+              input: { expectedRevision, rollback },
+            },
+            operator,
+          );
+        expect(yield* save("save", 0)).toMatchObject({ replayed: false });
+        const committed = (yield* pull)[0];
+        expect(committed).toEqual({
+          type: "update",
+          requestId: watched.requestId,
+          revision: 1,
+          cursor: expect.any(String),
+        });
+        expect(yield* save("save", 0)).toMatchObject({ replayed: true });
+        expect(yield* save("rollback", 1, true).pipe(Effect.flip)).toMatchObject({
+          code: "conflict",
+        });
+        expect(yield* read()).toMatchObject({ revision: 1 });
+
+        const binding = store.bind({ pluginId, environmentId, collections, isCurrent: () => true });
+        const workerWrite = (projectId: ProjectId, expectedRevision: number) => {
+          const worker = {
+            projectId,
+            workerId: "worker",
+            generation,
+            scope: lifetime,
+            isCurrent: Effect.succeed(true),
+            claimCommit: () => () => {},
+          };
+          return binding.writer
+            .commit("facts", write("facts", "worker-mutation", expectedRevision))
+            .pipe(
+              Effect.provideService(ProjectStorage.ProjectStorageWorker, worker),
+              Effect.provideService(FeatureServiceInvocation, {
+                scope: { type: "project", environmentId, projectId },
+                principal: { workerId: worker.workerId, generation },
+                pluginId,
+                consumerPluginId: pluginId,
+              }),
+            );
+        };
+        const revokedReader = { ...reader, scopes: [...reader.scopes] };
+        const revoked = yield* Stream.toPull(watch(watched, revokedReader));
+        expect((yield* revoked)[0]).toMatchObject({ revision: 1 });
+        revokedReader.scopes.length = 0;
+        const unrelated = {
+          ...watched,
+          scope: { environmentId, projectId: otherProject, threadId: otherThread },
+        };
+        const other = yield* Stream.toPull(watch(unrelated));
+        expect((yield* other)[0]).toMatchObject({ revision: 0 });
+        yield* workerWrite(otherProject, 0);
+        expect((yield* other)[0]).toMatchObject({ type: "update", revision: 1 });
+        yield* workerWrite(projectId, 1);
+        expect((yield* pull)[0]).toMatchObject({ type: "update", revision: 2 });
+        expect(yield* Effect.flip(revoked)).toMatchObject({ code: "forbidden" });
+        expect(yield* workerWrite(projectId, 1)).toEqual({ replayed: true, revision: 2 });
+
+        if (committed.type === "resync") throw new Error("Expected collection cursor");
+        expect(yield* read({ ...watched, cursor: committed.cursor })).toMatchObject({
+          type: "resume",
+          revision: 2,
+        });
+        expect(yield* read({ ...unrelated, cursor: committed.cursor })).toMatchObject({
+          type: "resync",
+          reason: "invalid-cursor",
+        });
+        for (const rejected of [
+          { ...watched, scope: { environmentId, projectId: otherProject, threadId } },
+          {
+            ...watched,
+            scope: { environmentId: EnvironmentId.make("wrong"), projectId, threadId },
+          },
+        ]) {
+          expect(yield* watch(rejected).pipe(Stream.runDrain, Effect.flip)).toMatchObject({
+            code: "invalid-scope",
+          });
+        }
+        expect(
+          yield* watch({ ...watched, collectionId: "undeclared" }).pipe(
+            Stream.runDrain,
+            Effect.flip,
+          ),
+        ).toMatchObject({ code: "incompatible" });
+        expect(
+          yield* read({ ...watched, scope: { type: "project", environmentId, projectId } }),
+        ).toMatchObject({ type: "snapshot", revision: 2 });
+      }).pipe(Effect.provide(host)),
   );
 
   it.effect("ends an idle feed when its activation closes", () =>

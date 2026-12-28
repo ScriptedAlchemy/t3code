@@ -4115,6 +4115,8 @@ const layerWsRpc = (
           [WS_METHODS.pluginsGenerationUsage]: () => FeatureProviderDispatches.usageToday(sql),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
+          [WS_METHODS.pluginsWatchProjectCollection]: (input) =>
+            featureRuntime.watchProjectCollection(input, currentSession),
           [WS_METHODS.pluginsPreviewWatch]: (input) =>
             featurePreviews.watch(input.environmentId, currentSession),
           [WS_METHODS.pluginsPreviewClick]: (input) => featurePreviews.click(input, currentSession),

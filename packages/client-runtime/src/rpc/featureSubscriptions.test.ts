@@ -2,6 +2,8 @@ import { describe, expect, it } from "effect-rstest";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PluginSubscriptionError,
+  type PluginProjectCollectionWatchFrame,
+  type PluginProjectCollectionWatchInput,
   type PluginSubscriptionFrame,
   type PluginSubscriptionInput,
   type ServerFeaturePlugin,
@@ -31,7 +33,12 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "./protocol.ts";
 import type { RpcSession } from "./session.ts";
-import { resolveFeatureSubscription, watchFeatureSubscription } from "./featureSubscriptions.ts";
+import {
+  resolveFeatureSubscription,
+  resolveProjectCollectionWatch,
+  watchFeatureSubscription,
+  watchProjectCollection,
+} from "./featureSubscriptions.ts";
 
 const identity = { pluginId: "example/index", releaseId: "v1", hostApiVersion: "1" };
 const scope = {
@@ -148,6 +155,122 @@ function frame(
 }
 
 describe("feature subscriptions", () => {
+  it.effect(
+    "resumes a project collection from the last applied revision and resyncs on a new generation",
+    () =>
+      Effect.gen(function* () {
+        expect(resolveProjectCollectionWatch(config, identity, "facts", scope)).toEqual({
+          available: false,
+          code: "incompatible",
+        });
+        const requests = yield* Queue.unbounded<PluginProjectCollectionWatchInput>();
+        const frames = yield* Queue.unbounded<
+          PluginProjectCollectionWatchFrame | PluginSubscriptionError
+        >();
+        const applied = yield* Queue.unbounded<{
+          frame: PluginProjectCollectionWatchFrame;
+          signal: AbortSignal;
+        }>();
+        const pending = Promise.withResolvers<void>();
+        const createSession = (generation: string) => ({
+          ...session(() => Stream.never, {
+            ...config,
+            featurePlugins: [{ ...plugin, generation, projectStorageWatch: ["facts"] }],
+          }),
+          client: {
+            [WS_METHODS.pluginsWatchProjectCollection]: (
+              input: PluginProjectCollectionWatchInput,
+            ) =>
+              Stream.unwrap(
+                Queue.offer(requests, input).pipe(
+                  Effect.as(
+                    Stream.fromQueue(frames).pipe(
+                      Stream.mapEffect((frame) =>
+                        "_tag" in frame ? Effect.fail(frame) : Effect.succeed(frame),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          } as unknown as WsRpcProtocolClient,
+        });
+        const { activeSession, supervisor } = yield* harness(createSession("generation-a"));
+        let requestId = 0;
+        const watcher = yield* watchProjectCollection(identity, "facts", {
+          scope,
+          createRequestId: () => `request-${++requestId}`,
+          onUpdate: (frame, { signal }) => {
+            Queue.offerUnsafe(applied, { frame, signal });
+            if (frame.type === "update") return pending.promise;
+          },
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.forkChild,
+        );
+        const initial = yield* Queue.take(requests);
+        expect(initial).toMatchObject({ collectionId: "facts", scope, generation: "generation-a" });
+        yield* Queue.offer(frames, {
+          type: "snapshot",
+          revision: 1,
+          cursor: "cursor-1",
+          requestId: initial.requestId,
+        });
+        expect((yield* Queue.take(applied)).frame).toMatchObject({ type: "snapshot", revision: 1 });
+        yield* Queue.offer(frames, {
+          type: "update",
+          revision: 2,
+          cursor: "cursor-2",
+          requestId: initial.requestId,
+        });
+        const stale = yield* Queue.take(applied);
+        yield* SubscriptionRef.set(activeSession, Option.some(createSession("generation-a")));
+        const resumed = yield* Queue.take(requests);
+        expect(stale.signal.aborted).toBe(true);
+        expect(resumed.cursor).toBe("cursor-1");
+        pending.resolve();
+        yield* Queue.offer(frames, {
+          type: "resume",
+          revision: 3,
+          cursor: "cursor-3",
+          requestId: resumed.requestId,
+        });
+        expect((yield* Queue.take(applied)).frame).toMatchObject({ type: "resume", revision: 3 });
+
+        yield* SubscriptionRef.set(activeSession, Option.some(createSession("generation-b")));
+        const switched = yield* Queue.take(requests);
+        expect(switched.generation).toBe("generation-b");
+        expect(switched.cursor).toBeDefined();
+        yield* Queue.offer(frames, {
+          type: "resync",
+          reason: "invalid-cursor",
+          requestId: switched.requestId,
+        });
+        expect((yield* Queue.take(applied)).frame.type).toBe("resync");
+        const fresh = yield* Queue.take(requests);
+        expect(fresh.cursor).toBeUndefined();
+        yield* Queue.offer(frames, {
+          type: "snapshot",
+          revision: 0,
+          cursor: "fresh-cursor",
+          requestId: fresh.requestId,
+        });
+        expect((yield* Queue.take(applied)).frame).toMatchObject({ type: "snapshot", revision: 0 });
+        yield* Queue.offer(
+          frames,
+          new PluginSubscriptionError({
+            requestId: fresh.requestId,
+            code: "forbidden",
+            retryable: false,
+          }),
+        );
+        expect(yield* Fiber.join(watcher)).toEqual({
+          ok: false,
+          code: "forbidden",
+          retryable: false,
+        });
+      }),
+  );
+
   it.effect("lets the shared transport recover a failed stream on the same session", () =>
     Effect.gen(function* () {
       const requests = yield* Queue.unbounded<PluginSubscriptionInput>();

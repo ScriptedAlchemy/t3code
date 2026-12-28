@@ -231,6 +231,35 @@ export const PluginSubscriptionInput = Schema.Struct({
 });
 export type PluginSubscriptionInput = typeof PluginSubscriptionInput.Type;
 
+const PluginProjectCollectionId = PluginOperationDeclaration.fields.localId;
+export const PluginProjectCollectionWatchInput = Schema.Struct({
+  pluginId: Identifier,
+  releaseId: Identifier,
+  generation: Identifier,
+  collectionId: PluginProjectCollectionId,
+  requestId: Identifier,
+  scope: PluginReadScope,
+  cursor: Schema.optionalKey(SubscriptionCursor),
+});
+export type PluginProjectCollectionWatchInput = typeof PluginProjectCollectionWatchInput.Type;
+
+const SubscriptionResync = Schema.Struct({
+  type: Schema.Literal("resync"),
+  requestId: Identifier,
+  reason: Schema.Literals(["expired", "overflow", "invalid-cursor"]),
+});
+
+export const PluginProjectCollectionWatchFrame = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literals(["snapshot", "resume", "update"]),
+    requestId: Identifier,
+    cursor: SubscriptionCursor,
+    revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+  SubscriptionResync,
+]);
+export type PluginProjectCollectionWatchFrame = typeof PluginProjectCollectionWatchFrame.Type;
+
 export const PluginSubscriptionSnapshot = Schema.Struct({
   pluginId: Identifier,
   domainId: Identifier,
@@ -275,11 +304,7 @@ export const PluginSubscriptionFrame = Schema.Union([
       Schema.isMaxLength(PLUGIN_SUBSCRIPTION_MAX_EVENTS),
     ),
   }),
-  Schema.Struct({
-    type: Schema.Literal("resync"),
-    requestId: Identifier,
-    reason: Schema.Literals(["expired", "overflow", "invalid-cursor"]),
-  }),
+  SubscriptionResync,
 ]).check(
   Schema.makeFilter((frame) => utf8Bytes(frame) <= PLUGIN_SUBSCRIPTION_MAX_BYTES, {
     message: "Feature subscription frame exceeds the size limit.",
@@ -399,6 +424,9 @@ export const ServerFeaturePlugin = Schema.Struct({
   navigationPageSearchTerms: Schema.optionalKey(NavigationPageSearchTerms),
   domains: Schema.optionalKey(Schema.Array(ServerFeatureDomain)),
   subscriptions: Schema.optionalKey(Schema.Array(PluginSubscriptionDeclaration)),
+  projectStorageWatch: Schema.optionalKey(
+    Schema.NonEmptyArray(PluginProjectCollectionId).check(Schema.isMaxLength(16)),
+  ),
   /** Declares background work that can call a model. Its servers also answer `plugins.generationUsage`. */
   usesModels: Schema.optionalKey(Schema.Boolean),
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),

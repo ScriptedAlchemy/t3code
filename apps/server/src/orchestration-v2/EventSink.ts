@@ -3447,30 +3447,31 @@ const layerBase: Layer.Layer<
               });
             }
           }
-          if (input.projectWrites !== undefined) {
-            yield* input.projectWrites.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new DomainStore.DomainError({
-                    operation: "project-writes",
-                    reason:
-                      cause.reason === "conflict"
-                        ? "conflict"
-                        : cause.reason === "stale"
-                          ? "stale"
-                          : cause.reason === "replay-conflict"
-                            ? "command-conflict"
-                            : cause.reason === "unavailable"
-                              ? "invalid-scope"
-                              : cause.reason === "incompatible" ||
-                                  cause.reason === "migration-history"
-                                ? "incompatible"
-                                : "storage",
-                    cause,
-                  }),
-              ),
-            );
-          }
+          const publishProjectWrites =
+            input.projectWrites === undefined
+              ? Effect.void
+              : yield* input.projectWrites.pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new DomainStore.DomainError({
+                        operation: "project-writes",
+                        reason:
+                          cause.reason === "conflict"
+                            ? "conflict"
+                            : cause.reason === "stale"
+                              ? "stale"
+                              : cause.reason === "replay-conflict"
+                                ? "command-conflict"
+                                : cause.reason === "unavailable"
+                                  ? "invalid-scope"
+                                  : cause.reason === "incompatible" ||
+                                      cause.reason === "migration-history"
+                                    ? "incompatible"
+                                    : "storage",
+                        cause,
+                      }),
+                  ),
+                );
           const normalized = yield* normalizeEvents(input.events);
           const events = yield* eventStore.append({
             commandId: CommandId.make(input.write.commandId),
@@ -3519,13 +3520,14 @@ const layerBase: Layer.Layer<
           if (!input.isCurrent()) {
             return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
           }
-          return { receipt, replayed: false, events, outcomes, cancelled };
+          return { receipt, replayed: false, events, outcomes, cancelled, publishProjectWrites };
         }),
         (committed) =>
           Effect.gen(function* () {
             yield* effectOutbox.signalCancellations(committed.cancelled);
             if (fence !== undefined) yield* effectOutbox.notifySettled([fence.effectId]);
             if (!committed.replayed) {
+              yield* committed.publishProjectWrites ?? Effect.void;
               if (input.effects.length > 0)
                 yield* effectOutbox.notifyAvailable(
                   EffectOutbox.lanesForEffects(input.effects),
