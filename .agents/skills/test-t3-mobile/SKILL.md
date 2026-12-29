@@ -18,7 +18,7 @@ and stop verification. Do not install or switch to another automation system.
 
 ## Use an isolated backend
 
-Reuse this task's healthy backend. Otherwise run `vp run dev` from the
+Reuse this task's healthy backend. Otherwise run `pnpm run dev` from the
 repository root, retain its terminal session, and read the actual backend port
 from the dev-runner output. Use the worktree's ignored `.t3` state. Never run
 against `~/.t3/userdata`. The Browser panel is not required for this workflow.
@@ -32,7 +32,7 @@ when inspecting or seeding SQLite. Stop the test server before fixture writes.
 From the checkout being tested on the selected device host, run:
 
 ```bash
-vp run mobile:install <ios|android> <device-id>
+pnpm run mobile:install <ios|android> <device-id>
 ```
 
 This installs the dev client for the checkout's native fingerprint: from the
@@ -44,14 +44,14 @@ prints one JSON line; on failure it names the next command. Mobile verification
 includes that step unless the user prohibits it.
 
 For a device you opened in an agent-device session elsewhere (a device pool,
-cloud, or remote host), run `vp run mobile:install <ios|android> --session <s>
+cloud, or remote host), run `pnpm run mobile:install <ios|android> --session <s>
 --config <file>` from the directory you opened the session in, passing the
 `--config` file from `device_open`'s `targetArgs`. Without it, a device pool's
 gateway refuses the install, wrongly saying agent-device is too old. It installs
 the cached build into that session (`--abi arm64-v8a` for an ARM Android device;
 pool Android emulators are x86_64, the default; `--metro <url>` also opens it
 against Metro). Without a cached build for this checkout it builds first, which can
-outlast the lease, so run `vp run mobile:install <ios|android> --prepare` (with
+outlast the lease, so run `pnpm run mobile:install <ios|android> --prepare` (with
 the same `--abi`) before you open the device.
 
 For the Nitro UI client (`apps/mobile-nitro`), add `--app nitro` to the same
@@ -59,7 +59,7 @@ commands instead of building it with Xcode or Gradle. It installs
 `com.t3tools.nitrotrial.dev` on iOS and `com.t3tools.nitrotrial` on Android.
 A cached install can skip generating the JavaScript bindings. On a fresh checkout
 or after a native spec change, run `node_modules/.bin/nitro-ui prepare` in
-`apps/mobile-nitro` before `vp run start`. Use a Bun with `Bun.JSONC.parse`.
+`apps/mobile-nitro` before `pnpm run start`. Use a Bun with `Bun.JSONC.parse`.
 If Hermes reports “import statement requires module mode” for a `#nitro/`
 import, prepare the bindings and restart the dev server.
 
@@ -78,7 +78,7 @@ emulator with a bound launcher, use the matching command below.
 
 For a device pool session, `--metro <url>` supplies the URL during install.
 
-For the React Native app, start `vp run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
+For the React Native app, start `pnpm run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
 to this checkout. Open its printed development-client URL with AgentDevice
 `open com.t3tools.t3code.dev <url>` and all returned target arguments.
 The device must be able to reach both Metro and the isolated backend.
@@ -121,17 +121,17 @@ For mobile UI changes, run the local `mobile:audit` CLI on the touched screens
 with the session's AgentDevice launcher:
 
 ```bash
-vp run mobile:audit capture --platform <ios|android> --screen <name> \
+pnpm run mobile:audit capture --platform <ios|android> --screen <name> \
   --out /tmp/mobile-audit/after --agent-device "$agent_device_command" \
   -- "${agent_device_target_args[@]}"
 
 # Compare against a base capture (exits non-zero on regressions):
-vp run mobile:audit compare --before /tmp/mobile-audit/before \
+pnpm run mobile:audit compare --before /tmp/mobile-audit/before \
   --after /tmp/mobile-audit/after --out /tmp/mobile-audit/diff \
   --fail-on-regression
 
 # Or annotate a single capture when there is no baseline:
-vp run mobile:audit report --dir /tmp/mobile-audit/after \
+pnpm run mobile:audit report --dir /tmp/mobile-audit/after \
   --out /tmp/mobile-audit/report
 ```
 

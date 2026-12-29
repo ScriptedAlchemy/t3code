@@ -150,12 +150,16 @@ const buildWeb = Effect.fn("clientMetrics.buildWeb")(function* (checkout: string
   );
   // A checkout from before the Rsbuild switch builds with Vite, which takes a flag instead.
   if (yield* fs.exists(path.join(web, "rsbuild.config.ts"))) {
-    yield* run("vp", ["run", "build"], {
+    yield* run("pnpm", ["run", "build"], {
       cwd: web,
       env: minify ? env : { ...env, T3CODE_WEB_MINIFY: "0" },
     });
   } else {
-    yield* run("vp", minify ? ["build"] : ["build", "--minify", "false"], { cwd: web, env });
+    yield* run(
+      "pnpm",
+      minify ? ["exec", "vite", "build"] : ["exec", "vite", "build", "--minify", "false"],
+      { cwd: web, env },
+    );
   }
   if (!(yield* fs.exists(path.join(web, "dist/index.html")))) {
     return yield* new MetricsError({ message: `${web}/dist has no index.html after the build` });

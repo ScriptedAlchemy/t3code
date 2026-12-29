@@ -23,7 +23,11 @@ describe("cachedTestTasks", () => {
       return new Promise<number | null>((resolve, reject) => {
         const child = NodeChildProcess.spawn(
           process.execPath,
-          [NodePath.join(root, "node_modules/vite-plus/dist/bin.js"), "run", "test-cache"],
+          [
+            NodePath.join(root, "infra/task-cache/node_modules/vite-plus/dist/bin.js"),
+            "run",
+            "test-cache",
+          ],
           {
             cwd: directory,
             env: {
@@ -48,7 +52,7 @@ describe("cachedTestTasks", () => {
     try {
       await NodeFSP.mkdir(NodePath.join(directory, "node_modules"));
       await NodeFSP.symlink(
-        NodePath.join(root, "node_modules/vite-plus"),
+        NodePath.join(root, "infra/task-cache/node_modules/vite-plus"),
         NodePath.join(directory, "node_modules/vite-plus"),
         "dir",
       );

@@ -6,7 +6,7 @@ run dev once first to migrate it) into NEW_DIR/userdata, then replaces every
 thread/project projection in that copy with a synthetic stopped usage-limit run.
 The source is only read as bytes, never opened by SQLite, so it stays unchanged.
 NEW_DIR must not exist and must not be under the live ~/.t3. Then run the printed
-`vp run dev --home-dir NEW_DIR`.
+`pnpm run dev --home-dir NEW_DIR`.
 
 Fixture times are frozen around the evidence clock, 2026-10-22T19:00:00Z (usage
 limit hit; reset and matching snooze at 2026-10-23T08:50:00Z). By default they
@@ -109,4 +109,4 @@ except BaseException:
     raise
 hit = (now or EVIDENCE_CLOCK).astimezone(datetime.timezone.utc)
 print(f'Seeded synthetic {mode} fixture in {path} (limit hit at {hit:%Y-%m-%dT%H:%M:%SZ})')
-print(f'Run: vp run dev --home-dir {shlex.quote(str(home))}')
+print(f'Run: pnpm run dev --home-dir {shlex.quote(str(home))}')

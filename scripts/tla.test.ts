@@ -34,6 +34,24 @@ const guards = [
     steps: ["start", "startAgent", "activate(TRUE)", "stopPlugin", "callProgram"],
   },
   {
+    model: "build-order.tla.ts",
+    off: ["WEB_BEFORE_SERVER"],
+    property: "serverHasWeb",
+    steps: ["buildServer"],
+  },
+  {
+    model: "build-order.tla.ts",
+    off: ["SERVER_BEFORE_DESKTOP"],
+    property: "desktopHasServer",
+    steps: ["buildDesktop"],
+  },
+  {
+    model: "build-order.tla.ts",
+    off: ["DOCS_BEFORE_MARKETING"],
+    property: "marketingHasDocs",
+    steps: ["buildMarketing"],
+  },
+  {
     model: "codex-session-plugins.tla.ts",
     off: ["SETUP_BEFORE_THREADS"],
     property: "threadsSeeTheFinishedSetup",

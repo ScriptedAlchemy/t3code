@@ -26,9 +26,9 @@ For simulator, emulator, or Android phone development, boot or connect a device,
 native client that matches this checkout before starting Metro:
 
 ```bash
-vp run mobile:install ios [simulator-udid]
-# Or: vp run mobile:install android [emulator-or-phone-serial]
-vp run dev:client
+pnpm run mobile:install ios [simulator-udid]
+# Or: pnpm run mobile:install android [emulator-or-phone-serial]
+pnpm run dev:client
 ```
 
 The device argument can be omitted when exactly one device is booted or connected. The helper
@@ -44,7 +44,7 @@ iOS simulator build serves every iPhone and iPad simulator, and one APK per ABI 
 arm64-v8a) serves every emulator and phone of that ABI. Build output goes to the log file it prints
 (`T3_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when your task-cache login
 (`bash infra/task-cache/install.sh`) can write. `T3_NATIVE_CLIENT_CACHE=read` skips the upload and
-`off` skips the shared cache. Physical iPhones still use `vp run ios:dev`.
+`off` skips the shared cache. Physical iPhones still use `pnpm run ios:dev`.
 
 A machine that must never build native clients (one short on memory, or shared with other work)
 can make this helper remote-only: create an empty `~/.config/t3-task-cache/remote-only` file, or set
@@ -52,10 +52,10 @@ can make this helper remote-only: create an empty `~/.config/t3-task-cache/remot
 helper cannot check counts as present. It still uses installed clients, local and shared cache hits,
 and Blacksmith builds (which need the task-cache login and a `gh` that may dispatch the workflow).
 When those miss, it fails with the next steps instead of building here or on EAS. Running
-`vp run android:dev`, `expo run`, or `./gradlew` directly is not affected.
+`pnpm run android:dev`, `expo run`, or `./gradlew` directly is not affected.
 
 `--session <name>` installs into an agent-device session opened elsewhere, such as a device pool
-or a cloud simulator, instead of a local device: `vp run mobile:install android --session pool-1
+or a cloud simulator, instead of a local device: `pnpm run mobile:install android --session pool-1
 --metro http://<this-machine>:8081`. Android defaults to x86_64. Use `--abi arm64-v8a` for ARM.
 With a `ci-reader` login, the session host can download the client directly from the shared cache.
 If that login is missing or the download fails, the helper resolves the client as for a local
@@ -69,14 +69,14 @@ An externally installed client is unverified until the helper installs it once.
 Start Metro for an already verified dev client:
 
 ```bash
-vp run dev:client
+pnpm run dev:client
 ```
 
 Metro keeps its transform cache between ordinary starts. If the cache itself is causing stale or
 invalid output, clear it for one development-client start:
 
 ```bash
-vp run dev:client:reset
+pnpm run dev:client:reset
 ```
 
 Run that reset once after installing or changing the Uniwind dependency patch. Cached transforms
@@ -88,7 +88,7 @@ before changing runtime ownership or refresh behavior.
 Build and run the local iOS dev client:
 
 ```bash
-vp run ios:dev
+pnpm run ios:dev
 ```
 
 After changing a native dependency patch, rerun CocoaPods before rebuilding an existing iOS
@@ -102,7 +102,7 @@ entitlement, and native Sign in with Apple entitlement; builds without this opt-
 ```bash
 T3CODE_IOS_PERSONAL_TEAM=1 \
 T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code.dev \
-vp run ios:dev
+pnpm run ios:dev
 ```
 
 Build and install a self-contained Release app that does not need Metro. Select your device
@@ -111,7 +111,7 @@ provisioning profile. Set `T3CODE_IOS_TEAM_ID` in the root's Git-ignored `.env.l
 your own Apple team; keep the same team and bundle ID when updating an installed app.
 
 ```bash
-vp run ios:release
+pnpm run ios:release
 ```
 
 The Personal Team equivalent also needs a unique bundle identifier:
@@ -119,20 +119,20 @@ The Personal Team equivalent also needs a unique bundle identifier:
 ```bash
 T3CODE_IOS_PERSONAL_TEAM=1 \
 T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code \
-vp run ios:release
+pnpm run ios:release
 ```
 
 Build and run the local iOS preview app:
 
 ```bash
-vp run ios:preview
+pnpm run ios:preview
 ```
 
 Inspect the resolved Expo config for a variant:
 
 ```bash
-vp run config:dev
-vp run config:preview
+pnpm run config:dev
+pnpm run config:preview
 ```
 
 Run static checks for mobile native code:
@@ -156,25 +156,25 @@ as EAS environment variables. Expo config maps the canonical values into the mob
 Create a PR preview dev-client build manually:
 
 ```bash
-vp run eas:ios:preview:dev
+pnpm run eas:ios:preview:dev
 ```
 
 Create a cloud dev-client build:
 
 ```bash
-vp run eas:ios:dev
+pnpm run eas:ios:dev
 ```
 
 Create a persistent preview build:
 
 ```bash
-vp run eas:ios:preview
+pnpm run eas:ios:preview
 ```
 
 Android equivalents:
 
 ```bash
-vp run eas:android:dev
-vp run eas:android:preview:dev
-vp run eas:android:preview
+pnpm run eas:android:dev
+pnpm run eas:android:preview:dev
+pnpm run eas:android:preview
 ```

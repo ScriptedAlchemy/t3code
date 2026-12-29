@@ -610,7 +610,7 @@ jobs:
           if [[ "${{ inputs.version }}" =~ -nightly\.[0-9]{8}\.[0-9]+$ ]]; then brand=nightly; fi
           node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
 
-      # Setup Vite+ selects the exact engines.node version from package.json.
+      # Setup pnpm selects the exact engines.node version from package.json.
       # Native builds embed that executable; cross-target builds download the
       # same version for their target.
       - name: Build CLI single-executable
@@ -870,7 +870,7 @@ jobs:
             echo "Signing disabled for ${{ inputs.platform }}."
           fi
 
-          vp run dist:desktop:artifact "${args[@]}"
+          pnpm run dist:desktop:artifact "${args[@]}"
 
       # The CLI was submitted without waiting so Apple reviews it while the
       # desktop builds. Notarization does not change the archive bytes, but

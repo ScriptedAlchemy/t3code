@@ -129,7 +129,7 @@ jobs:
             nitro-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Prepare native iOS project
-        run: vp run --filter @t3tools/mobile-nitro prepare:native
+        run: pnpm --filter @t3tools/mobile-nitro run prepare:native
 
       # The trigger paths cover every package the app might import, so most pushes change
       # nothing it ships. The identity is the native inputs plus the release bundle; the

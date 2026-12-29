@@ -33,7 +33,7 @@ For a local development build, from `apps/mobile`:
 ```sh
 APP_VARIANT=development \
 T3CODE_ANDROID_GOOGLE_SERVICES_FILE=/absolute/path/google-services.json \
-vp run android:dev
+pnpm run android:dev
 ```
 
 For an EAS build, provide the same configuration through each selected build environment, using an EAS file variable named `T3CODE_ANDROID_GOOGLE_SERVICES_FILE` for the Google services file. Make the file available to fingerprint generation as well as the native build. FCM service-account credentials belong on the relay, not in EAS's app environment. If deploying a separate hosted relay, configure the build's T3 Connect public settings for that relay and Clerk application as described in [T3 Connect setup](./02_connect-setup.md#public-application-configuration). See [T3 Connect](../internals/06_t3-connect.md) for how the relay and environments trust each other.
@@ -61,9 +61,9 @@ Building with `APP_VARIANT=production` selects `com.t3tools.t3code` and its corr
 Provide a private device JSON file containing the app's native FCM `token`, registered `deviceId`, signed-in `userId`, and Android `packageName`. An optional `deepLink` can target an existing thread for tap verification. The app must have registered its local native notification handler and have notification permission. From `infra/relay`:
 
 ```sh
-vp run push:android:smoke /path/service-account.json /path/device.json running
-vp run push:android:smoke /path/service-account.json /path/device.json approval
-vp run push:android:smoke /path/service-account.json /path/device.json completed
+pnpm run push:android:smoke /path/service-account.json /path/device.json running
+pnpm run push:android:smoke /path/service-account.json /path/device.json approval
+pnpm run push:android:smoke /path/service-account.json /path/device.json completed
 ```
 
 Supported states are `running`, `approval`, `input`, `completed`, `failed`, and `end`. Firebase acceptance is not proof that a device displayed the message. Check the actual notification, background the app, and test a notification tap. Also test dismissal, disabling ongoing activity, sign-out, token rotation, and delivery after the app process has exited. Android Settings **Force stop** intentionally prevents delivery until the app is opened again.
@@ -89,7 +89,7 @@ You do not need to duplicate T3 Connect's hosted infrastructure to develop Andro
 Create a private `connection.json` containing `wsUrl` (the environment's `/ws` URL) and `bearerToken` (a normal paired environment access token). Use a separate pairing credential for this watcher. Supply the same device file described above, then run from `infra/relay`:
 
 ```sh
-vp run push:android:watch /path/service-account.json /path/device.json /path/connection.json
+pnpm run push:android:watch /path/service-account.json /path/device.json /path/connection.json
 ```
 
 The Android native handler must already be configured with that device and account, and notifications must be allowed. A native instrumentation harness can configure a disposable emulator before testing; a signed-in development app configures the handler during device registration. This watcher is a development transport: it observes all unarchived threads in its paired environment, enables all alert types, keeps no durable queue, and must stay running. It does not register Android devices with the existing hosted relay. The hosted relay needs the changes below before its notification settings and delivery work end to end.
@@ -107,8 +107,8 @@ A maintainer with access to the existing Alchemy state and deployment credential
 3. From the repository root, inspect the deployment plan, then deploy the same stage:
 
    ```sh
-   vp run --filter t3code-relay deploy --stage dev_ryan_android --env-file .env.android-dev --dry-run
-   vp run --filter t3code-relay deploy --stage dev_ryan_android --env-file .env.android-dev
+   pnpm --filter t3code-relay run deploy --stage dev_ryan_android --env-file .env.android-dev --dry-run
+   pnpm --filter t3code-relay run deploy --stage dev_ryan_android --env-file .env.android-dev
    ```
 
 4. Give the tester the deployed relay URL and matching public Clerk configuration. The deploy wrapper also writes the relay URL and public tracing configuration into that checkout's root `.env`. Rebuild the private APK with this `T3CODE_RELAY_URL`, the existing Firebase Android file, and OTA updates disabled. If using the separate development package, authorize its Clerk callback as described above.

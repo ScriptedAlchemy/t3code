@@ -605,7 +605,7 @@ export const generateSchemas = Effect.fn("generateSchemas")(function* (
   yield* Effect.service(ChildProcessSpawner.ChildProcessSpawner).pipe(
     Effect.flatMap((spawner) =>
       spawner.spawn(
-        ChildProcess.make("pnpm", ["exec", "vp", "fmt", ...written], {
+        ChildProcess.make("pnpm", ["exec", "oxfmt", ...written], {
           stdin: "ignore",
           stdout: "inherit",
           stderr: "inherit",

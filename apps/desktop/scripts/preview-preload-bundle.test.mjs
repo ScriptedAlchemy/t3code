@@ -3,28 +3,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 import { JSDOM } from "jsdom";
-import { build } from "vite-plus/pack";
+import { buildDesktopEntries } from "./build-desktop-entries.mjs";
 import { assert, it } from "@rstest/core";
-
-import desktopConfig from "../vite.config.ts";
 
 it("gives the page's world a function that runs without the preload's scope", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-preview-preload-"));
   try {
-    assert.ok(Array.isArray(desktopConfig.pack));
-    const packConfig = desktopConfig.pack.find(
-      (config) =>
-        Array.isArray(config.entry) && config.entry.includes("src/preview-pick-preload.ts"),
-    );
-    assert.ok(packConfig);
-    await build({
-      ...packConfig,
-      config: false,
-      cwd: NodePath.join(import.meta.dirname, ".."),
-      outDir: directory,
-      sourcemap: false,
-      logLevel: "silent",
-    });
+    await buildDesktopEntries(["src/preview-pick-preload.ts"], directory);
     const source = await NodeFSP.readFile(
       NodePath.join(directory, "preview-pick-preload.cjs"),
       "utf8",

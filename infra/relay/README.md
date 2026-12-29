@@ -52,7 +52,7 @@ calls live in
 Install dependencies from the repository root, then run relay-focused checks from this directory:
 
 ```sh
-vp install
+pnpm install
 cd infra/relay
 pnpm exec rs test run -c ../../rstack.config.ts
 ```
@@ -73,7 +73,7 @@ PlanetScale + Clerk, hard-guarded against `prod`):
 
 ```sh
 RELAY_LIVE_URL=https://relay-dev-$USER.<your-zone> CLERK_SECRET_KEY=sk_test_... \
-  vp run --filter t3code-relay test:live
+  pnpm --filter t3code-relay run test:live
 ```
 
 Pass `RELAY_LIVE_CLERK_USER_ID` (required when `CLERK_SECRET_KEY` is a `sk_live_*` key, so live
@@ -89,7 +89,7 @@ at a time per user and stage.
 Before considering a change complete, run the repository-wide checks from the root:
 
 ```sh
-vp run check
+pnpm run check
 ```
 
 Backend changes should include tests. Prefer testing the real business logic with external
@@ -97,11 +97,11 @@ dependencies represented at their boundary rather than mocking internal behavior
 
 ## Deployment
 
-The relay deploys with the Alchemy CLI (`vp run --filter t3code-relay deploy` is `alchemy deploy`
+The relay deploys with the Alchemy CLI (`pnpm --filter t3code-relay run deploy` is `alchemy deploy`
 in this directory):
 
 ```sh
-vp run --filter t3code-relay deploy
+pnpm --filter t3code-relay run deploy
 ```
 
 The stack provisions the Cloudflare Worker and queues, managed endpoint resources, database
@@ -123,8 +123,8 @@ PlanetScale branch and runtime role for local development, so deploy `prod` befo
 developer stages:
 
 ```sh
-vp run --filter t3code-relay deploy -- --stage prod
-vp run --filter t3code-relay deploy -- --env-file .env.local
+pnpm --filter t3code-relay run deploy -- --stage prod
+pnpm --filter t3code-relay run deploy -- --env-file .env.local
 ```
 
 Alchemy defaults personal deployments to the `dev_$USER` stage. Relay custom domains apply the same

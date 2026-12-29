@@ -2247,7 +2247,7 @@ const runFlags = {
   ),
   seedDir: Flag.String("seed-dir").pipe(
     Flag.withDescription(
-      "busy: a base dir `vp run migrate-dev-db --base-dir <dir>` already seeded, instead of seeding each checkout on every invocation.",
+      "busy: a base dir `pnpm run migrate-dev-db --base-dir <dir>` already seeded, instead of seeding each checkout on every invocation.",
     ),
     Flag.optional,
   ),

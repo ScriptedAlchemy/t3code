@@ -28,7 +28,7 @@ About 80 conflicts is a reviewable step. Merge one step before starting the next
 
 1. Branch from `origin/main`, then run `git merge --no-commit --no-ff <commit>`.
 2. Run `node scripts/merge-upstream-tests.ts --apply`. It converts upstream's Vitest changes to Rstest, including calls that merged cleanly into converted files, and lists what needs a person. After fixing the listed lines in a file, run `node scripts/convert-upstream-test.ts <file>` to print it with the rest converted.
-3. Run `node scripts/merge-upstream-translations.ts`, then `vp run i18n:generate` in each app that had conflicts. The script keeps keys from both sides and `generate` removes the unused ones.
+3. Run `node scripts/merge-upstream-translations.ts`, then `pnpm run i18n:generate` in each app that had conflicts. The script keeps keys from both sides and `generate` removes the unused ones.
 4. Resolve the rest with `git checkout --conflict=diff3 -- <file>`. Compare each side with the base and keep both intents. When the fork moved the code, port upstream's change to its new home.
 5. Renumber migrations as described below.
 6. Install dependencies, then type check. This also finds Vitest calls the script cannot trace, such as `.element()` on a locator a helper returns. It does not find an Effect returned from `beforeAll`: `effect-rstest` ignores it, so run it with `Effect.runPromise`.
@@ -78,3 +78,13 @@ A file without conflicts can still be wrong. Look at these every time:
 - A list of build entries. The tenth step rebundles the Windows server from three named entries and stops when the build holds a module they do not reach. A new server entry in the fork must be added there too.
 
 To find such losses, list the lines the fork added since the merge base that are in neither the base nor the merged file. Explain each one, in clean and conflicted files alike.
+
+## Port upstream build changes
+
+Review changes to upstream’s Vite+ configs alongside each package’s scripts. Carry new entries,
+externals, build flags and copy steps into the corresponding Rsbuild or Rslib config. Keep the
+Node executable settings in the server’s tsdown config. Port task dependencies to the consuming
+package’s pnpm script and update the build order model when that graph changes. Port diagnostic
+and formatting changes to the standalone Oxlint and Oxfmt configs and staged commands to Rstack.
+Avoid a merge driver that silently accepts either side. The upstream config may introduce a new
+runtime dependency even when the package manifest merges cleanly.

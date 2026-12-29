@@ -9,7 +9,7 @@
   so interrupted startup or runtime replacement closes late arrivals instead of leaking sockets.
 - **Native module `file:` copies.** Modules under `apps/mobile/modules/` are `file:` dependencies
   that pnpm copies into its virtual store. Gradle and CocoaPods compile the worktree directly, but
-  Metro bundles the pnpm copy—run `vp i` after editing a local module's TypeScript or changes will
+  Metro bundles the pnpm copy—run `pnpm i` after editing a local module's TypeScript or changes will
   not appear on device.
 
 ## React Compiler

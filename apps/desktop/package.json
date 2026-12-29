@@ -8,7 +8,12 @@
     "ensure:electron": "node scripts/ensure-electron-runtime.mjs",
     "start": "node scripts/start-electron.mjs",
     "test": "rs test run --passWithNoTests",
-    "i18n:generate": "gt generate"
+    "i18n:generate": "gt generate",
+    "build": "pnpm --filter t3 run build && node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && rslib build",
+    "build:bundle": "pnpm --filter t3 run build && node scripts/build-preview-annotation-css.mjs && rslib build",
+    "dev": "pnpm --filter t3 run build && node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && cross-env T3CODE_DESKTOP_DEV=1 rslib build --watch",
+    "dev:bundle": "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && rslib build --watch",
+    "dev:electron": "pnpm --filter t3 run build && node scripts/dev-electron.mjs"
   },
   "dependencies": {
     "@clerk/electron": "catalog:",
@@ -36,16 +41,19 @@
     "tldts": "catalog:"
   },
   "devDependencies": {
+    "@rslib/core": "1.1.3",
+    "@rspack/core": "catalog:",
     "@rstest/core": "catalog:",
     "@types/node": "catalog:",
     "acorn": "8.16.0",
     "cross-env": "^10.1.0",
     "effect-rstest": "catalog:",
     "electron-builder": "26.16.1",
+    "esbuild": "0.28.2",
     "gt": "12.0.0",
     "jsdom": "^30.0.1",
-    "tailwindcss": "^4.0.0",
-    "vite-plus": "catalog:"
+    "oxc-parser": "0.161.0",
+    "tailwindcss": "^4.0.0"
   },
   "productName": "T3 Code (Beta)"
 }

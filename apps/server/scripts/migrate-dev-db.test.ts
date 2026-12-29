@@ -37,7 +37,13 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
       yield* runMigrations({ toMigrationInclusive });
 
       const scripts = JSON.stringify([
-        { id: "lint", name: "Lint", command: "vp lint", icon: "lint", runOnWorktreeCreate: false },
+        {
+          id: "lint",
+          name: "Lint",
+          command: "pnpm run lint",
+          icon: "lint",
+          runOnWorktreeCreate: false,
+        },
         {
           id: "teardown",
           name: "Teardown",
@@ -393,7 +399,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
           {
             id: "lint",
             name: "Lint",
-            command: "vp lint",
+            command: "pnpm run lint",
             icon: "lint",
             runOnWorktreeCreate: false,
           },

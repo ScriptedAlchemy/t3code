@@ -2,7 +2,7 @@
 // Writes the provider icons the model picker shows as bundled SVGs (Nitro UI has no runtime SVG),
 // from the same sources apps/mobile renders: provider packages' icons, plus the Claude and OpenAI
 // glyphs apps/mobile/src/components/ProviderIcon.tsx draws inline. Run after a provider icon changes:
-//   vp run provider-icons
+//   pnpm run provider-icons
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

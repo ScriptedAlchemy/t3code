@@ -1,6 +1,6 @@
 // Development only: serves client-metrics' fake GitHub Enterprise host until Ctrl-C, so pull
 // request comments, reviews, and checks show in a dev server without a real forge account.
-// Usage: vp run dev:fake-github <new project dir>; then source <dir>.env before `vp run dev`.
+// Usage: pnpm run dev:fake-github <new project dir>; then source <dir>.env before `pnpm run dev`.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
@@ -55,7 +55,7 @@ export const serveFakeGitHubProject = Effect.fn("devFakeGitHub.serve")(function*
   yield* Console.log(
     [
       `Fake GitHub Enterprise host ${forge.host} is up. Project: ${project} (branch bench/feature, PR #1).`,
-      `In another shell: source ${shellQuote(envFile)} && vp run dev   (a fresh T3CODE_HOME is best),`,
+      `In another shell: source ${shellQuote(envFile)} && pnpm run dev   (a fresh T3CODE_HOME is best),`,
       `then add the project. Ctrl-C here stops the host.`,
     ].join("\n"),
   );

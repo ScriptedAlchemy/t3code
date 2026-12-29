@@ -97,23 +97,14 @@ jobs:
 
       - name: Verify server port ownership on this platform
         working-directory: apps/server
-        run: vp exec rs test run src/desktopPort.test.ts
+        run: pnpm exec rs test run src/desktopPort.test.ts
 
       - name: Prepare Electron and both provider releases
         run: |
           [[ $(node -p process.arch) == "${{ matrix.arch }}" ]]
-          vp run --filter @t3tools/desktop ensure:electron
-          vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture build:federation
-          vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
-
-      - name: Expose the workspace Vite+ shim to Windows subprocesses
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin'
-          & (Join-Path $bin 'vp.cmd') --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin
+          pnpm --filter @t3tools/desktop run ensure:electron
+          pnpm -r --no-sort --workspace-concurrency 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture run build:federation
+          pnpm --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture run stage:federation
 
       - name: Build the unsigned desktop application
         run: |
@@ -186,7 +177,7 @@ jobs:
           foreach ($temp in $env:TEMP, $env:RUNNER_TEMP) {
             $env:TEMP = $temp
             $env:TMP = $temp
-            vp exec rs test run src/compileCache.test.ts -t "the next server"
+            pnpm exec rs test run src/compileCache.test.ts -t "the next server"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 

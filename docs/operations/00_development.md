@@ -2,11 +2,10 @@
 
 ## First checkout
 
-Install [Vite+](https://viteplus.dev/guide/) (`vp` provides the pinned Node version from `package.json`):
+Install the Node.js version in `engines.node`, then install the package manager pinned in the root manifest.
 
 ```sh
-curl -fsSL https://vite.plus | bash
-# Windows PowerShell: irm https://vite.plus/ps1 | iex
+npm install --global "$(node -p 'require("./package.json").packageManager')"
 ```
 
 On Windows, clone with long paths enabled so `.repos/` checks out cleanly:
@@ -18,8 +17,8 @@ git clone -c core.longpaths=true https://github.com/pingdotgg/t3code.git
 From the repository root:
 
 ```sh
-vp i
-vp run dev
+pnpm i
+pnpm run dev
 ```
 
 Open the pairing URL printed by the dev runner (the bare origin does not authenticate a new browser). Prefer a container? See [Dev container](./01_devcontainer.md).
@@ -38,13 +37,13 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 
 ## Running dev servers
 
-- `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
-- To hot reload a trusted worktree in the desktop app you already have open, run `vp run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only the Rsbuild web server. The checkout needs the desktop frontend middleware in its Rsbuild config and a compatible desktop bridge and server API. Leave T3 Connect settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
-- Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t3code-dev`, `--browser`).
-- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `T3CODE_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `T3CODE_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`T3CODE_PORT_OFFSET` / `T3CODE_DEV_INSTANCE` override).
+- `pnpm run dev` (server + web), `pnpm run dev:desktop` (Electron), `pnpm run dev:server`, `pnpm run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
+- To hot reload a trusted worktree in the desktop app you already have open, run `pnpm run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only the Rsbuild web server. The checkout needs the desktop frontend middleware in its Rsbuild config and a compatible desktop bridge and server API. Leave T3 Connect settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
+- Pass flags directly after the task name (e.g. `pnpm run dev --home-dir /tmp/t3code-dev`, `--browser`).
+- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `T3CODE_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `T3CODE_DEV_SEED=0` skips; `pnpm run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`T3CODE_PORT_OFFSET` / `T3CODE_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
-- **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp run dev:built` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—the web server proxies `/api` and `/ws` single-origin.
-- **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
+- **Sharing:** `pnpm run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `pnpm run dev:built` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—the web server proxies `/api` and `/ws` single-origin.
+- **Startup profiling:** `pnpm run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
 
 ### Measure history reads locally
 
@@ -59,7 +58,7 @@ Each minute and on clean shutdown, the server appends one aggregate to `debug/hi
 
 ### Replay provider
 
-`vp run dev` registers `Replay (dev)` ([dev-replay-agent.ts](../../apps/server/scripts/dev-replay-agent.ts)), a local ACP agent that streams recorded transcripts without calling a paid model. Add scenarios under `SCENARIOS` pointing at a generic ACP fixture (`registry_transcript.ndjson`) or a file in `apps/server/scripts/dev-replay`.
+`pnpm run dev` registers `Replay (dev)` ([dev-replay-agent.ts](../../apps/server/scripts/dev-replay-agent.ts)), a local ACP agent that streams recorded transcripts without calling a paid model. Add scenarios under `SCENARIOS` pointing at a generic ACP fixture (`registry_transcript.ndjson`) or a file in `apps/server/scripts/dev-replay`.
 
 Subagents and background shells only exist on ACP v2. To see them, add another local ACP agent in Settings → Providers with command `node` and arguments `apps/server/scripts/dev-replay-agent.ts --acp-v2` (absolute path), then pick its `Subagents` or `Background shell` model.
 
@@ -72,27 +71,31 @@ openssl rand -hex 32
 # Add to .env: T3CODE_DEV_AUTH_TOKEN=<value>
 ```
 
-Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).
+Restart `pnpm run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).
 
 ## Checks
 
-- `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, i18n catalogs, lint and type check of the affected packages, nearby tests, and React Compiler coverage).
-- Focused iteration: `pnpm exec rs test run <files>`, `vp run check <paths>`, `vp run knip:check`, `vp run lint:mobile`.
+- `pnpm run check:changed` — CI's fast checks for your branch (format, lint, knip, i18n catalogs, lint and type check of the affected packages, nearby tests, and React Compiler coverage).
+- Focused iteration: `pnpm exec rs test run <files>`, `pnpm run check <paths>`, `pnpm run knip:check`, `pnpm run lint:mobile`.
 - `apps/web` uses real Chromium (`*.browser.test.{ts,tsx}`) for DOM/React tests (no jsdom) and Node for `*.test.ts`.
-- `vp run check` is the one static check: format, lint, type errors and the Effect rules in Oxlint's type-aware pass, plus `astro check` for `apps/marketing`. Pass paths to check part of the workspace. It runs `effect-tsgo vp check`, the Effect build of Oxlint; stock `vp lint` and `vp check` reject the config's `effecttsgo` plugin. On Windows, open the workspace through WSL for VS Code's `.vscode/tsdk/tsgo`.
+- `pnpm run check` is the one static check: format, lint, type errors and the Effect rules in Oxlint's type-aware pass, plus `astro check` for `apps/marketing`. Pass paths to check part of the workspace. Use the package script to load the Effect build of Oxlint. On Windows, open the workspace through WSL for VS Code's `.vscode/tsdk/tsgo`.
+
+For a standalone web bundle report, run `RSDOCTOR=true pnpm --filter @t3tools/web run build`.
+Open `apps/web/node_modules/.cache/rsdoctor/rsdoctor-report.html` locally. The report stays outside
+the release build.
 
 ## Desktop artifacts
 
 Unsigned local builds write to `release/`:
 
 ```sh
-vp run dist:desktop:dmg
-vp run dist:desktop:linux
-vp run dist:desktop:win
-# Linux ARM64: vp run dist:desktop:artifact --platform linux --target AppImage --arch arm64
+pnpm run dist:desktop:dmg
+pnpm run dist:desktop:linux
+pnpm run dist:desktop:win
+# Linux ARM64: pnpm run dist:desktop:artifact --platform linux --target AppImage --arch arm64
 ```
 
-Run `vp run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
+Run `pnpm run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
 
 To ship verified plugin defaults in a custom desktop build, set
 `T3CODE_DESKTOP_PLUGIN_DEFAULTS` to a JSON object. The optional `provider` entry takes

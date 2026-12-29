@@ -7,6 +7,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { testClient } from "../src/testClient.ts";
+
 const project = NodePath.join(import.meta.dirname, "../../..");
 const env = {
   ...process.env,
@@ -20,8 +22,8 @@ const name = `t3-cache-probe-${NodeCrypto.randomUUID()}`;
 async function run(directory: string, home = NodeOS.homedir()) {
   return new Promise<string>((resolve, reject) => {
     const child = NodeChildProcess.spawn(
-      NodePath.join(project, "node_modules/.bin/vp"),
-      ["run", "--cache", "build"],
+      process.execPath,
+      [testClient, "run", "--cache", "build"],
       {
         cwd: NodePath.join(root, directory),
         env: {

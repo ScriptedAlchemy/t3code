@@ -154,8 +154,8 @@ const clientApps = {
     bundleId: { ios: "com.t3tools.t3code.dev", android: "com.t3tools.t3code.dev" },
     artifactNames: { ios: "T3CodeDev.app", android: "app-debug.apk" },
     variant: "development",
-    install: "vp run mobile:install",
-    next: "start Metro with vp run dev:client",
+    install: "pnpm run mobile:install",
+    next: "start Metro with pnpm run dev:client",
   },
   nitro: {
     name: "nitro",
@@ -164,8 +164,8 @@ const clientApps = {
     bundleId: { ios: "com.t3tools.nitrotrial.dev", android: "com.t3tools.nitrotrial" },
     artifactNames: { ios: "ReactNitro.app", android: "app-debug.apk" },
     variant: "nitro-development",
-    install: "vp run mobile:install --app nitro",
-    next: "run vp run start in apps/mobile-nitro and launch the app with -NitroUIDevServerURL http://localhost:8081 (Android: --es NitroUIDevServerURL)",
+    install: "pnpm run mobile:install --app nitro",
+    next: "run pnpm run start in apps/mobile-nitro and launch the app with -NitroUIDevServerURL http://localhost:8081 (Android: --es NitroUIDevServerURL)",
   },
 } as const satisfies Record<string, ClientApp>;
 const ClientApp = Context.Reference<ClientApp>("nativeClient/App", {
@@ -346,7 +346,7 @@ const resolveDevice = Effect.fn("nativeClient.resolveDevice")(function* (
     // The shared iOS client is an arm64 simulator build; Intel simulators cannot run it.
     if ((yield* HostProcess.Architecture) !== "arm64")
       return yield* new NativeClientError({
-        message: "mobile:install needs an Apple silicon Mac. Use vp run ios:dev on Intel Macs.",
+        message: "mobile:install needs an Apple silicon Mac. Use pnpm run ios:dev on Intel Macs.",
       });
     const listing = yield* decodeSimulators(
       yield* command("xcrun", ["simctl", "list", "devices", "available", "--json"]),
@@ -781,7 +781,7 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
       message: "Native directory contains tracked files; clean prebuild would overwrite them.",
     });
   const prebuild = command(
-    "vp",
+    "pnpm",
     ["exec", "expo", "prebuild", "--clean", "--platform", platform, "--no-install"],
     true,
   ).pipe(Effect.asVoid);
@@ -841,7 +841,7 @@ const buildNitro = Effect.fn("nativeClient.buildNitro")(function* (
     return yield* new NativeClientError({
       message: "The Nitro iOS client builds with Xcode 27 on an Apple silicon Mac.",
     });
-  yield* command("vp", ["run", "prepare:native"], true);
+  yield* command("pnpm", ["run", "prepare:native"], true);
   if (platform === "android") {
     const android = path.join(app, "android");
     yield* command(

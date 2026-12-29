@@ -18,7 +18,7 @@ the agent cursor gliding to each target and ringing each click.
    Call `preview_recording_start`, perform the steps, then
    `preview_recording_stop`. Clicks, hovers, and drags glide the cursor while a
    recording runs; thinking time between steps becomes dead air the script cuts.
-4. Run `vp run clip:whats-new <recording> --gif` (`--help` lists the flags).
+4. Run `pnpm run clip:whats-new <recording> --gif` (`--help` lists the flags).
    It keeps 400 ms of each pause, writes a 30 fps H.264 MP4, a WebP poster,
    and a GIF for PR bodies, and fails with the measured size and duration when
    the clip is over budget. Over budget: record fewer steps rather than raising

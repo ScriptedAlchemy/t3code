@@ -5,7 +5,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import { catalog } from "@handy-computer/models";
-import { format } from "vite-plus/fmt";
+import { format } from "oxfmt";
 import * as Schema from "effect/Schema";
 
 import manifest from "../package.json" with { type: "json" };
@@ -40,7 +40,7 @@ if (process.argv.includes("--check")) {
     NodeFS.readFileSync(target, "utf8") !== expected ||
     NodeFS.readFileSync(policyTarget, "utf8") !== policy.code
   ) {
-    throw new Error("Speech catalog differs; run vp run speech:catalog:sync in apps/server.");
+    throw new Error("Speech catalog differs; run pnpm run speech:catalog:sync in apps/server.");
   }
   console.log("Bundled speech catalog matches the pinned source.");
 } else {

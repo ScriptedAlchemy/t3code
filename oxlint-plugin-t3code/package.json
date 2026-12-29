@@ -12,6 +12,7 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@rstest/core": "catalog:",
-    "effect-rstest": "catalog:"
+    "effect-rstest": "catalog:",
+    "oxlint": "1.99.0"
   }
 }

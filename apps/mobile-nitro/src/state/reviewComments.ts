@@ -4,6 +4,7 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ReviewCommentContextRecord,
   type ComposerContextId,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -22,6 +23,7 @@ import * as Schema from "effect/Schema";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
+import { flushComposerDrafts, keepUnsentMessage } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /** A review comment waiting in the thread's draft: its chip and the record the chip names. */
@@ -341,6 +343,24 @@ export function takeReviewComments(
     },
     commit: finish,
   };
+}
+
+/**
+ * Takes the pending comments for a send whose reply is still to come. They leave their own file, so
+ * the draft's saved message carries them until `messageSent`, also if the app is killed.
+ */
+export function takeReviewCommentsForSend(
+  ref: ScopedThreadRef,
+  draftKey: string,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  contextIds: ReadonlySet<ComposerContextId>,
+) {
+  const { context, ...taken } = takeReviewComments(ref, text, contextIds, records.length);
+  const merged = [...records, ...(context?.records ?? [])];
+  const messageSent = keepUnsentMessage(draftKey, taken.text, merged);
+  if (context !== undefined) void flushComposerDrafts();
+  return { ...taken, records: merged, messageSent };
 }
 
 clearWhenEnvironmentRemoved(async (environmentId) => {

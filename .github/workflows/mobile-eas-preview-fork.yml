@@ -199,22 +199,18 @@ jobs:
 
       # No caches: pull_request_target saves them under main's scope, where
       # trusted workflows with other secrets would restore what PR code wrote.
-      - name: Setup Vite+
+      - name: Setup pnpm
         if: steps.expo-token.outputs.present == 'true'
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: package.json
-          cache: false
-          run-install: |
-            args:
-              - --filter=@t3tools/mobile...
+          package-manager-cache: false
 
-      - name: Expose pnpm
+      - name: Install mobile dependencies without shared caches
         if: steps.expo-token.outputs.present == 'true'
         run: |
-          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
-          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
-          "$vp_pnpm_bin/pnpm" --version
+          npm install --global --no-audit --no-fund pnpm@12.26.0
+          pnpm install --frozen-lockfile --filter=@t3tools/mobile...
 
       - name: Setup EAS
         if: steps.expo-token.outputs.present == 'true'

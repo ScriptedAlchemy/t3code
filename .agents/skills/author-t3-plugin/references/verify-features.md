@@ -5,7 +5,7 @@ Run these commands from the repo root with the workspace Node version and depend
 ## Build and exercise known producers
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context build:federation
+pnpm --workspace-concurrency=1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context run build:federation
 node apps/server/scripts/check-feature-federation.ts
 ```
 

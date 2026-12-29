@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { compile } from "tailwindcss";
-import { parseSync } from "vite-plus";
+import { parseSync } from "oxc-parser";
 
 const directory = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const appRoot = NodePath.join(directory, "..");

@@ -10,7 +10,7 @@ export interface PageWorldHost {
 /**
  * Runs in the page's own JavaScript world: React's fibers and `navigator.credentials` cannot be
  * reached from the isolated preload. The preload serializes this function into the page, so the
- * bundler inlines its imports (see `pageWorldFunction` in vite.config.ts), and everything it
+ * bundler inlines its imports (see scripts/page-world-loader.cjs), and everything it
  * returns is page-controlled data.
  */
 export function installPageWorld(host: PageWorldHost) {

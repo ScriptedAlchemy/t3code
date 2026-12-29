@@ -23,6 +23,8 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
     /** The agent takes steers, but nothing reports that it read them. */
     readonly leavesSteersUnread?: boolean;
+    /** The provider's own record names every steer as read. */
+    readonly recordsSteersAsRead?: boolean;
     readonly beforeExact?: Effect.Effect<void>;
     readonly beforeGeneric?: Effect.Effect<void>;
     readonly onGeneric?: (
@@ -131,6 +133,9 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
     },
   };
   const adapter = ProviderAdapter.ProviderAdapter.of({
+    ...(options.recordsSteersAsRead === true && {
+      readSteers: ({ steers }) => Effect.succeed(steers.map((steer) => steer.messageId)),
+    }),
     instanceId: providerInstanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),

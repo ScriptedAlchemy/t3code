@@ -390,6 +390,8 @@
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
     "effect-rstest": "catalog:",
+    "oxc-parser": "0.161.0",
+    "oxc-transform": "0.159.0",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:"

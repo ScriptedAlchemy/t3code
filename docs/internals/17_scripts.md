@@ -28,11 +28,10 @@ From a workspace that borrows the root configuration, pass `-c <relative-path>/r
 as its own `test` script does.
 
 `rs` is a workspace binary, not a global one. Package scripts call it directly. In a shell, use
-`pnpm exec rs`, because a bare `rs` on macOS runs an unrelated system tool. Where `pnpm` is not on
-`PATH`, as in CI and the dev container, use `vp exec rs`. Do not use `vp test`. It starts Vitest,
-and the tests import Rstest.
+`pnpm exec rs`, because a bare `rs` on macOS runs an unrelated system tool.
 
-Package test scripts run through `vp run` when they need task scheduling or caching.
+Use `pnpm --filter <package> run <script>` to run a workspace script. Build dependencies are
+explicit in the consuming package's scripts, so invoking a single package also builds its inputs.
 
 ## Exceptions
 

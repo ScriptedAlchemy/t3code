@@ -31,7 +31,7 @@ export const findChrome = (chromium) => {
   const found = candidates.find(NodeFS.existsSync);
   if (!found) {
     console.error(
-      "No Chromium found. Set CHROME=/path/to/chrome or run `vp exec playwright install chromium` in apps/web.",
+      "No Chromium found. Set CHROME=/path/to/chrome or run `pnpm exec playwright install chromium` in apps/web.",
     );
     process.exit(1);
   }

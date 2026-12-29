@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot maintainer script; synchronous Node APIs keep it small.
 // Resolves conflicted translation catalogs during an upstream merge by message key. Keys from both
-// sides stay, because a string one side dropped can still be used by the other; `vp run
+// sides stay, because a string one side dropped can still be used by the other; `pnpm run
 // i18n:generate` then prunes unused keys. A key both sides translated differently is left unstaged.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
