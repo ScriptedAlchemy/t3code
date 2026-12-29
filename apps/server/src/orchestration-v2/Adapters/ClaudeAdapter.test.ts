@@ -1089,7 +1089,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   const subagentQueryOptions = (input: {
     readonly mcp: boolean;
     readonly deviceToolsAvailable: boolean;
-    readonly gitHubReadGate?: boolean;
+    readonly reviewShellCommand?: (command: string) => string | undefined;
     readonly browserToolsAvailable?: boolean;
     readonly agentFeedback?: "off" | "on-request" | "auto";
   }) =>
@@ -1105,7 +1105,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
         : {}),
       deviceToolsAvailable: input.deviceToolsAvailable,
-      ...(input.gitHubReadGate === undefined ? {} : { gitHubReadGate: input.gitHubReadGate }),
+      reviewShellCommand: input.reviewShellCommand,
       browserToolsAvailable: input.browserToolsAvailable ?? false,
       agentFeedback: input.agentFeedback ?? "off",
       environment: {},
@@ -1192,55 +1192,48 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
   });
 
-  it("gates Bash gh reads only in a session with T3 tools and the gate setting on", async () => {
-    const bash = (
-      input: { readonly mcp: boolean; readonly gitHubReadGate?: boolean },
-      command: string,
-    ) =>
-      Promise.all(
-        (
-          subagentQueryOptions({ ...input, deviceToolsAvailable: false }).hooks?.PreToolUse ?? []
-        ).flatMap((matcher) =>
-          matcher.hooks.map((hook) =>
-            hook(
-              {
-                hook_event_name: "PreToolUse",
-                tool_name: "Bash",
-                tool_input: { command },
-                tool_use_id: "tool-1",
-                session_id: "native-thread-claude-devices",
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              "tool-1",
-              { signal: new AbortController().signal },
+  it("asks a plugin before Bash runs only in a session with T3 tools", async () => {
+    const reviewShellCommand = (command: string) =>
+      command === "gh pr checks 123" ? "Use pull_request_read." : undefined;
+    const bash =
+      (input: Omit<Parameters<typeof subagentQueryOptions>[0], "deviceToolsAvailable">) =>
+      (command: string) =>
+        Promise.all(
+          (
+            subagentQueryOptions({ ...input, deviceToolsAvailable: false }).hooks?.PreToolUse ?? []
+          ).flatMap((matcher) =>
+            matcher.hooks.map((hook) =>
+              hook(
+                {
+                  hook_event_name: "PreToolUse",
+                  tool_name: "Bash",
+                  tool_input: { command },
+                  tool_use_id: "tool-1",
+                  session_id: "native-thread-claude-devices",
+                  transcript_path: "/transcript.jsonl",
+                  cwd: "/workspace",
+                },
+                "tool-1",
+                { signal: new AbortController().signal },
+              ),
             ),
           ),
-        ),
-      );
-    assert.deepEqual(
-      subagentQueryOptions({ mcp: true, deviceToolsAvailable: false }).hooks?.PreToolUse?.map(
-        (matcher) => matcher.matcher,
-      ),
-      ["Bash"],
-    );
-    const [denied] = await bash({ mcp: true }, "gh pr checks 123");
-    const output = (denied as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput;
-    assert.strictEqual(output?.["permissionDecision"], "deny");
-    assert.include(
-      String(output?.["permissionDecisionReason"]),
-      'Call pull_request_read with {"number":123,"include":["checks"]}',
-    );
-    assert.deepEqual(await bash({ mcp: true }, "gh pr merge 123 --squash"), [{}]);
-    assert.deepEqual(await bash({ mcp: false }, "gh pr checks 123"), []);
-    assert.deepEqual(await bash({ mcp: true, gitHubReadGate: false }, "gh pr checks 123"), []);
-    const gateOff = subagentQueryOptions({
-      mcp: true,
-      deviceToolsAvailable: false,
-      gitHubReadGate: false,
-    });
-    assert.isUndefined(gateOff.hooks?.PreToolUse);
-    assert.lengthOf(gateOff.hooks?.SubagentStart ?? [], 1);
+        );
+    const reviewed = bash({ mcp: true, reviewShellCommand });
+    assert.deepEqual(await reviewed("gh pr checks 123"), [
+      {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: "Use pull_request_read.",
+        },
+      },
+    ]);
+    assert.deepEqual(await reviewed("gh pr merge 123 --squash"), [{}]);
+    assert.deepEqual(await bash({ mcp: false, reviewShellCommand })("gh pr checks 123"), []);
+    const unreviewed = subagentQueryOptions({ mcp: true, deviceToolsAvailable: false });
+    assert.isUndefined(unreviewed.hooks?.PreToolUse);
+    assert.lengthOf(unreviewed.hooks?.SubagentStart ?? [], 1);
   });
 
   it.effect(

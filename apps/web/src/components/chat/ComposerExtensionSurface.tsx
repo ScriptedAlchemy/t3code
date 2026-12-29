@@ -9,8 +9,10 @@ import {
   type ComposerAvailableModel,
   type ComposerModelChoice,
   type ComposerSnapshot,
+  type ComposerThreadHost,
 } from "@t3tools/plugin-api/ui";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { useLocale } from "gt-react";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { useUiComposition, useUiCompositionValue } from "../../federation/uiComposition";
@@ -142,6 +144,8 @@ function createHostComposerController(
   chooseInteractionMode: ComposerExtensionInteractionMode,
   chooseModel: ComposerExtensionModel,
   committedRevision: () => number,
+  thread: ComposerThreadHost | null,
+  readThreadActions: () => ComposerThreadHost["actions"] | undefined,
 ) {
   const origin = Object.freeze({
     environmentId: snapshot.environmentId,
@@ -155,8 +159,11 @@ function createHostComposerController(
       requestSubmit: () => submit(origin),
       requestInteractionMode: (mode) => chooseInteractionMode(origin, mode),
       requestModelSelection: (choice) => chooseModel(origin, choice),
+      requestCompact: () => readThreadActions()?.requestCompact() === true,
+      startTurn: async (request) => (await readThreadActions()?.startTurn(request)) === true,
     } satisfies ComposerActions,
     committedRevision,
+    thread?.snapshot,
   );
 }
 
@@ -187,6 +194,7 @@ interface ComposerExtensionSurfaceProps {
   readonly onSubmit: ComposerExtensionSubmit;
   readonly onInteractionMode: ComposerExtensionInteractionMode;
   readonly onModel: ComposerExtensionModel;
+  readonly thread: ComposerThreadHost | null;
   readonly children?: ReactNode;
   readonly layoutParts?: ComposerHostParts;
 }
@@ -233,6 +241,7 @@ export function ComposerExtensionSurface({
   onSubmit,
   onInteractionMode,
   onModel,
+  thread,
   children,
   layoutParts,
 }: ComposerExtensionSurfaceProps & { readonly snapshot: ComposerSnapshot }) {
@@ -242,6 +251,8 @@ export function ComposerExtensionSurface({
   const submit = useStableCallback(onSubmit);
   const chooseInteractionMode = useStableCallback(onInteractionMode);
   const chooseModel = useStableCallback(onModel);
+  const readThreadActions = useStableCallback(() => thread?.actions);
+  const locale = useLocale();
   const [owner] = useState(() =>
     createHostComposerController(
       snapshot,
@@ -250,6 +261,8 @@ export function ComposerExtensionSurface({
       chooseInteractionMode,
       chooseModel,
       committedRevision,
+      thread,
+      readThreadActions,
     ),
   );
   const isLayout = layoutParts !== undefined;
@@ -262,6 +275,10 @@ export function ComposerExtensionSurface({
   }, [owner]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed host state to federated consumers without transferring draft ownership
   useLayoutEffect(() => owner.publish(snapshot), [owner, snapshot]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the thread's facts to federated consumers
+  useLayoutEffect(() => {
+    if (thread) owner.publishThread(thread.snapshot);
+  }, [owner, thread]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers this draft to composer-scoped plugin commands while the footer is mounted
   useLayoutEffect(
     () =>
@@ -297,6 +314,7 @@ export function ComposerExtensionSurface({
       controller={owner.controller}
       parts={layoutParts}
       ActionButton={ComposerExtensionActionButton}
+      locale={locale}
       onError={reportComposerExtensionError}
     >
       {children}
@@ -308,6 +326,7 @@ export function ComposerExtensionSurface({
       renderContribution={renderContribution}
       controller={owner.controller}
       ActionButton={ComposerExtensionActionButton}
+      locale={locale}
       onError={reportComposerExtensionError}
     >
       {children}

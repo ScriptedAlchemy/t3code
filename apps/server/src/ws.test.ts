@@ -152,6 +152,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as SecretUsePolicy from "./secrets/SecretUsePolicy.ts";
 import { createPreparedProviderInputs } from "./plugins/providerPreparation.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -174,6 +175,7 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import { layerSecretUse } from "../testkit/SecretUse.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
 import {
   makeMessage,
@@ -447,6 +449,7 @@ const makeLayerConfigSources = () => {
   );
   const platform = Layer.mergeAll(
     FeatureRuntime.layerEmpty,
+    layerSecretUse(false),
     FeatureFlags.layer,
     ServerSelfUpdate.layerRefusedUpdates,
     McpProviderSessions.layer,
@@ -751,7 +754,7 @@ it.effect("advertises legacy code methods according to each connection's permiss
 );
 
 it.effect(
-  "updates connected clients when the distribution default, external search or evaluations change",
+  "updates connected clients when the distribution default, external search, evaluations or secret approval change",
   () =>
     Effect.gen(function* () {
       const plugin = {
@@ -781,6 +784,9 @@ it.effect(
               modelEvaluations: SubscriptionRef.getUnsafe(catalog)[0]?.available === true,
             },
           })),
+        }),
+        overrideService(SecretUsePolicy.SecretUsePolicy, {
+          pluginDown: () => SubscriptionRef.getUnsafe(catalog)[0]?.startup?.status === "failed",
         }),
         overrideService(FeatureRuntime.FeatureRuntime, {
           catalog: yield* SubscriptionRef.get(catalog),
@@ -813,17 +819,20 @@ it.effect(
         readonly value?: boolean;
         readonly externalHistory?: 1;
         readonly modelEvaluations?: true;
+        readonly secretApprovalPluginDown?: boolean;
       }>();
       yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
         Stream.runForEach((event) => {
           if (event.type !== "snapshot") return Effect.void;
           const value = event.config.distributionThreadPolicyDefaultAvailable;
           const { externalHistory, modelEvaluations } = event.config.environment.capabilities;
+          const { secretApprovalPluginDown } = event.config;
           return Queue.offer(seen, {
             sent: value !== undefined,
             ...(value !== undefined && { value }),
             ...(externalHistory !== undefined && { externalHistory }),
             ...(modelEvaluations && { modelEvaluations }),
+            ...(secretApprovalPluginDown !== undefined && { secretApprovalPluginDown }),
           });
         }),
         Effect.forkScoped,
@@ -846,6 +855,12 @@ it.effect(
         externalHistory: 1,
         modelEvaluations: true,
       });
+      yield* change(false);
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
+      const startup = { status: "failed", phase: "load", canRetry: false } as const;
+      yield* SubscriptionRef.set(catalog, [{ ...plugin, startup }]);
+      const down = { sent: true, value: false, secretApprovalPluginDown: true };
+      assert.deepEqual(yield* Queue.take(seen), down);
       yield* change(false);
       assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),

@@ -65,6 +65,24 @@ export const secretRequestPrivacyNote = (
             msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
           );
 
+/** For settings: why new cards do not ask, although a plugin that would ask is installed. */
+export const secretApprovalPluginDownNotice = msg(
+  "Approving each secret use is off because its plugin isn't running. New secret cards keep your answer for up to 24 hours instead. Update the plugin or T3 Code, then restart.",
+);
+
+/** Shown outright on a card, because the person should know this before typing. */
+export const secretRequestApprovalNotice = (
+  item: Pick<SecretRequestItem, "approvalPluginDown">,
+  resolve: M = mSource,
+) =>
+  item.approvalPluginDown === true
+    ? resolve(
+        msg(
+          "Approving each use is off because its plugin isn't running. This answer is kept for one use, for up to 24 hours.",
+        ),
+      )
+    : null;
+
 /**
  * What a browser fill card approves, as the browser host saw it. Empty for every other card.
  * The field's name comes from the page, so it stays apart from the website it is on.

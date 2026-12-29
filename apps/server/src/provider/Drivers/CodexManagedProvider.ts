@@ -39,6 +39,7 @@ import {
   probeCodexSkillsForCwd,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
+import { CodexSessionPlugins } from "../../plugins/CodexSessionPlugins.ts";
 import { makeCodexNativeHistory } from "../CodexHistory.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -66,6 +67,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const { instanceId, enabled, displayName, accentColor, config } = input;
   const http = yield* HttpClient.HttpClient;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const sessionPlugins = yield* CodexSessionPlugins;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
@@ -323,6 +325,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
+    Effect.provideService(CodexSessionPlugins, sessionPlugins),
   );
   const snapshot = yield* makeManagedServerProvider({
     resolveMaintenance: () => installation.state.pipe(Effect.map(managedMaintenance)),
@@ -389,7 +392,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
     create: ({ createCodexAdapter }) =>
       createCodexAdapter(input, {
-        enableComputerUse: true,
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
         models,
         resolveRuntime: runtime.resolve,
@@ -522,8 +524,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             }),
             Effect.scoped,
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
+            Effect.provideService(CodexSessionPlugins, sessionPlugins),
             // Fail instead of returning machine inventory, which the registry would publish as workspace inventory.
             Effect.mapError(
               (cause) =>

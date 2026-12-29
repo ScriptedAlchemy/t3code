@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/errors";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import type { Dispatch } from "react";
@@ -609,10 +610,12 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     text: string,
     failureMessage: string,
     dispatchMode?: "queue",
+    turn: Partial<Pick<StartThreadTurnInput, "interactionMode" | "sourceProposedPlan">> = {},
   ) => {
-    if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
+    if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return false;
     const context = composerRef.current?.getSendContext();
-    if (!context?.providerAvailable) return;
+    if (!context?.providerAvailable) return false;
+    const interactionMode = turn.interactionMode ?? context.interactionMode;
 
     const threadId = activeThread.id;
     const messageId = newMessageId();
@@ -639,7 +642,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       createdAt,
       ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
       runtimeMode,
-      interactionMode: context.interactionMode,
+      interactionMode,
     });
     const result =
       settingsResult._tag === "Failure"
@@ -651,7 +654,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
               message: { messageId, role: "user", text, attachments: [] },
               modelSelection: context.selectedModelSelection,
               runtimeMode,
-              interactionMode: context.interactionMode,
+              ...turn,
+              interactionMode,
               createdAt,
               ...(dispatchMode === undefined ? {} : { dispatchMode }),
             },
@@ -670,6 +674,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       clearUsageLimitsFor(routeThreadKey);
     }
     sendInFlightRef.current = false;
+    return result._tag === "Success";
   };
   const sendStandaloneCommandStable = useStableCallback(sendStandaloneCommand);
   const activeGoal = activeThreadShell?.goal ?? null;

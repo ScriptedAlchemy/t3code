@@ -570,7 +570,12 @@ export const codexUsageReader: ProviderUsageReader<
   }) {
     if (config === undefined) return [];
     const path = yield* Path.Path;
-    const layout = yield* resolveCodexHomeLayout(config, environment);
+    const environmentHome = environment.CODEX_HOME?.trim();
+    const layout = yield* resolveCodexHomeLayout(
+      config.setupMode !== "managed" && !config.homePath.trim() && environmentHome
+        ? { ...config, homePath: environmentHome }
+        : config,
+    );
     const sessionsDir = path.resolve(layout.sharedHomePath, "sessions");
     return [
       {

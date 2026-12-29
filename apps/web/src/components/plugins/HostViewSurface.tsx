@@ -3,6 +3,7 @@ import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { UiViewSurface, type UiViewData, type UiViewName } from "@t3tools/plugin-api/ui";
+import { useLocale } from "gt-react";
 import type { ReactNode } from "react";
 
 import { HostFeatureClientProvider } from "~/federation/featureClient";
@@ -75,10 +76,12 @@ export function ScopedHostView<K extends UiViewName>(
 ) {
   const { scope } = props;
   const registry = useUiComposition();
+  const locale = useLocale();
   const config = useAtomValue(serverEnvironment.configValueAtom(scope.environmentId));
   return (
     <UiViewSurface
       {...props}
+      locale={locale}
       registry={registry}
       allowView={(view) => workspaceRuntimeRequestGeneration(config, scope, view) !== null}
       renderView={(view, children) => (

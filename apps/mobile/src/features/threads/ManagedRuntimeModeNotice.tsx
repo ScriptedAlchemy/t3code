@@ -27,7 +27,7 @@ export function ManagedRuntimeModeNotice(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const draftSettings = useComposerDraftSettings(props.threadKey, props.threadRuntimeMode);
+  const draftSettings = useComposerDraftSettings(props.threadKey);
   const runtimeMode = draftSettings.runtimeMode ?? props.threadRuntimeMode;
   const denial = managedRuntimeModeDenial(props.policy, runtimeMode, messages);
   if (denial === undefined) return null;

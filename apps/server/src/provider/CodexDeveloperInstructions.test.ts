@@ -3,7 +3,6 @@ import { describe, it } from "@rstest/core";
 
 import {
   buildCodexAdditionalContext,
-  buildCodexComputerUseInstructions,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
 } from "./CodexDeveloperInstructions.ts";
 
@@ -24,17 +23,4 @@ describe("buildCodexAdditionalContext", () => {
       );
     }
   });
-});
-
-it("keeps available and withdrawn native locators within the byte cap", () => {
-  for (const availability of [
-    { status: "available", skillPath: "/" + '界"'.repeat(350) + "/SKILL.md" },
-    { status: "available", skillPath: "/" + "界".repeat(4_000) + "/SKILL.md" },
-    { status: "unavailable" },
-  ] as const) {
-    NodeAssert.ok(
-      Buffer.byteLength(buildCodexComputerUseInstructions(availability), "utf8") <=
-        CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
-    );
-  }
 });

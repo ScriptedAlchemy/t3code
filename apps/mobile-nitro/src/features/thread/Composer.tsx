@@ -1378,9 +1378,8 @@ export const Composer = memo(function Composer(props: {
       references = uploaded.references;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
-    // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
-    let messageSent =
-      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
+    // The outbox keeps a new chat.
+    let messageSent = props.onSend ? () => {} : keepUnsentMessage(draftKey, text, records);
     const release = () => {
       messageSent();
       releaseAttachments();

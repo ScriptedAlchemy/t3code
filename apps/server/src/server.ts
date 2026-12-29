@@ -1,3 +1,4 @@
+import * as CodexSessionPlugins from "./plugins/CodexSessionPlugins.ts";
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
 import * as SkillPackHost from "./skillPacks/SkillPackHost.ts";
 import * as SkillPacks from "./skillPacks/SkillPacks.ts";
@@ -119,6 +120,7 @@ import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitio
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
+import * as SecretUsePolicy from "./secrets/SecretUsePolicy.ts";
 import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
@@ -892,11 +894,27 @@ const layerFeatureRuntime = FeatureRuntime.layer.pipe(
   Layer.provide(layerPullRequestService),
   Layer.provide(ProjectionStoreV2.layer),
   Layer.tap((context) =>
-    SkillPacks.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+    Effect.all([
+      SkillPacks.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+      CodexSessionPlugins.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+    ]),
   ),
 );
 
+// Until this runs, every use of a secret needs approval.
+const layerSecretUseFollower = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const policy = yield* SecretUsePolicy.SecretUsePolicy;
+    yield* policy.follow(yield* FeatureRuntime.FeatureRuntime);
+  }),
+).pipe(
+  Layer.provideMerge(SecretUsePolicy.layer),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(layerFeatureRuntime),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+  layerSecretUseFollower,
   ExternalHistory.layer.pipe(
     Layer.provide(ProjectionStoreV2.layer),
     Layer.provideMerge(layerFeatureRuntime),
@@ -1057,7 +1075,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
     // reference, so the runtime layer shares it.
     // The adapters ask the host whether a plugin's skill pack replaces a harness's own install.
-    Layer.provideMerge(Layer.merge(ProviderInstallationGate.layer, SkillPackHost.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ProviderInstallationGate.layer,
+        SkillPackHost.layer,
+        CodexSessionPlugins.layer,
+      ),
+    ),
     // Provider hydration builds the Claude runner, which reports agents to the same scanner the
     // terminal and preview layers share.
     Layer.provideMerge(layerPortScanner),
@@ -1727,6 +1751,7 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(FetchHttpClient.layer),
       Layer.provide(VcsProcess.layer),
       Layer.provide(ProviderPluginSource.layer),
+      Layer.provideMerge(FeatureRuntime.layerAgentCommands),
       Layer.provide(FeatureRuntime.layerInstalled),
       Layer.provideMerge(AgentScopeLive.layer),
       Layer.provideMerge(layerPlatformServices),
