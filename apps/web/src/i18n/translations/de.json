@@ -1,5 +1,6 @@
 {
   "1f02c6099b718001": "Durchsuche den aktuellen Checkout des Projekts.",
+  "3a467d9d088f83f8": "Die Android-Geräteliste ist möglicherweise unvollständig. Prüfe den Geräte-Host und versuche es erneut.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
   "fb3692e31c480e22": "Audio aufnehmen",
@@ -13009,7 +13010,6 @@
   "ea77097dfb4735fe": "Code-Explorer",
   "1d636c9e8d8b6823": "Statische Aufrufer und aufgerufene Funktionen um ein Symbol, gelesen aus dem Codeindex dieses Checkouts.",
   "5bff7662be1c7a67": "Code-Explorer wird geöffnet…",
-  "91dfbd10157dd3cd": ["Die ", ["platform"], "-Geräteliste ist möglicherweise unvollständig. Prüfe den Geräte-Host und versuche es erneut."],
   "a34b2e00ca43cc15": "Externer Verlauf",
   "3c8194df76d830f4": "Suche im externen Verlauf erlauben",
   "60bb1bd23ab6a2a2": "Macht diese Quellen für verbundene Clients dieser Umgebung und für Agenten mit Thread-Zugriff verfügbar. Die Quelldateien bleiben an ihrem bisherigen Speicherort.",
