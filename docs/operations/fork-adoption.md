@@ -18,9 +18,24 @@ Nothing imports this file. TraceDecay [removed its converter](https://github.com
 3. Confirm the original environment and project IDs from trusted source records. SQLite alone cannot attest to the build, environment, or freshness. Names and checkout paths do not establish identity.
 4. Choose a label for `--target-environment` that differs from the source environment ID, and a positive `--revision` greater than any earlier export of this source. The command requires both but only records them in the receipt. Reserve a new `.json` path outside the source profile. The output directory must be private and support hard links.
 
+## Get the exporter
+
+The exporter, its tests and the schemas it understands are frozen at [Nightly .606](https://github.com/ScriptedAlchemy/t3code/tree/093cc2f4fb470b228206ee0513c698bf51bb7a31/apps/server/scripts). Use that release even if your current T3 installation is newer. The release supplies the tool. The build that wrote the backup determines `SOURCE_COMMIT`.
+
+From a checkout of the fork, use Node 26.15.1 and pnpm 12.26.0 to unpack the release into a separate directory. Install dependencies before bringing the private backup to the machine.
+
+```sh
+git fetch origin tag v0.1.19-nightly.20261229.606
+exporter_dir="$(mktemp -d)"
+git archive 093cc2f4fb470b228206ee0513c698bf51bb7a31 | tar -xf - -C "$exporter_dir"
+cd "$exporter_dir"
+pnpm --filter 't3...' install --frozen-lockfile --ignore-scripts
+node apps/server/scripts/export-fork-adoption.ts --help
+```
+
 ## Capture the project
 
-Run from a T3 checkout with the pinned Node runtime and installed dependencies. Use the verified source values.
+Stay in the exporter directory. Use absolute paths to the closed backup and private output directory outside the exporter directory.
 
 ```sh
 node apps/server/scripts/export-fork-adoption.ts \
