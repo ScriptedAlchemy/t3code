@@ -341,7 +341,7 @@ it.live.each(["C", "C.UTF-8"])("selects the same search candidates in locale %s"
     yield* write("accent.ts", "let voilà = 1;\n");
     yield* write("overlap.ts", "load red green blue\n");
     yield* write("star.ts", "export  * from './a';\nimport * as p from './lib/plugins';\n");
-    yield* write("product.ts", "export const size = 2 * 3; // plugins_all\n");
+    yield* write("product.ts", "export const size = 2 * 3; // plugins_all myplugins reexport *\n");
     yield* write("wide.txt", "");
     yield* fs.writeFile(path.join(root, "wide.txt"), Buffer.from("use plugins\n", "utf16le"));
     yield* write("asset.lfs", "pointer\n");

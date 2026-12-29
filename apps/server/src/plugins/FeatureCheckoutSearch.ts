@@ -38,7 +38,9 @@ const literalPattern = (literal: string) => {
     .split(/[ \t]+/)
     .map(escapeAscii)
     .join("[ \\t]*");
-  return (/^\w/.test(text) ? `(?<!${WORD})` : "") + body + (/\w$/.test(text) ? `(?!${WORD})` : "");
+  // Let Git skip straight to a possible first character before checking its left boundary.
+  const start = body.replace(/^\w/, (first) => `${first}(?<!${WORD}${first})`);
+  return start + (/\w$/.test(text) ? `(?!${WORD})` : "");
 };
 const longest = (texts: ReadonlyArray<string>) =>
   texts.reduce((best, text) => (text.length > best.length ? text : best), "");
@@ -47,15 +49,26 @@ const longest = (texts: ReadonlyArray<string>) =>
 const widePattern = (literal: string) =>
   [...longest(literal.match(/[!-~]+/g) ?? [])].map(escapeAscii).join("\\x00") || "\\x00";
 
+// Each alternative starts with one escaped ASCII byte or one literal code point. Share that
+// first match across module suffixes and encodings instead of retrying every branch at every byte.
+const gitPattern = (patterns: ReadonlyArray<string>) => {
+  const groups = Map.groupBy(new Set(patterns), (pattern) => /^(?:\\x..|.)/su.exec(pattern)![0]);
+  return Array.from(groups, ([first, group]) =>
+    group.length === 1
+      ? group[0]!
+      : first + "(?:" + group.map((pattern) => pattern.slice(first.length)).join("|") + ")",
+  ).join("|");
+};
+
 /**
  * Git selects lines by the longest literal of each term. The scanner then checks whole terms, which
  * keeps the pattern free of backtracking and lets overlapping terms share a line.
  */
 export const makeSearchScanner = (terms: Terms) => {
   const anchors = terms.map(longest);
-  const wideSource = [...new Set(anchors.map(widePattern))].join("|");
-  const pattern = [...new Set(anchors.map(literalPattern))].concat(wideSource).join("|");
-  const wide = new RegExp(wideSource);
+  const widePatterns = anchors.map(widePattern);
+  const pattern = gitPattern([...anchors.map(literalPattern), ...widePatterns]);
+  const wide = new RegExp([...new Set(widePatterns)].join("|"));
   const tests = terms.map((literals) =>
     literals.map(
       (literal) => new RegExp(literalPattern(Buffer.from(literal).toString("latin1")), "g"),
