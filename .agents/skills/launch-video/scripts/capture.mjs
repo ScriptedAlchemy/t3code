@@ -33,7 +33,9 @@ const loadChromium = () => {
   try {
     return require("playwright-core").chromium;
   } catch {
-    console.error(`playwright-core is not installed in ${repoRoot}. Run \`vp i\` there first.`);
+    console.error(
+      `playwright-core is not installed in ${repoRoot}. Run \`pnpm install\` there first.`,
+    );
     process.exit(1);
   }
 };

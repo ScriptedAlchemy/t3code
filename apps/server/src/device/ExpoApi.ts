@@ -1,7 +1,7 @@
 /**
  * Expo's GraphQL API for Expo Simulators sessions. The operations in
  * `ExpoApi.graphql` are the ones eas-cli's `simulator:*` commands send; their
- * client is generated from `schema/expo.graphql` (`vp run generate`).
+ * client is generated from `schema/expo.graphql` (`pnpm run generate`).
  */
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

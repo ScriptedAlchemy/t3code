@@ -91,7 +91,7 @@ There are three ways to build one:
 8. **Hand back** with the video and outro embedded (`![...](/abs/path.mp4)`), the caption
    copy, any `Kit.text` edits, and anything you assumed rather than verified.
 
-The scripts need this repo's `node_modules` (`vp i`) for `playwright-core`, any Chromium in
+The scripts need this repo's `node_modules` (`pnpm install`) for `playwright-core`, any Chromium in
 the Playwright cache (or `CHROME=/path`), and `ffmpeg` on PATH. Stop `serve.mjs` with your
 harness's task stop; it ends its servers' process groups.
 
@@ -147,7 +147,7 @@ Steps:
    only rewrites the agent script; without it the home is rebuilt.
 3. **Devices.** Use the device tools (`device_list`, `device_open`); the local iPhone 18 Pro
    simulator and the `Pixel_Tablet_T3` emulator fit the 3D model and tablet frame. Install
-   and pair with the `test-t3-mobile` skill: `vp run mobile:install`, Metro from
+   and pair with the `test-t3-mobile` skill: `pnpm run mobile:install`, Metro from
    `apps/mobile` (`APP_VARIANT=development npx expo start --dev-client --scheme t3code-dev
    --port <p> --localhost`), then its `pair-client.sh` with `--base-dir <out>/home`. Android
    also needs `adb reverse tcp:<port> tcp:<port>` for the server and Metro. Seed threads the
