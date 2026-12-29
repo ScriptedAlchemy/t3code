@@ -132,11 +132,12 @@ const buildExeCmd = Command.make(
 
       yield* Effect.log("[cli] Building single-executable...");
       const target = Option.getOrUndefined(config.target);
-      const spawnCommand = yield* resolveSpawnCommand("tsdown", []);
+      // Release workflows invoke this file directly, outside a package script's PATH.
+      const tsdown = yield* path.fromFileUrl(new URL(import.meta.resolve("tsdown/run")));
       const cliAssetDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-asset-" });
       const pack = (packMode: "bundle" | "1") =>
         runCommand(
-          ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          ChildProcess.make(process.execPath, [tsdown], {
             cwd: serverDir,
             env: {
               ...process.env,
@@ -146,7 +147,7 @@ const buildExeCmd = Command.make(
             },
             stdout: config.verbose ? "inherit" : "ignore",
             stderr: "inherit",
-            shell: spawnCommand.shell,
+            shell: false,
           }),
         );
 
