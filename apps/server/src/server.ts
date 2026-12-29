@@ -301,7 +301,6 @@ import * as FeaturePreviewHttp from "./plugins/FeaturePreviewHttp.ts";
 import * as FeatureProviders from "./textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
-import * as ToolSearch from "./orchestration-v2/ToolSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
@@ -1006,7 +1005,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.mergeAll(
         ProjectStore.layer,
         ThreadSearch.layer,
-        ToolSearch.layer,
         PendingSettleScripts.layer,
         WrappedService.layer,
       ),

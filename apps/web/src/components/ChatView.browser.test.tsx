@@ -4612,7 +4612,7 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   expect(messages()).toEqual([sent]);
 });
 
-it("the context meter drops Claude's limit when Codex is picked, before any message is sent", async () => {
+it("thread details drop Claude's limit when Codex is picked, before any message is sent", async () => {
   const thread = coldClaudeThread("thread-context-meter");
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
@@ -4624,11 +4624,8 @@ it("the context meter drops Claude's limit when Codex is picked, before any mess
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
       threadDetailsItems: { context: true },
-      contextWindowMeterEnabled: true,
     }),
   );
-  const meter = page.getByRole("button", { name: "Context window 25% used" });
-  await expect.element(meter).toBeVisible();
   const toggleDetails = page.getByRole("button", { name: "Toggle thread details panel" });
   await toggleDetails.click();
   const claudeContext = page.getByText("250k / 1m", { exact: true });
@@ -4638,7 +4635,6 @@ it("the context meter drops Claude's limit when Codex is picked, before any mess
   await typeKeys(page.getByPlaceholder("Search models..."), "GPT-5.4");
   await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
   await expect.element(page.getByText("Context handoff pending")).toBeVisible();
-  await expect.element(meter).not.toBeAttached();
   // Using the picker dismissed the details popover.
   await pressKeys("{Escape}");
   await expect.element(toggleDetails).toHaveAttribute("aria-pressed", "false");

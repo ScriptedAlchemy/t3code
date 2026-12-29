@@ -8,10 +8,9 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { T, msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
-  ChevronDownIcon,
   ChevronLeftIcon,
   Minimize2Icon,
   PlayIcon,
@@ -27,11 +26,8 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { composerFloatingLayerProps } from "./composerEventScope";
-import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
@@ -51,7 +47,6 @@ interface ComposerPrimaryActionsProps {
   children?: ReactNode;
   compact: boolean;
   canOperateThread: boolean;
-  menusClosed?: boolean;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
@@ -59,8 +54,6 @@ interface ComposerPrimaryActionsProps {
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
   alternateShortcutLabel?: string | null;
-  showPlanFollowUpPrompt: boolean;
-  promptHasText: boolean;
   stopShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
   voiceInputActive?: boolean;
@@ -78,7 +71,6 @@ interface ComposerPrimaryActionsProps {
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
-  onImplementPlanInNewThread: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
   compactBeforeSendTokens?: number | null;
   hideCompactToggle?: boolean;
@@ -277,51 +269,10 @@ export function CollapsedComposerStopAction({
   );
 }
 
-// Owns its open state, so a menu unmounted while open comes back closed.
-function ImplementActionsMenu(props: {
-  closed: boolean;
-  disabled: boolean;
-  preserveComposerFocusOnPointerDown: boolean;
-  onImplementInNewThread: () => void;
-}) {
-  const gt = useGT();
-  const [open, setOpen] = useComposerMenuState(props.closed);
-  return (
-    <Menu open={open} onOpenChange={setOpen}>
-      <MenuTrigger
-        render={
-          <button
-            type="button"
-            className={cn(
-              messageActionPillClassName,
-              "h-9 rounded-l-none border-l border-message-action-foreground/20 px-2 sm:h-8",
-            )}
-            aria-label={gt`Implementation actions`}
-            onMouseDown={
-              props.preserveComposerFocusOnPointerDown
-                ? (event) => event.preventDefault()
-                : undefined
-            }
-            disabled={props.disabled}
-          />
-        }
-      >
-        <ChevronDownIcon className="size-3.5" />
-      </MenuTrigger>
-      <MenuPopup align="end" side="top" {...composerFloatingLayerProps}>
-        <MenuItem disabled={props.disabled} onClick={props.onImplementInNewThread}>
-          <T>Implement in a new thread</T>
-        </MenuItem>
-      </MenuPopup>
-    </Menu>
-  );
-}
-
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
   canOperateThread,
-  menusClosed = false,
   pendingAction,
   isRunning,
   canInterrupt,
@@ -329,8 +280,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   followUpBehavior = "steer",
   canSteer = true,
   alternateShortcutLabel = null,
-  showPlanFollowUpPrompt,
-  promptHasText,
   stopShortcutLabel = null,
   voiceInputActive = false,
   isSendBusy,
@@ -346,7 +295,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   onResume,
   onPreviousPendingQuestion,
   onInterrupt,
-  onImplementPlanInNewThread,
   stopRef,
   compactBeforeSendTokens = null,
   hideCompactToggle = false,
@@ -491,50 +439,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           ? renderStopGenerationButton(true)
           : null}
       </div>
-    );
-  }
-
-  if (showPlanFollowUpPrompt && (promptHasText || !canResume)) {
-    if (promptHasText) {
-      return (
-        <>
-          {children}
-          <button
-            type="submit"
-            onClick={onSubmitMessage}
-            className={cn(messageActionPillClassName, "h-9 sm:h-8", compact ? "px-3" : "px-4")}
-            {...pointerFocusProps}
-            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-          >
-            {isSendBusy ? gt`Sending...` : gt`Refine`}
-          </button>
-        </>
-      );
-    }
-
-    return (
-      <>
-        {children}
-        <div data-chat-composer-implement-actions="true" className="flex items-center justify-end">
-          <button
-            type="submit"
-            onClick={onSubmitMessage}
-            className={cn(messageActionPillClassName, "h-9 rounded-r-none px-4 sm:h-8")}
-            {...pointerFocusProps}
-            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-          >
-            {isSendBusy ? gt`Sending...` : gt`Implement`}
-          </button>
-          <ImplementActionsMenu
-            closed={menusClosed}
-            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
-            preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
-            onImplementInNewThread={() => {
-              if (canOperateThread) onImplementPlanInNewThread();
-            }}
-          />
-        </div>
-      </>
     );
   }
 

@@ -7,7 +7,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { backfillToolSearchBatch } from "../src/orchestration-v2/toolSearchIndex.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { dropResumableFamilies, runMigrateDevDb } from "./migrate-dev-db.ts";
@@ -293,15 +292,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          while (!(yield* backfillToolSearchBatch(sql))) {}
           const toolHits = yield* sql<{ id: string }>`SELECT items.turn_item_id AS id
             FROM orchestration_v2_tool_search AS search
             JOIN orchestration_v2_projection_turn_items AS items ON items.rowid = search.rowid
             WHERE orchestration_v2_tool_search MATCH 'copiedtoolterm'`;
-          assert.deepEqual(
-            toolHits.map((hit) => hit.id),
-            ["tool-copy"],
-          );
+          assert.deepEqual(toolHits, []);
           const summaryHits = yield* sql<{ id: string }>`
             SELECT summary.summary_id AS id FROM conversation_summary_fts
             JOIN conversation_summary_search_ids AS ids ON ids.id = conversation_summary_fts.rowid

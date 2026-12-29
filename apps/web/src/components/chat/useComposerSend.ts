@@ -78,7 +78,6 @@ import {
   collapseExpandedComposerCursor,
   parseStandaloneComposerSlashCommand,
 } from "../../composer-logic";
-import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
 import { type ChatMessage } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -158,7 +157,6 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
-import { usePlanFollowUpSend } from "./useProposedPlanSend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
@@ -215,7 +213,6 @@ import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
-import type { LatestProposedPlanState } from "../../session-logic";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
@@ -287,7 +284,6 @@ interface ComposerSendInput {
   readonly activeProject: EnvironmentProject | null;
   readonly activeProjectIsScratch: boolean;
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
-  readonly activeProposedPlan: LatestProposedPlanState | null;
   readonly activeMessageCount: number;
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
@@ -328,7 +324,6 @@ interface ComposerSendInput {
   readonly freshSessionAvailable: boolean;
   readonly onForkLatest: ForkLatest | undefined;
   readonly resumeCompactionTokens: number | null;
-  readonly showPlanFollowUpPrompt: boolean;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
   readonly openUsageLimits: UsageLimitsPanel["open"];
@@ -400,7 +395,6 @@ export function useComposerSend(input: ComposerSendInput) {
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,
-    activeProposedPlan,
     activeMessageCount,
     isServerThread,
     isLocalDraftThread,
@@ -434,7 +428,6 @@ export function useComposerSend(input: ComposerSendInput) {
     freshSessionAvailable,
     onForkLatest,
     resumeCompactionTokens,
-    showPlanFollowUpPrompt,
     usageLimitsKey,
     usageLimitsOffered,
     openUsageLimits,
@@ -501,22 +494,6 @@ export function useComposerSend(input: ComposerSendInput) {
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
-  });
-  const submitPlanFollowUp = usePlanFollowUpSend({
-    environmentId,
-    routeThreadKey,
-    activeThread,
-    activeThreadBranch,
-    activeProposedPlan,
-    isServerThread,
-    isSendBusy,
-    beginLocalDispatch,
-    resetLocalDispatch,
-    localCheckoutBranchMismatch,
-    setOptimisticUserMessages,
-    setThreadError,
-    anchorNewTurn,
-    persistThreadSettingsForNextTurn,
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
@@ -753,7 +730,6 @@ export function useComposerSend(input: ComposerSendInput) {
       queuedRunEdit.isEditing ||
       answeringQuestion ||
       startsSideChat ||
-      showPlanFollowUpPrompt ||
       sendQueuesBehindSetup ||
       phase === "running" ||
       phase === "connecting" ||
@@ -1329,68 +1305,6 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     // Read once: an arm made while this send is in flight belongs to the next message.
     const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;
-    if (
-      !directAnnotation &&
-      freshArm === undefined &&
-      sendInteractionModeEnabled &&
-      showPlanFollowUpPrompt &&
-      activeProposedPlan &&
-      composerImages.length === 0 &&
-      composerFiles.length === 0
-    ) {
-      const followUp = resolvePlanFollowUpSubmission({
-        draftText: promptForSend,
-        planMarkdown: activeProposedPlan.planMarkdown,
-      });
-      const outgoingFollowUpText = formatOutgoingPrompt({
-        provider: ctxSelectedProvider,
-        model: ctxSelectedModel,
-        models: ctxSelectedProviderModels,
-        effort: ctxSelectedPromptEffort,
-        text: followUp.text.trim(),
-      });
-      if (composerRef.current?.validateProviderInput(outgoingFollowUpText) === false) {
-        return;
-      }
-      const followUpSend = planSavedSend(composerDraftTarget, "thread", () =>
-        newDelivery(activeThread.id),
-      );
-      const [followUpDelivery] = followUpSend.deliveries;
-      promptRef.current = "";
-      beginSavedSend(composerDraftTarget, followUpSend, {
-        runtimeMode,
-        interactionMode: sendCtx.interactionMode,
-        modelSelection: ctxSelectedModelSelection,
-      });
-      composerRef.current?.resetCursorState();
-      const followUpSent = await submitPlanFollowUp({
-        sendCtx,
-        runtimeMode,
-        delivery: followUpDelivery,
-        onDelivery: (next) => redirectSavedSend(followUpDelivery.messageId, [next]),
-        text: followUp.text,
-        context: buildMessageContext({
-          terminalContexts: sendableComposerTerminalContexts,
-          reviewComments: composerReviewComments,
-          previewAnnotations: composerPreviewAnnotations,
-          threadContexts: composerThreadContexts,
-          environmentContexts: composerEnvironmentContexts,
-        }),
-        interactionMode: followUp.interactionMode,
-      });
-      if (followUpSent) {
-        endSavedSend(followUpDelivery.messageId, "done");
-        confirmOperatorSend?.();
-      } else endFailedSend(followUpDelivery.messageId);
-      if (
-        followUpSent &&
-        submissionIntent === "background" &&
-        currentRouteThreadKeyRef.current === routeThreadKey
-      ) {
-        handleNewThreadInActiveProject();
-      }
-      return;
-    }
     const standaloneSlashCommand =
       sendInteractionModeEnabled && composerHoldsOnlyText
         ? parseStandaloneComposerSlashCommand(sourcePrompt.trim())

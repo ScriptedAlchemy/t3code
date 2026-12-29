@@ -18,7 +18,6 @@ import { stopRequestedRunIds } from "@t3tools/client-runtime/state/thread-workfl
 import { isCompleteTurnItemRow } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
-import { findLatestProposedPlan } from "../../session-logic";
 import { hasThreadStartCheckpoint } from "../ChatView.logic";
 
 // ChatView reads these through useThreadStructureValue and useQuietThreadVisibleTurnItemsValue,
@@ -70,12 +69,6 @@ export const selectPendingRequests = (structure: ThreadStructure | null) =>
 
 export const selectPolicyApprovalPending = (structure: ThreadStructure | null) =>
   hasPendingPolicyApproval(structure?.turnItems);
-
-/** The latest run's proposed plan, or the newest one when that run has none. */
-export const selectLatestProposedPlan = (structure: ThreadStructure | null) =>
-  structure === null
-    ? null
-    : findLatestProposedPlan(structure, deriveLatestThreadRun(structure)?.runId);
 
 export const selectStopRequestedRunIds = (structure: ThreadStructure | null) =>
   stopRequestedRunIds(structure);

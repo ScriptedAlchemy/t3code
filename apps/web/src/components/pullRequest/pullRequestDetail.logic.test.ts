@@ -1,5 +1,4 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestCheck,
@@ -12,7 +11,6 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "@rstest/core";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -20,15 +18,12 @@ import {
 import {
   reviewCommentContextLabel,
   reviewCommentContextRecord,
-  buildMessageContext,
-  reviewCommentContextReference,
 } from "~/lib/composerContextRecords";
 
 import {
   buildAddSelectionToAgentHandoff,
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
-  buildPullRequestReferenceContext,
   buildFixFindingHandoff,
   buildFixFindingsHandoff,
   groupPullRequestTimelineConversations,
@@ -539,19 +534,6 @@ describe("asking about a change rather than working on it", () => {
     state: "open" as const,
     isDraft: false,
   };
-
-  it.each(["", "Please consider "])("preserves PR plan feedback with prose %j", (prose) => {
-    const comment = buildPullRequestReferenceContext(base);
-    const draftText = prose + formatInlineContextReference(reviewCommentContextReference(comment));
-    const submission = resolvePlanFollowUpSubmission({ draftText, planMarkdown: "# Plan" });
-    const context = buildMessageContext({
-      terminalContexts: [],
-      previewAnnotations: [],
-      reviewComments: [comment],
-    });
-    expect(submission).toEqual({ text: draftText, interactionMode: "plan" });
-    expect(context?.records[0]).toMatchObject({ pullRequest: base });
-  });
 
   it("puts the reader's whole request in the composer and the selected lines in chips", () => {
     const request = `what is this for? ${"x".repeat(1_000)}`;

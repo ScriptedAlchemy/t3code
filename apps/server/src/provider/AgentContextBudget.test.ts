@@ -2,7 +2,6 @@ import * as SkillPacksTestkit from "../skillPacks/SkillPacks.testkit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as CodeIntelligence from "../project/knowledge/CodeIntelligence.ts";
 import * as FileHistory from "../project/knowledge/FileHistory.ts";
-import * as ToolSearch from "../orchestration-v2/ToolSearch.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
@@ -323,7 +322,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provide(Layer.mergeAll(ToolSearch.layer, CodeIntelligence.layer, FileHistory.layer)),
+  Layer.provide(Layer.mergeAll(CodeIntelligence.layer, FileHistory.layer)),
   Layer.provide(PullRequestSyncReactor.layer),
   Layer.provide(layerPeersAndHandoff),
 );

@@ -57,16 +57,6 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
-## LCM recovery
-
-`cases/lcm-recovery.ndjson` checks tool-output search followed by an exact item read. It uses production tool descriptions, schemas and agent guidance, with synthetic tool results. The model must recover the original failing assertion, preserve the distinction between a failed command and an assistant's success claim, and avoid unscoped transcript reads or shell scans. Reading one exact source item remains valid.
-
-```sh
-pnpm mcp-tool-use --cases mcp-tool-use/cases/lcm-recovery.ndjson --model morph-kimik31 --shell-model morph-dsv41flash --samples 3 --concurrency 1 --out runs/lcm-recovery
-```
-
-`morph-dsv41flash` can also be the agent model for a same-case comparison. These cases test model routing and evidence use; server tests exercise actual FTS, citation validation and expansion pagination. Mocked search results do not establish retrieval recall or database performance.
-
 ## Pull request diff cases
 
 `cases/pull-request-diffs.ndjson` checks that an agent finds what matters in a PR's diff through `pull_request_read`, without paying for the whole patch. Compare designs with `--diff-design`: `current` is this checkout's, `inline` returns the whole patch, `files` only the changed files, and `file` always saves the patch to a file.
