@@ -264,6 +264,12 @@ const guards = [
     steps: ["open", "serverAnswers(0)", "restartPlugin", "answerArrives(0)"],
   },
   {
+    model: "search-folder-decisions.tla.ts",
+    off: ["VERIFIES_KEPT_DECISIONS"],
+    property: "neverNamesAnotherProjectsFolder",
+    steps: ['search("a")', 'takeFolder("a")', "finish"],
+  },
+  {
     model: "stop-commit.tla.ts",
     off: ["STOP_MARKS_CHILD"],
     property: "stoppedChildStaysStopped",
