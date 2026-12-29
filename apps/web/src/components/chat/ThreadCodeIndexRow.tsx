@@ -42,7 +42,10 @@ export function ThreadCodeIndexRow(props: {
           className="size-3 shrink-0 text-muted-foreground group-open/index:rotate-90"
         />
       </summary>
-      <div className="space-y-2 px-2.5 pt-1 pb-2 text-xs text-muted-foreground">
+      <div
+        data-thread-details-index-stats
+        className="space-y-2 px-2.5 pt-1 pb-2 text-xs text-muted-foreground"
+      >
         {badge && <p className="wrap-anywhere">{badge.detail}</p>}
         {stats && (
           <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 tabular-nums [&_dd]:text-end [&_dd]:text-foreground">
@@ -69,7 +72,7 @@ export function ThreadCodeIndexRow(props: {
               size="compact"
               variant="ghost-muted"
               className="min-w-0"
-              onClick={() => openCommandPalette({ query: "" })}
+              onClick={() => openCommandPalette({ open: "project-search" })}
             >
               <span className="truncate">
                 <T>Search Conversations and Symbols</T>

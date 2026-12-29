@@ -1115,7 +1115,7 @@ export const make = Effect.gen(function* () {
             projectId: row.projectId,
             title: row.title,
             source: row.source,
-            ...(row.relatedBy && { relatedBy: row.relatedBy }),
+            ...(row.relatedBy && { relatedBy: row.relatedBy, quality: 0 }),
             ...(provenance === undefined ? {} : { provenance }),
             messageId: row.messageId,
             ...(itemId === undefined ? {} : { itemId }),

@@ -51,7 +51,7 @@ describe("feature tool names", () => {
     expect(approvedFeatureToolId("tracedecay/workspace", legacy)).toBe("memory-search");
     expect(approvedFeatureToolId("other/workspace", legacy)).toBeUndefined();
     expect(featureToolName("tracedecay/workspace", "memory-search")).toBe(
-      "t3_plugin_tracedecay__workspace_memory-search",
+      "t3_p_tracedecay__workspace_memory-search",
     );
   });
 });

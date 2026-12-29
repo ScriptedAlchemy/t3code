@@ -658,6 +658,21 @@ describe("rankMessageMatches", () => {
     ).not.toContain("c-titled");
   });
 
+  it("keeps a literal substring ahead of a previously picked related message", () => {
+    const related = thread("Ledger", {
+      opens: { openedAt: NOW, score: 1, picks: [{ query: "book", at: NOW }] },
+    });
+    const literal = thread("Notebook");
+    const matches = [
+      { quality: 0, subject: related },
+      { quality: 0.3, subject: literal },
+    ];
+    expect(rankMessageMatches(matches, (match) => match.subject, "book", NOW)).toEqual([
+      matches[1],
+      matches[0],
+    ]);
+  });
+
   it("ranks user-authored message matches ahead of verbose assistant mentions", () => {
     const subjects = new Map([
       ["user-asked", thread("Search notes", { activityAt: NOW - DAY })],

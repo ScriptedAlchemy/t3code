@@ -235,6 +235,8 @@ export interface BoundRepository {
 }
 
 export interface BoundRepositories {
+  /** The base for project-relative checkpoint paths in this thread. */
+  readonly checkoutPath: string;
   /** All of them, or the one an id still selects. */
   readonly list: (
     repositoryId?: string,
@@ -2472,8 +2474,8 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           : Effect.fail(failure("internal"));
       }),
     );
-    // Closing the host interrupts its forked calls. Report that as unavailable, while an
-    // interrupted caller still propagates its own interruption through acquireUseRelease.
+    // A plugin can interrupt its own fiber or lose it when the host closes. Only interruption
+    // of the caller awaiting that fiber should cancel the enclosing native read.
     return yield* Effect.acquireUseRelease(
       Effect.forkIn(
         native && request.operationId !== "peekaboo_stop"
@@ -2489,9 +2491,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       (fiber) =>
         Fiber.await(fiber).pipe(
           Effect.flatMap((exit) =>
-            Exit.isFailure(exit) &&
-            Cause.hasInterrupts(exit.cause) &&
-            (isClosed() || activation.scope.state._tag === "Closed")
+            Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)
               ? Effect.fail(failure("unavailable"))
               : exit,
           ),
@@ -2609,6 +2609,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               ),
       );
     return {
+      checkoutPath: worktreePath ?? project.workspaceRoot,
       list,
       choices: guarded(repositories.isPlainFolder(worktreePath ?? project.workspaceRoot)).pipe(
         Effect.flatMap((plain) => (plain ? list() : Effect.undefined)),

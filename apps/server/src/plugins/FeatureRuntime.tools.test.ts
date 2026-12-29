@@ -588,7 +588,7 @@ describe("feature tool dispatch", () => {
           "note",
           "forget",
         ]);
-        expect(runtime.tools[0]!.name).toBe("t3_plugin_example__tools_local");
+        expect(runtime.tools[0]!.name).toBe("t3_p_example__tools_local");
         expect(() =>
           compileFeatureTools(release, generation, operations, [], () => true),
         ).toThrow();
@@ -614,7 +614,11 @@ describe("feature tool dispatch", () => {
             () => true,
           );
         expect(() => compilePair(release.pluginId, "read_note")).toThrow(/conflicts/);
-        expect(() => compilePair("example/" + "a".repeat(42), "note")).toThrow(/64 characters/);
+        const longest = compilePair("tracedecay/workspace", "compare-thread-activity")[1]!;
+        expect(("mcp__t3-code__" + longest.name).length).toBe(64);
+        expect(() => compilePair("tracedecay/workspace", "compare-thread-activity2")).toThrow(
+          /50 characters/,
+        );
         const call = request("local");
         for (const [args, code] of [
           [{ ...call, input: {} }, "invalid-input"],

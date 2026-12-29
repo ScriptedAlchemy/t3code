@@ -82,6 +82,7 @@ rs.mock(
 );
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { useCommandPaletteMount, useCommandPaletteStore } from "../../commandPaletteStore";
 import { ThreadCodeIndexRow } from "../chat/ThreadCodeIndexRow";
 import { FileCodeRelationships } from "./FileCodeRelationships";
 import { within } from "@testing-library/dom";
@@ -300,15 +301,21 @@ it("shows graph statistics in thread details through the read-only freshness que
       ),
     ),
   );
+  function IndexWithPalette() {
+    useCommandPaletteMount();
+    return <ThreadCodeIndexRow {...threadRef} projectId={ProjectId.make("project")} />;
+  }
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <ThreadCodeIndexRow {...threadRef} projectId={ProjectId.make("project")} />
+      <IndexWithPalette />
     </RegistryContext.Provider>,
   );
   await expect.element(screen.getByText("Partial")).toBeVisible();
   await screen.getByText("Code index").click();
   await expect.element(screen.getByText("94")).toBeVisible();
   await expect.element(screen.getByText("132")).toBeVisible();
+  await screen.getByRole("button", { name: "Search Conversations and Symbols" }).click();
+  expect(useCommandPaletteStore.getState()).toMatchObject({ open: true, mode: "project" });
   await expect.element(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
   expect(state.queries.length).toBeGreaterThan(0);
   for (const request of state.queries)

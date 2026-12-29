@@ -139,6 +139,7 @@ export const CodeLineageEvidence = defineFeatureOperation({
       Schema.Struct({
         itemId: TurnItemId,
         filePath: lineageId,
+        previousPath: Schema.optionalKey(Schema.NullOr(lineageId)),
         owner: Schema.Struct({ threadId: ThreadId }),
         run: Schema.NullOr(Schema.Struct({ id: RunId })),
         action: Schema.Literals(["add", "update", "delete", "rename", "unknown"]),

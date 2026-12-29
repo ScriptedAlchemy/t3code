@@ -40,6 +40,7 @@ function Card({
   automationRows = 0,
   serverOverflowRows = 0,
   issueListRows = 0,
+  indexExpanded = false,
 }: {
   threadRef: ScopedThreadRef;
   inline: boolean;
@@ -52,6 +53,7 @@ function Card({
   serverOverflowRows?: number;
   /** Rows of 100px that expanded linked issues add, which density ignores. */
   issueListRows?: number;
+  indexExpanded?: boolean;
 }) {
   return (
     // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
@@ -91,6 +93,7 @@ function Card({
                   style={{ height: serverOverflowRows * 100 }}
                 />
               ) : null}
+              {indexExpanded && <div data-thread-details-index-stats style={{ height: 260 }} />}
               {issueListRows > 0 ? (
                 <div data-thread-details-issue-list style={{ height: issueListRows * 100 }} />
               ) : null}
@@ -101,6 +104,16 @@ function Card({
     </StrictMode>
   );
 }
+
+it("keeps full controls when the code index expands beyond the available height", async () => {
+  using fixture = setup();
+  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
+  await using _screen = await render(
+    <Card threadRef={threadB} inline fixture={fixture} rows={3} indexExpanded />,
+  );
+  const panel = document.querySelector('[data-thread-details-panel="inline"]');
+  expect(panel?.getAttribute("data-density")).toBe("full");
+});
 
 it("reopens after a normal close", async () => {
   using fixture = setup();

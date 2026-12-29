@@ -470,6 +470,9 @@ describe("code queries through a plugin", () => {
         const principal = { sessionId: "session", scopes: bothScopes };
         let owner = threadId;
         let calls = 0;
+        let rename = false;
+        let queryingChild = false;
+        const repositoryId = "child-repo";
         const reader = yield* selectedThreadCodeReader.pipe(
           Effect.provideService(FeatureRuntime.FeatureRuntime, {
             ...runtime,
@@ -480,13 +483,25 @@ describe("code queries through a plugin", () => {
                 { localId: "code-lineage", version: "1", scope: "thread", access: "read" } as const,
               ],
             })),
+            bindRepositories: () =>
+              Effect.succeed({
+                checkoutPath,
+                list: () =>
+                  Effect.succeed([
+                    { id: repositoryId, name: "child", root: checkoutPath + "/child" },
+                  ]),
+                choices: Effect.undefined,
+                query: () => Effect.die("unexpected worker query"),
+              }),
             invoke: (request) => {
               calls++;
               expect(request.scope).toEqual({ environmentId, projectId, threadId });
-              expect(request.input).toEqual({ filePath: history.path });
+              const repository = queryingChild ? { repository: repositoryId } : {};
+              expect(request.input).toEqual({ filePath: history.path, ...repository });
               return Effect.succeed({
                 requestId: request.requestId,
                 value: {
+                  ...repository,
                   revision: "core:2:3",
                   filePath: history.path,
                   sourceDigest: "0".repeat(64),
@@ -499,9 +514,10 @@ describe("code queries through a plugin", () => {
                     {
                       itemId: "change",
                       owner: { threadId: owner },
-                      filePath: history.path,
+                      filePath: rename ? "src/b.ts" : history.path,
+                      previousPath: rename ? history.path : null,
                       run: { id: "run" },
-                      action: "update",
+                      action: rename ? "rename" : "update",
                       hunks: [
                         { state: "matched", symbolChanges: [{ symbolIds: ["x"] }] },
                         { state: "historical", symbolChanges: [{ symbolIds: ["y"] }] },
@@ -519,6 +535,25 @@ describe("code queries through a plugin", () => {
         expect(result.lineage?.edits[0]?.matchedSymbols).toEqual(["live"]);
         expect(result.lineage?.coverage).toBe("partial");
         expect(result.entries).toEqual([]);
+        rename = true;
+        expect((yield* read()).lineage?.edits[0]?.action).toBe("rename");
+        rename = false;
+        const nested = { ...history, path: "child/src/a.ts" };
+        const selected = { ...input, repositoryId };
+        expect(yield* reader.withLineage(history, selected, environmentId, principal)).toEqual(
+          history,
+        );
+        expect(calls).toBe(2);
+        queryingChild = true;
+        const child = yield* reader.withLineage(
+          nested,
+          { ...selected, path: nested.path },
+          environmentId,
+          principal,
+        );
+        expect(child.lineage?.edits[0]?.matchedSymbols).toEqual(["live"]);
+        expect(child.path).toBe(nested.path);
+        queryingChild = false;
         owner = ThreadId.make("foreign");
         expect(yield* read()).toEqual(history);
         expect(
@@ -536,7 +571,7 @@ describe("code queries through a plugin", () => {
             Effect.succeed(false),
           ),
         ).toEqual(history);
-        expect(calls).toBe(2);
+        expect(calls).toBe(4);
       }).pipe(Effect.scoped),
   );
 

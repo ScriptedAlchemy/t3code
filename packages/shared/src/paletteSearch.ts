@@ -2699,7 +2699,9 @@ export function rankMessageMatches<
       if (!subject) return [];
       // Older servers send no quality; their matches count as words.
       const quality = match.quality ?? 1;
-      const matchTier = isMessagePhraseMatch(quality) ? 2 : quality >= MESSAGE_PREFIX ? 1 : 0;
+      // A previously picked related citation must still follow literal substrings.
+      const matchTier =
+        quality === 0 ? -1 : isMessagePhraseMatch(quality) ? 2 : quality >= MESSAGE_PREFIX ? 1 : 0;
       if (options?.withoutTitleMatches) {
         const titleMatch = scoreThreadSearch(normalizedQuery, subject, now, { picks: false });
         if (titleMatch !== null && (matchTier < 2 || isNamePhraseMatch(titleMatch.quality)))

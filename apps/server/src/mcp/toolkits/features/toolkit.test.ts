@@ -500,7 +500,7 @@ it.layer(
     }),
   );
 
-  it.effect("finds a plugin's tools by its public ID even when the tool names are hashed", () =>
+  it.effect("finds a plugin's tools by its public ID", () =>
     Effect.gen(function* () {
       const { hostServer } = yield* fixture();
       const exposure = McpToolExposure.make(

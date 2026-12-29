@@ -59,7 +59,7 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
    * How well the message matches: 1 for whole words, 0.8 when a word only
    * starts one, 0.3 when one only appears inside words, 0.25 more when the
    * words are written together as typed, else 0.1 more when they are near.
-   * Older servers omit it.
+   * Related messages have quality 0. Older servers omit it.
    */
   quality: Schema.optionalKey(Schema.Finite),
   /** How many of the thread's newest messages match. Older servers omit it. */

@@ -9,7 +9,7 @@ export const T3_CODE_PROJECT_INTELLIGENCE_INSTRUCTIONS = `### Project intelligen
 - Skip prefetch on routine edits. Resolve unknown projects with \`t3_project_list\` and \`t3_project_read\`.
 - Symbols, callers, dependencies, affected code, or reaching tests: \`t3_project_code_query\`. Omit projectId and threadId for this checkout. Check coverage, freshness and edge evidence. Static candidates cannot prove runtime behavior.
 - For a file's checkpoint history, use \`t3_project_file_history\`. A checkpoint does not establish authorship.
-- For prior decisions, conventions and constraints, search project memory with the installed plugin (\`t3_plugin_*\`). Save shared facts there, never in private files. Say if unavailable.
+- For prior decisions, conventions and constraints, search project memory with the installed plugin (\`t3_p_*\`). Save shared facts there, never in private files. Say if unavailable.
 - For earlier conversations, use \`t3_thread_search\` with distinctive words or a quoted phrase, then read the cited message by its itemId. For missing text, follow its offsets; do not reopen a whole activity page after recovering the needed evidence. A handoff summary is model-written, not proof. Report unavailable sources rather than quoting stale excerpts.
 - These tools use the same \`environmentId\` routing as other T3 tools. Keep the project, thread, and message ids on their owning environment; omit \`environmentId\` for this machine.`;
 

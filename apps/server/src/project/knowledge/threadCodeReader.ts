@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts/projectCode";
 import { CodeLineageEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
+import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -387,13 +388,47 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
     current?: Effect.Effect<boolean>,
   ) {
     const { projectId, threadId, repositoryId } = input;
-    if (!pluginId || !threadId || !features || !findCodeQuery(pluginId, features).runtime)
+    if (!pluginId || !threadId || !features) return history;
+    const selected = findCodeQuery(pluginId, features);
+    if (selected.problem !== undefined) return history;
+    let filePath = history.path;
+    if (
+      isAbsolutePath(filePath) ||
+      filePath.split("/").some((part) => !part || part === "." || part === "..")
+    )
       return history;
+    if (repositoryId !== undefined) {
+      // Checkpoints use the thread workspace. The provider reads relative to the chosen repository.
+      const relative = yield* features
+        .bindRepositories(
+          selected.provider,
+          { environmentId, projectId, threadId },
+          principal,
+          current ?? Effect.succeed(true),
+        )
+        .pipe(
+          Effect.flatMap(({ checkoutPath, list }) =>
+            list(repositoryId).pipe(
+              Effect.map((entries) => {
+                const repo = entries.find((entry) => entry.id === repositoryId);
+                const base = checkoutPath.replace(/[/\\]+$/, "");
+                return repo
+                  ? workspaceRelativeFilePath(`${base}/${history.path}`, repo.root)
+                  : null;
+              }),
+            ),
+          ),
+          Effect.timeout(1500),
+          Effect.orElseSucceed(() => null),
+        );
+      if (!relative || relative === "." || !selected.isCurrent()) return history;
+      filePath = relative;
+    }
     const [reply] = yield* contributions(
       features,
       CodeLineageEvidence,
       { environmentId, projectId, threadId },
-      { filePath: history.path, ...(repositoryId && { repository: repositoryId }) },
+      { filePath, ...(repositoryId && { repository: repositoryId }) },
       principal,
       current,
       pluginId,
@@ -401,10 +436,13 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
     const result = reply?.value;
     if (
       !result ||
-      result.filePath !== history.path ||
+      result.filePath !== filePath ||
       result.repository !== repositoryId ||
       result.edits.some(
-        (edit) => edit.owner.threadId !== threadId || edit.filePath !== history.path,
+        (edit) =>
+          edit.owner.threadId !== threadId ||
+          (edit.filePath !== filePath &&
+            !(edit.action === "rename" && edit.previousPath === filePath)),
       )
     )
       return history;
@@ -417,7 +455,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
     const edits = result.edits.slice(0, 10).map((edit) => {
       const names = new Set<string>();
       for (const hunk of edit.hunks) {
-        if (!verified || hunk.state !== "matched") continue;
+        if (!verified || edit.filePath !== filePath || hunk.state !== "matched") continue;
         for (const change of hunk.symbolChanges) {
           for (const id of change.symbolIds) {
             const name = symbols.get(id);

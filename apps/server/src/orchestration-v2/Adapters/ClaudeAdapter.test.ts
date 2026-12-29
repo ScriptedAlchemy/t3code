@@ -481,7 +481,7 @@ const yieldTicks = (ticks: number): Effect.Effect<void> =>
     for (let tick = 0; tick < ticks; tick++) yield* Effect.yieldNow;
   });
 
-const PLUGIN_DATA_TOOL = "t3_plugin_example__notes_forget";
+const PLUGIN_DATA_TOOL = "t3_p_example__notes_forget";
 const makeMcpSession = (
   threadId: ThreadId,
   overrides: Partial<McpProviderSession.McpProviderSessionConfig> = {},

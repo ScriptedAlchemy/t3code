@@ -271,6 +271,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         assert.include(result.matches[1], {
           snippet: "original related",
           relatedBy: "example/recall",
+          quality: 0,
         });
         const palette = yield* search.search(
           { projectIds: [projectId], query: request.query },

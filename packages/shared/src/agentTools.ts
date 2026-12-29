@@ -9,7 +9,7 @@ import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 // A path separator is "__". The single "_" before a local ID is always followed by a
 // letter. Escape punctuation inside path components so nested plugins cannot claim a parent's tool.
 const featureToolPrefix = (pluginId: string) =>
-  `t3_plugin_${pluginId.replaceAll("_", "_1").replaceAll(".", "_0").replaceAll("/", "__")}_`;
+  `t3_p_${pluginId.replaceAll("_", "_1").replaceAll(".", "_0").replaceAll("/", "__")}_`;
 
 /** Stable across releases. Preserve ordinary local IDs, including suffixes used for discovery. */
 export const featureToolName = (pluginId: string, localId: string): string =>
