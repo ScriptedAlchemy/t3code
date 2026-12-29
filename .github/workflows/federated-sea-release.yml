@@ -36,8 +36,8 @@ on:
       - apps/server/package.json
       - apps/server/scripts/cli.ts
       - apps/server/scripts/cliExecutableTarget.ts
+      - apps/server/scripts/cliNodeBinary.ts
       - apps/server/rslib.config.ts
-      - apps/server/tsdown.config.ts
       - apps/server/src/bootstrap.ts
       - apps/server/src/os-jank.ts
       - apps/server/src/plugins/**

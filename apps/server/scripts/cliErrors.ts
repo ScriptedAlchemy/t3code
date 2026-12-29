@@ -70,3 +70,18 @@ export class ServerCliBootstrapTooLargeError extends Schema.TaggedError<ServerCl
     return `${this.bootstrapPath} is ${this.bytes} bytes. The CLI was bundled into the executable bootstrap; keep ./binMain.ts external.`;
   }
 }
+
+export class ServerCliNodeBinaryError extends Schema.TaggedError<ServerCliNodeBinaryError>()(
+  "ServerCliNodeBinaryError",
+  {
+    platform: Schema.String,
+    arch: Schema.String,
+    nodeVersion: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    const detail = this.cause instanceof Error ? this.cause.message : String(this.cause);
+    return `Failed to prepare Node ${this.nodeVersion} for ${this.platform}-${this.arch}: ${detail}`;
+  }
+}

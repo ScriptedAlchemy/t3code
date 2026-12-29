@@ -26,7 +26,6 @@ on:
       - apps/server/package.json
       - apps/server/tsconfig.json
       - apps/server/rslib.config.ts
-      - apps/server/tsdown.config.ts
       - scripts/check-project-index-search.ts
       - scripts/mobile-behavior/environment.ts
       - apps/server/scripts/check-live-vault.ts

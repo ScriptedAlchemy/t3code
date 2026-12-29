@@ -83,8 +83,9 @@ To find such losses, list the lines the fork added since the merge base that are
 
 Review changes to upstream’s Vite+ configs alongside each package’s scripts. Carry new entries,
 externals, build flags and copy steps into the corresponding Rsbuild or Rslib config. Keep the
-Node executable settings in the server’s tsdown config. Port task dependencies to the consuming
-package’s pnpm script and update the build order model when that graph changes. Port diagnostic
-and formatting changes to the standalone Oxlint and Oxfmt configs and staged commands to Rstack.
-Avoid a merge driver that silently accepts either side. The upstream config may introduce a new
-runtime dependency even when the package manifest merges cleanly.
+Node executable settings in the server’s Rslib config and CLI build script. Port task
+dependencies to the consuming package’s pnpm script and update the build order model when that
+graph changes. Port diagnostic and formatting changes to the standalone Oxlint and Oxfmt configs
+and staged commands to Rstack. Avoid a merge driver that silently accepts either side. The
+upstream config may introduce a new runtime dependency even when the package manifest merges
+cleanly.
