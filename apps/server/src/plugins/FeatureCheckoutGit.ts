@@ -711,11 +711,21 @@ const make = Effect.gen(function* () {
               "isolated",
               { onStdoutChunk: scanner.write },
             ),
+            // After a checkout is copied, diff-files can report every file as modified.
+            // Status checks the contents and --no-optional-locks keeps the refresh in memory.
             run(
               checkout,
-              [...config, "diff-files", "--name-only", "-z", "--ignore-submodules=all"],
+              [
+                ...config,
+                "status",
+                "--porcelain=v2",
+                "--no-renames",
+                "--untracked-files=no",
+                "--ignore-submodules=all",
+                "-z",
+              ],
               LISTING_BYTES,
-            ),
+            ).pipe(Effect.map(changedPaths)),
             run(
               checkout,
               [...config, "check-attr", "--stdin", "-z", ...CONVERTING_ATTRIBUTES],
@@ -732,14 +742,17 @@ const make = Effect.gen(function* () {
           matches.stderr !== "" ||
           matches.stderrTruncated ||
           !scanner.complete() ||
-          !complete(changed) ||
+          changed.partial ||
           !complete(attributes)
         )
           return yield* unavailable;
         // These reads opened the index one by one. It must have held the same files throughout.
         if ((yield* list).stdout !== listing.stdout) return yield* unavailable;
 
-        const differs = new Set([...scanner.unsearched, ...records(changed.stdout, "\0")]);
+        const differs = new Set(scanner.unsearched);
+        for (const change of changed.changes) {
+          if (change.working !== ".") differs.add(change.path);
+        }
         const values = records(attributes.stdout, "\0");
         if (values.length !== files.length * CONVERTING_ATTRIBUTES.length * 3)
           return yield* unavailable;

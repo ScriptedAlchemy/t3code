@@ -360,6 +360,10 @@ it.live.each(["C", "C.UTF-8"])("selects the same search candidates in locale %s"
     yield* write("staged.ts", "plugins\n");
     yield* git("add", "staged.ts");
     yield* fs.remove(marker, { force: true });
+    // A copied checkout can have stale index timestamps even on files with no edits.
+    yield* fs.utimes(path.join(root, "star.ts"), 1_700_000_000, 1_700_000_000);
+    const index = path.join(root, ".git", "index");
+    const before = yield* fs.readFile(index);
 
     const reader = api.bind(root, { verify: Effect.void, association: {} });
     const result = yield* reader.search([
@@ -386,6 +390,7 @@ it.live.each(["C", "C.UTF-8"])("selects the same search candidates in locale %s"
       "edited.ts",
       "wide.txt",
     ]);
+    expect(yield* fs.readFile(index)).toEqual(before);
     expect(yield* fs.exists(marker)).toBe(false);
 
     // Objects that Git cannot read must not look like files without a match.
