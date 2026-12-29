@@ -24,7 +24,10 @@ import { msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { type Marked, MarkedText, translatableMessage } from "../errors/translatable.ts";
-import { EXTERNAL_HISTORY_PLUGIN_ID } from "../externalHistory/index.ts";
+import {
+  EXTERNAL_HISTORY_PLUGIN_ID,
+  EXTERNAL_HISTORY_SCREEN_ID,
+} from "../externalHistory/index.ts";
 import { executeFeatureCommand } from "../rpc/featureCommands.ts";
 import { invokeFeatureOperation } from "../rpc/featureOperations.ts";
 import { createCommandPermissions } from "../state/commandPermissions.ts";
@@ -113,6 +116,15 @@ export function pluginHostSurface(
     }),
   };
 }
+
+/** The server searches history for agents, but its release gives this app no screen to search from. */
+export const externalHistoryNeedsUpdate = (
+  config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
+): boolean =>
+  config?.environment.capabilities.externalHistory === 1 &&
+  !pluginHostSurface(config, EXTERNAL_HISTORY_PLUGIN_ID).screens.some(
+    ({ localId }) => localId === EXTERNAL_HISTORY_SCREEN_ID,
+  );
 
 /** Give a screen's component this key, so it starts empty when its permission changes. */
 export const pluginScreenAccessKey = ({ source }: Pick<PluginScreen, "source">): string =>

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
+import {
+  EXTERNAL_HISTORY_PLUGIN_ID,
+  externalHistoryUpdateNotice,
+} from "@t3tools/client-runtime/externalHistory";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -17,6 +20,7 @@ import {
   settlePluginForm,
 } from "@t3tools/client-runtime/pluginCatalog/forms";
 import {
+  externalHistoryNeedsUpdate,
   pluginHostSurface,
   pluginSurfaceUsesProjects,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
@@ -175,6 +179,7 @@ function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentI
             : m(msg("This connection cannot change environment settings."))
       }
     >
+      {externalHistoryNeedsUpdate(config) ? <Note>{m(externalHistoryUpdateNotice)}</Note> : null}
       <ToggleRow
         title={m(msg("Allow external history search"))}
         value={config.settings.externalHistory.enabled}

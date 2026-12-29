@@ -10,7 +10,7 @@ Then turn on **Allow external history search** for that environment:
 - On mobile, select the environment under **LCM: external history**.
 - In the Nitro mobile trial, open **External history** in the plugin list.
 
-To search on any client, open **External history** in **Settings → Plugins** and choose **Search external history**. The search covers the selected server's sources, including when you connect remotely. This screen is in English.
+To search on any client, open **External history** in **Settings → Plugins** and choose **Search external history**. The search covers the selected server's sources, including when you connect remotely. If search is missing on an older server, update T3 Code on that server and then update the External history plugin.
 
 External history finds supported agent conversations automatically. You never enter a path, and local transcript discovery does not need an enabled provider. Choose a source, enter text, and search. Open the screen again to check for newly available stores.
 

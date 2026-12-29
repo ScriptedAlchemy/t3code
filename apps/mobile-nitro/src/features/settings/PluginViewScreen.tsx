@@ -1,6 +1,13 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  EXTERNAL_HISTORY_PLUGIN_ID,
+  externalHistoryNeedsPlugin,
+  externalHistoryPluginNotice,
+  externalHistoryUpdateNotice,
+} from "@t3tools/client-runtime/externalHistory";
+import {
+  externalHistoryNeedsUpdate,
   pluginHostSurface,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
@@ -54,11 +61,19 @@ export function PluginViewScreen() {
   );
   if (screen)
     return <ScreenBody key={pluginScreenAccessKey(screen)} params={params} screen={screen} />;
+  // Saved history links open here directly, also on a server that can't show the search.
+  const isHistory = params.pluginId === EXTERNAL_HISTORY_PLUGIN_ID;
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar itemStyle="standard" title={{ text: m(msg("Plugin")) }} />
       <SettingsPage>
-        <Note>{m(msg("This screen isn't available. Check that the plugin is running."))}</Note>
+        <Note>
+          {isHistory && externalHistoryNeedsUpdate(config)
+            ? m(externalHistoryUpdateNotice)
+            : isHistory && externalHistoryNeedsPlugin(config)
+              ? m(externalHistoryPluginNotice)
+              : m(msg("This screen isn't available. Check that the plugin is running."))}
+        </Note>
       </SettingsPage>
     </View>
   );

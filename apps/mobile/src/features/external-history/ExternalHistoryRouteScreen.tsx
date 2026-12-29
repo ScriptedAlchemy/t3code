@@ -2,7 +2,9 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import {
   EXTERNAL_HISTORY_PLUGIN_ID,
   externalHistoryPluginNotice,
+  externalHistoryUpdateNotice,
 } from "@t3tools/client-runtime/externalHistory";
+import { externalHistoryNeedsUpdate } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -83,7 +85,11 @@ export function ExternalHistoryRouteScreen({
               <SettingsRow
                 icon={installed ? "puzzlepiece.extension" : "exclamationmark.triangle"}
                 label={gt`Open the plugin on ${{ environment: environment.label }}`}
-                {...(installed ? {} : { value: m(externalHistoryPluginNotice) })}
+                {...(!installed
+                  ? { value: m(externalHistoryPluginNotice) }
+                  : externalHistoryNeedsUpdate(config)
+                    ? { value: m(externalHistoryUpdateNotice) }
+                    : {})}
                 valuePosition="below"
                 onPress={() =>
                   navigation.navigate("SettingsPlugin", {

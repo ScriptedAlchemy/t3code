@@ -4772,26 +4772,40 @@ it("a tool call's start and finish reach the timeline without rendering the chat
       } as never,
     } as never);
 
-  const delivered = () =>
-    appAtomRegistry
-      .get(
-        environmentThreadDetails.quietVisibleTurnItemsAtom(
-          scopeThreadRef(ENVIRONMENT_ID, thread.id),
-        ),
-      )
-      .map((row) => [row.item.id, row.item.status]);
-  // The first tool row releases what the open thread still holds; the count starts after it.
-  command("warm-up", 2, "running");
-  command("warm-up", 2, "completed");
-  await rs.waitFor(() => expect(delivered()).toContainEqual(["warm-up", "completed"]));
+  const items = environmentThreadDetails.quietVisibleTurnItemsAtom(
+    scopeThreadRef(ENVIRONMENT_ID, thread.id),
+  );
+  // The subscription delivers events asynchronously. Flush React's work for each batch
+  // before resetting or reading the render count.
+  const deliver = (last: string, send: () => void) =>
+    act(async () => {
+      const delivered = Promise.withResolvers<void>();
+      const unsubscribe = appAtomRegistry.subscribe(items, (rows) => {
+        if (rows.some(({ item }) => item.id === last && item.status === "completed")) {
+          delivered.resolve();
+        }
+      });
+      try {
+        send();
+        await delivered.promise;
+      } finally {
+        unsubscribe();
+      }
+    });
+  await deliver("warm-up", () => {
+    command("warm-up", 2, "running");
+    command("warm-up", 2, "completed");
+  });
+  await expect.element(page.getByText("Ran pwd")).toBeVisible();
   const renders = rs.mocked(deriveTimelineWorking);
   renders.mockClear();
 
-  for (const [index, id] of ["first", "second"].entries()) {
-    command(id, index + 3, "running");
-    command(id, index + 3, "completed");
-  }
-  await rs.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
+  await deliver("second", () => {
+    for (const [index, id] of ["first", "second"].entries()) {
+      command(id, index + 3, "running");
+      command(id, index + 3, "completed");
+    }
+  });
   await expect.element(page.getByText("Ran ls")).toBeVisible();
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
 });
