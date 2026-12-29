@@ -616,9 +616,12 @@ describe("feature tool dispatch", () => {
         expect(() => compilePair(release.pluginId, "read_note")).toThrow(/conflicts/);
         const longest = compilePair("tracedecay/workspace", "compare-thread-activity")[1]!;
         expect(("mcp__t3-code__" + longest.name).length).toBe(64);
-        expect(() => compilePair("tracedecay/workspace", "compare-thread-activity2")).toThrow(
-          /50 characters/,
-        );
+        const shortened = compilePair("anotherteam/workspace", "compare-thread-activity")[1]!;
+        expect(("mcp__t3-code__" + shortened.name).length).toBeLessThanOrEqual(64);
+        expect(shortened.name).toMatch(/^t3_p_[\w-]+_compare-thread-activity$/);
+        expect(() =>
+          compilePair("anotherteam/workspace/very-long-plugin-name", "read_note"),
+        ).toThrow(/conflicts/);
         const call = request("local");
         for (const [args, code] of [
           [{ ...call, input: {} }, "invalid-input"],

@@ -38,8 +38,14 @@ describe("feature tool names", () => {
       ["team/plugin.sub", "tool"],
       ["team/plugin", "sub.tool"],
       ["team/plugin", "sub_0tool"],
+      ["anotherteam/workspace", "compare-thread-activity"],
+      ["anotherteam/workspace/sub", "compare-thread-activity"],
+      ["anotherteam/workspace", "a" + ".".repeat(31)],
+      ["anotherteam/workspace", "a" + "_0".repeat(15) + "."],
     ] as const) {
       const name = featureToolName(plugin, localId);
+      expect(name).toMatch(/^t3_p_[\w-]+$/);
+      expect(name.length).toBeLessThanOrEqual(50);
       expect(names.has(name)).toBe(false);
       names.add(name);
       expect(approvedFeatureToolId(plugin, name)).toBe(localId);

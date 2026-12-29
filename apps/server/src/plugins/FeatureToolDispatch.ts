@@ -126,11 +126,6 @@ export function compileFeatureTools(
   const tools: FeatureToolBinding[] = [];
   for (const declaration of release.tools ?? []) {
     const name = featureToolName(release.pluginId, declaration.localId);
-    // Codex hashes the action if the server-qualified name exceeds 64 characters.
-    if (`mcp__t3-code__${name}`.length > 64)
-      throw new Error(
-        `Feature tool '${name}' exceeds 50 characters (64 including the MCP server prefix). Shorten the plugin or tool ID.`,
-      );
     if (names.has(providerName(name)))
       throw new Error(`Feature tool '${name}' conflicts with another registered tool.`);
     names.add(providerName(name));

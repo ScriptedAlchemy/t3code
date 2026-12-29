@@ -1,6 +1,13 @@
 # Extend an existing T3 service
 
-Trace a representative request from the caller to the canonical read and back. Write down the owning environment, project, thread or checkout, required grants, already available result, change budget and fallback. Identify every transport that uses the service. A WebSocket client and an agent may take different routes.
+Find the native service where the authorized request and the original result are both available. Extend that service so its callers share the same behavior. Trace each caller separately to catch differences in permissions and pagination.
+
+## Discover implementations at runtime
+
+1. Declare what the remote implements in its release. Keep the operation's `localId`, version, scope, and access stable across producers. Use `pluginId` for attribution and explicit selections.
+2. Follow [FeatureRuntime](../../../../apps/server/src/plugins/FeatureRuntime.ts) through [Module Federation loading](../../../../apps/server/src/plugins/nodeArtifact.ts) and `featurePlugin.activate`. The host matches registered handlers to declarations. Inspect `catalog` at call time or subscribe to `catalogChanges` for a live list. A release can still be starting when T3 first lists it.
+3. For native evidence reads, follow [NativeEvidence.contributions](../../../../apps/server/src/plugins/NativeEvidence.ts). Match available entries by the operation contract. Apply the user's choice when the call needs one provider. Pass the matched plugin ID, release ID, and activation generation to `invoke` with the authenticated principal and host-resolved scope. Never accept a caller-supplied grant.
+4. Bound concurrent calls, time, and result size. Decode the reply and check the request ID, current session, and activation again. Reject stale replies. Attribute accepted evidence to the matched entry. Do not branch on a producer name, import its package, or route the call through a second MCP server.
 
 ## Choose how results compose
 
@@ -23,20 +30,25 @@ These hooks are versioned in this fork. Check the target SDK and host call sites
 
 For code search, [selection](../../../../apps/server/src/plugins/IntelligencePlugins.ts) requires a thread read named `code-query` v1 and a worker named `project` with resource `engine`. Enable **Code search in drafts and threads** in Settings → Plugins and restart the owning environment. A nonempty `T3CODE_PROJECT_CODE_PLUGIN` overrides the choice. Setting `T3CODE_FEATURE_PLUGINS`, even to an empty string, bypasses the saved selection. Exercise the caller's own checkout without IDs and a linked project with explicit IDs.
 
-## Walk one hook through the stack
+## Add evidence to thread search
 
-Take a saved decision that should help someone find a conversation. A separate search command would require people to choose the right index. Instead, start with a normal search that misses because the decision and source use different words.
+Find a saved decision whose wording differs from the original message. Use the ordinary search action throughout. Reuse T3's cache, scope, identifiers, and navigation.
 
-1. In the release descriptor declare the project read `{ localId: "thread-search-evidence", version: "1", scope: "project", access: "read" }`. The operation ID is part of the host contract. Keep the descriptor readable by the packer without the running remote. Declare `evidence: { version: "3", projectThreads: true }` if the handler reads other threads.
-2. In the Node remote import `ThreadSearchEvidence` from `t3_api/feature-evidence` and `implementFeatureOperation` from `t3_api/feature-server`. Register the implementation in `featurePlugin.activate`. For the handler, read the selected project's enabled records, verify each citation, and return at most the requested number of matches. See [TraceDecay's producer](https://github.com/ScriptedAlchemy/tracedecay/blob/77872b39f9478b6a5b791dc7c4e383f69aca5b55/plugin/t3/src/threadSearch.ts) and the [wire format](../../../../docs/operations/federated-provider-pilot.md#contribute-sources-to-thread-search).
-   Official remotes use `t3_api`. TraceDecay builds against a pinned `@t3tools/plugin-api` SDK. For a hook newer than that SDK it declares the matching [operation and codecs](https://github.com/ScriptedAlchemy/tracedecay/blob/77872b39f9478b6a5b791dc7c4e383f69aca5b55/plugin/t3/src/lcm/projectDefinition.ts) locally. Check that both sides still agree in a paired test.
-3. Follow the host through [the agent handler](../../../../apps/server/src/mcp/toolkits/thread/handlers.ts), [WebSocket service](../../../../apps/server/src/ws.ts) and [the common binding](../../../../apps/server/src/plugins/ThreadSearchEvidence.ts). Observe the operation ID at dispatch. Verify the original message, item ID and provider attribution at the caller. Use the same query after disabling recall or editing the source. The extra hit should disappear, and literal matches should retain their order.
-4. Verify there is one search action in the agent catalog. Count how often T3 invoked the operation, how often it returned usable evidence and how often the evidence reached a result. If any count is zero, trace that stage before changing a prompt.
+1. Declare `{ localId: "thread-search-evidence", version: "1", scope: "project", access: "read" }` in the release. Add `evidence: { version: "3", projectThreads: true }` if the handler reads other threads.
+2. In the Node remote, import [ThreadSearchEvidence](../../../../packages/plugin-api/src/featureEvidence.ts) from `t3_api/feature-evidence` and `implementFeatureOperation` from `t3_api/feature-server`. Return `implementFeatureOperation(ThreadSearchEvidence, handler)` among the handlers from `featurePlugin.activate`. No tool declaration is needed.
+3. Read enabled records for the scoped project. For each verified citation return `{ threadId, messageId, digest }` in `matches`, up to the requested limit. Hash the full `JSON.stringify(message.text)` with SHA-256. The host supplies the snippet.
+4. Run an unquoted search in one project with room for more hits and no cursor. Omit `source` on the [agent request](../../../../apps/server/src/mcp/toolkits/thread/handlers.ts). Trace that request and the [WebSocket request](../../../../apps/server/src/ws.ts) through [bindThreadSearch](../../../../apps/server/src/plugins/ThreadSearchEvidence.ts). Check which releases ran, which citations passed validation, and what the caller received.
+5. Compare with [the native search test](../../../../apps/server/src/orchestration-v2/ThreadSearch.test.ts). Literal hits retain their order. A related hit shows the original snippet with `relatedBy` set to the plugin ID. A changed digest, another project's message, or a failed provider adds nothing.
+
+### Know what TraceDecay supplies
+
+[TraceDecay's search handler](https://github.com/ScriptedAlchemy/tracedecay/blob/77872b39f9478b6a5b791dc7c4e383f69aca5b55/plugin/t3/src/threadSearch.ts) finds message citations in saved facts and summaries. Its [LCM reader](https://github.com/ScriptedAlchemy/tracedecay/blob/77872b39f9478b6a5b791dc7c4e383f69aca5b55/plugin/t3/src/lcm/projectRead.ts) also returns cited summaries through `thread-read-evidence`. Compare the producer's [local codecs](https://github.com/ScriptedAlchemy/tracedecay/blob/77872b39f9478b6a5b791dc7c4e383f69aca5b55/plugin/t3/src/lcm/projectDefinition.ts) with the target SDK when versions differ.
+
+LCM [selects messages](https://github.com/ScriptedAlchemy/tracedecay/blob/77872b39f9478b6a5b791dc7c4e383f69aca5b55/plugin/t3/src/lcm/turnEvidence.ts). Neither hook accepts raw tool output. To make tool results discoverable in native search, first check the host's activity reads and privacy filters. If a hook is missing, extend the native contract with verifiable item references. Keep exact activity reads intact. A separate search tool leaves ordinary search unchanged.
 
 ## When the SDK needs a new hook
 
 1. Start with a plugin-free test of the existing action. Identify the smallest input the plugin needs and the exact output the host can validate. Prefer references over raw transcript, diff or secret payloads. Define compatible optional wire fields in [contracts](../../../../packages/contracts/src/) when clients see the change.
 2. Put typed declarations and codecs in [plugin-api](../../../../packages/plugin-api/src/). Reuse a versioned operation if it fits. For a new capability, follow it through release validation, compatibility checks, activation, catalog projection and the owning service. Add public exports to the correct targets in [federation.ts](../../../../packages/plugin-api/src/federation.ts) when necessary.
-3. Call the active release through [FeatureRuntime](../../../../apps/server/src/plugins/FeatureRuntime.ts) with a host-selected operation and authenticated scope. [NativeEvidence](../../../../apps/server/src/plugins/NativeEvidence.ts) shows bounded fan-out and release checks. Keep product-specific imports and switches in the producer. T3 can transport the resulting action through its existing MCP server.
-4. Recheck access, release generation, scope and freshness after asynchronous work. Bind cancellation to the request and activation. Handle late startup, timeout, malformed data and withdrawal. Limit expensive reads to the active surface. Never index all sidebar rows on render.
-5. Exercise the producer and a second fixture with different IDs, including no declared agent tool. Test an older host and an older producer where compatibility is promised. Update examples, public guidance and discovery tests together.
+3. Bind the hook in the owning service. Limit work to the current request, propagate cancellation, and preserve the native response on optional failures. Verify that existing MCP, WebSocket, and scheduled callers see the intended result.
+4. Run the [discovery check](verify-features.md#prove-discovery-with-one-host-build) without a plugin tool. Test older hosts and producers where compatibility is promised. Update public guidance and examples with the contract.

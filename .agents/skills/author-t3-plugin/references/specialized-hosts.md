@@ -1,12 +1,14 @@
 # Providers, vaults and previews
 
-Choose the loader by who owns the action. The feature SDK export covers feature development. Driver and vault implementations need their own public interfaces and compatible host fixtures.
+Choose the loader that owns the action. Check each driver's or vault's public interface and host fixture.
 
 ## Extend a model provider
 
+CPA 3.2.0 prepares an existing Codex or Claude Code account to use CLIProxyAPI. T3's [usage service](../../../../apps/server/src/usage/UsageLimitSources.ts) reads hub limits and handles reset credits. Check that the target host has the built-in reader before upgrading. Keep the routing key separate from the hub management key. Verify hub usage with CPA disabled, then enable CPA and verify that only the selected account changes route.
+
 - **Change how an existing account starts.** Use a [format 2 provider release](../../../../packages/plugin-api/src/release.ts) with a [preparation](../../../../packages/plugin-api/src/providerPreparation.ts). Declare driver kinds, opt-in, order and the exact config fields and environment names used. Return a limited patch. T3 retains the saved configuration. Version 2 of the preparation supports settings and presets. Verify the [selected account](../../../../docs/operations/federated-provider-pilot.md#route-one-account-through-an-external-plugin), an unselected one and cancellation during startup. Keep secrets out of preset labels, errors and telemetry.
 - **Add a driver.** Start from the [provider fixture](../../../../examples/provider-fixture/src/). Publish a matching Node driver and browser client as `providerPlugin` with one `provider.json`. Match the host API, Effect version, driver identity and ownership. A settings-only fixture proves discovery and persistence. For a working driver exercise send, stream, steer, stop, resume, failure and restart against a test account. Check [availability after disabling or changing a release](../../../../docs/operations/federated-provider-pilot.md#availability-saved-accounts-and-release-changes).
-- **Show account limits.** Check the accepted `usageLimitSources` in the release schema first. Currently it permits `cliproxy`. The [reader contract](../../../../packages/plugin-api/src/usageLimitSource.ts) describes the data and lifetime. Keep unsupported sources explicit. Model generation by a feature uses the [host's generation service](server-features.md), which already has user policy and budgets.
+- **Supply a usage reader.** Only claim `usageLimitSources` if replacing the host reader is the goal. The [release schema](../../../../packages/plugin-api/src/release.ts) accepts only `cliproxy`. A claim needs a matching Node [implementation](../../../../packages/plugin-api/src/usageLimitSource.ts). Check [loading](../../../../apps/server/src/plugins/providerPlugins.ts) and the failure path. An enabled claim that fails to load leaves the reader unavailable.
 
 Verify the [published manifests](../../../../docs/operations/federated-provider-pilot.md#publish-a-remote), every chunk, browser origin, target selection and restart. Pairing to a server does not authorize that server to load browser code on a client.
 

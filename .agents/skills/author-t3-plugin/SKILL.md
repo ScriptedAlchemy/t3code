@@ -1,11 +1,15 @@
 ---
 name: author-t3-plugin
-description: Design, build, review or debug T3 Code Module Federation plugins and their host SDK hooks. Use for native feature integration, agent tools and skills, provider remotes, client contributions, settings, packaging or activation in T3 Code and external producers.
+description: Design, build, review, or debug T3 Code Module Federation plugins and SDK hooks. Use for runtime discovery, extending native T3 calls, agent tools and skills, provider remotes, client contributions, packaging, or activation.
 ---
 
 # Author a T3 Code plugin
 
-Start with the action people or agents already take. Find the T3 service that answers it, the UI or tool that calls it and the authority that owns the data. State what the plugin adds, how it is selected, and what the same action does when the plugin is off. Use the current checkout and the producer’s target release. A fork can have hooks that upstream lacks.
+Start with the action a user or agent already takes. Trace the caller to the service that owns the answer. Describe what the plugin adds to that call and what the caller sees when the plugin is absent.
+
+## Check for overlap first
+
+Compare the target T3 release with the fork, upstream, and the producer. Follow the action through renames and refactors. Check the removal commit before recreating missing code. Leave deliberate removals alone unless the user wants the behavior back. If T3 now covers the action, reuse it. Keep only the missing behavior in the plugin, as in [CPA account preparation](references/specialized-hosts.md#extend-a-model-provider).
 
 ## Choose the smallest contract
 
@@ -18,12 +22,11 @@ Start with the action people or agents already take. Find the T3 service that an
 | Add a model driver, adapt an existing account, read usage limits, supply a vault or extend previews | [Providers, vaults and previews](references/specialized-hosts.md) |
 | Build, install, debug missing behavior, update or roll back                                         | [Release verification](references/verify-features.md)             |
 
-## Work from the host out
+## Extend the call through Module Federation
 
-1. **Trace one round trip.** Follow the native caller through authorization, storage or cache and response rendering. Check the server, WebSocket client, agent and scheduled task paths that actually exist. Compare the corresponding upstream path when changing the fork. Reuse T3’s identifiers, pagination, checkout selection and navigation.
-2. **Separate ownership.** T3 owns grants, session lifetime, user choices, original records and platform controls. The remote owns its algorithm, derived state and presentation. Prefer a typed JavaScript operation behind the native action. Reserve a new agent tool for an independently useful action. A skill can teach a workflow, but it cannot register or authorize a capability.
-3. **Build one vertical slice.** Start with the closest working producer. Keep official plugin code in [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) and an independently distributed companion in its own repository, such as [TraceDecay](https://github.com/ScriptedAlchemy/tracedecay/tree/master/plugin/t3). Use T3’s [examples](../../../examples/) for host fixtures. If the SDK lacks a hook, add the narrow reusable contract in T3 and exercise it with a fixture before depending on it in the remote.
-4. **Match the running host.** Check [release admission](../../../packages/plugin-api/src/featureRelease.ts), including `isHostedFeatureRelease`, and [runtime exports by target](../../../packages/plugin-api/src/federation.ts). A valid manifest or a successful type import alone cannot prove the host will load the implementation. Preserve plugin IDs, give new containers unique names and publish changed code under a new release ID.
-5. **Demonstrate the difference.** Use the [verification recipe](references/verify-features.md) with a trusted emitted artifact and an isolated home. Trigger the same native action with the plugin off, on, failing and restored. Verify the added result, the unchanged host behavior and the absence of duplicate calls. Include tested versions, surfaces, permissions, missing coverage and the disable or rollback path in the handoff.
+1. Trace authorization, storage, and rendering for each caller, including supported agent tools and scheduled tasks. T3 owns the original records, session, and grants. The remote owns its algorithm and derived state. Prefer a typed operation behind the existing action. Add a tool only for a distinct action.
+2. Keep the implementation in [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) or the independent producer, such as [TraceDecay](https://github.com/ScriptedAlchemy/tracedecay/tree/master/plugin/t3). If the host lacks a hook, [add a reusable contract](references/native-integration.md#when-the-sdk-needs-a-new-hook) with a [host fixture](../../../examples/). Ship that contract before relying on it.
+3. Check [release admission](../../../packages/plugin-api/src/featureRelease.ts), including `isHostedFeatureRelease`, and the target's [runtime exports](../../../packages/plugin-api/src/federation.ts). Discover compatible operations from active releases. Never hardcode a producer list in T3. Honor explicit user selections and host permission checks.
+4. [Verify discovery](references/verify-features.md#prove-discovery-with-one-host-build) with a trusted build in an isolated home. Show that an unfamiliar plugin can extend the same call without shipping a new T3 build. Report the host and producer versions, observed result, fallback, and untested clients.
 
 For a durable multi-thread workflow built with existing tools, see [t3-workflows](../../../skills/t3-workflows/SKILL.md).

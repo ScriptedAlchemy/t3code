@@ -1,4 +1,4 @@
 interface:
   display_name: "T3 Plugin Authoring"
-  short_description: "Extend T3 services and clients with federated plugins"
-  default_prompt: "Use $author-t3-plugin to find the native T3 extension point, integrate the plugin and verify it through the real host."
+  short_description: "Extend native T3 calls with federated plugins"
+  default_prompt: "Use $author-t3-plugin to extend an existing T3 call through Module Federation and verify that the host discovers the plugin at runtime."
