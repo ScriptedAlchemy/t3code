@@ -12,6 +12,7 @@
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
 - Hooks in delegation: model roles that plugins declare, the full model list that role setup reads, model comparison notes, and the thread policy that can refuse a task before it starts
+- The host side of approving each use of a secret and filling approved browser fields: `ApprovedSecretUse.ts`, `SecretUsePolicy.ts` and the `BrowserCredential` files. Upstream's one-use value, kept for up to 24 hours, is the default. The **Approve each secret use** plugin only declares the stricter rule. The host enforces it, so a plugin can neither loosen access nor see a value.
 
 Delegation itself is upstream's code. The fork's changes to it are these hooks and the fixes for
 agent tool calls, steering, Stop and restart below. They sit inside upstream's functions, so
@@ -29,6 +30,11 @@ bundled pstack, but the old `pstackEnabled` switch still turned the plugin off t
 bring that setting. Remove the check only once T3 Code refuses direct updates from Nightlies
 older than .587, the first that keeps the opt-out through a failed migration. No such limit
 exists yet.
+
+Installs from before the secret approval plugin always asked for each use. The host goes on asking
+there until the plugin has run once, so an update leaves no gap. `tla/secret-use-handover.tla.ts`
+checks the order. Updates can skip versions, so remove the hold in `SecretUsePolicy.ts` only once
+T3 Code refuses direct updates from Nightlies that predate it.
 
 ## Reconnecting a paired machine
 
@@ -93,7 +99,6 @@ upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `
 Keep these host responsibilities when taking upstream changes.
 
 - Mobile keeps unsent side questions and their attachments across a restart. Restore them only for the same user and thread.
-- Secret approval covers one use, including a browser field fill. Do not cache the grant for 24 hours.
 - Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
 - Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
 - Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.

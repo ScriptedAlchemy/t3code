@@ -75,6 +75,7 @@ import * as WorktreeBranches from "./WorktreeBranches.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
+import * as SecretUsePolicy from "../secrets/SecretUsePolicy.ts";
 import * as ApprovedSecretUse from "../secrets/ApprovedSecretUse.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -337,6 +338,7 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
+  Layer.provide(SecretUsePolicy.layer),
   Layer.provide(
     ApprovedSecretUse.layer.pipe(
       Layer.provide(

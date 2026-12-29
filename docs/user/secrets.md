@@ -75,7 +75,20 @@ Credential fields in Settings (provider env vars, source control tokens, usage k
 When an agent calls `request_secret`, T3 Code displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
 
 - Enter a value (or pick an external secret reference if configured and permitted) and click **Save securely**, or **Decline**.
-- The card never adds the value to conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours. A browser fill is different: see below.
+- The card never adds the value to conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
+- T3 Code keeps your answer for one use, for up to 24 hours. It reads an external reference when you answer.
+
+### Approve each use
+
+To approve every use of a vault secret instead, install **Approve each secret use** in
+**Settings → Plugins** on that environment and restart it. The plugin can only make access stricter,
+and it never sees a secret. After you disable it and restart, new requests are kept for one use again.
+The same happens if the plugin can't start, and its page then says so. A card that was already open
+keeps its rule.
+
+If you used T3 Code before this became a plugin, it goes on asking for each use after the update. It
+does so until the plugin has run once. To stop it, install the plugin, restart, then disable the
+plugin and restart again.
 
 When you answer a card with an external reference, the agent's current run has two minutes to use
 the approval. For tool delivery, the consuming tool selects the destination when it claims the
@@ -87,7 +100,7 @@ cancels the approval, and the agent has to ask again.
 A tool that receives the secret can still save it in its own settings, and file delivery still
 creates the private temporary file the card describes.
 
-An agent can also ask to fill one field in its browser. That card shows the website and the field,
+With the plugin, an agent can also ask to fill one field in its browser. That card shows the website and the field,
 and **Approve fill** fills it once without submitting the form. The website's own scripts see the
 value as soon as it is filled and may act on it. The agent can read it back from the page too, and a
 filled text or email field can then appear in the conversation through the agent's page snapshots.

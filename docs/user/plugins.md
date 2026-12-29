@@ -49,6 +49,12 @@ Enable the plugin to turn it back on, then restart that environment.
 To bring over older model choices and project notes, follow
 [the plugin's guide](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pstack#move-from-the-built-in-pstack).
 
+## Keep approving each secret after an update
+
+T3 Code used to ask for approval of every use of a vault secret. The **Approve each secret use**
+plugin now does that. After an update nothing changes until you install the plugin and it has run
+once. See [Approve each use](secrets.md#approve-each-use).
+
 ## Attach context from a plugin
 
 Some plugins add a search button to the composer on web and desktop. In an empty draft, your pick

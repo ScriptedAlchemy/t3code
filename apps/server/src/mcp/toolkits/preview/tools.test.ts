@@ -1,7 +1,7 @@
 import { expect, it } from "effect-rstest";
 import * as Tool from "effect/ai/Tool";
 
-import { PreviewToolkit } from "./tools.ts";
+import { PreviewCredentialToolkit, PreviewToolkit } from "./tools.ts";
 
 const schemaHasMultipleAllOfDescriptions = (schema: unknown): boolean => {
   if (!schema || typeof schema !== "object") return false;
@@ -17,7 +17,10 @@ const schemaHasMultipleAllOfDescriptions = (schema: unknown): boolean => {
 };
 
 it("exports provider-compatible object schemas", () => {
-  for (const tool of Object.values(PreviewToolkit.tools)) {
+  for (const tool of [
+    ...Object.values(PreviewToolkit.tools),
+    ...Object.values(PreviewCredentialToolkit.tools),
+  ]) {
     const schema = Tool.getJsonSchema(tool) as {
       readonly type?: unknown;
       readonly properties?: Readonly<Record<string, unknown>>;

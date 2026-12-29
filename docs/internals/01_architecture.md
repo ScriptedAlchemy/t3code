@@ -38,7 +38,9 @@ descriptor for unavailable ones. A desktop vault is never an implicit fallback f
 environment. Host authentication and bootstrap credentials are independent of the vault catalog.
 
 Selecting a secret, unlocking a vault and permission to consume a value are separate decisions. The
-host owns approval and delivers a value only to the approved consumer. Plugin code never sees
+host owns approval and delivers a value only to the approved consumer. A plugin can require approval
+of each use, but only by declaring it, so its code can neither grant access nor delay a refusal. A card
+keeps the rule it was opened under. Plugin code never sees
 approval state, and values stay out of plugin state, transcripts and ordinary RPC. An approval
 belongs to its original request, authenticated grantor and execution lifetime. The broker reads the
 driver afresh outside the thread command lock, so Stop still works, and keeps the approval active

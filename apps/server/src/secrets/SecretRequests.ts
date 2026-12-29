@@ -1,4 +1,4 @@
-// Typed answers and external approval metadata stay behind one-use refs; orchestration records only status.
+// Answers stay in the secret store behind one-use refs, or as approvals under SecretUsePolicy.
 // Consuming tools keep values out of transcripts, projections, clients and model context.
 // A `file` request instead moves its value to an owner-only file for the agent's own shell.
 // A secret the user pasted in chat goes straight to such a file, with no card.
@@ -35,6 +35,7 @@ import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
 import * as ApprovedSecretUse from "./ApprovedSecretUse.ts";
+import * as SecretUsePolicy from "./SecretUsePolicy.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -49,7 +50,7 @@ const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 const StoredCard = {
   projectId: Schema.String,
   savedAt: Schema.Number,
-  /** Absent on entries saved before the card was recorded; those cannot be closed. */
+  /** Only on entries saved under SecretUsePolicy, whose cards close when the value is used. */
   threadId: Schema.optionalKey(ThreadId),
   turnItemId: Schema.optionalKey(TurnItemId),
 };
@@ -115,6 +116,8 @@ export interface ConsumptionInput {
 export class SecretRequests extends Context.Service<
   SecretRequests,
   {
+    /** Whether a card opened now needs approval of each use. See SecretUsePolicy. */
+    readonly eachUse: Effect.Effect<boolean>;
     readonly answer: (
       input: SecretRequestAnswerInput,
       principal?: AuthenticatedSession,
@@ -170,6 +173,8 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  // Has already looked for the salt that this service creates below.
+  const policy = yield* SecretUsePolicy.SecretUsePolicy;
   const approvals = yield* ApprovedSecretUse.ApprovedSecretUse;
   const resolver = yield* SecretResolver.SecretResolver;
   const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -181,7 +186,9 @@ const make = Effect.gen(function* () {
   const refKey = yield* Mac.key(
     Mac.hmacSha256,
     new TextEncoder().encode(
-      Hex.encode(yield* store.getOrCreateRandom("secret-request-salt", 32).pipe(Effect.orDie)),
+      Hex.encode(
+        yield* store.getOrCreateRandom(SecretUsePolicy.SECRET_REQUEST_SALT, 32).pipe(Effect.orDie),
+      ),
     ),
   ).pipe(Effect.orDie);
   const refFor = (threadId: ThreadId, turnItemId: string, field?: string) =>
@@ -236,6 +243,9 @@ const make = Effect.gen(function* () {
     if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
+    // The card's own rule holds even if the plugin that asked for it is gone by now.
+    const eachUse =
+      item.browserUse !== undefined || item.useApproval === "each-use" || policy.eachUse();
     const complete = Effect.fn("SecretRequests.recordAnswer")(function* (
       values: ReadonlyArray<readonly [FieldName, string]> | undefined,
       approvalId?: string,
@@ -257,8 +267,9 @@ const make = Effect.gen(function* () {
             const encoded = yield* encodeStored({
               projectId: records.thread.projectId,
               savedAt,
-              threadId: input.threadId,
-              turnItemId: TurnItemId.make(item.id),
+              ...(eachUse
+                ? { threadId: input.threadId, turnItemId: TurnItemId.make(item.id) }
+                : {}),
               ...(approvalId === undefined ? { value: value! } : { approvalId }),
             }).pipe(Effect.orDie);
             // Typed values overwrite under answerLock, so a retry replaces what a failed attempt left.
@@ -346,10 +357,12 @@ const make = Effect.gen(function* () {
         );
     });
     if (input.answer.type === "reference") {
-      if (principal === undefined)
-        return yield* new SecretRequestError({ reason: "reference_unreadable" });
       if (item.fields !== undefined)
         return yield* new SecretRequestError({ reason: "fields_mismatch" });
+      if (!eachUse)
+        return yield* complete([[undefined, yield* readReference(input.answer.reference)]]);
+      if (principal === undefined)
+        return yield* new SecretRequestError({ reason: "reference_unreadable" });
       return yield* approve(principal, { reference: input.answer.reference });
     }
     // A value typed for a browser field is never stored: it lives in the approval until its one fill.
@@ -699,6 +712,12 @@ const make = Effect.gen(function* () {
         if (typeof saved.value !== "string")
           return yield* new SecretRequestError({ reason: "ref_unavailable" });
         if (!exists) yield* writeSecretFile(filesDir, file, saved.value);
+        if (saved.threadId === undefined) {
+          // One use: the file counts as delivered only once the stored copy is gone.
+          if (!(yield* removeLogged(storeName(ref))))
+            return yield* new SecretRequestError({ reason: "consume_failed" });
+          return file;
+        }
         // Expiry needs the card identity after restart. Replace the value with metadata only.
         const marker = yield* encodeStored({
           projectId,
@@ -839,7 +858,15 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, withConsumed, saveToFile, savePasted });
+  return SecretRequests.of({
+    eachUse: Effect.sync(policy.eachUse),
+    answer,
+    savedRef,
+    consume,
+    withConsumed,
+    saveToFile,
+    savePasted,
+  });
 });
 
 export const layer = Layer.effect(SecretRequests, make);
