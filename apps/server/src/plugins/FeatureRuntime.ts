@@ -246,9 +246,14 @@ export interface BoundRepositories {
   ) => Effect.Effect<Schema.Json, FeatureServiceError>;
 }
 
+/** `starting` covers every state in which a restart or a slow start decides it. */
+export type SecretUseState = "on" | "starting" | "off";
+
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
+    /** Whether a plugin that declares `secretUse` runs. A failed or disabled one is `off`. */
+    readonly secretUse?: () => SecretUseState;
     readonly historySearch?: () => HistorySearch | undefined;
     /** The history service depends on this runtime, so it supplies its reader once it has started. */
     readonly bindHistory?: (query: HistoryQueryRunner) => void;
@@ -1480,6 +1485,16 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     invokeEnvironmentService,
     bindHistory: (query) => {
       queryHistory = query;
+    },
+    secretUse: () => {
+      let state: SecretUseState = "off";
+      for (const { release, status } of starts.values()) {
+        if (release.secretUse === undefined) continue;
+        if (status === "active" && !closed) return "on";
+        // A changed selection waits for a restart, so nobody has turned this off yet.
+        if (closed || status === "changed" || isStarting(release.pluginId)) state = "starting";
+      }
+      return state;
     },
     historySearch: () => {
       const active = activations.get("t3/external-history");

@@ -87,6 +87,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   tools: unsupportedDeclaration,
   modelRoles: unsupportedDeclaration,
   modelEvaluation: unsupportedDeclaration,
+  secretUse: unsupportedDeclaration,
   skillPack: unsupportedDeclaration,
   finalizations: unsupportedDeclaration,
   subscriptions: unsupportedDeclaration,
@@ -177,6 +178,11 @@ const newerReleaseFields = {
     Schema.NonEmptyArray(FeatureToolDeclaration).check(Schema.isMaxLength(32)),
   ),
   modelEvaluation: Schema.optionalKey(Schema.Literal("1")),
+  /**
+   * While this release runs, the host asks for approval of each use of a secret. It is a restriction
+   * the host enforces. No value says "allow", and the plugin is never asked or shown a secret.
+   */
+  secretUse: Schema.optionalKey(Schema.Literal("each-use")),
   skillPack: Schema.optionalKey(PluginSkillPack),
   modelRoles: Schema.optionalKey(
     Schema.NonEmptyArray(PluginModelRole).check(
@@ -442,6 +448,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   )
     throw new Error("Only the model evaluations plugin can use the saved evaluation consent.");
   validateFeatureUiContributions(release.pluginId, release.contributions);
+  if (release.secretUse && release.format !== 29)
+    throw new Error("Approval of each secret use requires manifest format 29.");
   if (
     release.historySearch &&
     (release.format !== 29 || release.pluginId !== "t3/external-history")
@@ -528,6 +536,7 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.requiredServices === undefined &&
     release.optionalServices === undefined &&
     release.modelEvaluation === undefined &&
+    release.secretUse === undefined &&
     release.previews === undefined &&
     release.historySearch === undefined
   )

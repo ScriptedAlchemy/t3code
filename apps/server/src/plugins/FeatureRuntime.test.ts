@@ -1427,6 +1427,45 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("a plugin asks for approval of each secret use only while it runs or starts", () =>
+    Effect.gen(function* () {
+      const asking = {
+        ...release,
+        format: 29,
+        operations: [],
+        contributions: [],
+        secretUse: "each-use",
+      } satisfies FeaturePluginRelease;
+      const select = (enabled: boolean) => ({ format: 1, plugins: [{ enabled, release: asking }] });
+      expect((yield* build(fixture())).secretUse?.()).toBe("off");
+      expect((yield* build(fixture({ selected: select(false) }))).secretUse?.()).toBe("off");
+
+      const resume = yield* Deferred.make<void>();
+      let attempts = 0;
+      const scope = yield* Scope.make();
+      const runtime = yield* build(
+        fixture({
+          selected: select(true),
+          activate: Effect.suspend(() =>
+            ++attempts === 1
+              ? Effect.die("Fixture failure")
+              : Deferred.await(resume).pipe(Effect.as([])),
+          ),
+        }),
+      ).pipe(Scope.provide(scope));
+      yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
+      expect(runtime.secretUse?.()).toBe("off");
+      expect(yield* runtime.retry(release.pluginId)).toBe("started");
+      expect(runtime.secretUse?.()).toBe("starting");
+      yield* Deferred.succeed(resume, undefined);
+      yield* catalogWhere(runtime, ({ available }) => available);
+      expect(runtime.secretUse?.()).toBe("on");
+      // A card answered while the server stops must not fall back.
+      yield* Scope.close(scope, Exit.void);
+      expect(runtime.secretUse?.()).toBe("starting");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("a slow plugin starts once in the background and becomes available", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();

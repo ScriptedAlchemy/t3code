@@ -51,6 +51,7 @@ import {
   layerGrantor,
   layerWithThreadState,
 } from "../../testkit/SecretApprovalHarness.ts";
+import { layerSecretUse } from "../../testkit/SecretUse.ts";
 
 const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
@@ -125,6 +126,10 @@ const withService = <A, E>(
   options: {
     readonly threadId?: ThreadId;
     readonly delivery?: "file";
+    /** Whether a plugin asks for approval of each use. `false` is what upstream ships. */
+    readonly eachUse?: boolean;
+    /** The rule the card was opened under. */
+    readonly useApproval?: "each-use";
     readonly fields?: ReadonlyArray<{
       readonly name: string;
       readonly label: string;
@@ -278,6 +283,9 @@ const withService = <A, E>(
                   ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
                   ...(options.fields === undefined ? {} : { fields: options.fields }),
                   ...(options.browserUse === undefined ? {} : { browserUse: options.browserUse }),
+                  ...(options.useApproval === undefined
+                    ? {}
+                    : { useApproval: options.useApproval }),
                   secretStatus,
                   ...(secretEnd === undefined ? {} : { secretEnd }),
                 },
@@ -315,6 +323,7 @@ const withService = <A, E>(
     }).pipe(
       Effect.provide(
         SecretRequests.layer.pipe(
+          Layer.provide(layerSecretUse(options.eachUse ?? true)),
           Layer.provide(ApprovedSecretUse.layer),
           // The agent session's runtime builds the shared resolver over its own empty settings.
           Layer.provide(Layer.fresh(SecretResolver.layer)),
@@ -386,6 +395,76 @@ it.effect("a saved answer becomes a one-use ref, and the thread only learns it w
       assert.include(again.message, "already used");
     }),
   ),
+);
+
+const referenceAnswer = {
+  threadId,
+  turnItemId,
+  answer: { type: "reference", reference: { provider: vault, reference: "fake://github/token" } },
+} as const;
+
+it.effect("without a plugin, a reference is read when answered and kept for one use", () => {
+  const provider = fakeVault();
+  return withService(
+    ({ service, stored, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.answer(referenceAnswer, principal);
+        assert.equal(provider.state.reads, 1);
+        assert.deepEqual(
+          valuesOf(stored).map((row) => JSON.parse(row)),
+          [{ projectId, value: "ghp_from_vault", savedAt: 0 }],
+        );
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        yield* TestClock.setTime(SECRET_FILE_TTL_MS);
+        assert.equal(yield* consumeApproved(service, { ref, projectId }), "ghp_from_vault");
+        assert.deepEqual(valuesOf(stored), []);
+        // The card keeps saying "saved", as it does upstream.
+        assert.lengthOf(dispatched, 1);
+        const again = yield* consumeApproved(service, { ref, projectId }).pipe(Effect.flip);
+        assert.equal(again.reason, "ref_unavailable");
+      }),
+    { vault: provider, eachUse: false },
+  );
+});
+
+it.effect("a card opened under approval of each use keeps it after the plugin is gone", () => {
+  const provider = fakeVault();
+  return withService(
+    ({ service, stored }) =>
+      Effect.gen(function* () {
+        yield* service.answer(referenceAnswer, principal);
+        assert.equal(provider.state.reads, 0);
+        assert.isFalse(valuesOf(stored).some((value) => value.includes("ghp_from_vault")));
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        const outsider = yield* consumeApproved(service, { ref, projectId }).pipe(Effect.flip);
+        assert.equal(outsider.reason, "ref_unavailable");
+        assert.equal(yield* consumeApproved(service, { ref, projectId, caller }), "ghp_from_vault");
+      }),
+    { vault: provider, eachUse: false, useApproval: "each-use" },
+  );
+});
+
+it.effect("without a plugin, a file request leaves no stored copy or marker", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-default-" });
+    yield* withService(
+      ({ service, stored }) =>
+        Effect.gen(function* () {
+          yield* service.answer(referenceAnswer, principal);
+          const save = service.saveToFile({
+            threadId,
+            turnItemId,
+            destination: fileDestination(threadId, turnItemId),
+          });
+          const file = singleFile(yield* save);
+          assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
+          assert.deepEqual(valuesOf(stored), []);
+          assert.deepEqual(yield* save, { file });
+        }),
+      { delivery: "file", directory, eachUse: false },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a reference approval stores metadata and reads once at its live consumer", () => {
