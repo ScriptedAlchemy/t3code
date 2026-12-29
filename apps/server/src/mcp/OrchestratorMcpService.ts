@@ -3534,8 +3534,6 @@ const make = Effect.gen(function* () {
                 }),
               );
       let browserUse: BrowserCredentialBinding | undefined;
-      const useApproval = yield* secretRequests.eachUse;
-      const approvalPluginDown = yield* secretRequests.approvalPluginDown;
       const record = (
         secretStatus: "pending" | "cancelled",
         secretEnd?: OrchestrationV2SecretRequestEnd,
@@ -3563,8 +3561,6 @@ const make = Effect.gen(function* () {
             ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
-            ...(useApproval ? { useApproval: "each-use" as const } : {}),
-            ...(approvalPluginDown ? { approvalPluginDown } : {}),
             secretStatus,
             ...(secretEnd === undefined ? {} : { secretEnd }),
           })
@@ -3714,12 +3710,7 @@ const make = Effect.gen(function* () {
       }
       if (delivery === "file") {
         const saved = yield* secretRequests
-          .saveToFile({
-            threadId,
-            turnItemId,
-            caller: threadScope.thread,
-            destination: { kind: "secret-file", threadId, turnItemId },
-          })
+          .saveToFile({ threadId, turnItemId })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
         return { status, ...saved };
       }

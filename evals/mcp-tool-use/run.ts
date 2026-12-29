@@ -104,10 +104,7 @@ import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
-import {
-  PreviewCredentialToolkit,
-  PreviewToolkit,
-} from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
+import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
 import { ProjectCodeToolkit } from "../../apps/server/src/mcp/toolkits/projectCode/tools.ts";
@@ -638,7 +635,6 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   WorktreeToolkit,
   PullRequestsToolkit,
   PreviewToolkit,
-  PreviewCredentialToolkit,
   IssuesToolkit,
   DeviceToolkit,
   HtmlToolkit,
@@ -673,7 +669,7 @@ const installedFeatureTools = (features: ReadonlyArray<FeatureFixture> = []) =>
   features.flatMap((feature) => featureTools[feature]);
 // T3 gates these on the `preview` capability, which agent browser access decides.
 const PREVIEW_TOOLS = new Set(
-  [PreviewToolkit, PreviewCredentialToolkit, PreviewControlsToolkit].flatMap((toolkit) =>
+  [PreviewToolkit, PreviewControlsToolkit].flatMap((toolkit) =>
     Object.values(toolkit.tools).map((tool: Tool.Any) => tool.name),
   ),
 );

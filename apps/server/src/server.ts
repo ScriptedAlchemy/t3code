@@ -120,7 +120,6 @@ import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitio
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
-import * as SecretUsePolicy from "./secrets/SecretUsePolicy.ts";
 import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
@@ -901,20 +900,7 @@ const layerFeatureRuntime = FeatureRuntime.layer.pipe(
   ),
 );
 
-// Until this runs, every use of a secret needs approval.
-const layerSecretUseFollower = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const policy = yield* SecretUsePolicy.SecretUsePolicy;
-    yield* policy.follow(yield* FeatureRuntime.FeatureRuntime);
-  }),
-).pipe(
-  Layer.provideMerge(SecretUsePolicy.layer),
-  Layer.provide(ServerSecretStore.layer),
-  Layer.provide(layerFeatureRuntime),
-);
-
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  layerSecretUseFollower,
   ExternalHistory.layer.pipe(
     Layer.provide(ProjectionStoreV2.layer),
     Layer.provideMerge(layerFeatureRuntime),

@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
-import { secretApprovalPluginDownNotice } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PluginCatalog,
@@ -8,7 +7,7 @@ import type {
   PluginKind,
 } from "@t3tools/contracts/pluginCatalog";
 import type { ServerProviderPlugin } from "@t3tools/contracts/server";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { BotIcon, InfoIcon, PuzzleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -63,7 +62,6 @@ export function PluginNotices({
           ) : null}
         </Alert>
       ) : null}
-      {kind === undefined ? <SecretApprovalNotice environmentId={environmentId} /> : null}
       {catalog.restartRequired ? (
         <PluginRestartNotice
           environmentId={environmentId}
@@ -108,22 +106,6 @@ export function PluginNotices({
         </Alert>
       )}
     </>
-  );
-}
-
-/** An installed plugin that asks for approval of each secret use cannot run, so nothing asks. */
-export function SecretApprovalNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const messages = useMessages();
-  const pluginDown = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.secretApprovalPluginDown === true,
-  );
-  if (!pluginDown) return null;
-  return (
-    <Alert variant="warning">
-      <TriangleAlertIcon />
-      <AlertDescription>{messages(secretApprovalPluginDownNotice)}</AlertDescription>
-    </Alert>
   );
 }
 

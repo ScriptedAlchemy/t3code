@@ -66,7 +66,7 @@ export const SecretRequestAnswerInput = Schema.Struct({
       values: Schema.Record(Schema.String, TrimmedNonEmptyString),
     }),
     Schema.Struct({ type: Schema.Literal("decline") }),
-    /** Approve one live use through a configured provider; the host reads at consumption. */
+    /** Resolve on answer, except for a browser field whose approval is checked at fill time. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
   ]),
 });
