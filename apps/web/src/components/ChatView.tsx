@@ -1541,6 +1541,7 @@ export default function ChatView(props: ChatViewProps) {
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
     activeProject,
     activeProjectIsScratch && draftId !== null,
+    draftId !== null,
   );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
   const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
@@ -4776,7 +4777,8 @@ export default function ChatView(props: ChatViewProps) {
                                 activeProjectId={activeProject?.id ?? null}
                                 projectName={activeProject?.title}
                                 activeContextWindow={
-                                  settings.contextWindowMeterEnabled && contextWindowIsSelectedProviders
+                                  settings.contextWindowMeterEnabled &&
+                                  contextWindowIsSelectedProviders
                                     ? activeContextWindow
                                     : null
                                 }

@@ -16,14 +16,16 @@ function Composer({
   dialog = false,
   disabled = false,
   initialOpen = true,
+  entryIds = ["first", "second"],
 }: {
   dialog?: boolean;
   disabled?: boolean;
   initialOpen?: boolean;
+  entryIds?: readonly string[];
 }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
   const [entries, setEntries] = useState(
-    ["first", "second"].map((id) => ({
+    entryIds.map((id) => ({
       id,
       createdAt: "2026-10-01T00:00:00.000Z",
       prompt: `${id} prompt`,
@@ -124,8 +126,8 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
   await expect.element(editor()).toHaveValue("second prompt");
 });
 
-it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Backspace", async () => {
-  await using _screen = await render(<Composer />);
+it("ignores Shift and Alt on Mod+Backspace and keeps the next prompt highlighted after deletion", async () => {
+  await using _screen = await render(<Composer entryIds={["first", "second", "third"]} />);
   await focus(within(document.body).getByRole("textbox", { name: "Message" }));
 
   for (const chord of [
@@ -137,11 +139,14 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
     await expect.element(stash().getByText("second prompt")).toBeVisible();
   }
 
-  await press("{Control>}{Backspace}{/Control}");
-  await expect.element(stash().getByText("first prompt")).not.toBeAttached();
-  await expect.element(stash().getByText("second prompt")).toBeVisible();
+  await press("{ArrowDown}{Control>}{Backspace}{/Control}");
+  await expect.element(stash().getByText("second prompt")).not.toBeAttached();
 
   await press("{Meta>}{Backspace}{/Meta}");
+  await expect.element(stash().getByText("third prompt")).not.toBeAttached();
+  await expect.element(stash().getByText("first prompt")).toBeVisible();
+
+  await press("{Control>}{Backspace}{/Control}");
   await expect.element(stash()).not.toBeAttached();
 });
 
