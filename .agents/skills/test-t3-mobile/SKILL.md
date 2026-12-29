@@ -9,8 +9,9 @@ description: Test T3 Code's native iOS and Android app through its Device panel 
 
 Call `device_list`, then `device_open` with the selected host and device IDs.
 T3 boots the device and shows its live stream in the Device panel. Follow its
-returned `quickStart`, using the exact `agentDevice.command` and all `targetArgs`
-on every operation. Use `device_screenshot` to inspect the screen.
+returned `quickStart`. Use the exact `agentDevice.command`. If the launcher is
+already bound to the device and session, it takes no extra target arguments.
+Otherwise pass all returned `targetArgs` on every operation. Use `device_screenshot` to inspect the screen.
 
 If T3 device tools or the selected device are unavailable, report the blocker
 and stop verification. Do not install or switch to another automation system.
@@ -55,12 +56,29 @@ the same `--abi`) before you open the device.
 
 For the Nitro UI client (`apps/mobile-nitro`), add `--app nitro` to the same
 commands instead of building it with Xcode or Gradle. It installs
-`com.t3tools.nitrotrial.dev` (Android: `com.t3tools.nitrotrial`); run
-`pnpm run start` in `apps/mobile-nitro` and pass the dev server as launch
-arguments: `-NitroUIDevServerURL <url>` on iOS, `--es NitroUIDevServerURL <url>`
-on Android (`--metro <url>` does this for a session).
+`com.t3tools.nitrotrial.dev` on iOS and `com.t3tools.nitrotrial` on Android.
+A cached install can skip generating the JavaScript bindings. On a fresh checkout
+or after a native spec change, run `node_modules/.bin/nitro-ui prepare` in
+`apps/mobile-nitro` before `pnpm run start`. Use a Bun with `Bun.JSONC.parse`.
+If Hermes reports “import statement requires module mode” for a `#nitro/`
+import, prepare the bindings and restart the dev server.
 
-Start `pnpm run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
+Open the client with the printed URL, using a host the device can reach. Pass
+each native argument separately through AgentDevice. For a local simulator or
+emulator with a bound launcher, use the matching command below.
+
+```bash
+# iOS
+"$agent_device_command" open com.t3tools.nitrotrial.dev --relaunch \
+  --launch-args=-NitroUIDevServerURL --launch-args=http://localhost:8081
+# Android
+"$agent_device_command" open com.t3tools.nitrotrial --relaunch \
+  --launch-args=--es --launch-args=NitroUIDevServerURL --launch-args=http://10.0.2.2:8081
+```
+
+For a device pool session, `--metro <url>` supplies the URL during install.
+
+For the React Native app, start `pnpm run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
 to this checkout. Open its printed development-client URL with AgentDevice
 `open com.t3tools.t3code.dev <url>` and all returned target arguments.
 The device must be able to reach both Metro and the isolated backend.
@@ -80,7 +98,11 @@ arguments stored in `agent_device_command` and the Bash array
   "$agent_device_command" "${agent_device_target_args[@]}"
 ```
 
-It issues a fresh credential and opens T3 Code Dev's existing pairing route
+For Nitro, insert `--app nitro-ios` or `--app nitro-android` before the port.
+The Nitro link fills the form. Check the destination and tap **Add environment**.
+When using a bound launcher, omit the target arguments.
+
+The helper issues a fresh credential and opens T3 Code Dev's existing pairing route
 through AgentDevice. For a backend on the device host, use
 `http://127.0.0.1:<server-port>` on iOS or `http://10.0.2.2:<server-port>`
 on Android. For a remote backend, use its reachable origin.

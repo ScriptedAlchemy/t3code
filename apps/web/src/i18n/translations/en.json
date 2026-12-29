@@ -12146,7 +12146,7 @@
   "496fc9e4772e4714": "Code search is not available on this server.",
   "3e1749a1f67076a5": ["Code search with ", ["plugin"], " took too long. Try a narrower search."],
   "5b0c76b51989d46e": ["Code search with ", ["plugin"], " found too much to return at once. Try a narrower search."],
-  "983ddeb944ea0008": ["Code search needs ", ["plugin"], ". Install it on this server, turn on “Code search in drafts and threads” for it in Settings → Plugins on web or desktop, then restart the server."],
+  "2ccc9ce43b794927": ["Code search needs ", ["plugin"], ". Install it on this server, turn on “Code search in drafts and threads” for it in Settings → Plugins, then restart the server."],
   "c07746aecd121e8b": ["This server is set to search code with ", ["plugin"], ", which is not running. It may be disabled."],
   "c1942b196a7371d2": ["This server is set to search code with ", ["plugin"], ", which does not support code search."],
   "394cfc05f613bb47": ["Code search with ", ["plugin"], " cannot read this thread. It may be archived."],

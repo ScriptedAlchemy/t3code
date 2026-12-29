@@ -48,7 +48,7 @@ const pluginFailureMessage = (id: string, failure: ProjectCodePluginFailure): Ma
     case "too-large":
       return msg`Code search with ${{ plugin }} found too much to return at once. Try a narrower search.`;
     case "not-installed":
-      return msg`Code search needs ${{ plugin }}. Install it on this server, turn on “Code search in drafts and threads” for it in Settings → Plugins on web or desktop, then restart the server.`;
+      return msg`Code search needs ${{ plugin }}. Install it on this server, turn on “Code search in drafts and threads” for it in Settings → Plugins, then restart the server.`;
     case "not-running":
       return msg`This server is set to search code with ${{ plugin }}, which is not running. It may be disabled.`;
     case "no-code-query":
