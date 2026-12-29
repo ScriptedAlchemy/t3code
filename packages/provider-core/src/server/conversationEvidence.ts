@@ -10,7 +10,7 @@ export const canReplayPrompt = (item: { readonly restartCut?: true | undefined }
   !item.restartCut;
 
 const finalizedToolStatuses = ["completed", "failed", "cancelled", "interrupted"] as const;
-export const summaryToolTypes = [
+const summaryToolTypes = [
   "command_execution",
   "dynamic_tool",
   "file_change",
