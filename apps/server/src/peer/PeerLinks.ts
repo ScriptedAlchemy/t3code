@@ -1014,6 +1014,14 @@ const make = Effect.gen(function* () {
           message: `The link to ${link.label} lost its credential. Link it again.`,
         });
       }
+      // Its token was issued before links were marked as links, so the peer
+      // never fences the work it carries, whatever version it runs now.
+      if (row.value.fenced !== 1) {
+        return yield* new PeerLinkError({
+          reason: "incompatible",
+          message: `The link to ${link.label} was made by an older T3 Code. Link it again with a new pairing code from ${link.label}.`,
+        });
+      }
       if (Option.isNone(stored)) {
         return yield* new PeerLinkError({
           reason: "unknown_link",
