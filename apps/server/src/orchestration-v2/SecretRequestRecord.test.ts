@@ -259,6 +259,7 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
       turnItemId,
       label: "Booking details",
       reason: "To check the passenger in.",
+      approvalPluginDown: true,
       secretStatus: "pending" as const,
     });
   const readCard = (id: TurnItemId) =>
@@ -358,6 +359,8 @@ it.effect("closes a secret card recorded under an earlier root after a steering 
     const cancelled = yield* readCard(cardId);
     assert.equal(cancelled?.secretStatus, "cancelled");
     assert.equal(cancelled?.status, "cancelled");
+    // What the card said about its answer stays, although closing it does not repeat that.
+    assert.equal(cancelled?.approvalPluginDown, true);
     // Closing through the card's own node keeps the identity it was asked with,
     // even though the run's active attempt has no provider turn of its own.
     assert.equal(cancelled?.nodeId, originalRoot);

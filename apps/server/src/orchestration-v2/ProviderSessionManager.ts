@@ -58,7 +58,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
-import { isCodexComputerUseSkillName } from "../provider/CodexComputerUse.ts";
+import { isComputerUseSkill } from "../plugins/Peekaboo.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -967,7 +967,7 @@ export const layerWithOptions = (
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withEnvironmentReferences(threadId, configured);
             const allowPeekaboo =
-              mcpProject !== undefined && !tools.disabledSkills.some(isCodexComputerUseSkillName);
+              mcpProject !== undefined && !tools.disabledSkills.some(isComputerUseSkill);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
               "worktree",
@@ -1011,7 +1011,7 @@ export const layerWithOptions = (
                 (existing.peekaboo === undefined ||
                   allowPeekaboo ===
                     (existing.mcpProject !== undefined &&
-                      !existing.tools?.disabledSkills.some(isCodexComputerUseSkillName))) &&
+                      !existing.tools?.disabledSkills.some(isComputerUseSkill))) &&
                 resolved.capabilities.has("preview") === browserToolsAvailable &&
                 resolved.capabilities.has("device") === deviceToolsAvailable &&
                 // A failed capability read cannot tell that the live credential is wrong.

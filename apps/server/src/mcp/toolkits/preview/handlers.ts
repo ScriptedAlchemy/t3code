@@ -40,7 +40,12 @@ import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as BrowserCredentialTargets from "../../../preview/BrowserCredentialTargets.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
-import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
+import {
+  PreviewCredentialToolkit,
+  PreviewSnapshotToolkit,
+  PreviewStandardToolkit,
+  PreviewToolkit,
+} from "./tools.ts";
 
 /** Whether a preview the agent
  * said nothing about surfaces is the user's `browserAutoShowFloatingPreview`
@@ -208,7 +213,9 @@ const handlers = {
       const targets = yield* Effect.serviceOption(
         BrowserCredentialTargets.BrowserCredentialTargets,
       );
-      if (Option.isNone(targets))
+      const secrets = yield* Effect.serviceOption(SecretRequests.SecretRequests);
+      // A field captured earlier can still be filled: its card already needs an approval.
+      if (Option.isNone(targets) || Option.isNone(secrets) || !(yield* secrets.value.eachUse))
         return yield* new BrowserCredentialError({ reason: "unsupported" });
       return yield* targets.value.prepare(scope, input);
     }),
@@ -374,12 +381,24 @@ const handlers = {
       return { ...artifact, ...presentation };
     }),
   ),
-} satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
+} satisfies McpToolAccess.Handlers<
+  typeof PreviewToolkit.tools & typeof PreviewCredentialToolkit.tools
+>;
 
-const { preview_snapshot, ...standardHandlers } = handlers;
+const {
+  preview_snapshot,
+  preview_prepare_credential,
+  preview_fill_credential,
+  ...standardHandlers
+} = handlers;
 
 export const layerStandard = McpToolAccess.toLayer(PreviewStandardToolkit, standardHandlers);
 
 export const layerSnapshot = McpToolAccess.toLayer(PreviewSnapshotToolkit, {
   preview_snapshot,
+});
+
+export const layerCredential = McpToolAccess.toLayer(PreviewCredentialToolkit, {
+  preview_prepare_credential,
+  preview_fill_credential,
 });

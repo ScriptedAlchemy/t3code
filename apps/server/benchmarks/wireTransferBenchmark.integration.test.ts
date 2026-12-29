@@ -99,6 +99,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
+import { layerSecretUse } from "../testkit/SecretUse.ts";
 import * as ServerHttp from "../src/http.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
@@ -1012,7 +1013,10 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
                 currentSession: connection.session,
                 settingsClient: connection.settingsClient,
                 directFileAttachments: connection.directFileAttachments,
-              }).pipe(Layer.provide(FeatureRuntime.layerEmpty)),
+              }).pipe(
+                Layer.provide(FeatureRuntime.layerEmpty),
+                Layer.provide(layerSecretUse(false)),
+              ),
               Ws.layerServerLifecycleAndTelemetryWsRpc(connection.session.sessionId),
               Ws.layerOrchestrationReadWsRpc,
               Ws.layerOrchestrationDispatchWsRpc({

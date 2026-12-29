@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/feedback-request";
 import {
   secretRequestAnswerInput,
+  secretRequestApprovalNotice,
   secretRequestBrowserTarget,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -239,6 +240,7 @@ function PendingSecretRequest(props: {
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
   const browserTarget = secretRequestBrowserTarget(item, m);
+  const approvalNotice = secretRequestApprovalNotice(item, m);
   const { url } = item;
   const alertTitle = withTextDirectionMark(item.label);
 
@@ -355,6 +357,11 @@ function PendingSecretRequest(props: {
       {browserTarget.length > 0 ? (
         <Text fontSize={13} color={theme.muted}>
           {privacyNote}
+        </Text>
+      ) : null}
+      {approvalNotice !== null ? (
+        <Text fontSize={13} color={theme.warningForeground}>
+          {approvalNotice}
         </Text>
       ) : null}
       {link !== null ? (

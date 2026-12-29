@@ -51,6 +51,7 @@ import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskServic
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as ApprovedSecretUse from "../src/secrets/ApprovedSecretUse.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
+import { layerSecretUse } from "./SecretUse.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
@@ -287,6 +288,7 @@ export function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {
     ),
   );
   const layerBaseSecretRequests = SecretRequests.layer.pipe(
+    Layer.provide(layerSecretUse(true)),
     Layer.provide(layerApproval),
     Layer.provide(layerExecutor),
     Layer.provide(

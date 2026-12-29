@@ -2,6 +2,7 @@ import {
   Component,
   createContext,
   useContext,
+  useMemo,
   Fragment,
   Suspense,
   createElement,
@@ -55,6 +56,11 @@ export interface UiViewData {
       readonly title: string;
       readonly kind: "thread" | "pull-request" | "issue";
       readonly url?: string;
+      /** The item's short name on its host, such as #12 or ENG-42. */
+      readonly displayKey?: string;
+      readonly repository?: string;
+      /** Absent until the host has read the pull request once. */
+      readonly state?: "draft" | "open" | "merged" | "closed";
     }>;
   };
   readonly "settings.section": { readonly sectionId: string };
@@ -64,11 +70,31 @@ export interface UiViewProps<K extends UiViewName> {
   readonly surface: K;
   readonly scope: UiViewScope;
   readonly data: UiViewData[K];
+  /** The app's language, as a BCP 47 tag. The host always sets it. */
+  readonly locale?: string;
+}
+
+/**
+ * How the built-in view shows the items it was given, by item id. Unknown ids are ignored, so an
+ * arrangement can only hide or move rows. The host keeps related rows, such as a stack, together.
+ */
+export interface UiViewArrangement {
+  readonly hiddenIds?: ReadonlyArray<string>;
+  /** Replaces the view's own sort. Unmentioned rows follow in the view's order. */
+  readonly orderedIds?: ReadonlyArray<string>;
+  /** The view scrolls back to its start when this changes. */
+  readonly revision?: string;
+}
+
+export interface UiViewOriginalProps<K extends UiViewName> {
+  readonly arrangement?: UiViewData[K] extends { readonly items: unknown }
+    ? UiViewArrangement
+    : never;
 }
 
 export interface UiViewCompositionProps<K extends UiViewName> extends UiViewProps<K> {
   /** Renders the next admitted view, or the built-in view at the end of the chain. */
-  readonly Original: ComponentType;
+  readonly Original: ComponentType<UiViewOriginalProps<K>>;
 }
 
 export type UiViewContribution = {
@@ -137,10 +163,37 @@ interface ViewFrame {
 }
 
 const ViewFrameContext = createContext<ViewFrame | null>(null);
+const ViewArrangementContext = createContext<UiViewArrangement | null>(null);
 
-function ViewOriginal() {
+/** For the host: what the plugins around this built-in view ask of its rows, or null. */
+export function useUiViewArrangement(): UiViewArrangement | null {
+  return useContext(ViewArrangementContext);
+}
+
+/** Hidden rows add up. Only the outermost view that orders rows decides their order. */
+function ArrangedView(props: {
+  readonly arrangement: UiViewArrangement;
+  readonly children?: ReactNode;
+}) {
+  const outer = useContext(ViewArrangementContext);
+  const { arrangement } = props;
+  const value = useMemo(() => {
+    if (outer === null) return arrangement;
+    const orderedIds = outer.orderedIds ?? arrangement.orderedIds;
+    return {
+      hiddenIds: [...(outer.hiddenIds ?? []), ...(arrangement.hiddenIds ?? [])],
+      ...(orderedIds && { orderedIds }),
+      revision: JSON.stringify([outer.revision, arrangement.revision]),
+    };
+  }, [outer, arrangement]);
+  return createElement(ViewArrangementContext, { value }, props.children);
+}
+
+function ViewOriginal({ arrangement }: { readonly arrangement?: UiViewArrangement }) {
   const frame = useContext(ViewFrameContext);
-  return frame ? createElement(ViewStep, { frame: { ...frame, index: frame.index + 1 } }) : null;
+  if (!frame) return null;
+  const next = createElement(ViewStep, { frame: { ...frame, index: frame.index + 1 } });
+  return arrangement ? createElement(ArrangedView, { arrangement }, next) : next;
 }
 
 function ViewStep({ frame }: { readonly frame: ViewFrame }): ReactNode {
@@ -176,6 +229,7 @@ export function UiViewSurface<K extends UiViewName>(props: {
   readonly surface: K;
   readonly scope: UiViewScope;
   readonly data: UiViewData[K];
+  readonly locale?: string | undefined;
   readonly allowView: (view: UiViewIdentity) => boolean;
   readonly renderView?: RenderView;
   readonly contributionsOnly?: boolean | undefined;
@@ -206,6 +260,7 @@ export function UiViewSurface<K extends UiViewName>(props: {
     surface: props.surface,
     scope: Object.freeze({ ...props.scope }),
     data: freezeViewData(props.data),
+    locale: props.locale ?? "en",
   };
   const decorators = views.filter((view) => view.kind === "view.decorator");
   const replacement = views.find((view) => view.kind === "view.replacement");

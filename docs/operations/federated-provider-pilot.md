@@ -411,7 +411,19 @@ A feature can declare a `view.contribution`, `view.decorator`, or `view.replacem
 
 A custom build can select one replacement per surface through `selectedViews` in `VITE_T3CODE_UI_PLUGINS`, for example `{"file.preview": "example/review/source"}`. The host falls back to the built-in view when the selected replacement is unavailable or fails to render. A preview extension receives source only while the current environment admits its release and the host can verify the file and its owner.
 
+Around `thread.linked-items`, a decorator can pass `Original` an `arrangement` with the ids of rows to hide and the order to show them in. The host ignores unknown ids and keeps the layers of a stack together. Hidden rows from several plugins add up, and the outermost plugin that orders rows decides the order. When a view fails, its arrangement goes with it.
+
 In read-only workspace previews, `file.preview` supplies a checkout-relative `path`. In thread attachment previews, `path` is the uploaded file's display name and carries no checkout location. The editable file panel (`FilePreviewPanel`) accepts additive `file.preview` contributions and `file.preview.actions` with saved source. The host owns the editor and its draft.
+
+The browser shows a plugin's view only when the environment lists that plugin as running. A browser-only release is not listed, so a plugin with views needs a Node entry, even one that does nothing.
+
+### Agent commands
+
+A format 29 feature can name programs in `agentCommands` and export a script for each one in `agentCommands.programs`. Agents that T3 Code starts on this machine then run the script instead of their own program. The script gets the agent's arguments, environment and folder. To run the real program, it searches `PATH` without the folder in `T3_AGENT_COMMANDS_DIR`.
+
+`reviewShellCommand` can also refuse a Claude shell command before it runs, with a reason for the agent. If it throws, the command runs.
+
+Commands named by full path, scripts that replace `PATH` and agents on other machines are not covered. Do not use this as a sandbox. Two enabled plugins cannot answer the same program.
 
 ## Install a browser-only plugin
 
@@ -965,7 +977,13 @@ When rules are active, the server bypasses service workers for the tab and denie
 
 If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
 
-Agents can ask for one approved fill in the server-owned browser. `preview_prepare_credential`
+A format 29 feature release can declare `"secretUse": "each-use"`. While it runs, the host asks for
+approval of each use of a secret and offers agents the browser fill tools. The declaration has no other
+value: the host reads it from the verified manifest and never asks plugin code for a decision. A
+starting plugin counts as running. A disabled or failed one leaves upstream's behavior for new cards.
+If it failed, new cards and Settings say that approval is off.
+
+Agents can then ask for one approved fill in the server-owned browser. `preview_prepare_credential`
 captures the field, `request_secret` shows the user the website and field the browser host observed,
 and `preview_fill_credential` writes the value once without submitting. The page gets one `input`
 event and may react to it. Tabs drawn by the desktop app

@@ -66,6 +66,7 @@ import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as ApprovedSecretUse from "../src/secrets/ApprovedSecretUse.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
 import * as SecretResolver from "../src/secrets/SecretResolver.ts";
+import { layerSecretUse } from "./SecretUse.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
@@ -166,6 +167,7 @@ const layerProjectOrchestration = Layer.mergeAll(
 const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrchestration));
 
 const layerSecretRequests = SecretRequests.layer.pipe(
+  Layer.provide(layerSecretUse(true)),
   Layer.provide(
     ApprovedSecretUse.layer.pipe(
       Layer.provide(SessionStore.layer.pipe(Layer.provide(ServerEnvironment.layerIdentity))),

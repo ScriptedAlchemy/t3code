@@ -42,6 +42,7 @@ import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
+  type FeaturePluginSelection,
   projectServerFeatures,
   isHostedFeatureRelease,
   validateFeatureReleaseCompatibility,
@@ -66,6 +67,7 @@ import {
   featureServiceKey,
   resolveFeatureService,
   type FeatureServiceDefinition,
+  type FeatureServiceToken,
   FeatureServices,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
@@ -117,6 +119,7 @@ import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifa
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { EvaluationPlugin } from "../modelEvaluations/EvaluationPlugin.ts";
+import * as AgentCommands from "./AgentCommands.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
 import { ContextDeliveryStore } from "./ContextDeliveryStore.ts";
 import { DomainCommit } from "./DomainCommit.ts";
@@ -246,9 +249,17 @@ export interface BoundRepositories {
   ) => Effect.Effect<Schema.Json, FeatureServiceError>;
 }
 
+/**
+ * `starting` covers every state in which a restart or a slow start decides it. `failed` is an enabled
+ * plugin that cannot run, for example after an update of T3 Code.
+ */
+export type SecretUseState = "on" | "starting" | "failed" | "off";
+
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
+    /** Whether a plugin that declares `secretUse` runs. A disabled one is `off`. */
+    readonly secretUse?: () => SecretUseState;
     readonly historySearch?: () => HistorySearch | undefined;
     /** The history service depends on this runtime, so it supplies its reader once it has started. */
     readonly bindHistory?: (query: HistoryQueryRunner) => void;
@@ -260,6 +271,10 @@ export class FeatureRuntime extends Context.Service<
       definition: FeatureServiceDefinition<I, O, E>,
       input: I,
     ) => Effect.Effect<O, E | FeatureServiceError>;
+    /** The running plugins that provide a service, in a stable order. */
+    readonly environmentServiceProviders?: (
+      token: FeatureServiceToken,
+    ) => ReadonlyArray<{ readonly pluginId: string; readonly localId: string }>;
     /** Declared by the selection, whether or not its code could load. */
     readonly distributionThreadPolicyDefault?: ThreadKindIdentity;
     /** The current catalog, then each one that replaces it when a slow plugin settles. */
@@ -486,6 +501,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   });
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
   const evaluationPlugin = yield* Effect.serviceOption(EvaluationPlugin);
+  const agentCommands = yield* Effect.serviceOption(AgentCommands.AgentCommands);
   const contexts = yield* Effect.serviceOption(ContextRegistry);
   const domains = yield* Effect.serviceOption(DomainRegistry);
   const domainStore = yield* Effect.serviceOption(DomainStore);
@@ -512,6 +528,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     if (!isHostedFeatureRelease(release)) return "Unsupported feature manifest or contribution.";
     if (release.projectStorage && Option.isNone(storage)) return "Project storage is unavailable.";
     if (release.previews && previews === undefined) return "Feature previews are unavailable.";
+    if (release.agentCommands && Option.isNone(agentCommands))
+      return "Agent commands are unavailable.";
     if (release.contexts && (Option.isNone(contexts) || Option.isNone(contextDelivery)))
       return "Context delivery is unavailable.";
     if (
@@ -1070,6 +1088,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         isPublished: () => published,
         isOpen: () => !closed && scope.state._tag !== "Closed",
       }).pipe(Scope.provide(scope));
+      if (plugin.agentCommands && Option.isSome(agentCommands)) {
+        yield* agentCommands.value
+          .install({ commands: plugin.agentCommands, isActive: () => published && isCurrent() })
+          .pipe(
+            Scope.provide(scope),
+            Effect.mapError((cause) => new FeatureActivationError({ cause })),
+          );
+      }
       const [firstCollection, ...otherCollections] = release.projectStorage ?? [];
       return {
         releaseId: release.releaseId,
@@ -1478,8 +1504,35 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   return FeatureRuntime.of({
     ...dispatch,
     invokeEnvironmentService,
+    environmentServiceProviders: (token) =>
+      closed
+        ? []
+        : [...activations]
+            .flatMap(([pluginId, { services }]) =>
+              [...services].flatMap(([localId, { definition }]) =>
+                featureServiceKey(definition) === featureServiceKey(token)
+                  ? [{ pluginId, localId }]
+                  : [],
+              ),
+            )
+            .sort((left, right) => (left.pluginId < right.pluginId ? -1 : 1)),
     bindHistory: (query) => {
       queryHistory = query;
+    },
+    secretUse: () => {
+      let state: SecretUseState = "off";
+      for (const { enabled, release } of selected.plugins) {
+        if (release.secretUse === undefined) continue;
+        // A plugin that the host refused has no start, and the installer turns off damaged code.
+        const status = starts.get(release.pluginId)?.status;
+        if (status === "active" && !closed) return "on";
+        // A changed selection waits for a restart, so nobody has turned this off yet.
+        if (status && (closed || status === "changed" || isStarting(release.pluginId)))
+          state = "starting";
+        else if (state === "off" && (enabled || codeUnavailable.has(release.pluginId)))
+          state = "failed";
+      }
+      return state;
     },
     historySearch: () => {
       const active = activations.get("t3/external-history");
@@ -2811,6 +2864,30 @@ const makeSelectionCheck = Effect.fn("FeatureRuntime.makeSelectionCheck")(functi
     return entry === undefined ? pin === started : entriesOf(pin).includes(entry);
   });
 });
+
+/** Built below the providers, which start before any plugin does. */
+export const layerAgentCommands = Layer.effect(
+  AgentCommands.AgentCommands,
+  Effect.gen(function* () {
+    const configured = (yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS?.trim();
+    const installation = yield* InstalledFeatures;
+    const none = { plugins: [] };
+    const { plugins }: Pick<FeaturePluginSelection, "plugins"> = configured
+      ? yield* decodeSelectionJson(configured).pipe(
+          Effect.map(decodeFeaturePluginSelection),
+          Effect.orElseSucceed(() => none),
+        )
+      : installation
+        ? projectServerFeatures(installation.selection)
+        : none;
+    return yield* AgentCommands.make({
+      stateDir: (yield* ServerConfig.ServerConfig).stateDir,
+      selected: plugins.some(
+        ({ enabled, release }) => enabled && release.agentCommands !== undefined,
+      ),
+    });
+  }),
+);
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {

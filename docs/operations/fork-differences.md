@@ -10,8 +10,11 @@
 
 - Loading, installing, updating and rolling back plugins and vaults, with their permissions, workers and storage: `apps/server/src/plugins`, `packages/plugin-api`, `packages/provider-core`
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
+- `agentCommands`: a plugin answers a program, such as `gh`, for the agents T3 Code starts on this machine. The [Managed GitHub CLI plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/managed-gh) uses it.
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
 - Hooks in delegation: model roles that plugins declare, the full model list that role setup reads, model comparison notes, and the thread policy that can refuse a task before it starts
+- The host side of approving each use of a secret and filling approved browser fields: `ApprovedSecretUse.ts`, `SecretUsePolicy.ts` and the `BrowserCredential` files. Upstream's one-use value, kept for up to 24 hours, is the default. The **Approve each secret use** plugin only declares the stricter rule. The host enforces it, so a plugin can neither loosen access nor see a value.
+- Codex session calls (`CodexSessionPlugins.ts`). A plugin can prepare a home before the first thread, list skills and add context to each turn. The Codex Computer Use plugin needs them. The host does not make them while Peekaboo is installed.
 
 Delegation itself is upstream's code. The fork's changes to it are these hooks and the fixes for
 agent tool calls, steering, Stop and restart below. They sit inside upstream's functions, so
@@ -31,6 +34,11 @@ bring that setting. Remove the check only once T3 Code refuses direct updates fr
 older than .587, the first that keeps the opt-out through a failed migration. No such limit
 exists yet.
 
+Installs from before the secret approval plugin always asked for each use. The host goes on asking
+there until the plugin has run once, so an update leaves no gap. `tla/secret-use-handover.tla.ts`
+checks the order. Updates can skip versions, so remove the hold in `SecretUsePolicy.ts` only once
+T3 Code refuses direct updates from Nightlies that predate it.
+
 ## Reconnecting a paired machine
 
 Keep local network discovery for [address changes](../user/remote-access.md).
@@ -48,36 +56,42 @@ native scanner.
 
 ## Bug fixes
 
-| Area                         | What we fixed                                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent tool calls             | A retried call finishes the same operation instead of repeating it.                                                                               |
-| Steering                     | A steer is delivered once or reported as uncertain.                                                                                               |
-| Stop                         | Stop names the attempt it stops, so a late Stop cannot end a retried setup or newer work. This also holds on linked machines and after a restart. |
-| Restart                      | A prompt that may have been delivered is not sent again.                                                                                          |
-| Scheduled tasks              | An error after a run's launch was accepted no longer marks the task failed, loses its thread or leaves its prompt unsent.                         |
-| Deleted projects and threads | Late writes cannot bring them back.                                                                                                               |
-| Rewind                       | A rewind changes the conversation that holds the target and keeps thread order.                                                                   |
-| Worktree cleanup             | A worktree stays while its reflog has commits that no branch or tag holds.                                                                        |
-| Shared worktrees             | A branch switch no longer reorders threads.                                                                                                       |
-| Browser preview              | One session cannot remove or inherit the binding of another. A `tabId` in a script result does not change the agent’s tab.                        |
-| Browser history              | An address typed in a preview is saved only if its page was shown.                                                                                |
-| Preview servers              | On macOS, stopping a server that an agent started in a pipeline still finds the agent’s command.                                                  |
-| Desktop start                | Another app on the same port cannot receive the desktop token.                                                                                    |
-| SQLite                       | Short commands no longer exit with code 13 while the database closes.                                                                             |
-| Device discovery             | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                       |
-| Device sessions              | If the device list still shows the preboot ID, `device_open` returns the device ID from the opened session.                                       |
-| iOS menus                    | A removed or reordered row no longer runs its neighbour.                                                                                          |
-| Settings                     | Saving a project no longer undoes a change made at the same moment.                                                                               |
-| OpenCode                     | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                              |
-| Failed checks                | `ci_logs` shows the error instead of the end of a long log.                                                                                       |
-| Access changes               | Merge back and Disconnect are no longer offered after access is revoked.                                                                          |
-| Nitro settings               | VoiceOver and TalkBack read rows as buttons and name text fields. After an error, the field you were typing in stays above the keyboard.          |
+| Area                               | What we fixed                                                                                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Agent tool calls                   | A retried call finishes the same operation instead of repeating it.                                                                                                            |
+| Steering                           | A steer is delivered once or reported as uncertain.                                                                                                                            |
+| Stop                               | Stop names the attempt it stops, so a late Stop cannot end a retried setup or newer work. This also holds on linked machines and after a restart.                              |
+| Restart                            | A prompt that may have been delivered is not sent again.                                                                                                                       |
+| Scheduled tasks                    | An error after a run's launch was accepted no longer marks the task failed, loses its thread or leaves its prompt unsent.                                                      |
+| Deleted projects and threads       | Late writes cannot bring them back.                                                                                                                                            |
+| Rewind                             | A rewind changes the conversation that holds the target and keeps thread order.                                                                                                |
+| Worktree cleanup                   | A worktree stays while its reflog has commits that no branch or tag holds.                                                                                                     |
+| Shared worktrees                   | A branch switch no longer reorders threads.                                                                                                                                    |
+| Browser preview                    | One session cannot remove or inherit the binding of another. A `tabId` in a script result does not change the agent’s tab.                                                     |
+| Browser history                    | An address typed in a preview is saved only if its page was shown.                                                                                                             |
+| Preview servers                    | On macOS, stopping a server that an agent started in a pipeline still finds the agent’s command.                                                                               |
+| Desktop start                      | Another app on the same port cannot receive the desktop token.                                                                                                                 |
+| SQLite                             | Short commands no longer exit with code 13 while the database closes.                                                                                                          |
+| Device discovery                   | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                                                    |
+| Device sessions                    | If the device list still shows the preboot ID, `device_open` returns the device ID from the opened session.                                                                    |
+| Side questions on phones           | Closing the app while a side question is being sent no longer loses it. It comes back above newer text, so it stays private.                                                   |
+| iOS menus                          | A removed or reordered row no longer runs its neighbour.                                                                                                                       |
+| Settings                           | Saving a project no longer undoes a change made at the same moment.                                                                                                            |
+| OpenCode                           | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                                                           |
+| Pull requests by URL               | `pull_request_read` and `ci_logs` take the URL or host that their own errors ask for, and stay available in a project without a known remote. Upstream hides both tools there. |
+| Projects with several repositories | `pull_request_create` takes the folder to open the pull request from, and PRs linked from any of them resolve by number.                                                       |
+| Failed checks                      | `ci_logs` shows the error instead of the end of a long log.                                                                                                                    |
+| Access changes                     | Merge back and Disconnect are no longer offered after access is revoked.                                                                                                       |
+| Nitro settings                     | VoiceOver and TalkBack read rows as buttons and name text fields. After an error, the field you were typing in stays above the keyboard.                                       |
 
-TLA-ts models cover the steering, Stop and restart rules.
+TLA-ts models cover the steering, Stop, restart and side question rules.
 
 Keep the device discovery fix until `expo-device-hub` lists simulators that were never used. Version 0.26.1
 hides them. Upstream’s `incompletePlatforms` cannot replace `iosDiscoveryIncomplete`: it drops the
 simulators that the hub did list.
+
+Codex homes work as they do upstream: a configured home that does not exist stays unavailable until
+`codex login` creates it. The CLIProxyAPI plugin creates the home of its own accounts, which never log in.
 
 Both iOS clients already match [upstream’s socket fix](https://github.com/pingdotgg/t3code/pull/58868). Keep the Rstest import when merging that change.
 
@@ -93,10 +107,6 @@ upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `
 
 Keep these host responsibilities when taking upstream changes.
 
-- Mobile keeps unsent side questions and their attachments across a restart. Restore them only for the same user and thread.
-- Secret approval covers one use, including a browser field fill. Do not cache the grant for 24 hours.
-- Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
-- Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
 - Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.
 - Mobile can forget a linked environment. Upstream offers this on web only.
 - The web, desktop and React Native thread lists honor the saved offline filter. On mobile, selecting a machine shows its threads even when it is offline. A delegated task remains visible when its parent is outside the list.
@@ -109,11 +119,22 @@ sent. A linked write whose answer was lost is never sent again. A moved thread t
 only about prompts that were really delivered.
 
 The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
-and operator activity markers when updating those controls. A provider's interaction mode still
-applies to plugin requests and saved mobile drafts. This is independent of the former plan
-follow-up buttons. Keep ordinary thread search and paged reads available to plugin skills such
-as pstack recall. Database maintenance and copying clear the old tool output index for
-compatibility with older releases.
+and operator activity markers when updating those controls. `LinkedItemsViewSurface` wraps the
+panel, and `useArrangedLinkedItems` applies the rows a plugin hides and the order it asks for. A
+provider's interaction mode still applies to plugin requests and saved mobile drafts. Keep ordinary
+thread search and paged reads available to plugin skills such as pstack recall. Database maintenance
+and copying clear the old tool output index for compatibility with older releases. The Tool output
+search plugin replaces that search and keeps its own index.
+
+The context meter and the follow-up actions for a proposed plan are plugins. They read the thread
+and start turns through `useComposerThreadHost.ts`. `PluginOfferNotice.ts` offers them to people who
+had these features on. Remove it, with the retired `contextWindowMeterEnabled` setting, once
+upgrades from builds with the old features end. Plan mode itself is still in the core, although
+upstream removed it.
+
+Phones cannot load a plugin's code, so the side question fix stays in both apps. Upstream clears the
+saved draft before the send has an answer. `legacy-side-questions.ts` converts the questions that
+nightlies before 2026-12-29 saved in their own format. Remove it once no such install is left.
 
 Migration IDs differ from 68 onwards. See [Merging upstream](./upstream-merges.md#migrations).
 To [archive facts from a closed backup](./fork-adoption.md), use the exporter from Nightly .606.

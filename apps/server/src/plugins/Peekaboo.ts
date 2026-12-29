@@ -18,3 +18,8 @@ export function peekabooSelection(installation: FeatureInstallation | undefined)
     ? ("installed" as const)
     : undefined;
 }
+
+const computerUseSkills = new Set(["computer-use", "computer-use:computer-use"]);
+
+/** Turning this skill off in Agent Tools also turns Peekaboo off for that project. */
+export const isComputerUseSkill = (name: string) => computerUseSkills.has(name.toLowerCase());

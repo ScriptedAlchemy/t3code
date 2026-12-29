@@ -5,7 +5,6 @@
   "settings": {
     "contextRestartAboveTokens": { "value": null, "locked": true },
     "defaultThreadPolicySelection": { "value": null, "locked": true },
-    "enableAgentGitHubReadGate": { "value": true, "locked": true },
     "enableModelEvaluations": { "value": false, "locked": true },
     "extensionSettings": { "value": { "example/page:field": "saved" }, "locked": true },
     "externalHistory": { "value": { "enabled": false }, "locked": true },

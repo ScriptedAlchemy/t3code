@@ -73,11 +73,11 @@ The account uses the exact model IDs in the selected endpoint's catalog. In **Mo
 
 ## Use Mac apps
 
-If native Computer Use is configured in `~/.codex` on the server Mac, ask Codex to work in a Mac app such as Calculator. When a provider starts with its own Codex home, T3 adds the native tool to that home's `config.toml` if it is not already configured. No setup command is needed. T3 leaves existing plugin and `node_repl` settings alone and does not copy account credentials.
+Codex can work in Mac apps such as Calculator with its native Computer Use. Set it up in Codex on the Mac that runs T3 Code, then ask in plain language. It controls that Mac, even from a remote client. macOS permissions, project restrictions and confirmations still apply.
 
-Ask in plain language. When Codex does not list the installed Computer Use skill in its catalog, T3 can still point Codex to the instructions. The native `node_repl` server is configured in Codex, not in T3’s MCP server settings.
+For an account with its own Codex home, also install the **Codex Computer Use** [plugin](./plugins.md) on that Mac. It adds the tool from `~/.codex` to the account's home and tells Codex where the instructions are. If this worked before an update, install the plugin to keep it. Homes that are already set up stay as they are, and Computer Use stays off where you turned it off.
 
-Computer Use controls the server Mac, even from a remote client. macOS permissions, project restrictions and confirmations still apply. To opt a provider out, set `enabled = false` in its `[plugins."computer-use@openai-bundled"]` and `[mcp_servers.node_repl]` tables.
+To turn it off for one account, set `enabled = false` in the `[plugins."computer-use@openai-bundled"]` table of its `config.toml`.
 
 ## OpenAI Chrome extension
 

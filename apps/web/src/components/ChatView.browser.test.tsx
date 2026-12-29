@@ -1260,9 +1260,7 @@ async function renderSideChatDraft(
   // AppRoot brings its own router.
   let app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await page
-    .getByRole("button", { name: message.plans ? "Refine" : "Submit message", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
   await rs.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));
   // An ordinary message shows its image in the timeline.
   if (message.prompt.startsWith("/side"))
@@ -2880,9 +2878,7 @@ it.each(
     // Still the message that came back.
     expect(savedSends(threadRef)).toMatchObject([{ shown: {} }]);
     const before = dispatchedCommands().length;
-    await page
-      .getByRole("button", { name: kind === "plan" ? "Refine" : "Submit message", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Submit message", exact: true }).click();
     await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
     const [first, second] = sentMessages();
     expect(second).toMatchObject({ messageId: first!.messageId, modelSelection: picked });

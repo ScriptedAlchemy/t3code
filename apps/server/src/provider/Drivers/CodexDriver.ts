@@ -90,6 +90,7 @@ import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CodexSessionPlugins } from "../../plugins/CodexSessionPlugins.ts";
 import { makeCodexNativeHistory } from "../CodexHistory.ts";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
@@ -231,6 +232,7 @@ export const CodexDriver: ProviderDriver<
         config,
       });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const sessionPlugins = yield* CodexSessionPlugins;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
@@ -244,10 +246,15 @@ export const CodexDriver: ProviderDriver<
     const instanceEnv = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
-    const homeLayout = yield* resolveCodexHomeLayout(config, instanceEnv);
+    const environmentHome = instanceEnv.CODEX_HOME;
+    const homeConfig =
+      !config.homePath.trim() && environmentHome?.trim()
+        ? { ...config, homePath: environmentHome }
+        : config;
+    const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
-    const continuationIdentity = codexContinuationIdentity(homeLayout);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+    const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -319,10 +326,9 @@ export const CodexDriver: ProviderDriver<
             accentColor,
             environment,
             enabled,
-            config,
+            config: homeConfig,
           },
           {
-            enableComputerUse: true,
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
@@ -350,6 +356,7 @@ export const CodexDriver: ProviderDriver<
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
+      Effect.provideService(CodexSessionPlugins, sessionPlugins),
     );
     const codexHelper = yield* makeCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -450,8 +457,6 @@ export const CodexDriver: ProviderDriver<
               cwd,
               environment: processEnv,
             }).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, pathService),
               Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
               Effect.tap((skills) =>
                 Effect.sync(() => skillNamesByCwd.set(cwd, enabledSkillNames(skills))),

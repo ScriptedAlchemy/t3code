@@ -1,61 +1,49 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
-  runAtomCommand,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { makeUnconfirmedSideChatForks } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import {
+  FORGET_SIDE_CHAT_ATTEMPT,
+  FORGET_SIDE_CHAT_WARNING,
+  SIDE_CHAT_UNCONFIRMED,
+  sideChatHasStarted,
+  sideChatTurnKey,
+} from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import * as SecureStore from "expo-secure-store";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useMessages, msg, useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { unconfirmedForks } from "../../state/unconfirmed-side-chats";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
-import {
-  startSavedSideChat,
-  type SideChatMessage,
-  type SideChatSettings,
-} from "./startSideChatTurn";
-import type { SideMessageAttempt } from "../../state/sent-side-messages";
-import { sideChatHasMessage } from "./sideChatMessages";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
-const deviceOnly = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
-// Secure store keys allow only letters, digits, ".", "-" and "_".
-const secureKey = (key: string) => key.replace(/[^\w.-]/g, "_");
-const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
-  getItem: (key) => SecureStore.getItem(secureKey(key), deviceOnly),
-  setItem: (key, value) => SecureStore.setItem(secureKey(key), value, deviceOnly),
-  removeItem: (key) => SecureStore.deleteItemAsync(secureKey(key), deviceOnly),
-}));
+export type SideChatMessage = Pick<
+  StartThreadTurnInput["message"],
+  "text" | "attachments" | "context"
+> & {
+  readonly titleSeed: string;
+  readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
+};
 
-const readShell = (source: ScopedThreadRef, threadId: ThreadId) =>
-  appAtomRegistry.get(
-    environmentThreadShells.threadShellAtom(scopeThreadRef(source.environmentId, threadId)),
-  );
-
-// Take over an unconfirmed fork left by a version that saved only the fork.
-export function reusableSideChat(source: ScopedThreadRef) {
-  const fork = unconfirmedForks.readReusable(source, (id) => readShell(source, id));
-  if (fork) unconfirmedForks.write(source, null);
-  return fork;
-}
-
-export function discardUnusedSideChat({ environmentId, threadId }: ScopedThreadRef) {
-  void runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.delete,
-    { environmentId, input: { threadId, onlyIfUnused: true } },
-    { reportFailure: false, label: threadEnvironment.delete.label },
-  );
+export interface SideChatSettings {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly modelSelection: ModelSelection;
 }
 
 /**
@@ -66,8 +54,11 @@ export function discardUnusedSideChat({ environmentId, threadId }: ScopedThreadR
 export function useStartSideChat() {
   const m = useMessages();
   const gt = useGT();
+  const confirmSideChatTurn = useAtomCommand(threadEnvironment.confirmSideChatTurn, {
+    reportFailure: false,
+  });
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
-
+  const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
   const setInteractionMode = useAtomCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
@@ -84,55 +75,168 @@ export function useStartSideChat() {
     Dialog.alert(gt`Side chat not started`, errorDisplayMessage(error, m) ?? fallback);
   };
 
-  return async (
+  const start = async (
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: SideChatSettings,
-    attempt: SideMessageAttempt,
+    reuseUnconfirmed = true,
   ): Promise<boolean> => {
-    const failed = await startSavedSideChat({
-      source,
-      message,
-      settings,
-      attempt,
-      title: m(msg("Side chat")),
-      forkSideChat,
-      setRuntimeMode,
-      setInteractionMode,
-      startTurn,
-      discard: (threadId) =>
-        discardUnusedSideChat({ environmentId: source.environmentId, threadId }),
-      hasMessage: () => sideChatHasMessage(source, attempt.ids),
-      loadSideChat: async (id) =>
-        (await waitForThreadShell(scopeThreadRef(source.environmentId, id)))
-          ? readShell(source, id)
-          : null,
-    });
-    if (failed) {
-      if (failed.step === "unavailable") {
-        Dialog.alert(gt`Side chat not started`, gt`Could not start a side chat.`);
+    const readShell = (threadId: ThreadId) =>
+      appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom(scopeThreadRef(source.environmentId, threadId)),
+      );
+    const turnKey = sideChatTurnKey(message);
+    const reused = reuseUnconfirmed
+      ? unconfirmedForks.readReusable(source, readShell, turnKey)
+      : null;
+    const { targetThreadId, commandId } = reused ?? {
+      targetThreadId: ThreadId.make(uuidv4()),
+      commandId: CommandId.make(uuidv4()),
+    };
+    const targetRef = scopeThreadRef(source.environmentId, targetThreadId);
+    const armActivity = (title: string) =>
+      armAgentAwarenessLiveActivityForLocalWork({
+        environmentId: source.environmentId,
+        threadTitle: title,
+        projectTitle:
+          appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
+            .label ?? "T3 Code",
+      });
+
+    if (reused?.messageId !== undefined) {
+      const confirmed = await confirmSideChatTurn({
+        environmentId: targetRef.environmentId,
+        input: { threadId: targetThreadId, messageId: reused.messageId },
+      });
+      if (isAtomCommandInterrupted(confirmed)) return false;
+      if (confirmed._tag === "Failure" || !confirmed.value) {
+        void Dialog.confirm({
+          title: m(FORGET_SIDE_CHAT_ATTEMPT),
+          message: [
+            m(SIDE_CHAT_UNCONFIRMED),
+            m(FORGET_SIDE_CHAT_WARNING),
+            confirmed._tag === "Failure"
+              ? errorDisplayMessage(squashAtomCommandFailure(confirmed), m)
+              : null,
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+          confirmText: gt`Confirm`,
+          destructive: true,
+          onConfirm: () => unconfirmedForks.clear(source, commandId, turnKey),
+        });
         return false;
       }
-      const fallback = {
-        fork: gt`Could not start a side chat.`,
-        permissions: gt`Could not set the side chat's permission mode.`,
-        mode: gt`Could not start a side chat.`,
-        message: gt`Could not send the side chat message.`,
-      };
-      alertFailure(failed.result, fallback[failed.step]);
+      unconfirmedForks.clear(source, commandId, turnKey);
+      const shell = readShell(targetThreadId);
+      if (shell && threadRuntimeIsActive(shell.runtime))
+        armActivity(message.titleSeed || shell.title);
+      openLinkedThread(targetRef);
+      return true;
+    }
+    // Stored before sending so an app restart while the fork is in flight still resends it.
+    await unconfirmedForks.write(source, { targetThreadId, commandId });
+    const fork = await forkSideChat({
+      environmentId: source.environmentId,
+      input: {
+        commandId,
+        sourceThreadId: source.threadId,
+        targetThreadId,
+        title: m(msg("Side chat")),
+        creationSource: "mobile",
+      },
+    });
+    if (fork._tag === "Failure") {
+      if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(source, commandId);
+      alertFailure(fork, gt`Could not start a side chat.`);
       return false;
     }
-    const { targetThreadId } = attempt.ids;
-    const sideChat = readShell(source, targetThreadId);
-    if (!sideChat) return true;
-    armAgentAwarenessLiveActivityForLocalWork({
+    if (!(await waitForThreadShell(targetRef))) {
+      if (reused !== null) unconfirmedForks.clear(source, commandId);
+      Dialog.alert(
+        gt`Side chat not started`,
+        gt`The side chat was created, but it did not reach this device.`,
+      );
+      return false;
+    }
+    unconfirmedForks.clear(source, commandId);
+    const sideChat = readShell(targetThreadId);
+    if (sideChat === null || sideChat.archivedAt !== null) {
+      Dialog.alert(gt`Side chat not started`, gt`The side chat is no longer available.`);
+      return false;
+    }
+    // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
+    if (reused !== null && sideChatHasStarted(sideChat)) {
+      return start(source, message, settings, false);
+    }
+    // A recovered fork may belong to another client even if it still has no messages.
+    const discard = () => {
+      if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;
+      void deleteThread({
+        environmentId: source.environmentId,
+        input: { threadId: targetThreadId, onlyIfUnused: true },
+      });
+    };
+    const { runtimeMode, interactionMode } = settings;
+    if (runtimeMode !== sideChat.runtimeMode) {
+      const mode = await setRuntimeMode({
+        environmentId: source.environmentId,
+        input: {
+          threadId: targetThreadId,
+          runtimeMode,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      if (mode._tag === "Failure") {
+        alertFailure(mode, gt`Could not set the side chat's permission mode.`);
+        discard();
+        return false;
+      }
+    }
+    // The turn runs in the side chat's own mode, which the fork copied from its parent.
+    if (interactionMode !== sideChat.interactionMode) {
+      const mode = await setInteractionMode({
+        environmentId: source.environmentId,
+        input: { threadId: targetThreadId, interactionMode, createdAt: new Date().toISOString() },
+      });
+      if (mode._tag === "Failure") {
+        alertFailure(mode, gt`Could not start a side chat.`);
+        discard();
+        return false;
+      }
+    }
+    const { titleSeed, draftAttachments: _draftAttachments, ...content } = message;
+    const turnId = CommandId.make(uuidv4());
+    const messageId = MessageId.make(uuidv4());
+
+    await unconfirmedForks.write(source, { targetThreadId, commandId: turnId, messageId }, turnKey);
+    const turn = await startTurn({
       environmentId: source.environmentId,
-      threadTitle: message.titleSeed || sideChat.title,
-      projectTitle:
-        appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
-          .label ?? "T3 Code",
+      input: {
+        commandId: turnId,
+        threadId: targetThreadId,
+        message: { messageId, role: "user", ...content },
+        modelSelection: settings.modelSelection,
+        titleSeed,
+        runtimeMode,
+        interactionMode,
+        createdAt: new Date().toISOString(),
+        resendAfterSocketLoss: false,
+      },
     });
-    openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
+    if (turn._tag === "Failure") {
+      if (!isAtomCommandOutcomeUnknown(turn)) {
+        unconfirmedForks.clear(source, turnId, turnKey);
+        discard();
+      }
+      alertFailure(turn, gt`Could not send the side chat message.`);
+      return false;
+    }
+    unconfirmedForks.clear(source, turnId, turnKey);
+    armActivity(titleSeed || sideChat.title);
+    openLinkedThread(targetRef);
     return true;
   };
+  return (source: ScopedThreadRef, message: SideChatMessage, settings: SideChatSettings) =>
+    start(source, message, settings);
 }
