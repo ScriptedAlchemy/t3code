@@ -2294,8 +2294,6 @@ export type OrchestrationV2SecretRequestStatus = typeof OrchestrationV2SecretReq
 export const OrchestrationV2SecretRequestEnd = Schema.Literals(["used", "expired", "revoked"]);
 export type OrchestrationV2SecretRequestEnd = typeof OrchestrationV2SecretRequestEnd.Type;
 
-const OrchestrationV2SecretUseApproval = Schema.Literal("each-use");
-
 /** `file`: the value goes to an owner-only file the agent's shell commands can read. */
 export const OrchestrationV2SecretRequestDelivery = Schema.Literal("file");
 
@@ -2321,10 +2319,6 @@ const OrchestrationV2SecretRequestFields = {
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
   browserUse: Schema.optional(BrowserCredentialBinding),
-  /** Set when the card was opened under this rule, which then holds until the card closes. */
-  useApproval: Schema.optionalKey(OrchestrationV2SecretUseApproval),
-  /** Set when the card was opened without that rule only because its enabled plugin was not running. */
-  approvalPluginDown: Schema.optionalKey(Schema.Boolean),
   secretStatus: OrchestrationV2SecretRequestStatus,
   secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
   /** The value was sent to a web page, but it is unknown whether the page kept it. */
@@ -4728,8 +4722,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     browserUse: Schema.optional(BrowserCredentialBinding),
-    useApproval: Schema.optionalKey(OrchestrationV2SecretUseApproval),
-    approvalPluginDown: Schema.optionalKey(Schema.Boolean),
     secretStatus: OrchestrationV2SecretRequestStatus,
     secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
     fillUncertain: Schema.optionalKey(Schema.Boolean),

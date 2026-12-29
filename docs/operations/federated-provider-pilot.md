@@ -979,13 +979,7 @@ When rules are active, the server bypasses service workers for the tab and denie
 
 If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
 
-A format 29 feature release can declare `"secretUse": "each-use"`. While it runs, the host asks for
-approval of each use of a secret and offers agents the browser fill tools. The declaration has no other
-value: the host reads it from the verified manifest and never asks plugin code for a decision. A
-starting plugin counts as running. A disabled or failed one leaves upstream's behavior for new cards.
-If it failed, new cards and Settings say that approval is off.
-
-Agents can then ask for one approved fill in the server-owned browser. `preview_prepare_credential`
+Agents can ask for one approved fill in the server-owned browser. `preview_prepare_credential`
 captures the field, `request_secret` shows the user the website and field the browser host observed,
 and `preview_fill_credential` writes the value once without submitting. The page gets one `input`
 event and may react to it. Tabs drawn by the desktop app

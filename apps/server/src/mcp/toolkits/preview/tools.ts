@@ -284,13 +284,9 @@ const PreviewFillCredentialTool = browserTool(
   }).annotate(Tool.Title, "Fill approved browser credential"),
 );
 
-/** Offered only while each use of a secret needs approval. See SecretUsePolicy. */
-export const PreviewCredentialToolkit = Toolkit.make(
+export const PreviewToolkit = Toolkit.make(
   PreviewPrepareCredentialTool,
   PreviewFillCredentialTool,
-);
-
-export const PreviewToolkit = Toolkit.make(
   PreviewDialogTool,
   PreviewStatusTool,
   PreviewOpenTool,
@@ -306,6 +302,8 @@ export const PreviewToolkit = Toolkit.make(
 );
 
 export const PreviewStandardToolkit = Toolkit.make(
+  PreviewPrepareCredentialTool,
+  PreviewFillCredentialTool,
   PreviewDialogTool,
   PreviewStatusTool,
   PreviewOpenTool,

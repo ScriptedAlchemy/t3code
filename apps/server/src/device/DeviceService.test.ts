@@ -1310,6 +1310,36 @@ it.effect("opens a simulator discovered only by simctl through the device servic
   }).pipe(Effect.scoped),
 );
 
+it.effect("lists the simulators simctl finds while the hub cannot list any", () =>
+  Effect.gen(function* () {
+    const { service, devices, discoveryErrors } = yield* fixture(
+      Effect.void,
+      undefined,
+      false,
+      undefined,
+      false,
+      undefined,
+      { iosSimulator: true },
+    );
+    devices.push({
+      id: DeviceId.make("deleted"),
+      name: "Deleted iPhone",
+      platform: "ios",
+      version: "iOS 26",
+      booted: false,
+      physical: false,
+    });
+    yield* service.configure({ enabled: true });
+    devices.length = 0;
+    yield* Ref.set(discoveryErrors, [{ message: simctlMessage }]);
+    const listed = yield* service.list;
+    expect(
+      listed.devices.filter((device) => device.platform === "ios").map((device) => device.id),
+    ).toEqual(["never-booted"]);
+    expect(listed.hostStatuses[LOCAL_DEVICE_HOST_ID]?.incompletePlatforms).toBeUndefined();
+  }).pipe(Effect.scoped),
+);
+
 it.effect("publishes incomplete iOS discovery and clears it after retry", () =>
   Effect.gen(function* () {
     const { service, simulatorResult } = yield* fixture(

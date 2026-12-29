@@ -5,7 +5,6 @@ import {
 } from "@t3tools/client-runtime/externalHistory";
 import { pluginLists } from "@t3tools/client-runtime/pluginCatalog";
 import { pluginRow } from "@t3tools/client-runtime/pluginCatalog/actions";
-import { secretApprovalPluginDownNotice } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { msg } from "gt-i18n";
@@ -170,10 +169,6 @@ function EnvironmentPlugins(props: {
     serverEnvironment.configValueAtom(environmentId),
     externalHistoryNeedsPlugin,
   );
-  const approvalPluginDown = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.secretApprovalPluginDown === true,
-  );
   const installedTitle = named
     ? m(msg`Installed on ${{ environment: label }}`)
     : m(msg("Installed"));
@@ -245,7 +240,6 @@ function EnvironmentPlugins(props: {
         <RestartSection environmentId={environmentId} label={label} disabled={pending !== null} />
       ) : null}
       {historyNeedsPlugin ? <Note>{m(externalHistoryPluginNotice)}</Note> : null}
-      {approvalPluginDown ? <Note>{m(secretApprovalPluginDownNotice)}</Note> : null}
       <GroupedSection
         separated
         title={installedTitle}

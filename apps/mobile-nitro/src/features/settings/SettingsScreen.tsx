@@ -762,17 +762,16 @@ export function SettingsScreen() {
                     />
                   );
                 }
-                const disabled = row.disabled === true;
                 return (
                   <GroupedRow
                     key={row.id}
                     icon={row.icon}
                     title={row.title}
                     selected={selectedRowId === row.id}
-                    {...(disabled ? { tint: theme.tertiary, iconColor: theme.tertiary } : {})}
+                    disabled={row.disabled === true}
                     {...(row.detail === undefined ? {} : { detail: row.detail })}
                     chevron
-                    {...(disabled ? {} : { onPress: () => open(navigation, splitRole) })}
+                    onPress={() => open(navigation, splitRole)}
                   />
                 );
               })}

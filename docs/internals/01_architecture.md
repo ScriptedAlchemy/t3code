@@ -37,15 +37,13 @@ the owning server. Clients receive only declared public fields for available dri
 descriptor for unavailable ones. A desktop vault is never an implicit fallback for a remote
 environment. Host authentication and bootstrap credentials are independent of the vault catalog.
 
-Selecting a secret, unlocking a vault and permission to consume a value are separate decisions. The
-host owns approval and delivers a value only to the approved consumer. A plugin can require approval
-of each use, but only by declaring it, so its code can neither grant access nor delay a refusal. A card
-keeps the rule it was opened under. Plugin code never sees
-approval state, and values stay out of plugin state, transcripts and ordinary RPC. An approval
-belongs to its original request, authenticated grantor and execution lifetime. The broker reads the
-driver afresh outside the thread command lock, so Stop still works, and keeps the approval active
-through the final privileged write. A relevant configuration change invalidates the approval even
-if it is later changed back.
+Ordinary requests resolve a vault reference when the user answers. The server keeps the value for
+one use for up to 24 hours. A browser fill instead keeps a short-lived approval for one captured
+field. Plugin code never sees approval state, and values stay out of plugin state, transcripts and
+ordinary RPC. A browser approval belongs to its original request, authenticated grantor and
+execution lifetime. The broker reads the vault outside the thread command lock so Stop still
+works. It checks the approval through the final write. A relevant configuration change invalidates
+the approval even if it is later changed back.
 
 Browser extensions get a [controller](../../packages/plugin-api/src/browser.ts) scoped to the
 current preview tab. The browser host owns the isolated guest and its browser APIs. The controller

@@ -180,7 +180,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
   // An accessory can be a control of its own, which a row read as one button would hide.
   const labelled =
     props.onPress === undefined || props.accessory !== undefined ? {} : { ref: button };
-  if (sidebar) return <SidebarRow {...props} />;
+  if (sidebar) return <SidebarRow {...props} {...labelled} />;
   const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
   const children = (
     <>
@@ -273,7 +273,9 @@ export function LargeTitle(props: { readonly title: string; readonly topInset: n
 
 // The RN app's sidebar SettingsRow: its value trails in the footnote style, no chevron, and the
 // open page sits on the selected-thread color like a selected chat.
-function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
+function SidebarRow(
+  props: Parameters<typeof GroupedRow>[0] & { readonly ref?: ReturnType<typeof useButtonLabel> },
+) {
   const theme = useTheme();
   const size = useTextRoles();
   const disabled = props.disabled === true;
@@ -331,11 +333,12 @@ function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
     </>
   );
   return props.onPress === undefined || disabled ? (
-    <View layout={GROUPED_ROW_LAYOUT} style={selectedStyle}>
+    <View ref={props.ref} layout={GROUPED_ROW_LAYOUT} style={selectedStyle}>
       {children}
     </View>
   ) : (
     <Pressable
+      ref={props.ref}
       onPress={props.onPress}
       layout={GROUPED_ROW_LAYOUT}
       style={selectedStyle ?? SIDEBAR_PRESSABLE_STYLE}

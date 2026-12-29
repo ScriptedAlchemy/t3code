@@ -50,25 +50,6 @@ it.each([
   },
 );
 
-it("says when approval is off because its plugin is not running", async () => {
-  const pending = { ...savedCard("used"), secretStatus: "pending", secretEnd: undefined };
-  const card = (extra: object) => (
-    <SecretRequestCard
-      environmentId={environmentId}
-      item={{ ...pending, ...extra } as unknown as SecretRequestItem}
-      visibility="local"
-    />
-  );
-  const notice = /Approving each use is off because its plugin isn't running/;
-  await using screen = await render(card({ approvalPluginDown: true }));
-  await expect.element(screen.getByText(notice)).toBeVisible();
-  await expect
-    .element(screen.getByLabel("API token", { exact: true }))
-    .toHaveAccessibleDescription(notice);
-  await screen.rerender(card({}));
-  await expect.element(screen.getByText(notice)).not.toBeAttached();
-});
-
 it("shows the website and field a browser fill would reach, not the agent's own link", async () => {
   const item = {
     ...savedCard("used"),

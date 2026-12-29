@@ -1322,8 +1322,6 @@ export const ServerConfig = Schema.Struct({
    * then means unknown.
    */
   distributionThreadPolicyDefaultAvailable: Schema.optionalKey(Schema.Boolean),
-  /** An enabled plugin asks for approval of each secret use, but it is not running, so nothing asks. */
-  secretApprovalPluginDown: Schema.optionalKey(Schema.Boolean),
   /** Present when this server hosts scoped plugin preview sessions the caller may read. */
   pluginPreviews: Schema.optionalKey(Schema.Boolean),
   availableEditors: ForwardCompatibleArray(EditorId),

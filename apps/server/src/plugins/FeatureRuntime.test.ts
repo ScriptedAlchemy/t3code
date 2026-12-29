@@ -61,7 +61,6 @@ import * as EvaluationPlugin from "../modelEvaluations/EvaluationPlugin.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
-  CodeUnavailableFeatures,
   type FeatureCompanionLookup,
   FeatureCompanions,
   FeatureSelectionCheck,
@@ -1425,53 +1424,6 @@ describe("feature activation and operations", () => {
       const remote = spans.find((span) => span.name === "Remote.read");
       expect(remote?.traceId).toBe(host?.traceId);
       expect(remote?.parent).toMatchObject({ value: { _tag: "ExternalSpan" } });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("a plugin asks for approval of each secret use only while it runs or starts", () =>
-    Effect.gen(function* () {
-      const asking = {
-        ...release,
-        format: 29,
-        operations: [],
-        contributions: [],
-        secretUse: "each-use",
-      } satisfies FeaturePluginRelease;
-      const select = (enabled: boolean) => ({ format: 1, plugins: [{ enabled, release: asking }] });
-      expect((yield* build(fixture())).secretUse?.()).toBe("off");
-      expect((yield* build(fixture({ selected: select(false) }))).secretUse?.()).toBe("off");
-      const outdated = { ...asking, hostApiVersion: "0" };
-      const updated = { format: 1, plugins: [{ enabled: true, release: outdated }] };
-      expect((yield* build(fixture({ selected: updated }))).secretUse?.()).toBe("failed");
-      // The installer turns a plugin off when its files are damaged or built for another version.
-      const damaged = yield* build(fixture({ selected: select(false) })).pipe(
-        Effect.provideService(CodeUnavailableFeatures, new Set([release.pluginId])),
-      );
-      expect(damaged.secretUse?.()).toBe("failed");
-
-      const resume = yield* Deferred.make<void>();
-      let attempts = 0;
-      const scope = yield* Scope.make();
-      const runtime = yield* build(
-        fixture({
-          selected: select(true),
-          activate: Effect.suspend(() =>
-            ++attempts === 1
-              ? Effect.die("Fixture failure")
-              : Deferred.await(resume).pipe(Effect.as([])),
-          ),
-        }),
-      ).pipe(Scope.provide(scope));
-      yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
-      expect(runtime.secretUse?.()).toBe("failed");
-      expect(yield* runtime.retry(release.pluginId)).toBe("started");
-      expect(runtime.secretUse?.()).toBe("starting");
-      yield* Deferred.succeed(resume, undefined);
-      yield* catalogWhere(runtime, ({ available }) => available);
-      expect(runtime.secretUse?.()).toBe("on");
-      // A card answered while the server stops must not fall back.
-      yield* Scope.close(scope, Exit.void);
-      expect(runtime.secretUse?.()).toBe("starting");
     }).pipe(Effect.scoped),
   );
 

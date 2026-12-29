@@ -14620,13 +14620,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
             ...(command.browserUse === undefined ? {} : { browserUse: command.browserUse }),
-            // Only opening a card sets these, and no later record can drop them.
-            ...((existing ?? command).useApproval === undefined
-              ? {}
-              : { useApproval: "each-use" as const }),
-            ...((existing ?? command).approvalPluginDown === true
-              ? { approvalPluginDown: true }
-              : {}),
             secretStatus: command.secretStatus,
             ...(command.secretEnd === undefined ? {} : { secretEnd: command.secretEnd }),
             ...(command.fillUncertain === undefined
