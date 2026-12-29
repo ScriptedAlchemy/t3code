@@ -3887,6 +3887,11 @@
   "b811b5f23bd8c714": ["Uprawnienia dla ", ["label"], " uległy zmianie"],
   "84e3d9146dd3e79f": "To połączenie nadal używa starych uprawnień, więc niektóre działania mogą już być niedostępne. Sparuj ponownie, używając nowego linku z potrzebnymi uprawnieniami.",
   "0456cc6a5159b7f9": "Otwórz Udostępnianie i dostęp",
+  "9f4045ef2dcf4e75": "Wskaźnik okna kontekstu jest teraz wtyczką",
+  "57001b5b9d9d697a": "Zainstaluj Context meter, aby znów widzieć go w polu wiadomości.",
+  "923fbf70e3dacf29": "Wdrażanie planu jest teraz wtyczką",
+  "354021e2176e9b98": "Zainstaluj Plan follow-ups, aby wdrożyć proponowany plan tutaj lub w nowym wątku.",
+  "616c49c18fc70c33": "Zobacz wtyczkę",
   "5f1f54e42cd5b57a": "Poprzedni katalog roboczy",
   "68b22e747355ffc4": ["Klonowanie ", ["name"]],
   "744985ab3a0d1e4e": "Anuluj",
@@ -6200,6 +6205,10 @@
       }
     ]
   ],
+  "4afdb026703b9016": "Nie udało się uruchomić nowego wątku",
+  "19b5a4139e1cbf9c": "Podczas tworzenia nowego wątku wystąpił błąd.",
+  "7e3892bc66e97e75": "Nie udało się wysłać wiadomości.",
+  "d8af9ef5b1e4d98d": "Kompaktowanie jest teraz niedostępne",
   "c9cebcbb002b8170": "Zachowaj załączniki na tym komputerze",
   "57c5c4fe882f1167": "Usuń załączniki przed wyborem automatycznego routingu, a potem załącz je na wybranym komputerze.",
   "f7f2709e6c390635": "Nie udało się przełączyć komputera",

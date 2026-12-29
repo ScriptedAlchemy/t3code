@@ -132,7 +132,7 @@ export function goalNowItem(
       text: string,
       failureMessage: string,
       dispatchMode?: "queue",
-    ) => Promise<void>;
+    ) => Promise<unknown>;
     readonly locale: string | undefined;
   },
   resolve: MessageResolver = mSource,

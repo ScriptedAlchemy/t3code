@@ -13,12 +13,13 @@ import {
   AuthStandardClientScopes,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
-import { ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { NodeId, PlanId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   scopedThreadKey,
@@ -80,7 +81,10 @@ import {
   threadWithHistory,
   threadWithPolicyApproval,
   withRequest,
+  makeServerConfig,
+  publishServerConfig,
 } from "./fakeEnvironment";
+import { openApp } from "./openApp";
 import { createTestFederationHost } from "./federationHost";
 import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
@@ -1428,6 +1432,7 @@ it("refuses the previous revision while the host commits the next one", async ()
       onSubmit={() => true}
       onInteractionMode={() => true}
       onModel={() => true}
+      thread={null}
     >
       <ReplaceDuringCommit revision={revision} record={record} />
     </HostComposerExtensionSurface>
@@ -1583,4 +1588,213 @@ it("refuses a plugin's mode and model choices the user could not make here", asy
   expect(next.actions.requestInteractionMode("default")).toBe(false);
   expect(next.actions.requestModelSelection(pluginModel)).toBe(false);
   expect(draftOf(other)?.interactionMode).toBe("plan");
+});
+
+/** A thread in plan mode whose last run proposed a plan. */
+async function openProposedPlan(name: string, holdCommand?: (type: string) => boolean) {
+  await using stack = new AsyncDisposableStack();
+  const plugin = stack.use(installChoicePlugin());
+  const base = threadWithHistory(name, 1);
+  const planId = PlanId.make(`${name}-plan`);
+  const thread = {
+    ...base,
+    plans: [
+      {
+        id: planId,
+        threadId: base.id,
+        runId: base.runs[0]!.id,
+        nodeId: NodeId.make(`${name}-node`),
+        kind: "proposed_plan" as const,
+        status: "active" as const,
+        markdown: "# Ship it\n\n- step 1",
+      },
+    ],
+  };
+  stack.use(
+    installFakeEnvironment([thread], {
+      acceptCommands: true,
+      holdCommand: ({ type }) => holdCommand?.(type) === true,
+    }),
+  );
+  __setClientSettingsForTests(planMode);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const store = useComposerDraftStore.getState();
+  store.setInteractionMode(threadRef, "plan");
+  store.setPrompt(threadRef, "Unsent note");
+  stack.defer(() => store.clearComposerContent(threadRef));
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const controller = await plugin.controller(thread.id);
+  await rs.waitFor(() =>
+    expect(controller.thread.getSnapshot()).toMatchObject({
+      proposedPlan: { id: planId, title: "Ship it", markdown: "# Ship it\n\n- step 1" },
+      canStartTurn: true,
+    }),
+  );
+  const sourcePlanRef = { threadId: thread.id, planId };
+  return Object.assign(stack.move(), {
+    controller,
+    planId,
+    router,
+    sourcePlanRef,
+    store,
+    threadRef,
+  });
+}
+
+it("a plugin implements the proposed plan on its thread and leaves the draft alone", async () => {
+  await using open = await openProposedPlan("plugin-implements-plan");
+  const { controller, planId, sourcePlanRef, store, threadRef } = open;
+  const text = "Implement it";
+  await act(async () => {
+    expect(await controller.actions.startTurn({ text, implementsPlanId: "another-plan" })).toBe(
+      false,
+    );
+  });
+  expect(dispatches()).toEqual([]);
+  await act(async () => {
+    expect(
+      await controller.actions.startTurn({
+        text,
+        implementsPlanId: planId,
+        interactionMode: "default",
+      }),
+    ).toBe(true);
+  });
+  expect(dispatches()).toMatchObject([{ threadId: threadRef.threadId, text, sourcePlanRef }]);
+  expect(store.getComposerDraft(threadRef)).toMatchObject({
+    prompt: "Unsent note",
+    interactionMode: "default",
+  });
+});
+
+it.each([true, false])(
+  "a plugin implements the plan in a new thread, which only stays if its turn started (%s)",
+  async (accepted) => {
+    await using open = await openProposedPlan(
+      `plugin-implements-elsewhere-${accepted}`,
+      (type) => !accepted && type === "message.dispatch",
+    );
+    const { controller, planId, router, sourcePlanRef, threadRef } = open;
+    const started = controller.actions.startTurn({
+      text: "Implement it",
+      implementsPlanId: planId,
+      interactionMode: "default",
+      newThread: { title: "Implement Ship it" },
+    });
+    if (!accepted) {
+      await rs.waitFor(() => expect(dispatches()).toHaveLength(1));
+      await rejectPendingCommand("Not now.");
+    }
+    await act(async () => {
+      expect(await started).toBe(accepted);
+    });
+    const created = dispatchedCommands().find(({ type }) => type === "thread.create")!;
+    expect(created).toMatchObject({ title: "Implement Ship it", interactionMode: "default" });
+    const threadId = "threadId" in created ? created.threadId : undefined;
+    expect(threadId).not.toBe(threadRef.threadId);
+    expect(dispatches()).toMatchObject([{ threadId, text: "Implement it", sourcePlanRef }]);
+    expect(dispatchedCommands().filter(({ type }) => type === "thread.delete")).toMatchObject(
+      accepted ? [] : [{ threadId }],
+    );
+    if (!accepted) {
+      expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${threadRef.threadId}`);
+      await expect.element(page.getByText("Could not start the new thread")).toBeVisible();
+    }
+  },
+);
+
+const meterRelease = {
+  installed: { releaseId: "context-meter-v1", enabled: true },
+  available: { releaseId: "context-meter-v1", digest: "a".repeat(64) },
+};
+const meterCatalog = (entry: Partial<PluginCatalogEntry>): PluginCatalog => ({
+  registries: [],
+  plugins: [
+    {
+      pluginId: "t3/context-meter",
+      kind: "feature",
+      title: "Context meter",
+      description: "Shows how full the context is.",
+      update: "none",
+      usedBy: [],
+      hasSettings: false,
+      ...entry,
+    },
+  ],
+  restartRequired: false,
+  canRollback: { provider: false, feature: false },
+  overridden: { provider: false, feature: false },
+});
+
+async function openWithMeterSetting(hadMeter: boolean, entry: Partial<PluginCatalogEntry>) {
+  await using stack = new AsyncDisposableStack();
+  const thread = threadWithHistory("plugin-offer", 1);
+  stack.use(installFakeEnvironment([thread]));
+  const read = rs.fn(() => Effect.succeed(meterCatalog(entry)));
+  stack.use(answerRpc(WS_METHODS.serverListPlugins, read));
+  const { environment } = makeServerConfig([]);
+  publishServerConfig({
+    environment: {
+      ...environment,
+      capabilities: { ...environment.capabilities, pluginCatalog: true },
+    },
+  });
+  const app = stack.use(
+    await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, () =>
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+        contextWindowMeterEnabled: hadMeter,
+      }),
+    ),
+  );
+  return Object.assign(stack.move(), { read, router: app.router });
+}
+
+function freshStorage(): Disposable {
+  localStorage.clear();
+  return { [Symbol.dispose]: () => localStorage.clear() };
+}
+
+const meterOffer = page.getByText("The context window indicator is now a plugin");
+
+it("offers the context meter once to someone who had it on", async () => {
+  using _storage = freshStorage();
+  {
+    await using app = await openWithMeterSetting(true, { available: meterRelease.available });
+    await expect.element(meterOffer).toBeVisible();
+    await page.getByRole("button", { name: "View plugin" }).click();
+    await rs.waitFor(() =>
+      expect(app.router.state.location.pathname).toBe("/settings/plugins/t3/context-meter"),
+    );
+    await expect.element(meterOffer).not.toBeAttached();
+  }
+  await using again = await openWithMeterSetting(true, { available: meterRelease.available });
+  await expect.element(page.getByText("Answer 0 for plugin-offer.")).toBeVisible();
+  expect(again.read).not.toHaveBeenCalled();
+});
+
+it("does not read the plugin list for someone who never had it on", async () => {
+  using _storage = freshStorage();
+  await using app = await openWithMeterSetting(false, { available: meterRelease.available });
+  await expect.element(page.getByText("Answer 0 for plugin-offer.")).toBeVisible();
+  expect(app.read).not.toHaveBeenCalled();
+});
+
+it("does not offer an installed plugin, also after it is uninstalled", async () => {
+  using _storage = freshStorage();
+  {
+    await using app = await openWithMeterSetting(true, { installed: meterRelease.installed });
+    await rs.waitFor(() => expect(app.read).toHaveBeenCalled());
+    await rs.waitFor(() =>
+      expect(localStorage.getItem("t3code:plugin-offer-answered:v1:t3/context-meter")).toBe("true"),
+    );
+  }
+  await using again = await openWithMeterSetting(true, { available: meterRelease.available });
+  await expect.element(page.getByText("Answer 0 for plugin-offer.")).toBeVisible();
+  expect(again.read).not.toHaveBeenCalled();
 });

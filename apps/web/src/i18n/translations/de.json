@@ -3566,6 +3566,11 @@
   "b811b5f23bd8c714": ["Die Berechtigungen für ", ["label"], " haben sich geändert"],
   "84e3d9146dd3e79f": "Diese Verbindung verwendet noch die alten Berechtigungen, daher sind einige Aktionen möglicherweise nicht mehr verfügbar. Kopple erneut über einen neuen Link mit den benötigten Berechtigungen.",
   "0456cc6a5159b7f9": "Freigabe & Zugriff öffnen",
+  "9f4045ef2dcf4e75": "Die Anzeige für das Kontextfenster ist jetzt ein Plugin",
+  "57001b5b9d9d697a": "Installiere Context meter, um sie wieder im Eingabefeld zu sehen.",
+  "923fbf70e3dacf29": "Das Umsetzen eines Plans ist jetzt ein Plugin",
+  "354021e2176e9b98": "Installiere Plan follow-ups, um einen vorgeschlagenen Plan hier oder in einem neuen Thread umzusetzen.",
+  "616c49c18fc70c33": "Plugin ansehen",
   "5f1f54e42cd5b57a": "Vorheriger Worktree",
   "68b22e747355ffc4": [["name"], " wird geklont"],
   "744985ab3a0d1e4e": "Abbrechen",
@@ -5843,6 +5848,10 @@
       }
     ]
   ],
+  "4afdb026703b9016": "Der neue Thread konnte nicht gestartet werden",
+  "19b5a4139e1cbf9c": "Beim Erstellen des neuen Threads ist ein Fehler aufgetreten.",
+  "7e3892bc66e97e75": "Die Nachricht konnte nicht gesendet werden.",
+  "d8af9ef5b1e4d98d": "Komprimieren ist gerade nicht möglich",
   "c9cebcbb002b8170": "Anhänge auf diesem Rechner behalten",
   "57c5c4fe882f1167": "Entferne die Anhänge, bevor du automatisches Routing wählst, und hänge sie dann auf dem ausgewählten Rechner an.",
   "f7f2709e6c390635": "Rechner konnte nicht gewechselt werden",

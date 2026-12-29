@@ -3374,6 +3374,11 @@
   "b811b5f23bd8c714": ["As permissões de ", ["label"], " mudaram"],
   "84e3d9146dd3e79f": "Esta conexão ainda usa as permissões antigas, então algumas ações podem não estar mais disponíveis. Pareie novamente usando um novo link com as permissões de que você precisa.",
   "0456cc6a5159b7f9": "Abrir Compartilhamento e acesso",
+  "9f4045ef2dcf4e75": "O indicador da janela de contexto agora é um plugin",
+  "57001b5b9d9d697a": "Instale o Context meter para vê-lo novamente no campo de mensagem.",
+  "923fbf70e3dacf29": "Implementar um plano agora é um plugin",
+  "354021e2176e9b98": "Instale o Plan follow-ups para implementar um plano proposto aqui ou em uma nova thread.",
+  "616c49c18fc70c33": "Ver plugin",
   "5f1f54e42cd5b57a": "Worktree anterior",
   "68b22e747355ffc4": ["Clonando ", ["name"]],
   "744985ab3a0d1e4e": "Cancelar",
@@ -5625,6 +5630,10 @@
       { "one": ["Esse prompt foi restaurado ou excluído antes de ", ["count"], " imagem terminar de ser salva. Anexe-a novamente se ainda precisar dela."], "other": ["Esse prompt foi restaurado ou excluído antes de ", ["count"], " imagens terminarem de ser salvas. Anexe-as novamente se ainda precisar delas."] }
     ]
   ],
+  "4afdb026703b9016": "Não foi possível iniciar a nova thread",
+  "19b5a4139e1cbf9c": "Ocorreu um erro ao criar a nova thread.",
+  "7e3892bc66e97e75": "Não foi possível enviar a mensagem.",
+  "d8af9ef5b1e4d98d": "A compactação não está disponível no momento",
   "c9cebcbb002b8170": "Manter os anexos nesta máquina",
   "57c5c4fe882f1167": "Remova os anexos antes de escolher o roteamento automático e depois anexe-os na máquina selecionada.",
   "f7f2709e6c390635": "Não foi possível trocar de máquina",

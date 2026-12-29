@@ -43,6 +43,21 @@ import type { ExtensionSettingValue } from "@t3tools/contracts/settings";
 import type { ComposerDraftHistory } from "./uiDrafts.ts";
 export type { ComposerDraftHistory, DraftStep, DraftVersion, ShownDraft } from "./uiDrafts.ts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
+import {
+  EMPTY_COMPOSER_THREAD,
+  sameComposerThread,
+  type ComposerThreadActions,
+  type ComposerThreadSnapshot,
+  type ComposerTurnRequest,
+} from "./uiComposerThread.ts";
+export type {
+  ComposerContextWindow,
+  ComposerProposedPlan,
+  ComposerThreadActions,
+  ComposerThreadHost,
+  ComposerThreadSnapshot,
+  ComposerTurnRequest,
+} from "./uiComposerThread.ts";
 import type { SidebarCollectionContribution } from "./uiCollections.ts";
 import type { UiCommandContribution } from "./uiCommands.ts";
 import type { PluginSettingField } from "./uiMetadata.ts";
@@ -176,7 +191,7 @@ export interface ComposerActionOptions {
   readonly expectedRevision?: number;
 }
 
-export interface ComposerActions {
+export interface ComposerActions extends ComposerThreadActions {
   /** Older hosts ignore the expectedRevision option. */
   readonly supportsExpectedRevision?: boolean;
   readonly appendText: (text: string, options?: ComposerActionOptions) => boolean | void;
@@ -197,6 +212,10 @@ export interface ComposerActions {
 export interface ComposerController {
   readonly getSnapshot: () => ComposerSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
+  readonly thread: {
+    readonly getSnapshot: () => ComposerThreadSnapshot;
+    readonly subscribe: (listener: () => void) => () => void;
+  };
   readonly actions: ComposerActions;
 }
 
@@ -221,6 +240,8 @@ export interface ComposerActionButtonProps {
 export interface ComposerSurfaceProps {
   readonly Original: ComponentType;
   readonly parts: typeof ComposerParts;
+  /** The language of the host's own text. */
+  readonly locale: string;
 }
 
 export type UiContribution =
@@ -388,12 +409,19 @@ export interface UiPlugin {
   readonly activate?: (onCleanup: (cleanup: () => void) => void) => void;
 }
 
+/** A host without thread actions refuses them. */
+type ComposerHostActions = Omit<ComposerActions, keyof ComposerThreadActions> &
+  Partial<ComposerThreadActions>;
+
 export function createComposerController(
   initialSnapshot: ComposerSnapshot,
-  actions: ComposerActions,
+  actions: ComposerHostActions,
   committedRevision?: () => number,
+  initialThread: ComposerThreadSnapshot = EMPTY_COMPOSER_THREAD,
 ) {
   let snapshot = Object.freeze({ ...initialSnapshot });
+  let thread = initialThread;
+  const threadListeners = new Set<() => void>();
   let active = true;
   const listeners = new Set<() => void>();
   const isCurrent = (options?: ComposerActionOptions) =>
@@ -408,7 +436,19 @@ export function createComposerController(
         listeners.delete(listener);
       };
     },
+    thread: Object.freeze({
+      getSnapshot: () => thread,
+      subscribe: (listener: () => void) => {
+        threadListeners.add(listener);
+        return () => {
+          threadListeners.delete(listener);
+        };
+      },
+    }),
     actions: Object.freeze({
+      requestCompact: () => active && actions.requestCompact?.() === true,
+      startTurn: async (request: ComposerTurnRequest) =>
+        active && (await actions.startTurn?.(request)) === true,
       supportsExpectedRevision: true,
       appendText: (text: string, options?: ComposerActionOptions) =>
         isCurrent(options) && actions.appendText(text),
@@ -437,12 +477,18 @@ export function createComposerController(
       snapshot = Object.freeze({ ...next });
       for (const listener of listeners) listener();
     },
+    publishThread: (next: ComposerThreadSnapshot) => {
+      if (sameComposerThread(thread, next)) return;
+      thread = next;
+      for (const listener of threadListeners) listener();
+    },
     resume: () => {
       active = true;
     },
     dispose: () => {
       active = false;
       listeners.clear();
+      threadListeners.clear();
     },
   });
 }
@@ -468,6 +514,15 @@ export function useComposerController() {
   return { controller, snapshot, actions: controller.actions };
 }
 
+/** Renders again only when the thread's facts change, not on each edit of the draft. */
+export function useComposerThread(): ComposerThreadSnapshot {
+  const controller = useContext(ComposerControllerContext);
+  if (controller === null)
+    throw new Error("The composer thread is unavailable outside its host surface.");
+  const { subscribe, getSnapshot } = controller.thread;
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 type RenderComposerContribution = (entry: RegisteredUiComponent, children: ReactNode) => ReactNode;
 
 interface ComposerFrame {
@@ -480,6 +535,7 @@ interface ComposerFrame {
   readonly controls: ReactNode;
   readonly editor: boolean;
   readonly ActionButton: ComponentType<ComposerActionButtonProps>;
+  readonly locale: string;
   readonly onError: ((error: unknown, contributionId: string) => void) | undefined;
 }
 
@@ -663,7 +719,11 @@ function createComposerContributionLease(
     controller: Object.freeze({
       getSnapshot: controller.getSnapshot,
       subscribe: controller.subscribe,
+      thread: controller.thread,
       actions: Object.freeze({
+        requestCompact: () => isCurrent() && actions.requestCompact(),
+        startTurn: async (request: ComposerTurnRequest) =>
+          isCurrent() && (await actions.startTurn(request)),
         supportsExpectedRevision: actions.supportsExpectedRevision === true,
         appendText: guard(actions.appendText),
         replaceText: guard(actions.replaceText),
@@ -683,7 +743,7 @@ function createComposerContributionLease(
 
 function ComposerContribution({
   entry,
-  frame: { registry, controller, renderContribution },
+  frame: { registry, controller, renderContribution, locale },
   Original,
 }: {
   readonly entry: RegisteredUiComponent;
@@ -700,7 +760,7 @@ function ComposerContribution({
     lease.resume();
     return lease.revoke;
   }, [lease]);
-  const child = createElement(Component, { Original, parts: ComposerParts });
+  const child = createElement(Component, { Original, parts: ComposerParts, locale });
   return createElement(
     ComposerControllerProvider,
     { controller: lease.controller },
@@ -737,6 +797,7 @@ export function ComposerExtensionSurface(props: {
   readonly controller: ComposerController;
   readonly children?: ReactNode;
   readonly ActionButton: ComponentType<ComposerActionButtonProps>;
+  readonly locale?: string;
   readonly onError?: (error: unknown, contributionId: string) => void;
 }) {
   const snapshot = useSyncExternalStore(
@@ -765,6 +826,7 @@ export function ComposerExtensionSurface(props: {
     controls: props.children,
     editor,
     ActionButton: props.ActionButton,
+    locale: props.locale ?? "en",
     onError: props.onError,
   });
   return createElement(
@@ -812,6 +874,7 @@ export function ComposerLayoutSurface(props: {
   readonly controller: ComposerController;
   readonly parts: ComposerHostParts;
   readonly ActionButton: ComponentType<ComposerActionButtonProps>;
+  readonly locale?: string;
   readonly children?: ReactNode;
   readonly onError?: (error: unknown, contributionId: string) => void;
 }) {
@@ -833,6 +896,7 @@ export function ComposerLayoutSurface(props: {
     controls: null,
     editor: false,
     ActionButton: props.ActionButton,
+    locale: props.locale ?? "en",
     onError: props.onError,
   } satisfies ComposerFrame & { readonly controller: ComposerController };
   const report = (error: Error) => {
@@ -843,6 +907,7 @@ export function ComposerLayoutSurface(props: {
   const layout = createElement(entry.Component, {
     Original: OriginalComposerLayout,
     parts: ComposerParts,
+    locale: frame.locale,
   });
   return createElement(
     ComposerContributionBoundary,

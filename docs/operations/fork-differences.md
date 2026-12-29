@@ -110,10 +110,15 @@ only about prompts that were really delivered.
 
 The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
 and operator activity markers when updating those controls. A provider's interaction mode still
-applies to plugin requests and saved mobile drafts. This is independent of the former plan
-follow-up buttons. Keep ordinary thread search and paged reads available to plugin skills such
-as pstack recall. Database maintenance and copying clear the old tool output index for
-compatibility with older releases.
+applies to plugin requests and saved mobile drafts. Keep ordinary thread search and paged reads
+available to plugin skills such as pstack recall. Database maintenance and copying clear the old
+tool output index for compatibility with older releases.
+
+The context meter and the follow-up actions for a proposed plan are plugins. They read the thread
+and start turns through `useComposerThreadHost.ts`. `PluginOfferNotice.ts` offers them to people who
+had these features on. Remove it, with the retired `contextWindowMeterEnabled` setting, once
+upgrades from builds with the old features end. Plan mode itself is still in the core, although
+upstream removed it.
 
 Migration IDs differ from 68 onwards. See [Merging upstream](./upstream-merges.md#migrations).
 To [archive facts from a closed backup](./fork-adoption.md), use the exporter from Nightly .606.
