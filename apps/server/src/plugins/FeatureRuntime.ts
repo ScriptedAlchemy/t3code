@@ -67,6 +67,7 @@ import {
   featureServiceKey,
   resolveFeatureService,
   type FeatureServiceDefinition,
+  type FeatureServiceToken,
   FeatureServices,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
@@ -267,6 +268,10 @@ export class FeatureRuntime extends Context.Service<
       definition: FeatureServiceDefinition<I, O, E>,
       input: I,
     ) => Effect.Effect<O, E | FeatureServiceError>;
+    /** The running plugins that provide a service, in a stable order. */
+    readonly environmentServiceProviders?: (
+      token: FeatureServiceToken,
+    ) => ReadonlyArray<{ readonly pluginId: string; readonly localId: string }>;
     /** Declared by the selection, whether or not its code could load. */
     readonly distributionThreadPolicyDefault?: ThreadKindIdentity;
     /** The current catalog, then each one that replaces it when a slow plugin settles. */
@@ -1496,6 +1501,18 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   return FeatureRuntime.of({
     ...dispatch,
     invokeEnvironmentService,
+    environmentServiceProviders: (token) =>
+      closed
+        ? []
+        : [...activations]
+            .flatMap(([pluginId, { services }]) =>
+              [...services].flatMap(([localId, { definition }]) =>
+                featureServiceKey(definition) === featureServiceKey(token)
+                  ? [{ pluginId, localId }]
+                  : [],
+              ),
+            )
+            .sort((left, right) => (left.pluginId < right.pluginId ? -1 : 1)),
     bindHistory: (query) => {
       queryHistory = query;
     },

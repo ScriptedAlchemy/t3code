@@ -34,6 +34,36 @@ const guards = [
     steps: ["start", "startAgent", "activate(TRUE)", "stopPlugin", "callProgram"],
   },
   {
+    model: "codex-session-plugins.tla.ts",
+    off: ["SETUP_BEFORE_THREADS"],
+    property: "threadsSeeTheFinishedSetup",
+    steps: ["startSession", "callPlugin", "startThread", "pluginWrites"],
+  },
+  {
+    model: "codex-session-plugins.tla.ts",
+    off: ["HOME_CHOICE_WINS"],
+    property: "theUsersChoiceStays",
+    steps: ["userTurnsOff", "startSession", "callPlugin", "pluginWrites"],
+  },
+  {
+    model: "codex-session-plugins.tla.ts",
+    off: ["WRITE_CHECKS_VERSION"],
+    property: "theUsersChoiceStays",
+    steps: ["startSession", "callPlugin", "userTurnsOff", "pluginWrites"],
+  },
+  {
+    model: "codex-session-plugins.tla.ts",
+    off: ["PEEKABOO_ALONE"],
+    property: "oneToolControlsTheMac",
+    steps: ["installPeekaboo", "startSession", "callPlugin", "pluginWrites"],
+  },
+  {
+    model: "codex-session-plugins.tla.ts",
+    off: ["REQUEST_ENDS_WITH_CALL"],
+    property: "threadsSeeTheFinishedSetup",
+    steps: ["startSession", "callPlugin", "callTimesOut", "startThread", "latePluginWrites"],
+  },
+  {
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_ACTS_PAST_LATER_WORK"],
     property: "stopReachesSource",

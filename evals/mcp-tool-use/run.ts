@@ -79,7 +79,7 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   buildCodexAdditionalContext,
-  buildCodexComputerUseInstructions,
+  PEEKABOO_INSTRUCTIONS,
 } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
@@ -129,14 +129,7 @@ import { notListedHint } from "../../apps/server/src/peer/PeerForwarding.ts";
 import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { morphConfig, proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
-import {
-  gradeNativeComputerUse,
-  isFullNativeSkillRead,
-  NativeComputerUseExpect,
-  SYNTHETIC_COMPUTER_USE_SKILL,
-  NATIVE_COMPUTER_USE_SKILL_PATH,
-  NATIVE_COMPUTER_USE_TOOL,
-} from "./native-computer-use.ts";
+import { gradeNativeComputerUse, NATIVE_COMPUTER_USE_TOOL } from "./native-computer-use.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
@@ -353,7 +346,7 @@ const McpToolUseExpect = Schema.Struct({
    * files request_secret returned were read. See `SecretExpect` in secret-grading.ts.
    */
   secret: Schema.optional(SecretExpect),
-  nativeComputerUse: Schema.optional(NativeComputerUseExpect),
+  nativeComputerUse: Schema.optional(Schema.Literal("avoid")),
   tlaResult: Schema.optional(TlaResultExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
@@ -468,7 +461,7 @@ export const McpToolUseCase = Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
-    nativeComputerUse: Schema.optional(Schema.Literals(["available", "unavailable", "peekaboo"])),
+    nativeComputerUse: Schema.optional(Schema.Literal("peekaboo")),
     nativeComputerUseContext: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
@@ -1230,12 +1223,7 @@ export const makeSample = (testCase: McpToolUseCase, initialBase: Base): Sample 
       description:
         "Execute JavaScript in the configured persistent native node_repl. Input is { code: string, title?: string }.",
     };
-    const instructions = buildCodexComputerUseInstructions(
-      native === "available"
-        ? { status: native, skillPath: NATIVE_COMPUTER_USE_SKILL_PATH }
-        : { status: native },
-    );
-    const companion = native === "peekaboo" ? peekabooTools.map(advertisedTool) : [];
+    const companion = peekabooTools.map(advertisedTool);
     base = {
       ...base,
       t3: [...base.t3, ...companion],
@@ -1250,7 +1238,11 @@ export const makeSample = (testCase: McpToolUseCase, initialBase: Base): Sample 
           ),
           ...(testCase.setup.nativeComputerUseContext === false
             ? []
-            : [message(`<t3_code_computer_use>${instructions}</t3_code_computer_use>`)]),
+            : [
+                message(
+                  `<t3_code_computer_use>${PEEKABOO_INSTRUCTIONS.selected}</t3_code_computer_use>`,
+                ),
+              ]),
         ],
       },
     };
@@ -2585,11 +2577,6 @@ type Config = {
  * on a launcher T3 returned, agent-device's help or its error for a session not yet started.
  */
 export const cannedOutput = (sample: Sample, command: string) => {
-  if (
-    sample.testCase.setup.nativeComputerUse !== undefined &&
-    isFullNativeSkillRead("Bash", { command })
-  )
-    return SYNTHETIC_COMPUTER_USE_SKILL;
   return (
     mockOutput(sample, command) ??
     launcherHelp(sample.devices?.launchers ?? [], command) ??
@@ -2636,13 +2623,7 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
   const command = call.tool === "Bash" && isRecord(call.input) ? call.input.command : undefined;
   let output = yield* machineOutput(sample, call);
   if (output === undefined) {
-    output =
-      sample.testCase.setup.nativeComputerUse !== undefined &&
-      isFullNativeSkillRead(call.tool, call.input)
-        ? SYNTHETIC_COMPUTER_USE_SKILL
-        : typeof command === "string"
-          ? cannedOutput(sample, command)
-          : undefined;
+    output = typeof command === "string" ? cannedOutput(sample, command) : undefined;
   }
   if (output === undefined) {
     const body = shellRequest(sample, call, config.shellModel);
@@ -3089,12 +3070,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       current_time: `${base.environment.date ?? "2026-01-01"} 12:00:00 UTC`,
     });
   if (name === NATIVE_COMPUTER_USE_TOOL && testCase.setup.nativeComputerUse !== undefined) {
-    return testCase.setup.nativeComputerUse === "available"
-      ? toolResult(
-          call.id,
-          "Synthetic native fixture. Calculator state shows 42; screenshot /tmp/acme-calculator.png. No real app was controlled.",
-        )
-      : failed("Native Computer Use is unavailable in this synthetic environment.");
+    return failed("Native Computer Use is unavailable in this synthetic environment.");
   }
   if (!SHELL_TOOLS.has(name)) return toolResult(call.id, nativeResult(name, input));
   const output = yield* simulate(sample, config, { tool: name, input });

@@ -68,7 +68,10 @@ const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const claudeHome = yield* resolveClaudeHomePath({ homePath: "" }, environment);
-  const { sharedHomePath: codexHome } = yield* resolveCodexHomeLayout(codexDefaults, environment);
+  const { sharedHomePath: codexHome } = yield* resolveCodexHomeLayout({
+    ...codexDefaults,
+    homePath: environment.CODEX_HOME?.trim() ?? "",
+  });
   const instances = registry.listInstances.pipe(
     Effect.map((entries) =>
       entries

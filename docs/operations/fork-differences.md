@@ -14,6 +14,7 @@
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
 - Hooks in delegation: model roles that plugins declare, the full model list that role setup reads, model comparison notes, and the thread policy that can refuse a task before it starts
 - The host side of approving each use of a secret and filling approved browser fields: `ApprovedSecretUse.ts`, `SecretUsePolicy.ts` and the `BrowserCredential` files. Upstream's one-use value, kept for up to 24 hours, is the default. The **Approve each secret use** plugin only declares the stricter rule. The host enforces it, so a plugin can neither loosen access nor see a value.
+- Codex session calls (`CodexSessionPlugins.ts`). A plugin can prepare a home before the first thread, list skills and add context to each turn. The Codex Computer Use plugin needs them. The host does not make them while Peekaboo is installed.
 
 Delegation itself is upstream's code. The fork's changes to it are these hooks and the fixes for
 agent tool calls, steering, Stop and restart below. They sit inside upstream's functions, so
@@ -89,6 +90,9 @@ Keep the device discovery fix until `expo-device-hub` lists simulators that were
 hides them. Upstream’s `incompletePlatforms` cannot replace `iosDiscoveryIncomplete`: it drops the
 simulators that the hub did list.
 
+Codex homes work as they do upstream: a configured home that does not exist stays unavailable until
+`codex login` creates it. The CLIProxyAPI plugin creates the home of its own accounts, which never log in.
+
 Both iOS clients already match [upstream’s socket fix](https://github.com/pingdotgg/t3code/pull/58868). Keep the Rstest import when merging that change.
 
 ## Nitro client
@@ -103,7 +107,6 @@ upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `
 
 Keep these host responsibilities when taking upstream changes.
 
-- Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
 - Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.
 - Mobile can forget a linked environment. Upstream offers this on web only.
 - The web, desktop and React Native thread lists honor the saved offline filter. On mobile, selecting a machine shows its threads even when it is offline. A delegated task remains visible when its parent is outside the list.

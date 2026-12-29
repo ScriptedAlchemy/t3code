@@ -1,3 +1,4 @@
+import * as CodexSessionPlugins from "./plugins/CodexSessionPlugins.ts";
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
 import * as SkillPackHost from "./skillPacks/SkillPackHost.ts";
 import * as SkillPacks from "./skillPacks/SkillPacks.ts";
@@ -893,7 +894,10 @@ const layerFeatureRuntime = FeatureRuntime.layer.pipe(
   Layer.provide(layerPullRequestService),
   Layer.provide(ProjectionStoreV2.layer),
   Layer.tap((context) =>
-    SkillPacks.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+    Effect.all([
+      SkillPacks.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+      CodexSessionPlugins.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+    ]),
   ),
 );
 
@@ -1071,7 +1075,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
     // reference, so the runtime layer shares it.
     // The adapters ask the host whether a plugin's skill pack replaces a harness's own install.
-    Layer.provideMerge(Layer.merge(ProviderInstallationGate.layer, SkillPackHost.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ProviderInstallationGate.layer,
+        SkillPackHost.layer,
+        CodexSessionPlugins.layer,
+      ),
+    ),
     // Provider hydration builds the Claude runner, which reports agents to the same scanner the
     // terminal and preview layers share.
     Layer.provideMerge(layerPortScanner),

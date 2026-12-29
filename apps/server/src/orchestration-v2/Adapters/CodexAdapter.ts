@@ -164,16 +164,6 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { AGENT_COMMANDS_DIR_ENV } from "@t3tools/plugin-api/feature-server";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
-  isCodexComputerUseSkillName,
-  resolveCodexComputerUse,
-  type CodexComputerUseAvailability,
-} from "../../provider/CodexComputerUse.ts";
-import { configureProviderComputerUse } from "../../provider/CodexComputerUseSetup.ts";
-import {
-  buildCodexAdditionalContext,
-  buildCodexComputerUseInstructions,
-} from "../../provider/CodexDeveloperInstructions.ts";
-import {
   codexSoundDeliveryFailure,
   codexSoundResult,
   codexSoundText,
@@ -187,6 +177,12 @@ import {
   codexDecodedAudioBytes,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
+import {
+  buildCodexAdditionalContext,
+  PEEKABOO_INSTRUCTIONS,
+} from "../../provider/CodexDeveloperInstructions.ts";
+import { codexPluginContext, CodexSessionPlugins } from "../../plugins/CodexSessionPlugins.ts";
+import { isComputerUseSkill } from "../../plugins/Peekaboo.ts";
 import {
   codexMcpToolOfApproval,
   describeMcpElicitation,
@@ -1038,7 +1034,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasT3Mcp?: boolean;
-    readonly computerUse?: CodexComputerUseAvailability | { readonly status: "peekaboo" };
+    readonly pluginContext?: Readonly<Record<string, string>>;
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
@@ -1101,14 +1097,12 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     const mergedContext = {
       ...t3Context,
       ...workspaceContext,
-      ...(input.computerUse === undefined
-        ? {}
-        : {
-            t3_code_computer_use: {
-              kind: "application" as const,
-              value: buildCodexComputerUseInstructions(input.computerUse),
-            },
-          }),
+      ...Object.fromEntries(
+        Object.entries(input.pluginContext ?? {}).map(([key, value]) => [
+          key,
+          { kind: "application" as const, value },
+        ]),
+      ),
       ...appContext,
     };
     const additionalContext = Object.keys(mergedContext).length === 0 ? undefined : mergedContext;
@@ -2603,7 +2597,6 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     | "resolveRuntime"
     | "compatibility"
     | "models"
-    | "enableComputerUse"
     | "skillNamesByCwd"
   > = {},
 ) {
@@ -2615,9 +2608,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const serverConfig = yield* ServerConfig;
-  const instanceEnv = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
-  const homeLayout = yield* resolveCodexHomeLayout(config, instanceEnv);
-  const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
+  const homeLayout = yield* resolveCodexHomeLayout(config);
 
   yield* materializeCodexShadowHome(homeLayout).pipe(
     Effect.mapError(
@@ -2639,12 +2630,18 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
   } satisfies CodexSettings;
 
+  const mergedEnvironment = withCodexSqliteHome(
+    homeLayout,
+    yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+  );
   return yield* makeCodexAdapter({
     instanceId,
     settings,
     // Managed setup runs its private runtime, so only an existing Codex looks on the vendor PATH.
     environment:
-      config.setupMode === "managed" ? processEnv : yield* withVendorCliInstallPath(processEnv),
+      config.setupMode === "managed"
+        ? mergedEnvironment
+        : yield* withVendorCliInstallPath(mergedEnvironment),
     clientFactory,
     digest,
     fileSystem,
@@ -2665,7 +2662,6 @@ export interface CodexAdapterOptions {
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
-  readonly enableComputerUse?: boolean;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
   readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
@@ -2701,6 +2697,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const sessionPlugins = yield* CodexSessionPlugins;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
@@ -2716,7 +2713,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       );
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
-  const pathService = yield* Path.Path;
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
   // Lets promotion find a loaded thread's skills without I/O.
   const threadCwds = new Map<ProviderThreadId, string>();
@@ -2925,18 +2921,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
-            if (
-              adapterOptions.enableComputerUse &&
-              !(yield* mcpSessions.read(input.threadId))?.peekaboo
-            ) {
-              yield* configureProviderComputerUse(
-                (resolvedRuntime?.config ?? adapterOptions.settings).homePath ||
-                  environment.CODEX_HOME,
-              ).pipe(
-                Effect.provideService(CodexClient.CodexAppServerClient, client),
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, pathService),
-              );
+            if (!(yield* mcpSessions.read(input.threadId))?.peekaboo) {
+              yield* sessionPlugins.call(client, {
+                operation: "start",
+                homePath:
+                  (resolvedRuntime?.config ?? adapterOptions.settings).homePath ||
+                  environment.CODEX_HOME ||
+                  null,
+              });
             }
             // Nothing waits for this lookup. Until it ends, the program counts as not replaced.
             if (client.watchProgram !== undefined) {
@@ -9787,23 +9779,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* reportStartupPhase();
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const computerUse =
-              mcpSession?.peekaboo && adapterOptions.enableComputerUse === true
-                ? mcpSession.peekaboo === "installed" &&
-                  !mcpSession.tools?.disabledSkills.some(isCodexComputerUseSkillName)
-                  ? ({ status: "peekaboo" } as const)
-                  : ({ status: "unavailable" } as const)
-                : adapterOptions.enableComputerUse === true &&
-                    (yield* HostProcess.Platform) === "darwin"
-                  ? mcpSession?.tools?.disabledSkills.some(isCodexComputerUseSkillName) ||
-                    mcpSession?.tools?.servers.some((server) => server.name === "node_repl")
-                    ? ({ status: "unavailable" } as const)
-                    : yield* resolveCodexComputerUse({ cwd: turnInput.runtimePolicy.cwd }).pipe(
-                        Effect.provideService(CodexClient.CodexAppServerClient, client),
-                        Effect.provideService(FileSystem.FileSystem, fileSystem),
-                        Effect.provideService(Path.Path, pathService),
-                      )
-                  : undefined;
+            const pluginContext = mcpSession?.peekaboo
+              ? {
+                  t3_code_computer_use:
+                    mcpSession.peekaboo === "installed" &&
+                    !mcpSession.tools?.disabledSkills.some(isComputerUseSkill)
+                      ? PEEKABOO_INSTRUCTIONS.selected
+                      : PEEKABOO_INSTRUCTIONS.unavailable,
+                }
+              : codexPluginContext(
+                  yield* sessionPlugins.call(client, {
+                    operation: "turn",
+                    cwd: turnInput.runtimePolicy.cwd,
+                    disabledSkills: mcpSession?.tools?.disabledSkills ?? [],
+                    mcpServers: mcpSession?.tools?.servers.map(({ name }) => name) ?? [],
+                  }),
+                );
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
@@ -9852,7 +9843,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
               nativeThreadId: threadId,
-              ...(computerUse === undefined ? {} : { computerUse }),
+              pluginContext,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,

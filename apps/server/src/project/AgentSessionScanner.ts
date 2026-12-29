@@ -2090,9 +2090,12 @@ export const make = Effect.gen(function* () {
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
-          const layout = yield* resolveCodexHomeLayout(config.value, environment).pipe(
-            Effect.provideService(Path.Path, path),
-          );
+          const codexHome = environment.CODEX_HOME?.trim();
+          const layout = yield* resolveCodexHomeLayout(
+            config.value.setupMode !== "managed" && !config.value.homePath.trim() && codexHome
+              ? { ...config.value, homePath: codexHome }
+              : config.value,
+          ).pipe(Effect.provideService(Path.Path, path));
           homePath = layout.sharedHomePath;
         }
 

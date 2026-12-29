@@ -17,7 +17,6 @@
     "./server/failure": "./src/server/failure.ts",
     "./server/handoffBudget": "./src/server/handoffBudget.ts",
     "./server/IdAllocator": "./src/server/IdAllocator.ts",
-    "./server/homeOverlay": "./src/server/homeOverlay.ts",
     "./server/providerTelemetry": "./src/server/providerTelemetry.ts",
     "./server/instanceEnvironment": "./src/server/instanceEnvironment.ts",
     "./server/instanceIdentity": "./src/server/instanceIdentity.ts",

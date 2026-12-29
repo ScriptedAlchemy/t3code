@@ -4,8 +4,6 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as AcpErrors from "effect-acp/errors";
 
-import { sameContent } from "@t3tools/provider-core/server/homeOverlay";
-
 /** ACP rejects skill links that resolve outside its native allowed roots. */
 export const prepareAntigravitySkillSnapshot = Effect.fn("prepareAntigravitySkillSnapshot")(
   function* (input: {
@@ -97,7 +95,13 @@ export const prepareAntigravitySkillSnapshot = Effect.fn("prepareAntigravitySkil
                 await NodeFSP.rm(path.join(target, name), { recursive: true, force: true });
             }
           } else if (sourceInfo.isFile()) {
-            if (targetInfo?.isFile() && (await sameContent(path, source, target))) return;
+            if (
+              targetInfo?.isFile() &&
+              targetInfo.size === sourceInfo.size &&
+              (targetInfo.mode & 0o111) === (sourceInfo.mode & 0o111) &&
+              (await NodeFSP.readFile(target)).equals(await NodeFSP.readFile(source))
+            )
+              return;
             if (targetInfo !== undefined && !targetInfo.isFile())
               await NodeFSP.rm(target, { recursive: true, force: true });
             const staging = await NodeFSP.mkdtemp(path.join(path.dirname(target), ".t3-skill-"));
