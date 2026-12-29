@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The pack identity is hashed synchronously, off the server runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The Node SDK and host must compute the same synchronous pack digest.
 import * as NodeCrypto from "node:crypto";
 import { fitsPluginOperation, PluginSkillPack } from "@t3tools/contracts/plugins";
 import * as Effect from "effect/Effect";

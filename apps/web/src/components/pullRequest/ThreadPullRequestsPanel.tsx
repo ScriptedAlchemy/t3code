@@ -627,7 +627,6 @@ function LinkedItemsPanel({
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
   const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
-  // Rows drop a lone repository, so name it once where keyboard and touch users can read it.
   const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
   const sharedRepositoryLabel =
     sharedRepository === null ? null : (

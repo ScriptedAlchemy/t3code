@@ -24,6 +24,7 @@ import {
   pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenChangeOf,
+  pluginScreenModelOptions,
   pluginScreenReading,
   pluginSurfaceUsesProjects,
   submittedScreenParameters,
@@ -181,6 +182,35 @@ it("resumes a stopped read where its last answer ended", () => {
   // The language changed: the old answer is still up, and this read starts over.
   expect(reading({ pending: true, locale: "sv" })).toBeNull();
   expect(reading({ stopped: true, locale: "sv" })).toEqual({ action: "resume", from: parameters });
+});
+
+it("keeps model choices bound to the plugin's account-specific values", () => {
+  const choice = (options: unknown[]) => {
+    const view = decodeView({
+      sections: [{ items: [{ kind: "choice", id: "model", label: "Model", value: "", options }] }],
+    });
+    const item = view.sections[0]!.items[0]!;
+    if (item.kind !== "choice") throw new Error("Missing choice");
+    return pluginScreenModelOptions(item);
+  };
+  const placeholder = { value: "", label: "Select a model" };
+  const local = {
+    value: "account-revision-1",
+    label: "Local",
+    generationModel: { instanceId: "local", model: "model-a" },
+  };
+  const second = {
+    value: "account-revision-2",
+    label: "Second",
+    generationModel: { instanceId: "second", model: "model-a" },
+  };
+  expect(choice([placeholder, local, second])?.map((entry) => entry.value)).toEqual([
+    local.value,
+    second.value,
+  ]);
+  expect(choice([local, { ...local, value: second.value }])).toBeNull();
+  expect(choice([local, { ...second, value: local.value }])).toBeNull();
+  expect(choice([local, { label: "Other", value: "other" }])).toBeNull();
 });
 
 it("submits every input of a screen, edited or not, under the button's own parameters", () => {

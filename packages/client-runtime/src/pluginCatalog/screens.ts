@@ -353,6 +353,26 @@ export function createPluginScreenAtoms<R, E>(
   });
 }
 
+/** Fall back to the ordinary choice control unless each model selects exactly one option. */
+export function pluginScreenModelOptions(
+  item: Pick<Extract<PluginScreenItem, { kind: "choice" }>, "options">,
+) {
+  const values = new Set<string>();
+  const models = new Set<string>();
+  const options = [];
+  for (const { value, label, generationModel } of item.options) {
+    if (values.has(value)) return null;
+    values.add(value);
+    if (!value && !generationModel) continue;
+    if (!value || !generationModel) return null;
+    const key = `${generationModel.instanceId}/${generationModel.model}`;
+    if (models.has(key)) return null;
+    models.add(key);
+    options.push({ value, label, ...generationModel });
+  }
+  return options.length > 0 ? options : null;
+}
+
 /** What a submit sends: every input of the view, as edited, under the submit's own parameters. */
 export const submittedScreenParameters = (
   view: PluginScreenView,

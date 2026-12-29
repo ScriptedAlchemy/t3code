@@ -25,6 +25,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "../settings/SettingsScopeContext";
 import type { ScopedSettingsTarget } from "../settings/scopedSettings";
 import { SettingsPageContainer } from "../settings/settingsLayout";
+import { pluginControls } from "./PluginControls";
 import { PageUnavailable, PluginPageBoundary } from "./PluginPageSurface";
 import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
 import { pluginPageLink } from "./pluginPageNavigation";
@@ -222,7 +223,7 @@ function SettingsPageBody({
     });
   const pageScope = Object.freeze({ ...scope, ...(thread && { threadId: thread }) });
   const content = (
-    <PluginHostProvider surface={{ scope: pageScope }}>
+    <PluginHostProvider surface={{ scope: pageScope, controls: pluginControls }}>
       <page.Component
         scope={pageScope}
         settings={settings}
