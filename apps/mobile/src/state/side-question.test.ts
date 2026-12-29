@@ -83,6 +83,47 @@ describe("splitSideQuestionDraft", () => {
     ]);
   });
 
+  it("keeps a preview screenshot with its annotation when the question moves between drafts", () => {
+    const image: ComposerContextRecord = {
+      version: 1,
+      kind: "image",
+      contextId: ComposerContextId.make("screen"),
+      label: "Screenshot",
+      attachmentId: "local-image",
+      name: "screen.png",
+      mimeType: "image/png",
+      sizeBytes: 123,
+    };
+    const annotation: ComposerContextRecord = {
+      version: 1,
+      kind: "preview-annotation",
+      contextId: ComposerContextId.make("preview"),
+      label: "Button",
+      annotationId: "button",
+      pageUrl: "https://example.com",
+      pageTitle: null,
+      comment: "Check the button",
+      targetSummary: "Button",
+      styleChanges: [],
+      screenshotContextId: image.contextId,
+    };
+    const attachments = [{ id: image.attachmentId }];
+    const context = { version: 1 as const, records: [annotation, image] };
+    const parts = splitSideQuestionDraft({
+      text: `note\n\n/side q ${chip(annotation)}`,
+      context,
+      attachments,
+    })!;
+    expect(parts.question.attachments).toEqual(attachments);
+    expect(parts.note.attachments).toEqual([]);
+    const moved = splitSideQuestionDraft(
+      { text: `note ${chip(annotation)}\n\n/side q`, context, attachments },
+      { draft: parts.question },
+    )!;
+    expect(moved.note.attachments).toEqual(attachments);
+    expect(moved.question.attachments).toEqual([]);
+  });
+
   it("keeps each unreferenced file on the saved side, the question without a note, or the note", () => {
     const savedFile = fileAttachment("saved");
     const newFile = fileAttachment("new");

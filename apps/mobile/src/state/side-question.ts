@@ -27,35 +27,21 @@ export interface SideQuestionParts<Attachment extends SideDraftAttachment = Side
   readonly question: SideQuestionContent<Attachment>;
 }
 
-function attachmentReferenceIds<Attachment extends SideDraftAttachment>(
-  text: string,
-  draft: SideQuestionContent<Attachment>,
-): ReadonlySet<string> {
-  const records = new Map(
-    (draft.context?.records ?? []).map((record) => [record.contextId, record]),
-  );
-  const ids = new Set<string>();
-  for (const reference of collectComposerContextReferences(text)) {
-    const record = records.get(reference.contextId);
-    if (record && "attachmentId" in record) ids.add(record.attachmentId);
-    else if (draft.attachments.some((attachment) => attachment.id === reference.contextId))
-      ids.add(reference.contextId);
+function partReferences(text: string, context?: OrchestrationMessageContext) {
+  const records = referencedComposerContext(text, context)?.records ?? [];
+  const contextIds = new Set(records.map((record) => record.contextId));
+  const attachmentIds = new Set<string>();
+  const bound = new Set<string>();
+  for (const record of records) {
+    if ("attachmentId" in record) {
+      attachmentIds.add(record.attachmentId);
+      bound.add(record.contextId);
+    }
   }
-  return ids;
-}
-
-function partContext<Attachment extends SideDraftAttachment>(
-  text: string,
-  draft: SideQuestionContent<Attachment>,
-  fallbackIds: ReadonlySet<string>,
-): OrchestrationMessageContext | undefined {
-  const referenced = new Set(
-    referencedComposerContext(text, draft.context)?.records.map((record) => record.contextId) ?? [],
-  );
-  const records = (draft.context?.records ?? []).filter(
-    (record) => referenced.has(record.contextId) || fallbackIds.has(record.contextId),
-  );
-  return records.length > 0 ? { version: 1, records } : undefined;
+  for (const { contextId } of collectComposerContextReferences(text)) {
+    if (!bound.has(contextId)) attachmentIds.add(contextId);
+  }
+  return { contextIds, attachmentIds };
 }
 
 /** Splits the displayed draft into the note that stays and the question to send. */
@@ -65,43 +51,38 @@ export function splitSideQuestionDraft<Attachment extends SideDraftAttachment>(
 ): SideQuestionParts<Attachment> | null {
   const split = splitSideQuestion(draft.text);
   if (!split) return null;
-  const questionRefs = attachmentReferenceIds(split.question, draft);
-  const noteRefs = attachmentReferenceIds(split.note, draft);
+  const questionRefs = partReferences(split.question, draft.context);
+  const noteRefs = partReferences(split.note, draft.context);
   const savedAttachmentIds = new Set(saved?.draft.attachments.map((attachment) => attachment.id));
   const hasNote = split.note.trim().length > 0;
   const questionAttachments = draft.attachments.filter(
     (attachment) =>
-      questionRefs.has(attachment.id) ||
-      (!noteRefs.has(attachment.id) && (savedAttachmentIds.has(attachment.id) || !hasNote)),
+      questionRefs.attachmentIds.has(attachment.id) ||
+      (!noteRefs.attachmentIds.has(attachment.id) &&
+        (savedAttachmentIds.has(attachment.id) || !hasNote)),
   );
   const noteAttachments = draft.attachments.filter(
     (attachment) =>
-      noteRefs.has(attachment.id) ||
-      (!questionRefs.has(attachment.id) && !savedAttachmentIds.has(attachment.id) && hasNote),
+      noteRefs.attachmentIds.has(attachment.id) ||
+      (!questionRefs.attachmentIds.has(attachment.id) &&
+        !savedAttachmentIds.has(attachment.id) &&
+        hasNote),
   );
 
-  const questionReferenced = new Set(
-    referencedComposerContext(split.question, draft.context)?.records.map(
-      (record) => record.contextId,
-    ) ?? [],
-  );
-  const noteReferenced = new Set(
-    referencedComposerContext(split.note, draft.context)?.records.map(
-      (record) => record.contextId,
-    ) ?? [],
-  );
-  const questionFallback = new Set<string>();
-  const noteFallback = new Set<string>();
   for (const record of draft.context?.records ?? []) {
-    if (questionReferenced.has(record.contextId) || noteReferenced.has(record.contextId)) continue;
-    const savedHad =
-      saved?.draft.context?.records.some((entry) => entry.contextId === record.contextId) ?? false;
-    if (savedHad || !hasNote) questionFallback.add(record.contextId);
-    else noteFallback.add(record.contextId);
+    const id = record.contextId;
+    if (questionRefs.contextIds.has(id) || noteRefs.contextIds.has(id)) continue;
+    const savedHad = saved?.draft.context?.records.some((entry) => entry.contextId === id);
+    if (savedHad || !hasNote) questionRefs.contextIds.add(id);
+    else noteRefs.contextIds.add(id);
   }
 
-  const questionContext = partContext(split.question, draft, questionFallback);
-  const noteContext = partContext(split.note, draft, noteFallback);
+  const partContext = (ids: ReadonlySet<string>): OrchestrationMessageContext | undefined => {
+    const records = draft.context?.records.filter((record) => ids.has(record.contextId));
+    return records?.length ? { version: 1, records } : undefined;
+  };
+  const questionContext = partContext(questionRefs.contextIds);
+  const noteContext = partContext(noteRefs.contextIds);
   return {
     note: {
       text: split.note,
