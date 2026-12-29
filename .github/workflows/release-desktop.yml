@@ -264,6 +264,11 @@ jobs:
             security import "$compatible_cert_path" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
             cert_path="$compatible_cert_path"
           fi
+          # codesign needs Apple's intermediate certificate to build the chain. A Mac without it
+          # fetches it from Apple while signing, which fails now and then.
+          if ! security find-certificate -c "Developer ID Certification Authority" "$keychain" >/dev/null 2>&1; then
+            security import .github/certificates/DeveloperIDG2CA.cer -k "$keychain"
+          fi
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
           keychains=("$keychain")
           while IFS= read -r path; do
