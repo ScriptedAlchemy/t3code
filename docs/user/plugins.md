@@ -41,9 +41,10 @@ enabled, turn on **Code search in drafts and threads**, then restart.
 
 ## Restore pstack after an update
 
-If you used the built-in pstack, install **pstack** in each environment where you want its
-skills. If you previously turned it off, T3 Code keeps it off through updates and rollback.
-To use it again, enable it in **Settings → Plugins** and restart that environment.
+Open **Settings → Plugins** in each environment where you want pstack skills. Install
+**pstack** if it is missing. If you turned off the built-in version, T3 Code carries
+that choice over to an existing plugin installation, including its rollback selection.
+Enable the plugin to turn it back on, then restart that environment.
 
 Check your model choices on the plugin page. Choices saved in Settings carry over. If you
 kept choices only in `pstack/models.md`, enter any missing ones on the plugin page.
