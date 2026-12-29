@@ -1301,7 +1301,8 @@ function decodeSettingsFile(
     Exit.isSuccess(decoded) && failure === undefined
       ? decoded.value
       : rejectedFileSettings(managed);
-  const source = Exit.isSuccess(parsed) && isSettingsRecord(parsed.value) ? parsed.value : undefined;
+  const source =
+    Exit.isSuccess(parsed) && isSettingsRecord(parsed.value) ? parsed.value : undefined;
   return {
     settings,
     legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
