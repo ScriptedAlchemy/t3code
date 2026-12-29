@@ -11,7 +11,7 @@ import {
   v2ShellSnapshot,
   v2ThreadShell,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
-import * as Cause from "effect/Cause";
+import { sideChatTurnKey } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -28,7 +28,6 @@ import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  OrchestrationV2DispatchCommandError,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
@@ -36,7 +35,6 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { onTestFinished, rs } from "@rstest/core";
 
 import { buildIncomingShareDraft } from "../features/sharing/incoming-share-model";
-import { composerContextSendBlockReason } from "../lib/composerContext";
 
 const composerDraftFileMocks = rs.hoisted(() => {
   let document = JSON.stringify({ schemaVersion: 1, drafts: {} });
@@ -162,6 +160,13 @@ rs.mock("../lib/composerImages", () => ({
 
 const uuid = rs.hoisted(() => rs.fn(() => "uuid"));
 rs.mock("../lib/uuid", () => ({ uuidv4: uuid }));
+const secureItems = rs.hoisted(() => new Map<string, string>());
+rs.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+  getItem: (key: string) => secureItems.get(key) ?? null,
+  setItem: (key: string, value: string) => void secureItems.set(key, value),
+  deleteItemAsync: async (key: string) => void secureItems.delete(key),
+}));
 rs.mock("./assets", () => ({ assetEnvironment: {} }));
 rs.mock("./attachments", () => ({ attachmentEnvironment: {} }));
 rs.mock("./session", () => ({ environmentSession: {} }));
@@ -198,24 +203,20 @@ import {
   appendUnsentQuestionAttachments,
   moveQuestionAttachmentsToThread,
 } from "./question-attachment-preparation";
-import { startSavedSideChat } from "../features/threads/startSideChatTurn";
-import { watchSideMessage } from "./side-message-lookup";
-import { sideSendDraft, sendSideMessage, type SideMessageAttempt } from "./sent-side-messages";
+import { composerContextSendBlockReason, uploadedComposerContext } from "../lib/composerContext";
 import { threadOutboxManager } from "./thread-outbox";
+import { unconfirmedForks } from "./unconfirmed-side-chats";
 import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
-  clearComposerDraft,
   clearComposerDraftContent,
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
   composerDraftsAtom,
-  composerDraftResetAtom,
-  setFreshSessionPending,
   composerCloudDraftsAtom,
   createNewTaskDraft,
   createComposerDraftContextHistory,
@@ -229,7 +230,6 @@ import {
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
-  mergeComposerDraftContent,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
   releaseUnusedComposerAttachmentFiles,
@@ -239,7 +239,7 @@ import {
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
   setComposerDraftText,
-  settleSentSideMessage,
+  takeSendingSideQuestion,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
@@ -2127,827 +2127,208 @@ describe("putting a held approval message back", () => {
   });
 });
 
-describe("a /side message while its side chat starts", () => {
+describe("a /side question while its side chat starts", () => {
   const draftKey = "environment-1:thread-1";
-  const attachment = {
-    type: "file",
-    id: "file-1",
-    name: "build.log",
-    mimeType: "text/plain",
+  const shot: DraftComposerAttachment = {
+    id: "shot",
+    type: "image",
+    name: "shot.png",
+    mimeType: "image/png",
     sizeBytes: 3,
-    fileUri: "file:///documents/build.log",
-  } as DraftComposerAttachment;
-  const settings = {
-    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
-    runtimeMode: "approval-required",
-    interactionMode: "plan",
-  } as const;
-  const draft = () => getComposerDraftSnapshot(draftKey);
-  const messages = () => draft().sentSideMessages ?? [];
-  const text = "/side why?";
-
-  function write() {
-    let next = 0;
-    uuid.mockImplementation(() => `uuid-${next++}`);
-    onTestFinished(() => void uuid.mockImplementation(() => "uuid"));
-    setComposerDraftText(draftKey, text);
-    appendComposerDraftAttachments(draftKey, [attachment]);
-  }
-  /** Sends the draft and returns once its side chat may start; `answer` ends the attempt. */
-  async function send() {
-    const answer = Promise.withResolvers<boolean>();
-    const reached = Promise.withResolvers<SideMessageAttempt>();
-    const done = sendSideMessage({
-      draftKey,
-      settings,
-      send: (attempt) => {
-        reached.resolve(attempt);
-        return answer.promise;
-      },
-    });
-    return { attempt: await reached.promise, finish: answer.resolve, done };
-  }
-  /** Ends the app without saving, and starts it from the file. */
-  async function kill() {
-    resetComposerDraftsLoadState();
-    appAtomRegistry.set(composerDraftsAtom, {});
-    ensureComposerDraftsLoaded();
-    await waitForComposerDraftsLoaded();
-  }
-
-  it.each([false, null])(
-    "comes back after the app is killed when the server says %s, and goes out as the same message",
-    async (arrived) => {
-      write();
-      const { attempt } = await send();
-      await kill();
-      expect(draft().text).toBe("");
-      expect(messages()).toMatchObject([{ ...attempt.ids, status: "unconfirmed" }]);
-      // The saved message still owns its file.
-      await releaseUnusedComposerAttachmentFiles([attachment]);
-      expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
-
-      settleSentSideMessage(draftKey, attempt.ids.messageId, arrived);
-      expect(draft()).toMatchObject({ text, attachments: [attachment] });
-      expect(sideSendDraft(draft())).toMatchObject(settings);
-      // It is still the same message after another restart.
-      await flushComposerDrafts();
-      await kill();
-      settleSentSideMessage(draftKey, attempt.ids.messageId, arrived);
-      const again = await send();
-      expect(again.attempt).toMatchObject({ ids: attempt.ids, sentBefore: true });
-      again.finish(true);
-      await again.done;
-      expect(messages()).toEqual([]);
-      expect(draft()).toMatchObject({ text: "", attachments: [] });
-      // Sending cleans up in the background; finish that before the next case checks for removals.
-      await releaseUnusedComposerAttachmentFiles([attachment]);
-    },
-  );
-
-  it.each([false, true])(
-    "persists the IDs the real fork and turn commands receive (reuse %s)",
-    async (reuse) => {
-      write();
-      const reused = {
-        targetThreadId: ThreadId.make("existing"),
-        commandId: CommandId.make("earlier"),
-      };
-      const success = async () => AsyncResult.success(undefined);
-      const sent = await sendSideMessage({
-        draftKey,
-        settings,
-        reusable: reuse ? reused : null,
-        send: async (attempt) => {
-          const saved = decodePersistedComposerState(
-            JSON.parse(composerDraftFileMocks.getDocument()),
-          ).drafts[draftKey]!.sentSideMessages![0]!;
-          if (reuse)
-            expect(saved).toMatchObject({
-              targetThreadId: reused.targetThreadId,
-              forkCommandId: reused.commandId,
-            });
-          const result = await startSavedSideChat({
-            source: {
-              environmentId: EnvironmentId.make("environment-1"),
-              threadId: ThreadId.make("thread-1"),
-            },
-            attempt,
-            settings,
-            title: "Side chat",
-            message: { text: "why?", attachments: [], titleSeed: "why?" },
-            forkSideChat: async ({ input }) => {
-              expect(input).toMatchObject({
-                targetThreadId: saved.targetThreadId,
-                commandId: saved.forkCommandId,
-              });
-              return success();
-            },
-            loadSideChat: async () => ({
-              id: saved.targetThreadId,
-              runtimeMode: "approval-required",
-              latestRun: null,
-              latestUserMessageAt: null,
-              lineage: { sideChat: true, parentThreadId: ThreadId.make("thread-1") },
-            }),
-            hasMessage: async () => false,
-            discard: () => {},
-            setRuntimeMode: success,
-            setInteractionMode: success,
-            startTurn: async ({ input }) => {
-              expect(input).toMatchObject({
-                threadId: saved.targetThreadId,
-                commandId: saved.commandId,
-                message: { messageId: saved.messageId },
-              });
-              await kill();
-              expect(messages()[0]).toMatchObject(attempt.ids);
-              return success();
-            },
-          });
-          expect(result).toBeNull();
-          return true;
-        },
-      });
-      expect(sent._tag).toBe("Success");
-      expect(messages()).toHaveLength(1);
-      settleSentSideMessage(draftKey, messages()[0]!.messageId, true);
-      expect(draft().text).toBe("");
-    },
-  );
-
-  it("does not come back once its side chat has it", async () => {
-    write();
-    const { attempt } = await send();
-    await kill();
-    const released = Promise.withResolvers<void>();
-    composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
-      released.resolve();
-      return undefined;
-    });
-    settleSentSideMessage(draftKey, attempt.ids.messageId, true);
-    expect(draft().text).toBe("");
-    expect(messages()).toEqual([]);
-    await released.promise;
-    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(attachment.fileUri);
-  });
-
-  it("joins what was typed since, before or after the app was killed", async () => {
-    write();
-    const { attempt } = await send();
-    setComposerDraftText(draftKey, "typed before");
+    fileUri: "file:///documents/shot.png",
+    previewUri: "file:///documents/shot.png",
+  };
+  const restart = async () => {
     await flushComposerDrafts();
-    resetComposerDraftsLoadState();
-    appAtomRegistry.set(composerDraftsAtom, {});
-    // Typing can start before the file is read.
-    setComposerDraftText(draftKey, "typed early");
-    ensureComposerDraftsLoaded();
-    await waitForComposerDraftsLoaded();
-    settleSentSideMessage(draftKey, attempt.ids.messageId, false);
-    expect(draft()).toMatchObject({
-      text: `typed early\n\ntyped before\n\n${text}`,
-      attachments: [attachment],
+    // A new process has no memory of the send, only the file.
+    return decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument())).drafts;
+  };
+  const ask = (content: Partial<ComposerDraft> = {}) => {
+    appAtomRegistry.set(composerDraftsAtom, {
+      [draftKey]: { text: "/side why?", attachments: [], ...content },
     });
-    expect(messages()).toMatchObject([{ ...attempt.ids, status: "shown" }]);
-  });
+    return takeSendingSideQuestion(draftKey);
+  };
 
-  it("keeps an uncertain send separate from later typing through failure, restart and confirmation", async () => {
-    write();
-    const first = await send();
-    setComposerDraftText(draftKey, "later");
-    first.finish(false);
-    await first.done;
-    expect(draft().text).toBe(`later\n\n${text}`);
-    expect(sideSendDraft(draft()).text).toBe(text);
-    expect(messages()).toMatchObject([{ ...first.attempt.ids, status: "shown" }]);
+  it("survives the app closing, ahead of what was typed since", async () => {
+    const settle = ask({ attachments: [shot], runtimeMode: "approval-required" });
+    expect(getComposerDraftSnapshot(draftKey).text).toBe("");
+    expect((await restart())[draftKey]).toMatchObject({
+      text: "/side why?",
+      attachments: [{ id: "shot" }],
+    });
+    setComposerDraftText(draftKey, "note for the main thread");
+    expect((await restart())[draftKey]).toMatchObject({
+      text: "/side why?\n\nnote for the main thread",
+      runtimeMode: "approval-required",
+    });
+    settle(true);
     await flushComposerDrafts();
-    await kill();
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, null);
-    const retry = await send();
-    expect(retry.attempt.ids).toEqual(first.attempt.ids);
-    expect(draft().text).toBe("later");
-    retry.finish(false);
-    await retry.done;
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
-    expect(draft()).toMatchObject({ text: "later", attachments: [] });
   });
 
-  it.each(["fork", "message", "missing", "used", "unknown", "disk failure"] as const)(
-    "saves replacement IDs before another fork and leaves later typing alone (%s)",
-    async (reason) => {
-      write();
-      const first = await send();
-      const old = first.attempt.ids;
-      first.finish(false);
-      await first.done;
-      const source = {
-        threadId: ThreadId.make("thread-1"),
-        environmentId: EnvironmentId.make("environment-1"),
-      };
-      const discard = rs.fn();
-      const success = async () => AsyncResult.success(undefined);
-      const denied = (commandType: string, commandId: CommandId) =>
-        AsyncResult.failure(
-          Cause.fail(
-            new OrchestrationV2DispatchCommandError({
-              commandType,
-              commandId,
-              message: "refused",
-              cause: Object.assign(new Error("refused"), {
-                name: "OrchestratorCommandPreviouslyRejectedError",
-              }),
-            }),
-          ),
-        );
-      let accepted = 0;
-      let replacementForks = 0;
-      const saved = () =>
-        decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument())).drafts[
-          draftKey
-        ]!.sentSideMessages![0]!;
-      await sendSideMessage({
-        draftKey,
-        settings,
-        send: async (attempt) => {
-          setComposerDraftText(draftKey, "typed later");
-          if (reason === "disk failure") composerDraftFileMocks.setWriteError(new Error("full"));
-          const result = await startSavedSideChat({
-            source,
-            attempt,
-            settings,
-            title: "Side chat",
-            message: { text: "why?", titleSeed: "why?", attachments: [] },
-            discard,
-            hasMessage: async () =>
-              reason === "unknown"
-                ? null
-                : reason === "missing" || reason === "disk failure"
-                  ? "missing"
-                  : reason === "used"
-                    ? "used"
-                    : false,
-            forkSideChat: async ({ input }) => {
-              if (input.targetThreadId === old.targetThreadId) {
-                return reason === "fork" ? denied("thread.fork", old.forkCommandId) : success();
-              }
-              replacementForks++;
-              expect(saved()).toMatchObject({
-                targetThreadId: input.targetThreadId,
-                forkCommandId: input.commandId,
-              });
-              return success();
-            },
-            loadSideChat: async (id) => ({
-              id,
-              lineage: { parentThreadId: source.threadId, sideChat: true },
-              latestRun: null,
-              latestUserMessageAt: null,
-              runtimeMode: "full-access",
-            }),
-            setRuntimeMode: success,
-            setInteractionMode: success,
-            startTurn: async ({ input }) => {
-              if (input.commandId === old.commandId && reason === "message")
-                return denied("message.dispatch", old.commandId);
-              expect(saved()).toMatchObject({
-                targetThreadId: input.threadId,
-                commandId: input.commandId,
-                messageId: input.message.messageId,
-              });
-              expect(input.commandId).not.toBe(old.commandId);
-              expect(input.message.messageId).not.toBe(old.messageId);
-              accepted++;
-              return success();
-            },
-          });
-          return result === null;
-        },
-      });
-      composerDraftFileMocks.setWriteError(null);
-      const blocked = reason === "unknown" || reason === "disk failure";
-      expect(replacementForks).toBe(blocked ? 0 : 1);
-      expect(accepted).toBe(blocked ? 0 : 1);
-      expect(draft().text).toBe(blocked ? "typed later\n\n" + text : "typed later");
-      if (reason === "unknown") {
-        expect(messages()).toMatchObject([old]);
-        expect(discard).not.toHaveBeenCalled();
-      } else expect(discard).toHaveBeenCalledWith(old.targetThreadId);
-      await flushComposerDrafts();
-    },
-  );
-
-  it("retires the shown question when clearing the draft content", async () => {
-    write();
-    const first = await send();
-    first.finish(false);
-    await first.done;
-    const discard = rs.fn();
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
-    expect(messages()).toMatchObject([{ status: "shown" }]);
-    clearComposerDraftContent(draftKey);
-    expect(discard).toHaveBeenCalledOnce();
-    expect(messages()).toEqual([]);
-    expect(draft().text).toBe("");
+  it("does not come back once it was sent", async () => {
+    ask({ attachments: [shot] })(true);
+    expect(await restart()).toEqual({});
+    expect(getComposerDraftSnapshot(draftKey).text).toBe("");
   });
 
-  it("retires the shown question when clearing the whole draft", async () => {
-    write();
-    const first = await send();
-    first.finish(false);
-    await first.done;
-    const discard = rs.fn();
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
-    expect(messages()).toMatchObject([{ status: "shown" }]);
-    clearComposerDraft(draftKey);
-    expect(discard).toHaveBeenCalledOnce();
-    expect(messages()).toEqual([]);
+  it("returns to the composer in one piece when it was not sent", async () => {
+    const settle = ask({ attachments: [shot] });
+    setComposerDraftText(draftKey, "typed since");
+    settle(false);
+    const expected = { text: "/side why?\n\ntyped since", attachments: [{ id: "shot" }] };
+    expect(getComposerDraftSnapshot(draftKey)).toMatchObject(expected);
+    expect((await restart())[draftKey]).toMatchObject(expected);
   });
 
-  it("ignores a late replacement when a different message owns the draft", async () => {
-    write();
-    const first = await send();
-    first.finish(true);
-    await first.done;
-    setComposerDraftText(draftKey, "/side other");
-    const other = await send();
-    const before = appAtomRegistry.get(composerDraftsAtom);
-    expect(await first.attempt.replaceIds()).toBe(false);
-    expect(appAtomRegistry.get(composerDraftsAtom)).toBe(before);
-    other.finish(true);
-    await other.done;
+  it("stays with the account that signed out, and goes with a removed server", async () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const signedOut = ask();
+    await archiveCloudComposerDrafts("account-1", new Set([environmentId]), [environmentId]);
+    signedOut(false);
+    expect(getComposerDraftSnapshot(draftKey).text).toBe("");
+    expect(await restart()).toEqual({});
+    await restoreCloudComposerDrafts("account-1");
+    expect(getComposerDraftSnapshot(draftKey).text).toBe("/side why?");
+
+    const removed = takeSendingSideQuestion(draftKey);
+    await clearComposerDraftsEnvironment(environmentId);
+    removed(false);
+    expect(await restart()).toEqual({});
   });
 
-  it("merges signed-out text ahead of a shown question without dropping its IDs", async () => {
-    const env = EnvironmentId.make("environment-1");
-    setComposerDraftText(draftKey, "archived");
-    await archiveCloudComposerDrafts("owner", new Set([env]), [env]);
-    write();
-    const first = await send();
-    first.finish(false);
-    await first.done;
-    await restoreCloudComposerDrafts("owner");
-    expect(messages()).toMatchObject([{ ...first.attempt.ids, status: "shown" }]);
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, false);
-    expect(draft().text).toBe("archived\n\n" + text);
-    await mergeComposerDraftContent(draftKey, { text: "share", attachments: [] });
-    expect(messages()).toMatchObject([{ ...first.attempt.ids }]);
-    await kill();
-    expect(draft().text).toContain("share");
-  });
-
-  async function returnedQuestion() {
-    write();
-    const first = await send();
-    first.finish(false);
-    await first.done;
-    await flushComposerDrafts();
-    const discard = rs.fn();
-    const watch = (read: (controller: AbortController) => Promise<boolean | null>) =>
-      watchSideMessage(draftKey, first.attempt.ids.messageId, read, discard, settleSentSideMessage);
-    return { watch, discard };
-  }
-
-  it("bounds unanswered checks, releases each reply and cancels a waiting recheck", async () => {
-    const { watch, discard } = await returnedQuestion();
-    rs.useFakeTimers();
-    const read = rs.fn(async () => null);
-    const stop = watch(read);
-    await rs.advanceTimersByTimeAsync(60_000);
-    expect(read).toHaveBeenCalledTimes(3);
-    stop();
-    const close = watch(read);
-    await rs.advanceTimersByTimeAsync(0);
-    close();
-    await rs.advanceTimersByTimeAsync(60_000);
-    expect(read).toHaveBeenCalledTimes(4);
-    setComposerDraftText(draftKey, "edited");
-    expect(discard).not.toHaveBeenCalled();
-  });
-
-  it("shares a check until the last screen closes and ignores a late receipt", async () => {
-    const { watch } = await returnedQuestion();
-    const answer = Promise.withResolvers<boolean>();
-    const read = rs.fn((_controller: AbortController) => answer.promise);
-    const first = watch(read);
-    const second = watch(read);
-    expect(read).toHaveBeenCalledOnce();
-    const controller = read.mock.calls[0]![0];
-    first();
-    expect(controller.signal.aborted).toBe(false);
-    second();
-    expect(controller.signal.aborted).toBe(true);
-    answer.resolve(true);
-    await answer.promise;
-    expect(draft().text).toBe(text);
-    expect(messages()).toHaveLength(1);
-  });
-
-  it.each([false, true, null])(
-    "an edit during a shared check keeps the entry and its check (%s)",
-    async (arrived) => {
-      const { watch, discard } = await returnedQuestion();
-      const answer = Promise.withResolvers<boolean | null>();
-      const read = rs.fn((_controller: AbortController) => answer.promise);
-      const first = watch(read);
-      const second = watch(read);
-      setComposerDraftText(draftKey, "edited");
-      first();
-      second();
-      expect(read.mock.calls[0]![0].signal.aborted).toBe(true);
-      expect(discard).not.toHaveBeenCalled();
-      answer.resolve(arrived);
-      await answer.promise;
-      expect(discard).not.toHaveBeenCalled();
-      expect(draft().text).toBe("edited");
-      expect(messages()).toHaveLength(1);
-    },
-  );
-
-  it("discards a verified empty side chat only when its question is replaced or dropped", async () => {
-    write();
-    const first = await send();
-    first.finish(false);
-    await first.done;
-    const discard = rs.fn();
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
-    setComposerDraftText(draftKey, "later\n\n" + text);
-    expect(discard).not.toHaveBeenCalled();
-    setComposerDraftText(draftKey, text + "!");
-    expect(discard).not.toHaveBeenCalled();
-    const retry = await send();
-    expect(retry.attempt.ids.messageId).not.toBe(first.attempt.ids.messageId);
-    expect(discard).toHaveBeenCalledOnce();
-    retry.finish(true);
-    await retry.done;
-  });
-
-  it("never treats a recovered outbox message as a picker change", async () => {
-    write();
-    const first = await send();
-    first.finish(false);
-    await first.done;
-    const other = {
-      modelSelection: { ...settings.modelSelection, model: "another" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-    } as const;
-    updateComposerDraftSettings(draftKey, other, "recovery");
-    expect(sideSendDraft(draft(), "full-access")).toMatchObject(settings);
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
-    expect(draft()).toMatchObject(other);
-  });
-
-  it.each(["failure", "restart", "replacement", "lookup", "sign-out"] as const)(
-    "retains picks made while hidden across %s without changing the active attempt",
-    async (outcome) => {
-      write();
-      const first = await send();
-      if (outcome === "lookup") await kill();
-      const owner = messages()[0];
-      const modelSelection = {
-        ...settings.modelSelection,
-        model: "new",
-        options: [{ id: "reasoningEffort", value: "high" }],
-      };
-      updateComposerDraftSettings(draftKey, { modelSelection });
-      updateComposerDraftSettings(draftKey, {
-        runtimeMode: "full-access",
+  describe("saved by an older nightly", () => {
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const sent = (text: string, extra: object = {}, draft: object = {}) => ({
+      targetThreadId: "side-1",
+      forkCommandId: "fork-1",
+      commandId: "command-1",
+      messageId: "message-1",
+      draft: {
+        text,
+        attachments: [],
+        modelSelection,
+        runtimeMode: "approval-required",
         interactionMode: "default",
-      });
-      if (outcome !== "lookup") expect(messages()[0]).toBe(owner);
-      if (outcome === "replacement") expect(await first.attempt.replaceIds()).toBe(true);
-      if (outcome === "restart") {
-        await flushComposerDrafts();
-        await kill();
-      }
-      if (outcome === "sign-out") {
-        await archiveCloudComposerDrafts("A", new Set([EnvironmentId.make("environment-1")]), [
-          EnvironmentId.make("environment-1"),
-        ]);
-        await restoreCloudComposerDrafts("A");
-      }
-      first.finish(false);
-      await first.done;
-      if (outcome === "restart" || outcome === "lookup" || outcome === "sign-out")
-        settleSentSideMessage(draftKey, first.attempt.ids.messageId, false);
-      expect(messages()).toMatchObject([
+        ...draft,
+      },
+      ...extra,
+    });
+    const load = (draft: object) =>
+      decodePersistedComposerState({
+        schemaVersion: 1,
+        drafts: { [draftKey]: { text: "", attachments: [], ...draft } },
+      }).drafts[draftKey];
+
+    it.each([
+      ["only in its record", { sentSideMessages: [sent("/side why?")] }, "/side why?"],
+      [
+        "beside newer text",
+        { text: "note", sentSideMessages: [sent("/side why?", { shown: false })] },
+        "/side why?\n\nnote",
+      ],
+      [
+        "on screen under a note",
+        { text: "note\n\n/side why?", sentSideMessages: [sent("/side why?", { shown: true })] },
+        "/side why?\n\nnote",
+      ],
+      [
+        "edited on screen",
+        { text: "/side why not?", sentSideMessages: [sent("/side why?", { shown: true })] },
+        "/side why not?",
+      ],
+      [
+        "joined to a line of the note",
+        { text: "note /side why?", sentSideMessages: [sent("/side why?", { shown: true })] },
+        "/side why?\n\nnote /side why?",
+      ],
+      [
+        "before the shown flag existed",
+        { text: "/side why?", sentSideMessages: [sent("/side why?")] },
+        "/side why?",
+      ],
+      [
+        "with a second question on screen",
         {
-          ...first.attempt.ids,
-          status: "shown",
-          draft: { modelSelection, interactionMode: "default", runtimeMode: "approval-required" },
-        },
-      ]);
-      expect(draft().runtimeMode).toBe("full-access");
-    },
-  );
-
-  it("does not schedule another check after an empty result", async () => {
-    const { watch } = await returnedQuestion();
-    rs.useFakeTimers();
-    const read = rs.fn(async () => false);
-    const close = watch(read);
-    await rs.advanceTimersByTimeAsync(60_000);
-    close();
-    expect(read).toHaveBeenCalledOnce();
-  });
-
-  it("keeps picks on the returned question through parent reconciliation and restart", async () => {
-    write();
-    const first = await send();
-    first.finish(false);
-    await first.done;
-    const modelSelection = {
-      ...settings.modelSelection,
-      model: "gpt-5.4",
-      options: [{ id: "reasoningEffort", value: "high" }],
-    };
-    const h = modelReconciliationHarness(
-      EnvironmentId.make("environment-1"),
-      ThreadId.make("thread-1"),
-    );
-    updateComposerDraftSettings(draftKey, { modelSelection });
-    h.update({ modelSelection });
-    expect(draft().modelSelection).toBeUndefined();
-    expect(sideSendDraft(draft())).toMatchObject({ ...settings, modelSelection });
-    updateComposerDraftSettings(draftKey, { runtimeMode: "full-access" });
-    updateComposerDraftSettings(draftKey, { interactionMode: "default" });
-    const choices = { modelSelection, runtimeMode: "full-access", interactionMode: "default" };
-    await flushComposerDrafts();
-    await kill();
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, null);
-    expect(messages()).toMatchObject([{ ...first.attempt.ids, draft: choices }]);
-    expect(sideSendDraft(draft(), "full-access")).toMatchObject(choices);
-    updateComposerDraftSettings(draftKey, { runtimeMode: "approval-required" });
-    expect(messages()[0]?.draft.runtimeMode).toBe("approval-required");
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
-    expect(draft().modelSelection).toBeUndefined();
-    expect(draft()).toMatchObject({ runtimeMode: "approval-required", interactionMode: "default" });
-  });
-
-  it("keeps pending choices on the parent through an edited retry", async () => {
-    write();
-    const choices = { ...settings, freshContext: true };
-    updateComposerDraftSettings(draftKey, choices);
-    const first = await send();
-    expect(draft()).toMatchObject({ ...choices, text: "", attachments: [] });
-    first.finish(false);
-    await first.done;
-    setComposerDraftText(draftKey, text + " edited");
-    expect(sideSendDraft(draft(), "full-access")).toMatchObject(settings);
-    expect(sideSendDraft(draft(), "full-access").freshContext).toBeUndefined();
-    expect(draft().freshContext).toBe(true);
-    const retry = await send();
-    retry.finish(true);
-    await retry.done;
-    expect(draft()).toMatchObject(choices);
-  });
-
-  it("revokes an in-flight save when its draft is removed", async () => {
-    write();
-    composerDraftFileMocks.setOnWrite(() => appAtomRegistry.set(composerDraftsAtom, {}));
-    const outbound = rs.fn(async () => true);
-    await sendSideMessage({ draftKey, settings, send: outbound });
-    expect(outbound).not.toHaveBeenCalled();
-  });
-
-  it("invalidates editor events on send, return and confirmation", async () => {
-    write();
-    const generation = () => appAtomRegistry.get(composerDraftResetAtom(draftKey));
-    const initial = generation();
-    const first = await send();
-    const sent = generation();
-    expect(sent).toBeGreaterThan(initial);
-    first.finish(false);
-    await first.done;
-    const restored = generation();
-    expect(restored).toBeGreaterThan(sent);
-    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
-    expect(generation()).toBeGreaterThan(restored);
-  });
-
-  it("retains archived files and checks interrupted sends alongside new messages after sign-in", async () => {
-    write();
-    const first = await send();
-    const env = EnvironmentId.make("environment-1");
-    await archiveCloudComposerDrafts("owner", new Set([env]), [env]);
-    first.finish(false);
-    await first.done;
-    await releaseUnusedComposerAttachmentFiles([attachment]);
-    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
-    setComposerDraftText(draftKey, "/side newer");
-    const newer = await send();
-    await restoreCloudComposerDrafts("owner");
-    expect(messages()).toContainEqual(
-      expect.objectContaining({ ...first.attempt.ids, status: "unconfirmed" }),
-    );
-    newer.finish(true);
-    await newer.done;
-    expect(messages()).toHaveLength(1);
-  });
-
-  it("keeps a newer file separate and uses the uploaded original on retry", async () => {
-    write();
-    const first = await send();
-    setComposerDraftText(draftKey, "later");
-    first.finish(false);
-    await first.done;
-    const newer = {
-      ...attachment,
-      id: "newer",
-      name: "newer.log",
-      fileUri: "file:///documents/newer.log",
-    };
-    appendComposerDraftAttachments(draftKey, [newer]);
-    const uploaded = {
-      ...attachment,
-      uploadedAttachmentId: ChatAttachmentId.make("uploaded"),
-      uploadEnvironmentId: EnvironmentId.make("environment-1"),
-    };
-    setComposerDraftAttachmentUpload(draftKey, uploaded);
-    expect(sideSendDraft(draft()).attachments).toEqual([uploaded]);
-    const again = await send();
-    expect(again.attempt.ids).toEqual(first.attempt.ids);
-    again.finish(true);
-    await again.done;
-    expect(draft()).toMatchObject({ text: "later", attachments: [newer] });
-  });
-
-  it("never lends a recovered message's full access, model, plan or consumed /clear to another send", async () => {
-    write();
-    updateComposerDraftSettings(draftKey, { freshContext: true });
-    const previous = { ...settings, runtimeMode: "full-access" as const };
-    await sendSideMessage({ draftKey, settings: previous, send: async () => false });
-    setFreshSessionPending(draftKey, false);
-    await flushComposerDrafts();
-    await kill();
-    const id = messages()[0]!.messageId;
-    settleSentSideMessage(draftKey, id, null);
-    expect(draft().runtimeMode).toBeUndefined();
-    expect(sideSendDraft(draft())).toMatchObject(previous);
-    expect(sideSendDraft(draft()).freshContext).toBeUndefined();
-    expect(sideSendDraft(draft(), "approval-required").runtimeMode).toBe("approval-required");
-    updateComposerDraftSettings(draftKey, {
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-    });
-    expect(sideSendDraft(draft())).toMatchObject({
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-    });
-    settleSentSideMessage(draftKey, id, true);
-    expect(draft()).toMatchObject({
-      text: "",
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-    });
-    expect(draft().freshContext).toBeUndefined();
-    expect(draft().modelSelection).toBeUndefined();
-    await flushComposerDrafts();
-  });
-
-  it("shows only one pending message even on two screens and preserves its attachment once", async () => {
-    write();
-    const a = await send();
-    setComposerDraftText(draftKey, "/side second");
-    const b = await send();
-    setComposerDraftText(draftKey, "later");
-    await flushComposerDrafts();
-    await kill();
-    for (const { attempt } of [a, a, b, b])
-      settleSentSideMessage(draftKey, attempt.ids.messageId, null);
-    expect(draft()).toMatchObject({ text: `later\n\n${text}`, attachments: [attachment] });
-    expect(messages()).toHaveLength(2);
-    settleSentSideMessage(draftKey, a.attempt.ids.messageId, true);
-    settleSentSideMessage(draftKey, b.attempt.ids.messageId, false);
-    expect(draft()).toMatchObject({ text: "later\n\n/side second", attachments: [] });
-    await flushComposerDrafts();
-  });
-
-  it("does not send when persistence fails", async () => {
-    write();
-    composerDraftFileMocks.setWriteError(new Error("full"));
-    const outbound = rs.fn(async () => true);
-    const result = await sendSideMessage({ draftKey, settings, send: outbound });
-    expect(outbound).not.toHaveBeenCalled();
-    expect(result._tag).toBe("Failure");
-    expect(draft()).toMatchObject({ text, attachments: [attachment] });
-  });
-
-  it("times out a stalled save and never sends its late completion, even during retry", async () => {
-    rs.useFakeTimers();
-    write();
-    const gate = Promise.withResolvers<void>();
-    let timedOut = false;
-    composerDraftFileMocks.setNextWriteBarrier(gate.promise);
-    const outbound = rs.fn(async () => true);
-    const first = sendSideMessage({ draftKey, settings, send: outbound });
-    void first.then(() => {
-      timedOut = true;
-    });
-    await rs.advanceTimersByTimeAsync(6000);
-    const beforeRelease = timedOut;
-    const restored = draft();
-    const retry = sendSideMessage({ draftKey, settings, send: outbound });
-    gate.resolve();
-    const [a, b] = await Promise.all([first, retry]);
-    expect(beforeRelease).toBe(true);
-    expect(restored).toMatchObject({ text, attachments: [attachment] });
-    expect(a._tag).toBe("Failure");
-    expect(b._tag).toBe("Success");
-    expect(outbound).toHaveBeenCalledTimes(1);
-    await flushComposerDrafts();
-    await kill();
-    expect(draft()).toMatchObject({ text: "", attachments: [] });
-    expect(messages()).toHaveLength(0);
-  });
-
-  it("waits for its own snapshot only while typing continues", async () => {
-    write();
-    let writes = 0;
-    composerDraftFileMocks.setOnWrite(() => {
-      if (++writes < 6) setComposerDraftText(draftKey, "more" + writes);
-    });
-    const first = await send();
-    expect(writes).toBe(1);
-    first.finish(true);
-    await first.done;
-    expect(draft().text).toBe("more1");
-  });
-
-  it("keeps the original IDs when the user removes only the text before the returned message", async () => {
-    write();
-    const first = await send();
-    setComposerDraftText(draftKey, "notes");
-    first.finish(false);
-    await first.done;
-    setComposerDraftText(draftKey, text);
-    expect(messages()).toMatchObject([{ ...first.attempt.ids, status: "shown" }]);
-    const retry = await send();
-    expect(retry.attempt.ids).toEqual(first.attempt.ids);
-    retry.finish(false);
-    await retry.done;
-    expect(draft().text).toBe(text);
-  });
-
-  it("skips a damaged message without losing its siblings or another environment's draft", async () => {
-    write();
-    const first = await send();
-    const saved = JSON.parse(composerDraftFileMocks.getDocument()).drafts[draftKey]
-      .sentSideMessages[0];
-    const other = "environment-2:thread-1";
-    const { drafts } = decodePersistedComposerState({
-      schemaVersion: 1,
-      drafts: {
-        [draftKey]: {
-          ...DRAFT,
+          text: "/btw second",
           sentSideMessages: [
-            { ...saved, draft: { ...saved.draft, runtimeMode: "broken" } },
-            { ...saved, draft: { ...saved.draft, text: "ordinary" } },
-            saved,
+            sent("/side first", { shown: false }),
+            sent("/btw second", { shown: true, messageId: "message-2" }),
           ],
         },
-        [other]: { ...DRAFT, sentSideMessages: "broken" },
-      },
+        "/btw second\n\n/side first",
+      ],
+      [
+        "with only its settings left",
+        { text: "note\n/side why?", sideQuestionSettings: { runtimeMode: "approval-required" } },
+        "/side why?\n\nnote",
+      ],
+    ])("keeps a question %s, first and with its permission", (_name, draft, text) => {
+      expect(load({ runtimeMode: "full-access", ...draft })).toMatchObject({
+        text,
+        runtimeMode: "approval-required",
+      });
+      expect(load(draft)).not.toHaveProperty("sentSideMessages");
     });
-    expect(drafts[other]).toEqual(DRAFT);
-    expect(drafts[draftKey]?.sentSideMessages).toMatchObject([{ ...first.attempt.ids }]);
-    expect(drafts[draftKey]?.text).toBe(DRAFT.text);
-    first.finish(false);
-    await first.done;
-    await flushComposerDrafts();
-  });
 
-  it("is the same message once edited and changed back", async () => {
-    write();
-    const { attempt, finish, done } = await send();
-    finish(false);
-    await done;
-    updateComposerDraftSettings(draftKey, { runtimeMode: "full-access" });
-    expect(messages()).toMatchObject([attempt.ids]);
-    setComposerDraftText(draftKey, `${text}!`);
-    expect(messages()).toMatchObject([attempt.ids]);
-    setComposerDraftText(draftKey, text);
-    expect(messages()).toMatchObject([attempt.ids]);
-    const retry = await send();
-    expect(retry.attempt.ids).toEqual(attempt.ids);
-    retry.finish(true);
-    await retry.done;
-  });
+    it("keeps its files, and the draft when a record is damaged", () => {
+      const other = { ...shot, id: "other" };
+      expect(
+        load({
+          text: "note",
+          attachments: [other],
+          sentSideMessages: [{ broken: true }, sent("/side why?", {}, { attachments: [shot] })],
+        }),
+      ).toMatchObject({
+        text: "/side why?\n\nnote",
+        attachments: [{ id: "shot" }, { id: "other" }],
+      });
+      expect(load({ text: "note", sentSideMessages: "damaged" })).toMatchObject({ text: "note" });
+    });
 
-  it("goes with its environment, and loads from files without it or with a damaged one", async () => {
-    write();
-    await send();
-    await clearComposerDraftsEnvironment(EnvironmentId.make("environment-1"));
-    expect(composerDraftFileMocks.getDocument()).not.toContain(text);
-    for (const sentSideMessages of [undefined, [{ messageId: 1 }]]) {
-      const { drafts } = decodePersistedComposerState({
+    it("asks the server about an unconfirmed send before sending it again", async () => {
+      const record = {
+        version: 1,
+        kind: "image",
+        contextId: "chip",
+        label: "shot.png",
+        attachmentId: "shot",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      } as unknown as ComposerContextRecord;
+      const text = `/side what is ${formatComposerContextReference(record)}`;
+      const context = { version: 1 as const, records: [record] };
+      composerDraftFileMocks.setDocument({
         schemaVersion: 1,
         drafts: {
-          [draftKey]: { ...DRAFT, ...(sentSideMessages ? { sentSideMessages } : {}) },
+          [draftKey]: {
+            text: "",
+            attachments: [],
+            sentSideMessages: [sent(text, {}, { attachments: [shot], context })],
+          },
         },
       });
-      expect(drafts[draftKey]?.text).toBe(DRAFT.text);
-      expect(drafts[draftKey]?.sentSideMessages ?? []).toEqual([]);
-    }
+      await waitForComposerDraftsLoaded();
+
+      // What the composer sends for the restored draft, with the ids of a new upload.
+      const draft = getComposerDraftSnapshot(draftKey);
+      const uploaded = [{ id: "uploaded-shot" }];
+      const turnKey = sideChatTurnKey({
+        text: draft.text.slice("/side ".length),
+        attachments: uploaded,
+        draftAttachments: draft.attachments,
+        context: uploadedComposerContext(draft.context, draft.attachments, uploaded),
+      });
+      const source = {
+        environmentId: EnvironmentId.make("environment-1"),
+        threadId: ThreadId.make("thread-1"),
+      };
+      expect(unconfirmedForks.readReusable(source, () => null, turnKey)).toEqual({
+        targetThreadId: "side-1",
+        commandId: "command-1",
+        messageId: "message-1",
+      });
+    });
   });
 });

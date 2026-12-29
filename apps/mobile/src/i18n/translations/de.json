@@ -5891,7 +5891,6 @@
   "d73ffe0a484114e2": ["Eine eingereihte Nachricht kann nicht in einen Nebenchat verschoben werden. Entferne ", ["side"], " oder ", ["btw"], ", um sie zu speichern."],
   "bec1ad1f8e0c8823": "Deine Bearbeitung ist noch im Eingabefeld.",
   "13e193600720c760": "Nebenchat nicht gestartet",
-  "81a6721028d4c921": "Setze /side an den Anfang einer Zeile, um privat zu fragen, oder entferne es, um dies an den Haupt-Thread zu senden.",
   "41eefa9664feb838": "Eine Nebenfrage stellen",
   "a2d531704cf91055": ["Gib die Frage nach ", ["command"], " ein und sende sie dann."],
   "52149553c01146a9": ["Starte zuerst einen ", ["provider"], "-Thread"],

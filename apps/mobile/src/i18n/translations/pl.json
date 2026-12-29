@@ -6184,7 +6184,6 @@
   "d73ffe0a484114e2": ["Wiadomość w kolejce nie może przejść do czatu bocznego. Usuń ", ["side"], " lub ", ["btw"], ", aby ją zapisać."],
   "bec1ad1f8e0c8823": "Twoja edycja jest nadal w kompozytorze.",
   "13e193600720c760": "Czat boczny nie został rozpoczęty",
-  "81a6721028d4c921": "Umieść /side na początku wiersza, aby zapytać prywatnie, lub usuń je, aby wysłać to do głównego wątku.",
   "41eefa9664feb838": "Zadaj pytanie boczne",
   "a2d531704cf91055": ["Wpisz pytanie po ", ["command"], ", a następnie wyślij je."],
   "52149553c01146a9": ["Najpierw uruchom wątek ", ["provider"]],
