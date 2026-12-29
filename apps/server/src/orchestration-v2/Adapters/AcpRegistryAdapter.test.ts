@@ -30,7 +30,6 @@ import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Deferred from "effect/Deferred";
@@ -271,7 +270,6 @@ const claudeUnrelated: ReadonlyArray<EmitItem> = [
 interface OpenRegistryHarnessOptions {
   readonly settings?: string | Record<string, unknown>;
   readonly environment?: NodeJS.ProcessEnv;
-  readonly hostEnvironment?: Record<string, string>;
   readonly runtime?:
     | FakeAcpRuntimeOptions
     | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
@@ -367,12 +365,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
         );
         return fake.attach(runtimeInput);
       }),
-  }).pipe(
-    Effect.provide(coordinatorLayer),
-    options.hostEnvironment === undefined
-      ? (effect) => effect
-      : Effect.provideService(HostProcess.Environment, options.hostEnvironment),
-  );
+  }).pipe(Effect.provide(coordinatorLayer));
 
   const modelSelection: ModelSelection = options.modelSelection ?? {
     instanceId,
@@ -1082,7 +1075,6 @@ describe("AcpRegistryAdapter", () => {
       const endpoint = "http://127.0.0.1:43123/mcp";
       const inspectTransport = Effect.fn("inspectTransport")(function* (
         settings: Record<string, unknown>,
-        hostEnvironment?: Record<string, string>,
       ) {
         const instanceId = ProviderInstanceId.make("acp-registry-mcp-transport");
         const threadId = ThreadId.make("thread-acp-registry-mcp-transport");
@@ -1098,7 +1090,6 @@ describe("AcpRegistryAdapter", () => {
         let loadActivation: FakeAcpRuntimeAttachment | undefined;
         const reg = yield* openRegistryHarness({
           settings,
-          ...(hostEnvironment === undefined ? {} : { hostEnvironment }),
           instanceId,
           threadId,
           runtimeMode: "full-access",
@@ -1138,7 +1129,7 @@ describe("AcpRegistryAdapter", () => {
           ],
         },
       ];
-      const stdio = (authorization: string, proxy: boolean, decision?: string) => [
+      const stdio = (authorization: string, proxy: boolean) => [
         {
           name: "t3-code",
           command: selfInvocation.command,
@@ -1147,7 +1138,6 @@ describe("AcpRegistryAdapter", () => {
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
             { name: "T3_ACP_MCP_ENDPOINT", value: endpoint },
             { name: "T3_ACP_MCP_AUTHORIZATION", value: authorization },
-            ...(decision === undefined ? [] : [{ name: "T3_INCOMING_DECISION", value: decision }]),
             ...(proxy ? [{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
           ],
         },
@@ -1177,25 +1167,6 @@ describe("AcpRegistryAdapter", () => {
       const gemini = yield* inspectTransport({ agentId: "gemini" });
       assert.deepEqual(gemini.initial.httpMcpServers, []);
       assert.deepEqual(gemini.initial.mcpServers, stdio("Bearer opened-token", true));
-
-      const decisionConfig = JSON.stringify({
-        mode: "shadow",
-        port: 8009,
-        model: "candidate",
-        device: "metal",
-      });
-      const decided = yield* inspectTransport(
-        { agentId: "gemini" },
-        { T3_INCOMING_DECISION: decisionConfig },
-      );
-      assert.deepEqual(
-        decided.initial.mcpServers,
-        stdio("Bearer opened-token", true, decisionConfig),
-      );
-      assert.deepEqual(
-        decided.loadActivation?.mcpServers,
-        stdio("Bearer rotated-token", true, decisionConfig),
-      );
 
       const agy = yield* inspectTransport({
         source: "local",

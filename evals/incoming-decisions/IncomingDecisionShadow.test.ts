@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The decision log test reads the temporary log directly.
+// oxlint-disable effecttsgo/node-builtin-import -- The local HTTP fixture verifies the redirect policy.
 import * as NodeHttp from "node:http";
 import { describe, expect, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
@@ -111,6 +111,14 @@ describe("IncomingDecisionShadow", () => {
           applied: false,
           blocks: 2,
           proposed: { "0": { kind: "keep" }, "1": { kind: "drop" } },
+        });
+        const selected = yield* makeIncomingDecisionShadow(
+          configuration,
+          async () => completion(),
+          "test-select",
+        );
+        expect((yield* selected.observe(result)).result).toEqual({
+          content: [{ type: "text", text: `${"Evidence\n".repeat(40)}\n` }],
         });
         expect(JSON.stringify(result)).toBe(before);
         const body = JSON.parse(String(requests[0]!.body));
