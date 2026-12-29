@@ -11,6 +11,11 @@
 - Loading, installing, updating and rolling back plugins and vaults, with their permissions, workers and storage: `apps/server/src/plugins`, `packages/plugin-api`, `packages/provider-core`
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
+- Hooks in delegation: model roles that plugins declare, the full model list that role setup reads, model comparison notes, and the thread policy that can refuse a task before it starts
+
+Delegation itself is upstream's code. The fork's changes to it are these hooks and the fixes for
+agent tool calls, steering, Stop and restart below. They sit inside upstream's functions, so
+reconcile each function instead of taking one side's file.
 
 [pstack](../user/plugins.md#restore-pstack-after-an-update) owns its skills, roles and project note migration.
 The host applies a saved opt-out before loading any plugin. Keep that check on desktop launch,
