@@ -1159,7 +1159,14 @@ it.live("a checkout search names nothing in another project's folder", () =>
       "gone/c.ts",
     ])
       yield* write(name, "wanted\n");
+    // A tracked folder that is now a link leads to files of someone else.
+    const elsewhere = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workers-elsewhere-" });
+    yield* fs.writeFileString(path.join(elsewhere, "d.ts"), "wanted\n");
+    yield* fs.makeDirectory(path.join(root, "linked"));
+    yield* write("linked/d.ts", "wanted\n");
     yield* git(root, "add", ".");
+    yield* fs.remove(path.join(root, "linked"), { recursive: true });
+    yield* fs.symlink(elsewhere, path.join(root, "linked"));
     yield* write("src/edited.ts", "edited\n");
     yield* write("other/b.ts", "edited\n");
     yield* fs.remove(path.join(root, "gone"), { recursive: true });

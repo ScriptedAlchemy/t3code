@@ -196,6 +196,8 @@ const gitObjectIdPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const PROJECT_WORKTREE_LIMIT = 512;
 const WORKTREE_READ_TIMEOUT = "20 seconds";
 const FOLDER_READ_TIMEOUT = "15 seconds";
+// Folders one question may ask about. A search asks for all that hold a match: rspack has 7,400.
+const CHECKOUT_FOLDERS_MAX = 16_384;
 /** Shared by every plugin's worktree reads, so they leave Git capacity for the user's own work. */
 const WORKTREE_GIT_CONCURRENCY = 2;
 const hash = (value: ReadonlyArray<string>) =>
@@ -353,6 +355,8 @@ const make = Effect.gen(function* () {
     project: ProjectStore.ProjectRow,
     worktrees: ReadonlyArray<string>,
     folders: ReadonlyArray<string> = [],
+    /** Folders that the caller has just read, by real path. The answers are about those. */
+    observed: ReadonlyMap<string, string> = new Map(),
   ) {
     const registered = yield* projects.list().pipe(Effect.mapError(asUnavailable));
     // The records of a deleted project outlive it, and nobody could release what they claim.
@@ -370,7 +374,7 @@ const make = Effect.gen(function* () {
       path.isAbsolute(folder) &&
       (platform !== "win32" || !isNetworkPath(folder) || isNetworkPath(project.workspaceRoot));
     const canonical = (folder: string) => fs.realPath(folder).pipe(Effect.option);
-    const identities = new Map<string, string | undefined>();
+    const identities = new Map<string, string | undefined>(observed);
     const identify = Effect.fnUntraced(function* (folder: string) {
       if (!identities.has(folder)) {
         const found = yield* directory(folder).pipe(Effect.option);
@@ -413,7 +417,7 @@ const make = Effect.gen(function* () {
           ? folder.toLowerCase()
           : folder;
     const around = new Set<string>();
-    const locations = new Map<string, string>();
+    const locations = new Map(observed.keys().map((folder) => [folder, folder]));
     const located = Effect.fnUntraced(function* (worktree: string) {
       const known = locations.get(worktree);
       if (known !== undefined) return known;
@@ -649,13 +653,21 @@ const make = Effect.gen(function* () {
         }),
         { concurrency: 8 },
       );
-      const targets = candidates.flatMap((candidate) => (candidate ? [candidate.path] : []));
-      const others = yield* readOtherProjects(project, targets, [active.path]);
+      const observed = new Map(
+        candidates.flatMap((candidate) =>
+          candidate ? [[candidate.path, candidate.identity] as const] : [],
+        ),
+      );
+      const others = yield* readOtherProjects(
+        project,
+        [...observed.keys()],
+        [active.path],
+        observed,
+      );
       const decisions = yield* Effect.forEach(
         candidates,
         Effect.fnUntraced(function* (candidate) {
-          if (!candidate || (yield* others.identityOf(candidate.path)) !== candidate.identity)
-            return "unknown" as const;
+          if (!candidate) return "unknown" as const;
           if (yield* others.contains(candidate.path)) return "excluded" as const;
           if (registered.has(candidate.path)) return "included" as const;
           return ignored.some(
@@ -683,20 +695,24 @@ const make = Effect.gen(function* () {
       return { key, decisions };
     });
     const checks: Array<Effect.Effect<void, FeatureProjectRepositoryError>> = [];
-    let remaining = 4096;
+    // One question asks about the same folders again and again. `verify` proves the kept answers.
+    const decided = new Map<string, "included" | "excluded" | "unknown">();
     return {
       read: Effect.fn("FeatureProjectRepositories.readExclusions")(function* ({ paths }) {
-        if (paths.length > remaining) return yield* unavailable();
-        remaining -= paths.length;
-        const before = yield* observe(paths);
-        checks.push(
-          observe(paths).pipe(
-            Effect.flatMap((after) =>
-              after.key === before.key ? Effect.void : Effect.fail(unavailable()),
+        const added = [...new Set(paths)].filter((name) => !decided.has(name));
+        if (decided.size + added.length > CHECKOUT_FOLDERS_MAX) return yield* unavailable();
+        if (added.length > 0) {
+          const before = yield* observe(added);
+          checks.push(
+            observe(added).pipe(
+              Effect.flatMap((after) =>
+                after.key === before.key ? Effect.void : Effect.fail(unavailable()),
+              ),
             ),
-          ),
-        );
-        return { state: "ready" as const, decisions: before.decisions };
+          );
+          added.forEach((name, index) => decided.set(name, before.decisions[index]!));
+        }
+        return { state: "ready" as const, decisions: paths.map((name) => decided.get(name)!) };
       }),
       verify: Effect.suspend(() => Effect.all(checks, { discard: true })),
     };

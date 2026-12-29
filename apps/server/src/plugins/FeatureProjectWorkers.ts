@@ -43,6 +43,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { holdsServerInternalPaths } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -207,6 +208,10 @@ const make = Effect.gen(function* () {
     yield* Effect.serviceOption(CheckoutGit.FeatureCheckoutGit),
   );
   const configuration = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const holdsServerFiles = (folder: string) =>
+    Option.isSome(configuration)
+      ? holdsServerInternalPaths(configuration.value, folder)
+      : Effect.succeed(true);
   const cacheRoot =
     configuredRoot ??
     (Option.isSome(configuration)
@@ -723,6 +728,7 @@ const make = Effect.gen(function* () {
                         useBytes && checkoutBytes
                           ? (query: FeatureCheckoutBytesQuery) => checkoutBytes(checkoutPath, query)
                           : undefined;
+                      const gone = new Set<string>();
                       const result = yield* channel(
                         resourceId,
                         worktreePath,
@@ -735,13 +741,13 @@ const make = Effect.gen(function* () {
                           ...(gitRead &&
                             readExclusions && {
                               search: ({ terms }: FeatureCheckoutSearchQuery) =>
-                                gitRead
-                                  .search(terms)
-                                  .pipe(
-                                    Effect.flatMap((found) =>
-                                      admitSearch(found, readExclusions, readBytes),
-                                    ),
+                                gitRead.search(terms).pipe(
+                                  Effect.zip(holdsServerFiles(checkoutPath)),
+                                  Effect.flatMap(([found, holds]) =>
+                                    admitSearch(found, readExclusions, readBytes, holds, gone),
                                   ),
+                                  Effect.provideService(Path.Path, path),
+                                ),
                             }),
                         },
                         readExclusions,

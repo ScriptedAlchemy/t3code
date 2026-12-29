@@ -58,6 +58,20 @@ const isGitMetadataName = (segment: string) => {
   return name === ".GIT" || name === "GIT~1";
 };
 
+/** Whether checkout reads serve a file of this name. Git's metadata and names that can leave the checkout are refused. */
+export const isCheckoutFileName = (name: string, separator: string) =>
+  !/^[A-Za-z]:|[\\\0]/.test(name) &&
+  name
+    .split("/")
+    .every(
+      (segment) =>
+        segment !== "" &&
+        segment !== "." &&
+        segment !== ".." &&
+        !isGitMetadataName(segment) &&
+        !(separator === "\\" && segment.includes(":")),
+    );
+
 // Windows' native realpath fails with UNKNOWN on some FUSE drives (rclone over WinFsp)
 // whose files open fine; Node's JS realpath walks the path with lstat and resolves them.
 const realpathWithFallback = (target: string) =>
@@ -759,21 +773,8 @@ export const make = Effect.gen(function* () {
     remaining: number,
     validateOnly: boolean,
   ) {
+    if (!isCheckoutFileName(file.path, path.sep)) return { state: "denied" } as const;
     const segments = file.path.split("/");
-    if (
-      file.path.includes("\0") ||
-      file.path.includes("\\") ||
-      /^[A-Za-z]:/.test(file.path) ||
-      segments.some(
-        (segment) =>
-          segment === "" ||
-          segment === "." ||
-          segment === ".." ||
-          isGitMetadataName(segment) ||
-          (path.sep === "\\" && segment.includes(":")),
-      )
-    )
-      return { state: "denied" } as const;
 
     const resolveRealpath = yield* Realpath;
     const signal = yield* Effect.abortSignal;

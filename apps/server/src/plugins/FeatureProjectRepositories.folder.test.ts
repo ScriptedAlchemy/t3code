@@ -262,6 +262,13 @@ it.live("checks nested candidates against aliases, explicit registrations and cu
           "unknown",
         ],
       });
+      // A question can ask about its folders again without using up what it may ask for.
+      const again = { paths: Array.from({ length: 128 }, () => "alpha") } as const;
+      for (let count = 0; count < 200; count++)
+        expect(yield* access.read(again as never)).toEqual({
+          state: "ready",
+          decisions: Array.from({ length: 128 }, () => "included"),
+        });
       yield* access.verify;
       yield* write("t3.json", '{"ignoreRepositories":["alpha"]}');
       expect(yield* Effect.isFailure(access.verify)).toBe(true);
