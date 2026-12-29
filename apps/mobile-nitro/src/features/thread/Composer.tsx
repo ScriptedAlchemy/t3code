@@ -154,7 +154,10 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
-import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
+import {
+  pendingReviewCommentsAtom,
+  takeReviewCommentsForSend,
+} from "../../state/reviewComments.ts";
 import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
@@ -1270,7 +1273,7 @@ export const Composer = memo(function Composer(props: {
     typed: string,
     text: string,
     records: ReturnType<typeof composerDraftContext>,
-    sendingReviewCommentIds: NonNullable<Parameters<typeof takeReviewComments>[2]>,
+    sendingReviewCommentIds: Parameters<typeof takeReviewCommentsForSend>[4],
   ) => {
     setError(null);
     const approvals = props.run?.approvals ?? [];
@@ -1384,6 +1387,19 @@ export const Composer = memo(function Composer(props: {
       messageSent();
       releaseAttachments();
     };
+    // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
+    const takeComments = () => {
+      messageSent();
+      const taken = takeReviewCommentsForSend(
+        props.threadRef,
+        draftKey,
+        text,
+        records,
+        sendingReviewCommentIds,
+      );
+      messageSent = taken.messageSent;
+      return taken;
+    };
     const settle = (failure: string | null, restoreReviewComments?: () => void) => {
       release();
       // A message can wait while its server is removed, which cleared the drafts of its threads.
@@ -1425,19 +1441,17 @@ export const Composer = memo(function Composer(props: {
     if (readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
-      const reviewComments = takeReviewComments(
-        props.threadRef,
-        sideChat.prompt,
-        sendingReviewCommentIds,
-        records.length,
-      );
-      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      const reviewComments = takeComments();
+      const prompt = parseSideChatCommand(reviewComments.text)?.prompt ?? sideChat.prompt;
       const started = await startSideChat({
         source: props.threadRef,
-        prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
+        prompt: restoreAttachmentOnlyBootstrapPrompt(prompt, references.length > 0),
         attachments: references,
         draftAttachments: sending,
-        context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
+        context:
+          reviewComments.records.length > 0
+            ? { version: 1, records: reviewComments.records }
+            : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
       });
@@ -1468,18 +1482,7 @@ export const Composer = memo(function Composer(props: {
         return;
       }
     }
-    // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
-    const reviewComments = takeReviewComments(
-      props.threadRef,
-      text,
-      sendingReviewCommentIds,
-      records.length,
-    );
-    const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
-    // The comments just left their own file, so the saved message carries them from here.
-    messageSent();
-    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
-    if (reviewComments.context !== undefined) void flushComposerDrafts();
+    const reviewComments = takeComments();
     if (reviewComments.text.length === 0 && references.length === 0) {
       settle(null);
       return;
@@ -1498,7 +1501,9 @@ export const Composer = memo(function Composer(props: {
       ...props.threadRef,
       text: reviewComments.text,
       attachments: references,
-      ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+      ...(reviewComments.records.length > 0
+        ? { context: { version: 1, records: reviewComments.records } }
+        : {}),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),

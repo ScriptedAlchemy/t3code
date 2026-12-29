@@ -10,18 +10,26 @@ import { expect, it, rs } from "@rstest/core";
 const storage = rs.hoisted(() => {
   let uuid = 0;
   let stored: string | undefined;
+  let drafts: string | undefined;
   let pendingRead: Promise<string | undefined> | undefined;
   const writeWaiters: Array<PromiseWithResolvers<string>> = [];
   return {
     registry: { current: undefined as unknown },
     nextUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`,
-    readDocumentFile: async () => (pendingRead ? pendingRead : stored),
-    writeDocumentFile: async (_path: string, contents: string) => {
+    readDocumentFile: async (path: string) =>
+      path === "composer-drafts.json" ? drafts : pendingRead ? pendingRead : stored,
+    writeDocumentFile: async (path: string, contents: string) => {
+      if (path === "composer-drafts.json") {
+        drafts = contents;
+        return;
+      }
       stored = contents;
       writeWaiters.shift()?.resolve(contents);
     },
-    reset: (raw: string | undefined, gate?: Promise<string | undefined>) => {
+    files: () => ({ comments: stored, drafts }),
+    reset: (raw?: string, gate?: Promise<string | undefined>, savedDrafts?: string) => {
       stored = raw;
+      drafts = savedDrafts;
       pendingRead = gate;
       writeWaiters.length = 0;
     },
@@ -48,15 +56,16 @@ rs.mock("./registry.ts", () => ({
 }));
 
 /** Imports the module as a fresh app launch would, over `raw` as the saved file. */
-async function launch(raw?: string, gate?: Promise<string | undefined>) {
+async function launch(raw?: string, gate?: Promise<string | undefined>, savedDrafts?: string) {
   rs.resetModules();
   storage.registry.current = AtomRegistry.make();
-  storage.reset(raw, gate);
-  const [mod, { appAtomRegistry }] = await Promise.all([
+  storage.reset(raw, gate, savedDrafts);
+  const [mod, drafts, { appAtomRegistry }] = await Promise.all([
     import("./reviewComments.ts"),
+    import("./composerDrafts.ts"),
     import("./registry.ts"),
   ]);
-  return { ...mod, appAtomRegistry };
+  return { ...mod, drafts, appAtomRegistry };
 }
 
 const target: ReviewCommentTarget = {
@@ -204,6 +213,37 @@ it("restores saved comments after restart and merges edits made before load fini
   expect(mergedJson).toContain("Saved before restart");
   expect(mergedJson).toContain("Added before load");
 });
+
+it.each(["fix this", "/side why?", "/btw"])(
+  "keeps review comments when the app is killed while %j is being sent",
+  async (text) => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("killed") };
+    const draftKey = "env:killed";
+    const session = await launch();
+    await session.waitForReviewCommentsLoaded();
+    expect(session.addReviewComment(ref, target, "Lost on retry")).toBe(true);
+    const ids = new Set(
+      session.readPendingReviewComments(ref).map((item) => item.record.contextId),
+    );
+    const write = storage.nextWrite();
+    const sent = session.takeReviewCommentsForSend(ref, draftKey, text, [], ids);
+    await Promise.all([write, session.drafts.flushComposerDrafts()]);
+
+    const files = storage.files();
+    const reopened = await launch(files.comments, undefined, files.drafts);
+    await Promise.all([
+      reopened.waitForReviewCommentsLoaded(),
+      reopened.drafts.waitForComposerDraftsLoaded(),
+    ]);
+    const draft = reopened.drafts.readComposerDraft(draftKey);
+    expect(draft.text).toBe(sent.text);
+    expect(draft.text.startsWith(text)).toBe(true);
+    expect(reopened.drafts.composerDraftContext(draftKey, draft.text)).toMatchObject([
+      { text: "Lost on retry" },
+    ]);
+    expect(reopened.readPendingReviewComments(ref)).toEqual([]);
+  },
+);
 
 it("moves pending comments to another thread, updates its draft keys, and saves the move", async () => {
   const {
