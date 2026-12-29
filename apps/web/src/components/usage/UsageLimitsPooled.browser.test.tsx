@@ -49,7 +49,7 @@ function claude(instanceId: string, usedPercent: number, resetsAt: string): Serv
 it.each([
   ["default account resets first", "2026-01-03T00:00:00.000Z", "2026-01-07T00:00:00.000Z"],
   ["second account resets first", "2026-01-07T00:00:00.000Z", "2026-01-03T00:00:00.000Z"],
-])("the popover badge names a second account when the %s", async (_, defaultReset, secondReset) => {
+])("popover badges match the model picker when the %s", async (_, defaultReset, secondReset) => {
   const providers = [
     claude("claudeAgent", 88, defaultReset),
     claude("claudeAgent_2", 0, secondReset),
@@ -84,7 +84,8 @@ it.each([
     await expect.poll(() => panel()?.textContent).toContain(left);
     return panel()?.querySelector("[aria-hidden]:not(svg)")?.textContent;
   };
-  // The provider's own instance shows its plain logo here.
-  expect(await popoverBadge(/12% left/, "12%")).not.toBe(defaultBadge);
-  expect(await popoverBadge(/100% left/, "100%")).toBe(secondBadge);
+  expect({
+    default: await popoverBadge(/12% left/, "12%"),
+    second: await popoverBadge(/100% left/, "100%"),
+  }).toEqual({ default: defaultBadge, second: secondBadge });
 });

@@ -149,7 +149,7 @@ export function applyProviderInstanceSettings(
   });
 }
 
-export function applyProviderInstanceBranding(
+function applyProviderInstanceBranding(
   entry: ProviderInstanceEntry,
   settings: Pick<ServerSettings, "providerInstances">,
 ): ProviderInstanceEntry {
