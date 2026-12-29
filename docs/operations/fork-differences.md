@@ -19,7 +19,8 @@ reconcile each function instead of taking one side's file.
 
 [pstack](../user/plugins.md#restore-pstack-after-an-update) owns its skills, roles and project note migration.
 The host applies a saved opt-out before loading any plugin, on desktop launch, backend restart
-and rollback. When the selection lock is busy, the host keeps pstack off in memory and retries
+and rollback. Offline commands that rewrite settings preserve the choice on disk until the
+installer consumes it. When the selection lock is busy, the host keeps pstack off in memory and retries
 the write on the next start. An unreadable selection still prevents loading any of its plugins.
 
 The opt-out cannot move into the plugin. A plugin cannot read host settings, and an update can
@@ -98,6 +99,9 @@ Keep these host responsibilities when taking upstream changes.
 - Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
 - Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.
 - Mobile can forget a linked environment. Upstream offers this on web only.
+- The web, desktop and React Native thread lists honor the saved offline filter. On mobile, selecting a machine shows its threads even when it is offline. A delegated task remains visible when its parent is outside the list.
+- The host asks providers it starts to [disable optional telemetry](../user/telemetry.md#telemetry-from-providers). This has to happen before the provider process starts.
+- GitHub reads share a limit on concurrent requests. A secondary limit pauses both REST and GraphQL. Exhausting one primary quota leaves the other available.
 
 Linked environments otherwise use upstream's tools, access levels, address choice and thread moves.
 Keep three additions when updating them. A plugin read checks the pairing again just before it is
@@ -105,8 +109,11 @@ sent. A linked write whose answer was lost is never sent again. A moved thread t
 only about prompts that were really delivered.
 
 The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
-and operator activity markers when updating those controls. The old tool output index is only
-cleared during database maintenance and copying for compatibility with older releases.
+and operator activity markers when updating those controls. A provider's interaction mode still
+applies to plugin requests and saved mobile drafts. This is independent of the former plan
+follow-up buttons. Keep ordinary thread search and paged reads available to plugin skills such
+as pstack recall. Database maintenance and copying clear the old tool output index for
+compatibility with older releases.
 
 Migration IDs differ from 68 onwards. See [Merging upstream](./upstream-merges.md#migrations).
 To [archive facts from a closed backup](./fork-adoption.md), use the exporter from Nightly .606.
