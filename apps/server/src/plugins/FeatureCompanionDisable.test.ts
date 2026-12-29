@@ -189,7 +189,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             JSON.stringify({ pstackEnabled: false, defaultAutoPull: true }),
           );
 
-          yield* service.migratePstackOptOut;
+          yield* service.prepareFeatureLaunch;
           const installation = yield* onHost(readFeatureInstallation(stateDir));
           expect(
             installation?.selection.plugins.map(({ enabled, release }) => [
@@ -212,7 +212,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           }
 
           yield* service.enableInstalled(pstack.pluginId);
-          expect(yield* service.migratePstackOptOut).toBeUndefined();
+          expect(yield* service.prepareFeatureLaunch).toBeUndefined();
           expect((yield* service.status())?.plugins.every(({ enabled }) => enabled)).toBe(true);
         }).pipe(Effect.scoped),
       );
@@ -296,9 +296,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
                   ? yield* fs.writeFileString(lock, "").pipe(Effect.as(fs.remove(lock)))
                   : yield* t.hide(path.join(root, "locks"));
 
-              expect(yield* t.start).toBeUndefined();
+              const saved = yield* readFeaturePin(t.stateDir);
+              const expected = state === "locked" ? off : undefined;
+              expect(yield* t.start).toEqual(expected);
               yield* t.saveSettings;
-              expect(yield* t.start).toBeUndefined();
+              expect(yield* t.startPinned(saved)).toEqual(expected);
+              expect(yield* readFeaturePin(t.stateDir)).toEqual(saved);
+              expect(yield* t.start).toEqual(expected);
               yield* restore;
               expect(yield* t.start).toEqual(off);
               yield* service.rollback();

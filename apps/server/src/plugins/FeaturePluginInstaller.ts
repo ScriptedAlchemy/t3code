@@ -235,13 +235,10 @@ export class FeaturePluginInstaller extends Context.Service<
     /** An environment variable replaces the saved selection, so every change is refused. */
     readonly overridden: boolean;
     /**
-     * "unavailable" means plugins must stay off for this start. Fails only when the opt-out could not
-     * be saved: starting anyway would let the next settings save erase it.
+     * Persist retired preferences before a settings save can erase them. The launch pin
+     * honors a pending opt-out even when the selection lock is busy.
      */
-    readonly migratePstackOptOut: Effect.Effect<
-      "unavailable" | undefined,
-      ProviderInstallationError
-    >;
+    readonly prepareFeatureLaunch: Effect.Effect<void, ProviderInstallationError>;
     readonly stage: (
       source: string,
       pin: string,
@@ -794,7 +791,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           });
           if (optOut?.applied) return undefined;
           if (!optOut) yield* savePstackOptOut(root, { applied: false });
-          return "unavailable" as const;
+          return undefined;
         }),
       ),
     );
@@ -1306,7 +1303,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
 
   return FeaturePluginInstaller.of({
     overridden,
-    migratePstackOptOut,
+    prepareFeatureLaunch: migratePstackOptOut,
     stage,
     install,
     add,
