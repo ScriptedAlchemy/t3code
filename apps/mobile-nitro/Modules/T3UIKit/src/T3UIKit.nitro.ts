@@ -338,6 +338,15 @@ export declare class T3UIKit extends HybridObject {
    */
   setFocusedTextSelection(start: number, end: number): void;
 
+  /** Scrolls the focused text input back into view, such as after content above it grew. */
+  revealFocusedInput(): void;
+
+  /**
+   * Names a view for VoiceOver and TalkBack. A `button` is read as one control in place of its
+   * contents; otherwise the name goes to the text input in the view, which keeps its text.
+   */
+  setAccessibility(view: View, label: string, button: boolean, disabled: boolean): void;
+
   /** Whether any native List is currently being dragged or decelerating. */
   isListScrolling(): boolean;
 

@@ -2,6 +2,8 @@ import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
+import type { View } from "nitro-ui-renderer/hybrids";
+import { useCallback } from "react";
 
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
@@ -17,6 +19,30 @@ export function dismissKeyboard(): void {
 export function bottomBarLine(): number | undefined {
   native ??= new T3UIKit();
   return native.bottomBarLine();
+}
+
+/** See T3UIKit.revealFocusedInput. */
+export function revealFocusedInput(): void {
+  native ??= new T3UIKit();
+  native.revealFocusedInput();
+}
+
+/** See T3UIKit.setAccessibility: names the text input in a view. */
+export function labelInput(view: View, label: string): void {
+  native ??= new T3UIKit();
+  native.setAccessibility(view, label, false, false);
+}
+
+/** A ref that has VoiceOver and TalkBack read a view drawn in JS as one button. */
+export function useButtonLabel(label: string, disabled: boolean): (view: View | null) => void {
+  return useCallback(
+    (view) => {
+      if (view === null) return;
+      native ??= new T3UIKit();
+      native.setAccessibility(view, label, true, disabled);
+    },
+    [label, disabled],
+  );
 }
 
 export function isListScrolling(): boolean {

@@ -12,16 +12,18 @@ export function SelectRow(props: {
   readonly onSelect: (value: string) => void;
 }) {
   const { label, selected, options } = props;
+  const value = options.find((option) => option.value === selected)?.label ?? "";
   return (
     <View>
       <ValueRow
         label={label}
-        value={options.find(({ value }) => value === selected)?.label ?? ""}
+        value={value}
+        wrap
         chevron="down"
         disabled={props.disabled === true}
         menu={
           <MenuOverlay
-            accessibilityTitle={label}
+            accessibilityTitle={`${label}, ${value}`}
             items={options.map((option) => ({
               id: option.value,
               title: option.label,

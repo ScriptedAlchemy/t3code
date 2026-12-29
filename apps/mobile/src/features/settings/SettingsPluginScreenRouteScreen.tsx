@@ -241,6 +241,7 @@ function ScreenBody(props: {
         const value = inputs[entry.id] ?? entry.value;
         return (
           <SettingsSelectRow
+            wrap
             key={entry.id}
             label={entry.label}
             value={entry.options.find((option) => option.value === value)?.label ?? ""}

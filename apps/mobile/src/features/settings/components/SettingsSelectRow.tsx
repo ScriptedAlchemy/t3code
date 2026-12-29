@@ -12,6 +12,8 @@ export function SettingsSelectRow(props: {
   readonly label: string;
   readonly value: string;
   readonly valueIcon?: ReactNode;
+  /** Shows all of a long value instead of cutting it off after one line. */
+  readonly wrap?: boolean;
   readonly actions: MenuAction[];
   readonly onSelect: (id: string) => void;
   readonly borderTop?: boolean;
@@ -23,7 +25,7 @@ export function SettingsSelectRow(props: {
       <Text
         textRole="footnote"
         className="shrink text-right text-foreground-muted"
-        numberOfLines={1}
+        numberOfLines={props.wrap ? undefined : 1}
       >
         {props.value}
       </Text>

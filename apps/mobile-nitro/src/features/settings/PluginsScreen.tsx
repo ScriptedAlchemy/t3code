@@ -32,7 +32,7 @@ export const PLUGIN_ICON = Platform.OS === "ios" ? "puzzlepiece.extension" : "ca
 /** apps/mobile's Settings → Plugins list. A plugin's page holds what can be done with it. */
 export function PluginsScreen() {
   const m = useMessages();
-  const { selectedTargets } = useSettingsScopeFilter();
+  const { availableTargets, selectedTargets } = useSettingsScopeFilter();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const named = presentations.size > 1;
   return (
@@ -49,7 +49,9 @@ export function PluginsScreen() {
         ))}
         {selectedTargets.length === 0 ? (
           <Note key="none">
-            {m(msg("Use the filter above to select a connected environment."))}
+            {availableTargets.length === 0
+              ? m(msg("No connected environments."))
+              : m(msg("Use the filter above to select a connected environment."))}
           </Note>
         ) : null}
         {selectedTargets.map(({ environmentId, label }) => (

@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
+import { type ReactNode, type Ref, useLayoutEffect, useMemo, useRef } from "react";
 import { Platform } from "nitro-ui-core";
 import {
   GestureRecognizerState,
@@ -7,6 +7,7 @@ import {
   Text,
   View,
   type ViewProps,
+  type ViewRef,
 } from "nitro-ui-renderer";
 
 // Long enough that a scroll moves past `allowableMovement` first, so flicks never count as a press.
@@ -36,6 +37,7 @@ export function Pressable(
     readonly disabled?: boolean;
     /** What VoiceOver and TalkBack read for a button that shows only an icon. */
     readonly accessibilityTitle?: string;
+    readonly ref?: Ref<ViewRef>;
     readonly children?: ReactNode;
   },
 ) {
