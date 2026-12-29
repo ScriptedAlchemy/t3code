@@ -11,13 +11,15 @@
       "entry": [
         // CodeRabbit loads its configuration by filename.
         ".coderabbit.config.ts",
-        // scripts/i18n-untranslated.ts passes it to `vp lint --config`.
-        "vite.i18n-audit.config.ts",
+        // scripts/i18n-untranslated.ts passes it to `oxlint --config`.
+        "oxlint.i18n-audit.config.ts",
         ".github/scripts/thread-transfer-report.cjs",
         ".github/scripts/pr-limits.cjs",
         ".github/scripts/test-delta.cjs",
         ".github/**/*.test.cjs",
         "rstack.config.ts",
+        // The upstream cache client discovers its task config by filename.
+        "vite.config.ts",
       ],
     },
     "evals": {
@@ -48,6 +50,7 @@
         "pack-feature-sdk.ts",
         "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
+        "lint-staged.ts",
         "linux-after-pack.ts",
         "macos-after-pack.ts",
         "mobile-behavior/fake-fx.ts",
@@ -164,8 +167,8 @@
       "entry": ["blume.config.ts!", "components.ts!"],
     },
     "apps/marketing": {
-      // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
+      // `astro check` runs from the typecheck task in package.json, which knip does not read.
+      // The build task in package.json depends on @t3tools/docs#build and copies its output.
       "entry": ["rstack.config.ts"],
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },

@@ -232,7 +232,7 @@ const withCheckout = Effect.fn("prove.withCheckout")(function* <A, E, R>(
     discard.pipe(
       Effect.andThen(git(["worktree", "add", "--quiet", "--detach", "--force", worktree, sha])),
     ),
-    () => run("vp", ["i"], { cwd: worktree, echo: true }).pipe(Effect.andThen(use(worktree))),
+    () => run("pnpm", ["i"], { cwd: worktree, echo: true }).pipe(Effect.andThen(use(worktree))),
     () => discard,
   );
 });

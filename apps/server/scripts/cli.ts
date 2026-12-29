@@ -80,7 +80,7 @@ const buildCmd = Command.make(
       const repoRoot = yield* RepoRoot;
       const serverDir = path.join(repoRoot, "apps/server");
 
-      yield* Effect.log("[cli] Running tsdown...");
+      yield* Effect.log("[cli] Running Rslib...");
       yield* runCommand(
         ChildProcess.make(process.execPath, ["--run", "build:bundle"], {
           cwd: serverDir,
@@ -110,7 +110,7 @@ const buildCmd = Command.make(
         yield* Effect.logWarning("[cli] Web dist not found. Skipping client bundle.");
       }
     }),
-).pipe(Command.withDescription("Build the server package (tsdown + bundle web client)."));
+).pipe(Command.withDescription("Build the server package (Rslib + bundle web client)."));
 
 const buildExeCmd = Command.make(
   "build-exe",
@@ -132,7 +132,7 @@ const buildExeCmd = Command.make(
 
       yield* Effect.log("[cli] Building single-executable...");
       const target = Option.getOrUndefined(config.target);
-      const spawnCommand = yield* resolveSpawnCommand("vp", ["pack"]);
+      const spawnCommand = yield* resolveSpawnCommand("tsdown", []);
       const cliAssetDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-asset-" });
       const pack = (packMode: "bundle" | "1") =>
         runCommand(

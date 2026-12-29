@@ -2,7 +2,7 @@
 // Names what a Release iOS build is made from: the native fingerprint, and the JavaScript exactly
 // as the project's "Bundle JavaScript" phase emits it (bytecode, the framework compiled to C, and
 // image assets). Two checkouts with the same identity build the same app, which lets CD leave
-// TestFlight alone when a push did not change this app. Run after `vp run prepare:native`:
+// TestFlight alone when a push did not change this app. Run after `pnpm run prepare:native`:
 //   node scripts/ios-release-identity.ts
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

@@ -3,7 +3,7 @@
 // one vector drawable per icon from @pierre/icons' v2 set, or from src/ui/icons/pierre-custom for
 // glyphs Pierre doesn't draw yet, and the SF name → drawable table Kotlin reads. Run after the
 // table or an icon changes:
-//   vp run pierre-symbols
+//   pnpm run pierre-symbols
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

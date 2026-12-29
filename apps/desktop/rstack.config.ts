@@ -11,7 +11,7 @@ const shared = {
   clearMocks: sharedTest.clearMocks,
   tools: {
     ...sharedTest.tools,
-    // The app's Vite build embeds `?raw` files; Rsbuild's rule covers only its known asset types.
+    // The app's Rslib build embeds `?raw` files; Rsbuild's rule covers only its known asset types.
     bundlerChain: (chain) => {
       chain.module
         .rule("test-raw")

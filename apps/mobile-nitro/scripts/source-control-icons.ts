@@ -2,7 +2,7 @@
 // Writes the source control host and issue tracker marks Settings shows as bundled SVGs (React
 // Nitro has no runtime SVG), from the same artwork apps/mobile draws. A `currentColor` mark is
 // written black and drawn as a tinted mask; any other keeps its colors. Run after a mark changes:
-//   vp run source-control-icons
+//   pnpm run source-control-icons
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

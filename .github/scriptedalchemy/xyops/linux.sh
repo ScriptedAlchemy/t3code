@@ -93,14 +93,11 @@ esac
 
 node_version=$(jq -er .engines.node package.json)
 pnpm_version=$(jq -er '.packageManager | capture("^pnpm@(?<version>[^+]+)").version' package.json)
-vp_version=$(sed -nE 's/^  vite-plus: ([0-9][^ ]*)$/\1/p' pnpm-workspace.yaml)
 version_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$'
-[[ $node_version =~ $version_pattern && $vp_version =~ $version_pattern && $pnpm_version =~ $version_pattern ]]
+[[ $node_version =~ $version_pattern && $pnpm_version =~ $version_pattern ]]
 tools="$HOME/tools"
-vp_home="$tools/t3-vp-$vp_version"
 node_home="$tools/node-$node_version"
 pnpm_home="$tools/pnpm-$pnpm_version"
-export VP_DOWNLOAD_TIMEOUT=120
 export NPM_CONFIG_CACHE="$HOME/cache/npm"
 export pnpm_config_cache_dir="$HOME/.cache/pnpm"
 toolchain() {
@@ -122,14 +119,10 @@ toolchain() {
       PATH="$node_home/bin:$PATH" npm install --prefix "$RUNNER_TEMP/pnpm" --no-audit --no-fund "pnpm@$pnpm_version"
       mv -T "$RUNNER_TEMP/pnpm" "$pnpm_home" || [[ -x $pnpm_home/node_modules/.bin/pnpm ]]
     fi
-    if [[ ! -x $vp_home/node_modules/.bin/vp ]]; then
-      PATH="$node_home/bin:$PATH" npm install --prefix "$RUNNER_TEMP/vp" --no-audit --no-fund "vite-plus@$vp_version"
-      mv -T "$RUNNER_TEMP/vp" "$vp_home"
-    fi
-  ) 9>"$tools/t3-vp.lock"
+  ) 9>"$tools/t3-pnpm.lock"
 }
 step toolchain toolchain
-export PATH="$node_home/bin:$vp_home/node_modules/.bin:$pnpm_home/node_modules/.bin:$HOME/.cargo/bin:$PATH"
+export PATH="$node_home/bin:$pnpm_home/node_modules/.bin:$HOME/.cargo/bin:$PATH"
 [[ $(node -p process.versions.node) == "$node_version" ]]
 if [[ $profile == native-bundles ]]; then
   step native-bundles-ios "${native[@]}" ios
@@ -137,13 +130,13 @@ if [[ $profile == native-bundles ]]; then
   RUNNER_TEMP="$RUNNER_TEMP/android-bundles" step native-bundles-android "${native[@]}" android
   exit 0
 fi
-step install vp install --frozen-lockfile
+step install pnpm install --frozen-lockfile
 
 if gate build || gate rust || gate test_server; then
   step rust-toolchain rustup run stable rustfmt --version
 fi
 if gate build || gate test; then
-  step electron vp run --filter @t3tools/desktop ensure:electron
+  step electron pnpm --filter @t3tools/desktop run ensure:electron
 fi
 if gate test_web; then
   step chromium-web node apps/web/node_modules/playwright/cli.js install --only-shell chromium
@@ -162,9 +155,9 @@ if gate test_server; then
 fi
 
 checks() {
-  vp run check:changed "$base" --concurrency 1 --skip-tests
+  pnpm run check:changed "$base" --concurrency 1 --skip-tests
   if gate build; then
-    vp run build:desktop
+    pnpm run build:desktop
     node apps/desktop/scripts/verify-preload-bundle.mjs
   fi
   if gate release_smoke; then
@@ -199,7 +192,7 @@ PYTHON
     filters=()
     for package in "${packages[@]}"; do filters+=(--filter "$package"); done
   fi
-  vp run --parallel --concurrency-limit 2 "${filters[@]}" test
+  pnpm -r --no-sort --workspace-concurrency 2 "${filters[@]}" run test
 }
 rust() {
   local crate
@@ -219,7 +212,7 @@ start checks checks
 if gate test; then start clients clients; fi
 if gate test_web; then
   for shard in {1..4}; do
-    start "web-$shard" vp run --filter @t3tools/web test \
+    start "web-$shard" pnpm --filter @t3tools/web run test \
       --config "$web_config" --shard "$shard/4" --pool.maxWorkers 2
   done
 fi
@@ -240,7 +233,7 @@ if gate test_server; then
         shift
         export TMPDIR=/tmp
         exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "$@"
-      ' bash "$shard_fs" vp run --filter t3 test --shard "$shard/12" --pool.maxWorkers 1
+      ' bash "$shard_fs" pnpm --filter t3 run test --shard "$shard/12" --pool.maxWorkers 1
   done
 fi
 if gate rust; then start rust rust; fi

@@ -1,6 +1,7 @@
 import * as NodeURL from "node:url";
 
-import { defineConfig, loadEnv, rspack } from "@rsbuild/core";
+import { defineConfig, loadEnv } from "@rsbuild/core";
+import { rspack } from "@rspack/core";
 import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
 import { pluginReact } from "@rsbuild/plugin-react";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
@@ -76,6 +77,20 @@ const hostShared = {
 
 export default defineConfig(async ({ command }) => {
   const isBuild = command === "build";
+  // Keep reports outside dist so they never enter the CLI or Electron package.
+  const doctor =
+    isBuild && process.env.RSDOCTOR === "true"
+      ? new (await import("@rsdoctor/core")).RsdoctorRspackPlugin({
+          disableClientServer: true,
+          output: {
+            mode: "brief",
+            reportDir: NodeURL.fileURLToPath(
+              new URL("./node_modules/.cache/rsdoctor", import.meta.url),
+            ),
+            options: { type: ["html"] },
+          },
+        })
+      : undefined;
   const gtCompiler = isBuild ? (await import("@generaltranslation/compiler")).rspack() : undefined;
   return {
     root,
@@ -231,6 +246,7 @@ export default defineConfig(async ({ command }) => {
           },
         },
         plugins: [
+          ...(doctor ? [doctor] : []),
           tanstackRouter({ target: "react", autoCodeSplitting: true }),
           // Precompute hashes in builds without loading GT's compiler in dev (generaltranslation/gt#3093).
           ...(gtCompiler ? [gtCompiler] : []),

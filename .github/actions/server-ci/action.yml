@@ -33,4 +33,4 @@ runs:
           [[ "$MAX_WORKERS" =~ ^[1-9][0-9]*$ ]]
           args+=(--pool.maxWorkers "$MAX_WORKERS")
         fi
-        vp run --filter t3 test "${args[@]}"
+        pnpm --filter t3 run test "${args[@]}"

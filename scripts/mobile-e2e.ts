@@ -213,7 +213,7 @@ async function main() {
     if (!environment) throw new Error("The fixture server did not start.");
     const metroPort = await reserveAvailablePort();
     metro = NodeChildProcess.spawn(
-      "vp",
+      "pnpm",
       [
         "exec",
         "expo",

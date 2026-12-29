@@ -7,11 +7,11 @@
 // A dependency change also gets the unused-patch install check below. CI still
 // runs the full test suites and the jobs listed in the summary.
 //
-//   vp run check:changed                  compare against the closest merge base with any remote main
-//   vp run check:changed <ref>            compare against the merge base with <ref>
-//   vp run check:changed --compact        only print failing/timed-out step output plus summary
-//   vp run check:changed --format         format changed files before running checks (opt-in)
-//   vp run check:changed --concurrency 1  run the steps one at a time
+//   pnpm run check:changed                  compare against the closest merge base with any remote main
+//   pnpm run check:changed <ref>            compare against the merge base with <ref>
+//   pnpm run check:changed --compact        only print failing/timed-out step output plus summary
+//   pnpm run check:changed --format         format changed files before running checks (opt-in)
+//   pnpm run check:changed --concurrency 1  run the steps one at a time
 //
 // Uncommitted and untracked files count. Affected packages come from
 // .github/scripts/ci-changes.cjs, the same mapping CI uses to gate its jobs.
@@ -45,7 +45,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
-import { vitePlusCommand } from "./check-changed-command.ts";
+import { pnpmCommand } from "./check-changed-command.ts";
 
 const GiB = 1024 ** 3;
 
@@ -140,7 +140,7 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
             ? `killed after ${options.timeoutSeconds}s`
             : `${seconds.toFixed(1)}s`;
         if (!options.compact || outcome !== "pass") {
-          yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
+          yield* Console.log(`\n> pnpm ${step.name}  ${outcome}  ${time}`);
           const output = Option.getOrUndefined(result)?.output.trimEnd();
           if (output) {
             yield* Console.log(options.compact ? compactStepOutput(output) : output);
@@ -493,7 +493,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     Effect.scoped(
       Effect.gen(function* () {
         const [executable, commandArgs] =
-          command === "vp" ? vitePlusCommand(args, platform) : [command, args];
+          command === "pnpm" ? pnpmCommand(args, platform) : [command, args];
         const handle = yield* spawner.spawn(
           ChildProcess.make(executable, commandArgs, {
             cwd,
@@ -513,8 +513,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         };
       }),
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
-  const vp = (args: ReadonlyArray<string>, cwd = root) => spawn("vp", args, cwd);
-  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
+  const pnpm = (args: ReadonlyArray<string>, cwd = root) => spawn("pnpm", args, cwd);
+  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: pnpm(args) });
   const fileCommand = (name: string, args: ReadonlyArray<string>, paths: ReadonlyArray<string>) => {
     // Large upstream merges otherwise exhaust the linter's memory and Windows' command line.
     const longest = paths.reduce((max, file) => Math.max(max, file.length), 0);
@@ -524,7 +524,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       run: Effect.gen(function* () {
         const output: Array<string> = [];
         for (let start = 0; start < paths.length; start += size) {
-          const result = yield* vp([...args, ...paths.slice(start, start + size)]);
+          const result = yield* pnpm([...args, ...paths.slice(start, start + size)]);
           output.push(result.output);
           if (!result.ok) {
             output.push(`File batch starting with ${paths[start]} failed.`);
@@ -549,7 +549,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     );
     if (initialPresent.length > 0) {
       const formatted = yield* runSteps(
-        [fileCommand("format", ["fmt", "--no-error-on-unmatched-pattern"], initialPresent)],
+        [
+          fileCommand(
+            "format",
+            ["exec", "oxfmt", "--no-error-on-unmatched-pattern"],
+            initialPresent,
+          ),
+        ],
         { concurrency: 1, timeoutSeconds, compact: input.compact },
       );
       if (formatted.every((result) => result.outcome === "pass")) {
@@ -667,7 +673,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       if (!(yield* fs.exists(inRoot("pnpm-lock.yaml")))) {
         return {
           ok: false,
-          output: "pnpm-lock.yaml is missing. Restore it, or run `vp install` to create it.",
+          output: "pnpm-lock.yaml is missing. Restore it, or run `pnpm install` to create it.",
         };
       }
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-patch-check-" });
@@ -692,10 +698,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
-      // `vp install` has no flag for this setting.
-      const result = yield* spawn("vp", ["install", "--lockfile-only", "--ignore-scripts"], temp, {
-        pnpm_config_prefer_frozen_lockfile: "false",
-      });
+      // `pnpm install` has no flag for this setting.
+      const result = yield* spawn(
+        "pnpm",
+        ["install", "--lockfile-only", "--ignore-scripts"],
+        temp,
+        {
+          pnpm_config_prefer_frozen_lockfile: "false",
+        },
+      );
       if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
       return {
         ok: false,
@@ -746,7 +757,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(preResults.length === 0 && present.length > 0
-      ? [fileCommand("format", ["fmt", "--check", "--no-error-on-unmatched-pattern"], present)]
+      ? [
+          fileCommand(
+            "format",
+            ["exec", "oxfmt", "--check", "--no-error-on-unmatched-pattern"],
+            present,
+          ),
+        ]
       : []),
     ...(code.length > 0 || affected.length > 0
       ? [
@@ -755,9 +772,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             ...command("check", [
               "exec",
               "effect-tsgo",
-              "vp",
-              "check",
-              "--no-fmt",
+              "oxlint",
+              "--config",
+              "oxlint.config.ts",
+              "--type-aware",
+              "--type-check",
               "--no-error-on-unmatched-pattern",
               ...checkPaths,
             ]),
@@ -767,14 +786,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
-      command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
+      command(`graphql (${dir})`, ["--filter", `./${dir}`, "run", "generate", "--check"]),
     ),
     ...(affected.includes("@t3tools/shared") || files.includes("scripts/generate-html-render.ts")
       ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
       : []),
     ...(i18nApps.length > 0 ? [command("i18n", ["run", "i18n:check", ...i18nApps])] : []),
     ...(affected.includes("@t3tools/marketing")
-      ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
+      ? [command("astro check", ["--filter", "@t3tools/marketing", "run", "typecheck"])]
       : []),
     // From the repo root, rstack.config.ts hands each file to its package's config.
     ...(rstestTests.length > 0 && !input.skipTests

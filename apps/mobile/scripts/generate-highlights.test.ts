@@ -18,7 +18,7 @@ describe("generate highlights", () => {
       "utf8",
     );
 
-    const stale = "Stale. Run WASM2C=<wabt 1.0.42>/bin/wasm2c vp run generate:highlights.";
+    const stale = "Stale. Run WASM2C=<wabt 1.0.42>/bin/wasm2c pnpm run generate:highlights.";
     expect(HIGHLIGHTS_LANGUAGE_IDS, stale).toEqual(data.languageIds);
     expect(HIGHLIGHTS_THEME_STYLES, stale).toEqual(data.themeStyles);
     expect(nativeSource.slice(0, nativeSource.indexOf("\n")), stale).toContain(

@@ -2,7 +2,7 @@
 /**
  * Refreshes `schema/expo.graphql` from Expo's API, which answers introspection
  * without a credential. eas-cli generates its own client from the same
- * endpoint. Run `vp run generate` afterwards to regenerate the operations.
+ * endpoint. Run `pnpm run generate` afterwards to regenerate the operations.
  */
 import * as Function from "effect/Function";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";

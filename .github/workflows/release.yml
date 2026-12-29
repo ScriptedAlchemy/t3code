@@ -173,10 +173,10 @@ jobs:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       - name: Ensure Electron runtime is installed
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: pnpm --filter @t3tools/desktop run ensure:electron
 
       - name: Check
-        run: vp run check
+        run: pnpm run check
 
   # Keep tests on their own runners, using the same package split and server
   # shards as CI (test, test_web, test_server in ci.yml). Keep the two in sync.
@@ -202,7 +202,7 @@ jobs:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       - name: Ensure Electron runtime is installed
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: pnpm --filter @t3tools/desktop run ensure:electron
 
       - uses: ./.github/actions/setup-apt-mirrors
 
@@ -211,7 +211,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
 
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test
+        run: pnpm -r --no-sort --workspace-concurrency 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' run test
 
   # Web browser tests time out when they share a runner with the other package
   # suites: Chromium gets too little CPU and diff workers miss their 10s start budget.
@@ -264,13 +264,13 @@ jobs:
           fi
 
       - name: Test
-        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: pnpm --filter @t3tools/web run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       # Browser tests run source modules; this boots the production chunk graph.
       - name: Boot the built web client
         if: matrix.shard == 1
         run: |
-          vp run --filter @t3tools/web build
+          pnpm --filter @t3tools/web run build
           node apps/web/scripts/verify-built-boot.ts
 
   # Each server test file runs in its own process, one per vCPU, as in ci.yml.
@@ -337,9 +337,9 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           if [[ -f scripts/test-cached.ts ]]; then
-            vp run test:cached -- --shard "$SHARD" --concurrency 4 apps/server
+            pnpm run test:cached --shard "$SHARD" --concurrency 4 apps/server
           else
-            vp run --filter t3 test --shard "$SHARD"
+            pnpm --filter t3 run test --shard "$SHARD"
           fi
 
   relay_public_config:
@@ -610,7 +610,7 @@ jobs:
       - name: Build JS bundle
         env:
           T3CODE_TELEMETRY_CHANNEL: ${{ github.repository == 'pingdotgg/t3code' && needs.preflight.outputs.release_channel || 'dev' }}
-        run: vp run ${{ steps.bundle_build.outputs.script }}
+        run: pnpm run ${{ steps.bundle_build.outputs.script }}
 
       # Upload only the expected hidden file, without opting all build outputs into hidden uploads.
       - name: Stage web asset manifest
@@ -1425,7 +1425,7 @@ jobs:
         run: node scripts/update-release-package-versions.ts "${{ needs.preflight.outputs.version }}"
 
       - name: Refresh release lockfile
-        run: vp install --lockfile-only --ignore-scripts
+        run: pnpm install --lockfile-only --ignore-scripts
 
       # The Vercel secrets are on this step only, not on the install above.
       - id: deploy
@@ -1452,7 +1452,7 @@ jobs:
 
           echo "Building hosted web app for $channel_name channel."
           deployment_output="$(
-            vp dlx vercel@53.1.1 deploy \
+            pnpm dlx vercel@53.1.1 deploy \
               --archive=tgz \
               --prod \
               --skip-domain \
@@ -1496,7 +1496,7 @@ jobs:
       T3CODE_WEB_NIGHTLY_DOMAIN: ${{ vars.T3CODE_WEB_NIGHTLY_DOMAIN }}
       VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
     steps:
-      # Only the nightly check and what setup-ci-deps reads to install vp and Node.
+      # Only the nightly check and what setup-ci-deps reads to install pnpm and Node.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1519,7 +1519,7 @@ jobs:
             const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
             await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           install: false
@@ -1552,13 +1552,13 @@ jobs:
           vercel_scope_args=(--scope "${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}")
 
           echo "Aliasing $DEPLOYMENT_URL to $channel_domain."
-          vp dlx vercel@53.1.1 alias set "$DEPLOYMENT_URL" "$channel_domain" \
+          pnpm dlx vercel@53.1.1 alias set "$DEPLOYMENT_URL" "$channel_domain" \
             --token "$VERCEL_TOKEN" \
             "${vercel_scope_args[@]}"
 
           if [[ "$channel_name" == "latest" && -n "$router_domain" && "$router_domain" != "$channel_domain" ]]; then
             echo "Aliasing $DEPLOYMENT_URL to router domain $router_domain."
-            vp dlx vercel@53.1.1 alias set "$DEPLOYMENT_URL" "$router_domain" \
+            pnpm dlx vercel@53.1.1 alias set "$DEPLOYMENT_URL" "$router_domain" \
               --token "$VERCEL_TOKEN" \
               "${vercel_scope_args[@]}"
           fi
@@ -1626,7 +1626,7 @@ jobs:
           export VERCEL_PROJECT_ID
 
           deployment_output="$(
-            vp dlx vercel@53.1.1 deploy \
+            pnpm dlx vercel@53.1.1 deploy \
               --archive=tgz \
               --prod \
               --skip-domain \
@@ -1679,7 +1679,7 @@ jobs:
             const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
             await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           install: false
@@ -1695,7 +1695,7 @@ jobs:
           fi
 
           echo "Promoting $DEPLOYMENT_URL."
-          vp dlx vercel@53.1.1 promote "$DEPLOYMENT_URL" \
+          pnpm dlx vercel@53.1.1 promote "$DEPLOYMENT_URL" \
             --yes \
             --token "$VERCEL_TOKEN" \
             --scope "${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}"

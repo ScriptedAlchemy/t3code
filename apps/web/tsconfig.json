@@ -25,7 +25,6 @@
     "src",
     "rsbuild",
     "rsbuild.config.ts",
-    "vite.config.ts",
     "vercel.ts",
     "gt.config.json",
     "test",

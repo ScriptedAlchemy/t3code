@@ -1,6 +1,6 @@
 # Mobile behavior
 
-`vp run mobile:behavior` checks what the iOS app does, from its own state rather than pixels: scroll position, dropped frames, composer drafts and focus, status labels, and which thread opens. It leases an iPhone 18 Pro and an iPad Pro 13 from the Simlock pool and runs the cases on both in parallel. It is the companion to `vp run mobile:e2e`, which checks layout. `vp run mobile:metrics` reuses its server, Metro, probe and leases ([`session.ts`](session.ts), [`pool.ts`](pool.ts)) to benchmark interactions.
+`pnpm run mobile:behavior` checks what the iOS app does, from its own state rather than pixels: scroll position, dropped frames, composer drafts and focus, status labels, and which thread opens. It leases an iPhone 18 Pro and an iPad Pro 13 from the Simlock pool and runs the cases on both in parallel. It is the companion to `pnpm run mobile:e2e`, which checks layout. `pnpm run mobile:metrics` reuses its server, Metro, probe and leases ([`session.ts`](session.ts), [`pool.ts`](pool.ts)) to benchmark interactions.
 
 No model runs. Each device gets its own server whose only provider, `evalbot`, is an Fx instance backed by [`fake-fx.ts`](fake-fx.ts). A `[[eval:…]]` marker in a message picks its scripted reply: a paced stream, a held turn, a question, two subagents, or a failure. Each device also gets its own Metro with the env-gated probe ([`behavior-probe.ts`](../../apps/mobile/src/features/development/behavior-probe.ts)) compiled in. The probe reads app state through Metro's Hermes inspector, and agent-device drives the touches.
 
@@ -9,9 +9,9 @@ No model runs. Each device gets its own server whose only provider, `evalbot`, i
 Needs `SIMLOCK_AGENT_DEVICE_URL` and `AGENT_DEVICE_DAEMON_AUTH_TOKEN`, like `mobile:e2e`.
 
 ```sh
-vp run mobile:behavior                                    # both devices, 3 samples per case
-vp run mobile:behavior --device iphone-18-pro --samples 1 --case scroll-up-never-teleports
-vp run mobile:behavior --list                             # devices and cases
+pnpm run mobile:behavior                                    # both devices, 3 samples per case
+pnpm run mobile:behavior --device iphone-18-pro --samples 1 --case scroll-up-never-teleports
+pnpm run mobile:behavior --list                             # devices and cases
 ```
 
 Output lands in `artifacts/mobile-behavior/<run>/`: `summary.md` is the scoreboard. Each device's folder holds `results.jsonl` (one row per case sample), `run.log`, `metro.log`, and the server under `env/`. A full run takes about 15 minutes.

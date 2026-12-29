@@ -3,7 +3,7 @@
 // Nitro has no runtime SVG), from the same artwork apps/mobile uses: the Tabler icons its iOS
 // AppSymbol swaps in, its BrowserAppIcon, and the Pierre file icons of its file tree and file
 // links (apps/mobile/scripts/sync-pierre-file-icons.mjs, here as vectors). Run after one changes:
-//   vp run app-icons
+//   pnpm run app-icons
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";

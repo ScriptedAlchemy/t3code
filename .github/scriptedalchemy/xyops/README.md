@@ -17,7 +17,7 @@ share the same checkout.
 
 The worker needs Bash, Git, jq, curl, Node, Python 3 with PyYAML, the Ubuntu native
 build and Chromium libraries used by Fork CI, and a stable Rust toolchain with
-rustfmt. Vite+ and the project's Node version are installed into the worker's
+rustfmt. pnpm and the project's Node version are installed into the worker's
 tool directory. The event runs as the unprivileged xyOps worker with a clean
 environment. GitHub credentials stay with the bridge.
 

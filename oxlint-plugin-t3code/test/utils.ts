@@ -9,15 +9,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as NodeModule from "node:module";
+import * as NodeURL from "node:url";
 
-// oxlint is only a transitive dependency (via vite-plus), so its bin placement
-// varies by package manager: pnpm hoists it into the virtual store, while
-// other layouts expose vite-plus's LSP-only wrapper instead. Resolve the real
-// package through vite-plus rather than hardcoding either layout, and do it at
-const oxlintPackageJsonPath = NodeModule.createRequire(
-  NodeModule.createRequire(import.meta.url).resolve("vite-plus/package.json"),
-).resolve("oxlint/package.json");
+const oxlintPackageJsonPath = NodeURL.fileURLToPath(import.meta.resolve("oxlint/package.json"));
 
 class OxlintFixtureFailure extends Schema.TaggedError<OxlintFixtureFailure>()(
   "OxlintFixtureFailure",

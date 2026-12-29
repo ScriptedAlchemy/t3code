@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import -- Node's typed junction API avoids Windows symlink privileges while keeping the probe isolated.
 
-import type { Rolldown } from "vite-plus/pack";
+import type * as Rolldown from "rolldown";
 import { PACKAGED_PLUGIN_DEFAULTS_DIR } from "@t3tools/plugin-api/installation";
 import { stageDesktopPluginDefaults } from "./lib/desktop-plugin-defaults.ts";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
@@ -409,7 +409,7 @@ export class LinuxDesktopBuildPrerequisitesMissingError extends Schema.TaggedErr
         : []),
       "",
       "For other distributions, see docs/operations/00_development.md#linux-appimage-prerequisites.",
-      "Then rerun `vp run dist:desktop:linux`.",
+      "Then rerun `pnpm run dist:desktop:linux`.",
     ].join("\n");
   }
 }
@@ -642,7 +642,7 @@ export class ExternalizedBundleError extends Schema.TaggedError<ExternalizedBund
   { sentinel: Schema.String, inlinedPackageCount: Schema.Number },
 ) {
   override get message(): string {
-    return `The server bundle did not inline "${this.sentinel}" (${this.inlinedPackageCount} packages inlined). The bundle is meant to be self-contained apart from the runtime externals; if its dependencies are external again they will be absent from the sidecar, and the backend will fail with ERR_MODULE_NOT_FOUND. Check the deps.alwaysBundle wiring in apps/server/vite.config.ts.`;
+    return `The server bundle did not inline "${this.sentinel}" (${this.inlinedPackageCount} packages inlined). The bundle is meant to be self-contained apart from the runtime externals; if its dependencies are external again they will be absent from the sidecar, and the backend will fail with ERR_MODULE_NOT_FOUND. Check the externals in apps/server/rslib.config.ts.`;
   }
 }
 
@@ -670,7 +670,7 @@ export class InlinedExternalPackageError extends Schema.TaggedError<InlinedExter
   { packages: Schema.Array(Schema.String) },
 ) {
   override get message(): string {
-    return `The server bundle inlined packages that must stay external: ${this.packages.join(", ")}. These are native addons or their loaders; inlined, they resolve prebuilds relative to the bundle and silently lose native acceleration. Check the deps.neverBundle wiring in apps/server/vite.config.ts.`;
+    return `The server bundle inlined packages that must stay external: ${this.packages.join(", ")}. These are native addons or their loaders; inlined, they resolve prebuilds relative to the bundle and silently lose native acceleration. Check the externals in apps/server/rslib.config.ts.`;
   }
 }
 
@@ -679,7 +679,7 @@ export class MissingDesktopBuildInputError extends Schema.TaggedError<MissingDes
   {
     artifact: DesktopBuildInputArtifact,
     artifactPath: Schema.String,
-    buildCommand: Schema.Literal("vp run build:desktop"),
+    buildCommand: Schema.Literal("pnpm run build:desktop"),
   },
 ) {
   override get message(): string {
@@ -1033,7 +1033,6 @@ interface StagePackageJson {
 export const STAGE_INSTALL_ARGS = [
   "install",
   "--prod",
-  "--",
   "--registry=https://registry.npmjs.org/",
 ] as const;
 export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
@@ -2057,7 +2056,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
+  const spawnCommand = yield* resolveSpawnCommand("pnpm", ["run", "build:desktop"]);
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
       Effect.gen(function* () {
@@ -2082,7 +2081,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
             env: { APP_VERSION: appVersion },
             extendEnv: true,
           }),
-          { label: "vp run build:desktop", verbose },
+          { label: "pnpm run build:desktop", verbose },
         ).pipe(Effect.scoped);
       }),
     (originals, exit) =>
@@ -3478,9 +3477,7 @@ export const stageWindowsServerDist = Effect.fn("stageWindowsServerDist")(functi
   yield* Effect.tryPromise({
     try: async () => {
       // The standalone artifact verifier imports this script but never runs the bundler.
-      const { Rolldown }: typeof import("vite-plus/pack") = await import(
-        import.meta.resolve("vite-plus/pack")
-      );
+      const Rolldown: typeof import("rolldown") = await import(import.meta.resolve("rolldown"));
       let groups: ReadonlyMap<string, string>;
       await Rolldown.build({
         cwd: source,
@@ -3595,13 +3592,13 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
 
   yield* Effect.log("[desktop-artifact] Installing server sidecar runtime externals...");
   yield* fs.copyFile(path.join(input.repoRoot, ".npmrc"), path.join(serverStageDir, ".npmrc"));
-  const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
+  const installCommand = yield* resolveSpawnCommand("pnpm", [...STAGE_INSTALL_ARGS]);
   yield* runCommand(
     ChildProcess.make(installCommand.command, installCommand.args, {
       cwd: serverStageDir,
       shell: installCommand.shell,
     }),
-    { label: "vp install --prod (server sidecar)", verbose: input.verbose },
+    { label: "pnpm install --prod (server sidecar)", verbose: input.verbose },
   );
 
   yield* pruneOnnxBindings(serverStageDir, "win", input.arch);
@@ -4356,7 +4353,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     if (!(yield* fs.exists(input.artifactPath))) {
       return yield* new MissingDesktopBuildInputError({
         ...input,
-        buildCommand: "vp run build:desktop",
+        buildCommand: "pnpm run build:desktop",
       });
     }
   }
@@ -4412,7 +4409,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     return yield* new MissingDesktopBuildInputError({
       artifact: "bundled-server-client",
       artifactPath: bundledClientEntry,
-      buildCommand: "vp run build:desktop",
+      buildCommand: "pnpm run build:desktop",
     });
   }
 
@@ -4622,13 +4619,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   yield* Effect.log("[desktop-artifact] Installing staged production dependencies...");
   yield* fs.copyFile(path.join(repoRoot, ".npmrc"), path.join(stageAppDir, ".npmrc"));
-  const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
+  const installCommand = yield* resolveSpawnCommand("pnpm", [...STAGE_INSTALL_ARGS]);
   yield* runCommand(
     ChildProcess.make(installCommand.command, installCommand.args, {
       cwd: stageAppDir,
       shell: installCommand.shell,
     }),
-    { label: "vp install --prod", verbose: options.verbose },
+    { label: "pnpm install --prod", verbose: options.verbose },
   );
   yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
   yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
@@ -4733,10 +4730,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     `[desktop-artifact] Building ${options.platform}/${options.target} (arch=${options.arch}, version=${appVersion})...`,
   );
   const builderArgs = [
-    "exec",
     "--filter",
     "@t3tools/desktop",
-    "--",
+    "exec",
     "electron-builder",
     "--projectDir",
     stageAppDir,
@@ -4745,7 +4741,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     "--publish",
     "never",
   ];
-  const builderCommand = yield* resolveSpawnCommand("vp", builderArgs, { env: buildEnv });
+  const builderCommand = yield* resolveSpawnCommand("pnpm", builderArgs, { env: buildEnv });
   yield* runCommand(
     ChildProcess.make(builderCommand.command, builderCommand.args, {
       cwd: repoRoot,
@@ -4753,7 +4749,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       shell: builderCommand.shell,
     }),
     {
-      label: `vp exec --filter @t3tools/desktop -- electron-builder --projectDir ${stageAppDir} ${platformConfig.cliFlag} --${options.arch} --publish never`,
+      label: `pnpm --filter @t3tools/desktop exec electron-builder --projectDir ${stageAppDir} ${platformConfig.cliFlag} --${options.arch} --publish never`,
       verbose: options.verbose,
     },
   );
@@ -4905,7 +4901,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
   skipBuild: Flag.Boolean("skip-build").pipe(
     Flag.withDescription(
-      "Skip `vp run build:desktop` and use existing dist artifacts (env: T3CODE_DESKTOP_SKIP_BUILD).",
+      "Skip `pnpm run build:desktop` and use existing dist artifacts (env: T3CODE_DESKTOP_SKIP_BUILD).",
     ),
     Flag.optional,
   ),

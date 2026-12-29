@@ -227,7 +227,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       const shareSpawned = (input: { readonly built?: boolean; readonly host?: string }) =>
         Effect.gen(function* () {
           let captured: Record<string, string | undefined> | undefined;
-          let vpArgs: ReadonlyArray<string> = [];
+          let pnpmArgs: ReadonlyArray<string> = [];
           const tailscaleCalls: Array<ReadonlyArray<string>> = [];
           const spawnerLayer = Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
@@ -237,9 +237,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
                 readonly args: ReadonlyArray<string>;
                 readonly options?: { readonly env?: Record<string, string | undefined> };
               };
-              if (spawned.command === "vp") {
+              if (spawned.command === "pnpm") {
                 captured = spawned.options?.env;
-                vpArgs = spawned.args;
+                pnpmArgs = spawned.args;
                 return Effect.succeed(mockProcess(0));
               }
               tailscaleCalls.push(spawned.args);
@@ -284,7 +284,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             Effect.provideService(HostProcess.Environment, {}),
           );
 
-          return { env: captured, vpArgs, tailscaleCalls };
+          return { env: captured, pnpmArgs, tailscaleCalls };
         });
 
       it.effect("--built --host :: targets the IPv6 loopback a v6-only wildcard answers on", () =>

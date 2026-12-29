@@ -70,7 +70,7 @@ The Cloudflare account needs a Zero Trust organization before the first deploy. 
 
 ```sh
 cd infra/status
-vp run deploy --stage prod
+pnpm run deploy --stage prod
 ```
 
 Any other stage gets its own database and addresses, such as `status-staging.t3.codes`.
@@ -78,7 +78,7 @@ Any other stage gets its own database and addresses, such as `status-staging.t3.
 To run both Workers locally with a local database, signed in as `dev@example.com`:
 
 ```sh
-vp run dev
+pnpm run dev
 ```
 
 This needs a Cloudflare profile in Alchemy, because the deploy state lives in the account.

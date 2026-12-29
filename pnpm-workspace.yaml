@@ -27,6 +27,7 @@ allowBuilds:
   # Ships prebuilds; its host-architecture probe triggers source builds during cross-packaging.
   koffi: false
   node-pty: true
+  pnpm: false
   # Ships N-API prebuilds; its install script only rebuilds from source.
   objc-js: false
   # Ships CPU prebuilds; its postinstall downloads CUDA providers on linux x64.
@@ -108,8 +109,9 @@ catalog:
   tailwindcss: 4.3.3
   tldts: 7.4.2
   undici: 8.12.4
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
-  vite-plus: 1.12.0
+  "@rspack/core": 2.3.7
+  # Oxfmt 0.84 reformats every Astro page. Upgrade separately.
+  oxfmt: 0.81.0
   ws: 8.22.0
   yaml: ^2.9.0
   # Markdown pipeline: the server counts find matches with the same parser the
@@ -175,7 +177,7 @@ overrides:
   electron-updater: 6.8.9
   "@opencode-ai/sdk": 1.15.13
   expo-modules-core: 58.1.0
-  # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
+  # Keep jsdom's optional peer consistent across test environments.
   "@exodus/bytes>@noble/hashes": "1.8.0"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
   # Move this with @react-navigation/native: an older core than it requires crashes
@@ -258,10 +260,6 @@ overrides:
   "@types/ws@^8": "catalog:"
   "undici@^8": "catalog:"
   "ws@^8": "catalog:"
-  vite: "catalog:"
-  vite-plus: "catalog:"
-  # Oxfmt 0.84 reformats every Astro page. Drop this to take it in a change of its own.
-  "vite-plus>oxfmt": 0.81.0
   yaml: "catalog:"
   # @vercel/routing-utils pins exactly 6.1.0, which has a ReDoS advisory (GHSA-9wv6-86v2-598j).
   "@vercel/routing-utils>path-to-regexp": 6.3.0
@@ -450,16 +448,6 @@ minimumReleaseAgeExclude:
   - "@effect/sql-pg@4.2.0"
   - "@effect/sql-sqlite-do@4.2.0"
   - effect@4.2.0
-  - "@voidzero-dev/vite-plus-core@8.4.5000"
-  - "@voidzero-dev/vite-plus-darwin-arm64@1.12.0"
-  - "@voidzero-dev/vite-plus-darwin-x64@1.12.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.12.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.12.0"
-  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.12.0"
-  - "@voidzero-dev/vite-plus-linux-x64-musl@1.12.0"
-  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.12.0"
-  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.12.0"
-  - vite-plus@1.12.0
   - "@clerk/clerk-js@6.50.4"
   - "@clerk/electron@0.1.28"
   - "@clerk/expo-native-components@1.1.3"
