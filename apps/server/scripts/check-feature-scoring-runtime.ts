@@ -316,6 +316,7 @@ const seedProject = Effect.gen(function* () {
 const gitCapture = Layer.mock(CheckpointService.CheckpointServiceV2)({
   repositoryScopes: () => Effect.succeed([]),
   capturesSoFar: () => Effect.succeed(0),
+  hitSizeLimit: () => Effect.succeed(false),
   capture: ({ scope, runId, nodeId, ordinalWithinScope, appRunOrdinal, capturedAt }) => {
     if (runId === null) return Effect.die("The scoring proof captures only completed runs.");
     return Effect.succeed({
