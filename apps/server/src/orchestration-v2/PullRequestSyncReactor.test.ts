@@ -1,4 +1,3 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Stream from "effect/Stream";
 import {
@@ -35,7 +34,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Metric from "effect/Metric";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
@@ -145,7 +143,6 @@ interface HarnessOptions {
   readonly stack?: (
     input: PullRequestRef,
   ) => Effect.Effect<PullRequestStack | null, PullRequestOperationError>;
-  readonly onLink?: Effect.Effect<void>;
   readonly onSync?: (command: SyncCommand) => Effect.Effect<unknown>;
 }
 
@@ -248,7 +245,6 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
           }
           if (command.type === "thread.pull-request.link") {
             return Ref.update(linkCommands, (recorded) => [...recorded, command]).pipe(
-              Effect.andThen(options.onLink ?? Effect.void),
               Effect.andThen(orchestrator.dispatch(command)),
             );
           }
@@ -1163,58 +1159,6 @@ describe("PullRequestSyncReactor", () => {
         );
       }).pipe(Effect.provide(fixture.layer));
     }),
-  );
-
-  it.effect("counts a forge command once while a link dispatch is blocked", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse(NOW));
-        const fixture = yield* makeHarness({ threads: mergingThreads(), onLink: Effect.never });
-
-        yield* Effect.gen(function* () {
-          const reactor = yield* startAndSweep(fixture);
-          const child = ThreadId.make("counted-child");
-          const ran = {
-            ...commandRan(child, "gh pr checks 4497 --json bucket", "[]", "checks"),
-            driver: ProviderDriverKind.make("counted-driver"),
-          };
-          yield* linksFrom(fixture, reactor, [
-            commandRan(
-              child,
-              "gh pr create --fill",
-              "https://github.com/owner/repository/pull/124",
-            ),
-            ran,
-            ran,
-            runUpdated(child, "completed"),
-          ]);
-
-          const counted = (yield* Metric.snapshot).filter(
-            (snapshot) =>
-              snapshot.id === "t3_agent_forge_commands_total" &&
-              snapshot.attributes?.["provider"] === "counted-driver",
-          );
-          assert.deepStrictEqual(
-            counted.map((snapshot) => [
-              snapshot.attributes,
-              (snapshot.state as Metric.CounterState<number>).count,
-            ]),
-            [
-              [
-                {
-                  forge: "github",
-                  kind: "read",
-                  intent: "status",
-                  provider: "counted-driver",
-                  bypass: "false",
-                },
-                1,
-              ],
-            ],
-          );
-        }).pipe(Effect.provide(fixture.layer));
-      }),
-    ),
   );
 
   it.effect("links a created pull request once its command settles, with one command id", () =>

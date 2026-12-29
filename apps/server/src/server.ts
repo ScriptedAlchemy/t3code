@@ -1727,6 +1727,7 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(FetchHttpClient.layer),
       Layer.provide(VcsProcess.layer),
       Layer.provide(ProviderPluginSource.layer),
+      Layer.provideMerge(FeatureRuntime.layerAgentCommands),
       Layer.provide(FeatureRuntime.layerInstalled),
       Layer.provideMerge(AgentScopeLive.layer),
       Layer.provideMerge(layerPlatformServices),

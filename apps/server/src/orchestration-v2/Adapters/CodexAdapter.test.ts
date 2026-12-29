@@ -4091,7 +4091,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       let refuse = false;
       const { thread, controller } = yield* openCodexHarness({
         scenario,
-        ...(launcher ? { environment: { T3_GH_SHIM_DIR: "/shim", PATH: "/shim:/usr/bin" } } : {}),
+        ...(launcher
+          ? { environment: { T3_AGENT_COMMANDS_DIR: "/shim", PATH: "/shim:/usr/bin" } }
+          : {}),
         client: {
           onRequest: (method, params, _ctrl, fallback) =>
             method === "config/read" && refuse

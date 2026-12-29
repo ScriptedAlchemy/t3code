@@ -94,11 +94,14 @@ export {
 } from "./uiComposerContext.ts";
 export {
   UiViewSurface,
+  useUiViewArrangement,
+  type UiViewArrangement,
   type UiViewCompositionProps,
   type UiViewContribution,
   type UiViewData,
   type UiViewIdentity,
   type UiViewName,
+  type UiViewOriginalProps,
   type UiViewProps,
   type UiViewScope,
 } from "./uiViews.ts";

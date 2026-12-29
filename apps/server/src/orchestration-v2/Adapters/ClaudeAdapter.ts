@@ -68,10 +68,7 @@ import {
   mcpElicitationOffersSessionApproval,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
-import {
-  decideGitHubCommand,
-  type GitHubCommandDecision,
-} from "../../sourceControl/agentGitHubReads.ts";
+import { AgentCommands } from "../../plugins/AgentCommands.ts";
 import {
   type CanUseTool,
   type ElicitationRequest,
@@ -3134,26 +3131,27 @@ const subagentInstructions =
       },
     });
 
-// Native subagents' Bash calls run through the parent's hooks, so one gate covers both.
-const gitHubReadGate: HookCallback = (input) => {
-  const command =
-    input.hook_event_name === "PreToolUse" && input.tool_name === "Bash"
-      ? (input.tool_input as { readonly command?: unknown }).command
-      : undefined;
-  const decision: GitHubCommandDecision =
-    typeof command === "string" ? decideGitHubCommand(command) : { allow: true };
-  return Promise.resolve(
-    decision.allow
-      ? {}
-      : {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse",
-            permissionDecision: "deny",
-            permissionDecisionReason: decision.reason,
+// Native subagents' Bash calls run through the parent's hooks, so one review covers both.
+const shellCommandReview =
+  (review: (command: string) => string | undefined): HookCallback =>
+  (input) => {
+    const command =
+      input.hook_event_name === "PreToolUse" && input.tool_name === "Bash"
+        ? (input.tool_input as { readonly command?: unknown }).command
+        : undefined;
+    const refusal = typeof command === "string" ? review(command) : undefined;
+    return Promise.resolve(
+      refusal === undefined
+        ? {}
+        : {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: refusal,
+            },
           },
-        },
-  );
-};
+    );
+  };
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -3176,8 +3174,8 @@ export function makeClaudeQueryOptions(input: {
   readonly browserToolsAvailable?: boolean;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
-  /** `enableAgentGitHubReadGate`; off lets Bash run every `gh` read. */
-  readonly gitHubReadGate?: boolean;
+  /** Set while a plugin reviews agents' shell commands. */
+  readonly reviewShellCommand?: ((command: string) => string | undefined) | undefined;
   readonly homeWidgetsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
@@ -3363,9 +3361,13 @@ export function makeClaudeQueryOptions(input: {
       ? {}
       : {
           hooks: {
-            ...(input.mcpServers === undefined || input.gitHubReadGate === false
+            ...(input.mcpServers === undefined || input.reviewShellCommand === undefined
               ? {}
-              : { PreToolUse: [{ matcher: "Bash", hooks: [gitHubReadGate] }] }),
+              : {
+                  PreToolUse: [
+                    { matcher: "Bash", hooks: [shellCommandReview(input.reviewShellCommand)] },
+                  ],
+                }),
             ...(input.mcpServers === undefined
               ? {}
               : {
@@ -7336,6 +7338,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     );
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const agentCommands = yield* Effect.serviceOption(AgentCommands);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
       .read(threadId)
@@ -17466,12 +17469,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId,
             resumeSessionAt,
           );
-          const gitHubReadGate = Option.isSome(serverSettings)
-            ? yield* serverSettings.value.getSettings.pipe(
-                Effect.map((settings) => settings.enableAgentGitHubReadGate),
-                Effect.orElseSucceed(() => true),
-              )
-            : true;
           const prefixes = yield* nativePluginPrefixes("claude");
           const nativePluginOverrides =
             prefixes.size > 0
@@ -17542,7 +17539,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : { mcpServers: mcpOverrides.mcpServers }),
             browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
-            gitHubReadGate,
+            reviewShellCommand: Option.getOrUndefined(agentCommands)?.reviewShellCommand,
             homeWidgetsAvailable: Option.exists(
               yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
               (flags) => flags.homeWidgets,

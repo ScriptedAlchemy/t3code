@@ -32,8 +32,7 @@ import {
 } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
-import { HostViewSurface } from "../plugins/HostViewSurface";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useState } from "react";
 
 import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
@@ -81,6 +80,7 @@ import {
   pullRequestChecksStatePresentation,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { LinkedItemsViewSurface, useArrangedLinkedItems } from "./linkedItemsArrangement";
 import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
 import {
   PullRequestSpeedActions,
@@ -504,7 +504,11 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       />
     );
   }
-  return <EnabledThreadPullRequestsPanel threadRef={threadRef} />;
+  return (
+    <LinkedItemsViewSurface threadRef={threadRef}>
+      <EnabledThreadPullRequestsPanel threadRef={threadRef} />
+    </LinkedItemsViewSurface>
+  );
 }
 
 const linkedOpenCountAtom = Atom.family((key: string) => {
@@ -556,7 +560,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const gt = useGT();
   const resolve = useMessages();
   const thread = useQuietThreadShell(threadRef);
-  const issues = thread?.issues ?? [];
+  const arranged = useArrangedLinkedItems(thread);
+  const { issues } = arranged;
   const projects = useProjects();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
   const rawLinks = thread?.pullRequests ?? [];
@@ -605,11 +610,13 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     PullRequestRankStatus | undefined
   >;
   // Derive lines with no hook in between to preserve compiler caching and avoid LegendList renders.
-  const chains = resolveThreadPullRequestChains(rawLinks);
-  const lines = sortPullRequestListLines(pullRequestListLines(chains), sort, (link) => {
-    const live = liveStatuses[linkKey(link)];
-    return live ? { ...link.snapshot, ...live } : link.snapshot;
-  });
+  const chains = resolveThreadPullRequestChains(arranged.shownLinks);
+  const lines = arranged.orderLines(
+    sortPullRequestListLines(pullRequestListLines(chains), sort, (link) => {
+      const live = liveStatuses[linkKey(link)];
+      return live ? { ...link.snapshot, ...live } : link.snapshot;
+    }),
+  );
   const openCount = useAtomValue(
     linkedOpenCountAtom(
       JSON.stringify([
@@ -687,7 +694,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   };
 
   const sortMenu =
-    chains.length > 1 ? (
+    chains.length > 1 && !arranged.ordered ? (
       <PullRequestCompactFilterMenu
         label={gt`Sort pull requests`}
         triggerIcon={<ArrowDownUpIcon aria-hidden className="size-3.5" />}
@@ -701,33 +708,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       />
     ) : null;
 
-  const withLinkedItemsView = (content: ReactNode) => (
-    <HostViewSurface
-      surface="thread.linked-items"
-      owner={threadRef}
-      data={{
-        items: [
-          ...links.map((link) => ({
-            id: `${link.host}/${link.repository}#${link.number}`,
-            title: link.snapshot?.title ?? `${link.repository}#${link.number}`,
-            kind: "pull-request" as const,
-            url: link.url,
-          })),
-          ...issues.map((issue) => ({
-            id: `${issue.tracker}/${issue.host}/${issue.scope}/${issue.key}`,
-            title: issue.title,
-            kind: "issue" as const,
-            url: issue.url,
-          })),
-        ],
-      }}
-    >
-      {content}
-    </HostViewSurface>
-  );
-
-  if (linkCount === 0 && issues.length === 0) {
-    return withLinkedItemsView(
+  if (linkCount === 0 && !thread?.issues?.length) {
+    return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
         <p className="text-sm font-medium">
@@ -743,16 +725,17 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           <PlusIcon className="size-3.5" />
           <T>Link pull request</T>
         </Button>
-      </div>,
+      </div>
     );
   }
 
-  return withLinkedItemsView(
+  return (
     <PullRequestSpeedModeContext value={speedMode}>
       <div className="flex h-full min-h-0 flex-col">
         {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
           view are mounted. */}
         <LegendList<PullRequestListLine>
+          ref={arranged.listRef}
           data={lines}
           keyExtractor={lineKey}
           extraData={rowInputs}
@@ -770,7 +753,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                     mountScope="linked-items"
                   />
                 </section>
-                {linkCount > 0 ? (
+                {lines.length > 0 ? (
                   <div
                     className={cn(
                       "mt-2 flex min-w-0 items-center gap-2 border-t border-border/60 pr-1 pb-1 pl-3",
@@ -862,6 +845,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           </Button>
         </footer>
       </div>
-    </PullRequestSpeedModeContext>,
+    </PullRequestSpeedModeContext>
   );
 }

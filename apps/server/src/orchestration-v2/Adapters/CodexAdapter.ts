@@ -161,6 +161,7 @@ import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironm
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { AGENT_COMMANDS_DIR_ENV } from "@t3tools/plugin-api/feature-server";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   isCodexComputerUseSkillName,
@@ -2017,7 +2018,7 @@ function codexThreadRuntimeParams(input: {
 } {
   const { mcpSession, threadId } = input;
   const managedPath =
-    input.environment.T3_GH_SHIM_DIR === undefined
+    input.environment[AGENT_COMMANDS_DIR_ENV] === undefined
       ? undefined
       : input.environment[
           Object.keys(input.environment).find((key) => key.toUpperCase() === "PATH") ?? "PATH"
@@ -2060,7 +2061,7 @@ function codexThreadRuntimeParams(input: {
     config: {
       ...CODEX_THREAD_CONFIG,
       // Reapply the hydrated startup PATH after Codex's snapshot, retaining startup profile
-      // tools and our gh launcher. Login profiles stay enabled. Explicit user PATH config wins.
+      // tools and the plugin commands. Login profiles stay enabled. Explicit user PATH config wins.
       ...(managedPath === undefined ? {} : { "shell_environment_policy.set.PATH": managedPath }),
       ...(input.mcpToolRefresh ? CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
       ...(!input.backgroundCompaction
@@ -3026,7 +3027,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        // Without the config, a load cannot keep the user's own PATH over the gh launcher's, or
+        // Without the config, a load cannot keep the user's own PATH over the plugin commands', or
         // switch off the MCP servers the user disabled, so those loads fail with the read.
         const readLoadConfig = Effect.fnUntraced(function* (
           threadId: ThreadId | null | undefined,
@@ -3035,7 +3036,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const session = threadId == null ? undefined : yield* mcpSessions.read(threadId);
           return yield* readThreadConfig(
             runtimePolicy,
-            environment.T3_GH_SHIM_DIR === undefined &&
+            environment[AGENT_COMMANDS_DIR_ENV] === undefined &&
               !session?.tools?.disabledAgentMcpServers?.length,
           );
         });
@@ -10632,7 +10633,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.andThen(
                 readThreadConfig(
                   threadInput.runtimePolicy,
-                  environment.T3_GH_SHIM_DIR === undefined,
+                  environment[AGENT_COMMANDS_DIR_ENV] === undefined,
                 ),
               ),
               Effect.flatMap(({ mcpServerNames }) =>

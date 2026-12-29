@@ -10,6 +10,7 @@
 
 - Loading, installing, updating and rolling back plugins and vaults, with their permissions, workers and storage: `apps/server/src/plugins`, `packages/plugin-api`, `packages/provider-core`
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
+- `agentCommands`: a plugin answers a program, such as `gh`, for the agents T3 Code starts on this machine. The [Managed GitHub CLI plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/managed-gh) uses it.
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
 
 [pstack](../user/plugins.md#restore-pstack-after-an-update) owns its skills, roles and project note migration.
@@ -34,25 +35,27 @@ native scanner.
 
 ## Bug fixes
 
-| Area                         | What we fixed                                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent tool calls             | A retried call finishes the same operation instead of repeating it.                                                                               |
-| Steering                     | A steer is delivered once or reported as uncertain.                                                                                               |
-| Stop                         | Stop names the attempt it stops, so a late Stop cannot end a retried setup or newer work. This also holds on linked machines and after a restart. |
-| Restart                      | A prompt that may have been delivered is not sent again.                                                                                          |
-| Deleted projects and threads | Late writes cannot bring them back.                                                                                                               |
-| Rewind                       | A rewind changes the conversation that holds the target and keeps thread order.                                                                   |
-| Worktree cleanup             | A worktree stays while its reflog has commits that no branch or tag holds.                                                                        |
-| Shared worktrees             | A branch switch no longer reorders threads.                                                                                                       |
-| Browser preview              | One session cannot remove or inherit the binding of another.                                                                                      |
-| Desktop start                | Another app on the same port cannot receive the desktop token.                                                                                    |
-| SQLite                       | Short commands no longer exit with code 13 while the database closes.                                                                             |
-| Device discovery             | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                       |
-| Device sessions              | If the device list still shows the preboot ID, `device_open` returns the device ID from the opened session.                                       |
-| iOS menus                    | A removed or reordered row no longer runs its neighbour.                                                                                          |
-| Settings                     | Saving a project no longer undoes a change made at the same moment.                                                                               |
-| OpenCode                     | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                              |
-| Failed checks                | `ci_logs` shows the error instead of the end of a long log.                                                                                       |
+| Area                               | What we fixed                                                                                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Agent tool calls                   | A retried call finishes the same operation instead of repeating it.                                                                                                            |
+| Steering                           | A steer is delivered once or reported as uncertain.                                                                                                                            |
+| Stop                               | Stop names the attempt it stops, so a late Stop cannot end a retried setup or newer work. This also holds on linked machines and after a restart.                              |
+| Restart                            | A prompt that may have been delivered is not sent again.                                                                                                                       |
+| Deleted projects and threads       | Late writes cannot bring them back.                                                                                                                                            |
+| Rewind                             | A rewind changes the conversation that holds the target and keeps thread order.                                                                                                |
+| Worktree cleanup                   | A worktree stays while its reflog has commits that no branch or tag holds.                                                                                                     |
+| Shared worktrees                   | A branch switch no longer reorders threads.                                                                                                                                    |
+| Browser preview                    | One session cannot remove or inherit the binding of another.                                                                                                                   |
+| Desktop start                      | Another app on the same port cannot receive the desktop token.                                                                                                                 |
+| SQLite                             | Short commands no longer exit with code 13 while the database closes.                                                                                                          |
+| Device discovery                   | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                                                    |
+| Device sessions                    | If the device list still shows the preboot ID, `device_open` returns the device ID from the opened session.                                                                    |
+| iOS menus                          | A removed or reordered row no longer runs its neighbour.                                                                                                                       |
+| Settings                           | Saving a project no longer undoes a change made at the same moment.                                                                                                            |
+| OpenCode                           | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                                                           |
+| Pull requests by URL               | `pull_request_read` and `ci_logs` take the URL or host that their own errors ask for, and stay available in a project without a known remote. Upstream hides both tools there. |
+| Projects with several repositories | `pull_request_create` takes the folder to open the pull request from, and PRs linked from any of them resolve by number.                                                       |
+| Failed checks                      | `ci_logs` shows the error instead of the end of a long log.                                                                                                                    |
 
 TLA-ts models cover the steering, Stop and restart rules.
 
@@ -65,11 +68,11 @@ Keep these host responsibilities when taking upstream changes.
 - Mobile keeps unsent side questions and their attachments across a restart. Restore them only for the same user and thread.
 - Secret approval covers one use, including a browser field fill. Do not cache the grant for 24 hours.
 - Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
-- Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
 - Linked environments can use an SSH address.
 
 The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
-and operator activity markers when updating those controls. The old tool output index is only
+and operator activity markers when updating those controls. `LinkedItemsViewSurface` wraps the panel,
+and `useArrangedLinkedItems` applies the rows a plugin hides and the order it asks for. The old tool output index is only
 cleared during database maintenance and copying for compatibility with older releases.
 
 Migration IDs differ from 68 onwards. See [Merging upstream](./upstream-merges.md#migrations).

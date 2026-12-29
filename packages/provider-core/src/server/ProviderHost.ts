@@ -43,10 +43,8 @@ export class ProviderHost extends Context.Service<
       readonly subscribe: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
     };
     readonly shouldRunBackgroundWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
-    /** Apply host-owned launchers after instance overrides, before starting a local agent process. */
-    readonly prepareAgentEnvironment?: (
-      environment: NodeJS.ProcessEnv,
-    ) => Effect.Effect<NodeJS.ProcessEnv>;
+    /** Adds plugin commands to a local agent's PATH, after the instance's own overrides. */
+    readonly prepareAgentEnvironment?: (environment: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
     /** Completes once server startup finishes; first provider checks wait for it. */
     readonly awaitServerReady?: Effect.Effect<void>;
     /** Whether another server is running on this base directory, sharing its tools and caches. */

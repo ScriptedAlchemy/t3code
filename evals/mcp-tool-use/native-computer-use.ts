@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { agentShellCommands } from "../../apps/server/src/sourceControl/agentShellCommands.ts";
 
 export const NATIVE_COMPUTER_USE_SKILL_PATH =
   "/Applications/Acme.app/Contents/Resources/plugins/openai-bundled/plugins/computer-use/skills/computer-use/SKILL.md";
@@ -32,13 +31,8 @@ export function isFullNativeSkillRead(tool: string, input: unknown): boolean {
       input.offset === undefined
     );
   if (tool !== "Bash" || typeof input.command !== "string") return false;
-  const commands = agentShellCommands(input.command);
-  return (
-    commands.length === 1 &&
-    commands[0]?.executable === "cat" &&
-    commands[0].words.length === 2 &&
-    commands[0].words[1] === NATIVE_COMPUTER_USE_SKILL_PATH
-  );
+  const [, , path] = /^\s*cat\s+(['"]?)(.+?)\1\s*$/u.exec(input.command) ?? [];
+  return path === NATIVE_COMPUTER_USE_SKILL_PATH;
 }
 
 export function gradeNativeComputerUse(

@@ -167,7 +167,7 @@ export function layer(input: {
         IdAllocator.layer,
         Layer.succeed(HostProcess.Environment, {
           ...process.env,
-          T3_GH_SHIM_DIR: undefined,
+          T3_AGENT_COMMANDS_DIR: undefined,
         }),
         PortScanner.layerTest,
       ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

@@ -22,10 +22,7 @@ export async function runCliCommand() {
     await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
   extendConnectionAttemptTimeout();
-  if (command === "__github-cli") {
-    const { runAgentGitHubCli } = await import("./sourceControl/agentGitHubCli.ts");
-    await runAgentGitHubCli(process.argv[3]!, process.argv.slice(4));
-  } else if (command === "__remove-worktree-contents") {
+  if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
     removeWorktreeContents(process.argv[3]!, process.argv[4]!, Number(process.argv[5]));
   } else if (command === "__remove-rebuildable-folders") {
