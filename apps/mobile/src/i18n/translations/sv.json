@@ -3564,6 +3564,7 @@
   "3945bcdfea44d57c": "T3 Connect kan vara långsamt just nu, eller så kanske ditt nätverk blockerar det. Försök igen om några minuter eller prova ett annat nätverk.",
   "6fe2a1d2cdd2b639": "Den kan vara överbelastad, i viloläge eller utanför nätverket.",
   "9c55fbfd9789843a": "Sökning i extern historik kräver nu ett plugin. Installera eller aktivera External history i Inställningar → Plugins och starta sedan om T3 Code. Ditt tillstånd behålls.",
+  "16c596c6e939d3ba": "Om du vill söka i extern historik från den här appen uppdaterar du T3 Code på den här servern och sedan dess plugin External history.",
   "94bf1f38fc8b649e": [["host"], " bekräftade inte meddelandet inom 60 sekunder."],
   "43f8b64a91308514": "Git-URL",
   "6e7f53f8debf9323": "URL",

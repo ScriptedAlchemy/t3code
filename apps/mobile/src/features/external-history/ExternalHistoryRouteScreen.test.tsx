@@ -101,6 +101,7 @@ it("keeps the history permission and opens the plugin whether or not it is insta
     render();
     expect(permission()!.disabled).toBe(true);
     expect(container.textContent).toContain("This connection cannot change environment settings.");
+    expect(container.textContent).toContain("update T3 Code on this server");
     await openPlugin();
     expect(state.navigate.mock.calls).toEqual([plugin]);
 

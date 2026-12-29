@@ -714,6 +714,7 @@
   "3945bcdfea44d57c": "Puede que T3 Connect vaya lento en este momento o que tu red lo esté bloqueando. Vuelve a intentarlo en unos minutos o prueba con otra red.",
   "6fe2a1d2cdd2b639": "Puede que esté sobrecargado, en reposo o fuera de la red.",
   "9c55fbfd9789843a": "La búsqueda en el historial externo ahora necesita un plugin. Instala o activa External history en Ajustes → Plugins y reinicia T3 Code. Tu permiso se conserva.",
+  "16c596c6e939d3ba": "Para buscar en el historial externo desde esta app, actualiza T3 Code en este servidor y después su plugin External history.",
   "94bf1f38fc8b649e": [["host"], " no confirmó el mensaje en 60 segundos."],
   "43f8b64a91308514": "URL de Git",
   "6e7f53f8debf9323": "URL",

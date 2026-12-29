@@ -7,7 +7,9 @@ import {
   EXTERNAL_HISTORY_PLUGIN_ID,
   externalHistoryNeedsPlugin,
   externalHistoryPluginNotice,
+  externalHistoryUpdateNotice,
 } from "@t3tools/client-runtime/externalHistory";
+import { externalHistoryNeedsUpdate } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -166,6 +168,9 @@ function ExternalHistoryPermission({
               onCheckedChange={(enabled) => void save(enabled)}
             />
           </div>
+          {externalHistoryNeedsUpdate(serverConfig ?? null) ? (
+            <p>{m(externalHistoryUpdateNotice)}</p>
+          ) : null}
           {!canWrite ? (
             <p>{m(msg("This connection cannot change environment settings."))}</p>
           ) : null}

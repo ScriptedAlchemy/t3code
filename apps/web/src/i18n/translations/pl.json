@@ -1032,6 +1032,7 @@
   "3945bcdfea44d57c": "T3 Connect może teraz działać wolno albo Twoja sieć może go blokować. Spróbuj ponownie za kilka minut lub użyj innej sieci.",
   "6fe2a1d2cdd2b639": "Może być przeciążony, uśpiony lub poza siecią.",
   "9c55fbfd9789843a": "Wyszukiwanie w historii zewnętrznej wymaga teraz wtyczki. Zainstaluj lub włącz External history w Ustawienia → Wtyczki, a potem uruchom ponownie T3 Code. Twoja zgoda zostaje zachowana.",
+  "16c596c6e939d3ba": "Aby przeszukiwać historię zewnętrzną z tej aplikacji, zaktualizuj T3 Code na tym serwerze, a następnie jego wtyczkę External history.",
   "94bf1f38fc8b649e": [["host"], " nie potwierdził wiadomości w ciągu 60 sekund."],
   "43f8b64a91308514": "Adres URL gita",
   "6e7f53f8debf9323": "URL",
