@@ -90,7 +90,7 @@ export function ModelEvaluationSettings() {
   );
 }
 
-function EnvironmentEvaluationSettings(props: {
+export function EnvironmentEvaluationSettings(props: {
   environmentId: EnvironmentId;
   label: string;
   scopedProjectId: ProjectId | null;

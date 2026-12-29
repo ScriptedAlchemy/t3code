@@ -4,31 +4,43 @@ import {
   externalHistoryPluginNotice,
 } from "@t3tools/client-runtime/externalHistory";
 import { pluginLists } from "@t3tools/client-runtime/pluginCatalog";
-import { pluginStatus } from "@t3tools/client-runtime/pluginCatalog/actions";
+import { pluginRow } from "@t3tools/client-runtime/pluginCatalog/actions";
 import { secretApprovalPluginDownNotice } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { useTextRoles } from "../../ui/typography.ts";
 import { EvaluationsPluginSection } from "./EvaluationsPluginSection.tsx";
 import { ActionRow, Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { PluginGenerationSettings } from "./PluginGenerationSettings.tsx";
-import { usePlugins, useServerRestart } from "./plugins.ts";
+import { PluginIcon } from "./PluginIcon.tsx";
+import { pluginActionKey, usePlugins, useServerRestart } from "./plugins.ts";
 
 export const PLUGINS_TITLE = msg("Plugins");
 
-/** The Android icon set has no puzzle piece. */
-export const PLUGIN_ICON = Platform.OS === "ios" ? "puzzlepiece.extension" : "cable.connector";
+const PLUGIN_ROW_ICON_SIZE = 40;
+// A 44 pt target that takes no more room than the title it sits beside.
+const CHECK_LAYOUT = {
+  minHeight: 44,
+  marginTop: -14,
+  marginBottom: -14,
+  paddingLeft: 8,
+  paddingRight: 8,
+  justifyContent: "center",
+} as const;
 
 /** apps/mobile's Settings → Plugins list. A plugin's page holds what can be done with it. */
 export function PluginsScreen() {
@@ -117,14 +129,26 @@ export function RestartSection(props: {
   const title = m(msg`Restart T3 Code on ${{ environment: props.label }} to finish`);
   if (!restart.available) return <Note>{title}</Note>;
   return (
-    <GroupedSection
-      footer={m(msg("Plugin changes start after the restart. Restarting stops running agents."))}
-    >
-      <ActionRow
+    <GroupedSection>
+      <GroupedRow
         icon="arrow.clockwise"
         title={title}
-        disabled={props.disabled}
-        onPress={restart.ask}
+        titleLines={0}
+        subtitle={m(
+          msg("Plugin changes start after the restart. Restarting stops running agents."),
+        )}
+        subtitleLines={0}
+        accessory={
+          <View>
+            <Button
+              compact
+              tone="primary"
+              label={m(msg({ context: "verb, restarts the server" })`Restart`)}
+              disabled={props.disabled}
+              onPress={restart.ask}
+            />
+          </View>
+        }
       />
     </GroupedSection>
   );
@@ -137,6 +161,8 @@ function EnvironmentPlugins(props: {
 }) {
   const { environmentId, label, named } = props;
   const m = useMessages();
+  const theme = useTheme();
+  const size = useTextRoles();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
@@ -168,15 +194,40 @@ function EnvironmentPlugins(props: {
   const { installed, available } = pluginLists(catalog, "");
   const failing = catalog.registries.filter((registry) => registry.enabled && registry.problem);
   const row = (plugin: PluginCatalogEntry) => {
-    const status = pluginStatus(plugin);
-    const subtitle = status === null ? plugin.installed?.releaseId : m(status.text);
+    const { action, text, danger } = pluginRow(catalog, plugin, plugins.canChange);
+    const working = action !== undefined && pending === pluginActionKey(action, plugin);
     return (
       <GroupedRow
         key={`${plugin.registryId ?? ""}:${plugin.pluginId}`}
-        icon={plugin.kind === "provider" ? "person.crop.circle" : PLUGIN_ICON}
+        leading={<PluginIcon plugin={plugin} size={PLUGIN_ROW_ICON_SIZE} />}
         title={plugin.title}
-        {...(subtitle === undefined ? {} : { subtitle })}
-        chevron
+        titleLines={2}
+        subtitle={m(text)}
+        {...(danger ? { subtitleColor: theme.danger } : {})}
+        {...(action === undefined
+          ? {}
+          : {
+              accessory: (
+                <View>
+                  <Button
+                    compact
+                    tone={action === "update" ? "primary" : "secondary"}
+                    label={m(
+                      action === "update"
+                        ? working
+                          ? msg("Updating…")
+                          : msg("Update")
+                        : working
+                          ? msg("Installing…")
+                          : msg({ context: "verb, installs a plugin" })`Install`,
+                    )}
+                    disabled={pending !== null}
+                    onPress={() => void plugins.perform(action, catalog, plugin)}
+                  />
+                </View>
+              ),
+            })}
+        chevron={action === undefined}
         onPress={() =>
           navigation.push("Plugin", {
             environmentId,
@@ -195,22 +246,32 @@ function EnvironmentPlugins(props: {
       ) : null}
       {historyNeedsPlugin ? <Note>{m(externalHistoryPluginNotice)}</Note> : null}
       {approvalPluginDown ? <Note>{m(secretApprovalPluginDownNotice)}</Note> : null}
-      <GroupedSection separated title={installedTitle}>
+      <GroupedSection
+        separated
+        title={installedTitle}
+        trailing={
+          <Pressable
+            disabled={pending !== null}
+            onPress={plugins.checkForUpdates}
+            layout={CHECK_LAYOUT}
+          >
+            <Text
+              fontSize={size("footnote")}
+              fontWeight="medium"
+              color={pending === null ? theme.primaryText : theme.muted}
+            >
+              {pending === "refresh"
+                ? m(msg("Checking for updates…"))
+                : m(msg("Check for updates"))}
+            </Text>
+          </Pressable>
+        }
+      >
         {installed.length === 0 ? (
           <GroupedRow key="empty" title={m(msg("No plugins installed."))} disabled />
         ) : (
           installed.map(row)
         )}
-        <ActionRow
-          key="refresh"
-          icon="arrow.clockwise"
-          title={m(msg("Check for updates"))}
-          busyTitle={m(msg("Checking for updates…"))}
-          busy={pending === "refresh"}
-          spinner
-          disabled={pending !== null}
-          onPress={plugins.checkForUpdates}
-        />
       </GroupedSection>
       {available.length === 0 && failing.length === 0 ? null : (
         <GroupedSection

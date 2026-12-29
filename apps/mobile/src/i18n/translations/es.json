@@ -7574,6 +7574,7 @@
   "54c9b9f5ec745de1": "Evaluaciones ciegas de modelos",
   "66fe7a119078c55f": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
   "c449d5de2b93f4b5": "Cada evaluación usa una llamada adicional al modelo.",
+  "1d2db47b71612867": "Antes de activar la opción, elige un evaluador disponible en Ajustes → Plugins en la web o el escritorio.",
   "07bef364460f3a61": "Modelo evaluador",
   "710a01716c7626d7": "Cargando modelos de API…",
   "9a533bd404034eb0": "Actualizar modelos de API",

@@ -7594,6 +7594,7 @@
   "54c9b9f5ec745de1": "Évaluations de modèles à l’aveugle",
   "66fe7a119078c55f": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
   "c449d5de2b93f4b5": "Chaque évaluation utilise un appel supplémentaire au modèle.",
+  "1d2db47b71612867": "Avant d’activer cette option, choisissez un évaluateur disponible dans Paramètres → Extensions sur le web ou l’ordinateur.",
   "07bef364460f3a61": "Modèle évaluateur",
   "710a01716c7626d7": "Chargement des modèles d’API…",
   "9a533bd404034eb0": "Actualiser les modèles d’API",

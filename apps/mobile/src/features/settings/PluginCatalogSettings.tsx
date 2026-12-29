@@ -1,20 +1,24 @@
 import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { pluginLists } from "@t3tools/client-runtime/pluginCatalog";
-import { pluginStatus } from "@t3tools/client-runtime/pluginCatalog/actions";
+import { pluginRow } from "@t3tools/client-runtime/pluginCatalog/actions";
 import { secretApprovalPluginDownNotice } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { useGT, useMessages } from "gt-react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Notice } from "../../components/ui/Notice";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { SettingsRow } from "./components/SettingsRow";
+import { PluginIcon } from "./components/PluginIcon";
 import { SettingsSection } from "./components/SettingsSection";
-import { usePlugins, useServerRestart } from "./plugins";
+import { pluginActionKey, usePlugins, useServerRestart } from "./plugins";
 import { pushSettingsPage } from "./settings-navigation";
 import type { SettingsTarget } from "./settings-environment-filter";
 
@@ -78,14 +82,22 @@ export function RestartSection(props: {
   if (!restart.available)
     return <Text className="px-2 text-sm text-foreground-muted">{label}</Text>;
   return (
-    <SettingsSection
-      footer={gt`Plugin changes start after the restart. Restarting stops running agents.`}
-    >
-      <ListActionRow
+    <SettingsSection>
+      <ListRowLayout
         icon="arrow.clockwise"
         label={label}
-        disabled={props.disabled}
-        onPress={restart.ask}
+        description={gt`Plugin changes start after the restart. Restarting stops running agents.`}
+        accessory={
+          <View>
+            <Button
+              size="compact"
+              tone="primary"
+              label={gt({ context: "verb, restarts the server" })`Restart`}
+              disabled={props.disabled}
+              onPress={restart.ask}
+            />
+          </View>
+        }
       />
     </SettingsSection>
   );
@@ -122,14 +134,31 @@ function EnvironmentPlugins(props: {
   const { installed, available } = pluginLists(catalog, "");
   const failing = catalog.registries.filter((registry) => registry.enabled && registry.problem);
   const row = (plugin: PluginCatalogEntry) => {
-    const status = pluginStatus(plugin);
+    const { action, text, danger } = pluginRow(catalog, plugin, plugins.canChange);
+    const working = action !== undefined && pending === pluginActionKey(action, plugin);
     return (
-      <SettingsRow
+      <ListRow
         key={`${plugin.registryId ?? ""}:${plugin.pluginId}`}
-        icon={plugin.kind === "provider" ? "person.crop.circle" : "puzzlepiece.extension"}
+        image={<PluginIcon plugin={plugin} size={40} />}
         label={plugin.title}
-        value={status === null ? plugin.installed?.releaseId : m(status.text)}
-        valuePosition="below"
+        {...(danger ? { problem: m(text) } : { description: m(text) })}
+        lines={2}
+        action={
+          action && {
+            tone: action === "update" ? "primary" : "secondary",
+            label:
+              action === "update"
+                ? working
+                  ? gt`Updating…`
+                  : gt`Update`
+                : working
+                  ? gt`Installing…`
+                  : gt({ context: "verb, installs a plugin" })`Install`,
+            loading: working,
+            disabled: pending !== null,
+            onPress: () => plugins.perform(action, catalog, plugin),
+          }
+        }
         onPress={() =>
           pushSettingsPage(navigation, "SettingsPlugin", {
             environmentId,
@@ -148,7 +177,31 @@ function EnvironmentPlugins(props: {
       {approvalPluginDown ? (
         <Notice tone="warning" message={m(secretApprovalPluginDownNotice)} />
       ) : null}
-      <SettingsSection separated title={installedTitle}>
+      <SettingsSection
+        separated
+        title={installedTitle}
+        trailing={
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: pending !== null, busy: pending === "refresh" }}
+            disabled={pending !== null}
+            onPress={plugins.checkForUpdates}
+            hitSlop={14}
+            className="px-2 active:opacity-70"
+          >
+            <Text
+              textRole="footnote"
+              className={
+                pending === null
+                  ? "font-t3-medium text-primary-text"
+                  : "font-t3-medium text-foreground-muted"
+              }
+            >
+              {pending === "refresh" ? gt`Checking for updates…` : gt`Check for updates`}
+            </Text>
+          </Pressable>
+        }
+      >
         {installed.length === 0 ? (
           <Text className="px-4 py-3 text-base text-foreground-muted">
             {gt`No plugins installed.`}
@@ -156,13 +209,6 @@ function EnvironmentPlugins(props: {
         ) : (
           installed.map(row)
         )}
-        <ListActionRow
-          icon="arrow.clockwise"
-          label={pending === "refresh" ? gt`Checking for updates…` : gt`Check for updates`}
-          loading={pending === "refresh"}
-          disabled={pending !== null}
-          onPress={plugins.checkForUpdates}
-        />
       </SettingsSection>
       {available.length === 0 && failing.length === 0 ? null : (
         <SettingsSection

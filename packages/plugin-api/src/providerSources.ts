@@ -39,6 +39,7 @@ const InstallRecord = Schema.Struct({
   description: Schema.String,
   publisher: Schema.optionalKey(Schema.String),
   homepage: Schema.optionalKey(Schema.String),
+  icon: Schema.optionalKey(Schema.String),
 });
 export type InstallRecord = typeof InstallRecord.Type;
 const SavedRegistries = Schema.Struct({

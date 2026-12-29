@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandOutcomeUnknown,
   type AtomCommandResult,
@@ -13,7 +13,6 @@ import type {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
-import { useState } from "react";
 
 import { deriveProviderInstanceEntry } from "../../providerInstances";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
@@ -26,7 +25,10 @@ import {
   findCatalogPlugin,
   pluginDisplayText,
 } from "@t3tools/client-runtime/pluginCatalog";
-import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
+import {
+  pendingPluginChangeAtom,
+  pluginCommandProblem,
+} from "@t3tools/client-runtime/pluginCatalog/actions";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 
@@ -78,7 +80,7 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
   const refresh = useAtomCommand(serverEnvironment.refreshPlugins, { reportFailure: false });
   const change = useAtomCommand(serverEnvironment.changePlugins, { reportFailure: false });
   const toResult = useCommandResult();
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useAtom(pendingPluginChangeAtom(environmentId));
   const run = async <A, E>(key: string, work: Promise<AtomCommandResult<A, E>>) => {
     setPending(key);
     const result = await work;

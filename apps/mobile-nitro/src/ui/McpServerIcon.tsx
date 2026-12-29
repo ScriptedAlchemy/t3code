@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Image, View } from "nitro-ui-renderer";
+import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { isInlineSvgDataUrl } from "./dataImageUri.ts";
 import { Icon } from "./Icon.tsx";
@@ -11,24 +12,18 @@ const BOX = { width: 22, height: 22, alignItems: "center", justifyContent: "cent
 const IMAGE_LAYOUT = { width: SIZE, height: SIZE, overflow: "hidden" } as const;
 const IMAGE_STYLE = { cornerRadius: 4 } as const;
 
-const loaderFor = (icon: string) =>
+const loaderFor = (icon: string, size: number) =>
   isInlineSvgDataUrl(icon) || /\.svg(?:$|[?#])/i.test(icon)
-    ? svgImageLoaderFor(icon, SIZE * 3)
-    : imageLoaderFor(icon);
+    ? svgImageLoaderFor(icon, size * 3)
+    : imageLoaderFor(icon, true);
 
-/** As on web: the MCP server's own icon, else a globe for an address or a terminal for a command. */
-export function McpServerIcon(props: {
-  readonly icon: string | undefined;
-  readonly command: boolean;
-}) {
-  const theme = useTheme();
-  const { icon } = props;
+/** The image of an icon URL once it has loaded: an Image never reports a load that failed. */
+export function useIconImage(icon: string | undefined, size: number): ImageLoader | null {
   const [loaded, setLoaded] = useState<string | null>(null);
-  // An Image never reports a failed load, so the glyph stays until the icon has arrived.
   useEffect(() => {
     if (icon === undefined) return;
     let current = true;
-    loaderFor(icon)
+    loaderFor(icon, size)
       .loadImage()
       .then(
         () => {
@@ -39,16 +34,21 @@ export function McpServerIcon(props: {
     return () => {
       current = false;
     };
-  }, [icon]);
+  }, [icon, size]);
+  return icon !== undefined && icon === loaded ? loaderFor(icon, size) : null;
+}
+
+/** As on web: the MCP server's own icon, else a globe for an address or a terminal for a command. */
+export function McpServerIcon(props: {
+  readonly icon: string | undefined;
+  readonly command: boolean;
+}) {
+  const theme = useTheme();
+  const image = useIconImage(props.icon, SIZE);
   return (
     <View layout={BOX}>
-      {icon !== undefined && icon === loaded ? (
-        <Image
-          image={loaderFor(icon)}
-          resizeMode="contain"
-          layout={IMAGE_LAYOUT}
-          style={IMAGE_STYLE}
-        />
+      {image !== null ? (
+        <Image image={image} resizeMode="contain" layout={IMAGE_LAYOUT} style={IMAGE_STYLE} />
       ) : (
         <Icon name={props.command ? "terminal" : "globe"} size={SIZE} color={theme.iconMuted} />
       )}
