@@ -52,6 +52,7 @@ native scanner.
 | Steering                     | A steer is delivered once or reported as uncertain.                                                                                               |
 | Stop                         | Stop names the attempt it stops, so a late Stop cannot end a retried setup or newer work. This also holds on linked machines and after a restart. |
 | Restart                      | A prompt that may have been delivered is not sent again.                                                                                          |
+| Scheduled tasks              | An error after a run's launch was accepted no longer marks the task failed, loses its thread or leaves its prompt unsent.                         |
 | Deleted projects and threads | Late writes cannot bring them back.                                                                                                               |
 | Rewind                       | A rewind changes the conversation that holds the target and keeps thread order.                                                                   |
 | Worktree cleanup             | A worktree stays while its reflog has commits that no branch or tag holds.                                                                        |

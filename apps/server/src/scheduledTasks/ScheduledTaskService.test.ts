@@ -1770,6 +1770,70 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a launch that fails after it was accepted keeps its thread and prepares its run", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:accepted-launch");
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-accepted-launch-" });
+    const prepared = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+    let failRead = true;
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+      decorateLaunch: (real) => ({
+        ...real,
+        prepareRun: (input) =>
+          Ref.update(prepared, (all) => [...all, input.threadId]).pipe(
+            Effect.andThen(real.prepareRun(input)),
+          ),
+      }),
+      decorateThreadManagement: (real) => ({
+        ...real,
+        // The launch first reads its thread after thread.create committed.
+        getThreadShell: (threadId) =>
+          Effect.suspend(() => {
+            if (!failRead) return real.getThreadShell(threadId);
+            failRead = false;
+            return Effect.fail(
+              new Orchestrator.OrchestratorProjectionError({ threadId, cause: "disk I/O error" }),
+            );
+          }),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      yield* (yield* ProjectService.ProjectService).create({
+        commandId: CommandId.make("create:accepted-launch"),
+        projectId,
+        title: "Accepted launch",
+        workspaceRoot,
+      });
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const id = ScheduledTaskId.make("task:accepted-launch");
+      yield* service.upsert({
+        id,
+        title: "Triage",
+        prompt: "Triage new issues",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        threadMode: "fresh_session",
+      });
+
+      const { task, threadId } = yield* service.runNow({ id });
+      assert.isFalse(failRead);
+      assert.equal(task.lastRunStatus, "succeeded");
+      assert.isNotNull(threadId);
+      assert.equal(task.threadId, threadId);
+      assert.deepEqual(yield* Ref.get(prepared), [threadId]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(Layer.merge(SqlitePersistence.layerMemory, NodeServices.layer))),
+);
+
 it.effect("a fresh-session task launches one thread, then starts each later run fresh in it", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
