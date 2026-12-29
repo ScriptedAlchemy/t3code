@@ -47,6 +47,8 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   projectId: ProjectId,
   title: Schema.optionalKey(Schema.String),
   source: OrchestrationThreadSearchSource,
+  /** Plugin that found a related source whose text need not contain the query. */
+  relatedBy: Schema.optionalKey(TrimmedNonEmptyString),
   provenance: Schema.optionalKey(OrchestrationV2MessageProvenance),
   itemId: Schema.optionalKey(TurnItemId),
   digest: Schema.optionalKey(Schema.String),

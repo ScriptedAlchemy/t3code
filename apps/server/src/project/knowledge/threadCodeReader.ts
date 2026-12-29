@@ -8,6 +8,7 @@ import {
   fitsPluginOperation,
   PLUGIN_OPERATION_MAX_BYTES,
   type PluginOperationError,
+  PluginOperationJson,
 } from "@t3tools/contracts/plugins";
 import {
   ProjectCodeFailureDetail,
@@ -29,6 +30,7 @@ const CODE_QUERY_DEADLINE_MS = 18_000;
 // Selecting the checkout comes first, and both still fit in those 30 seconds.
 const REPOSITORY_DEADLINE_MS = 8_000;
 
+const decodeQuery = Schema.decodeUnknownEffect(PluginOperationJson);
 const TRACEDECAY_PLUGIN = "tracedecay/workspace";
 
 // The project worker answers with this when it gives up, for example when Git is too slow.
@@ -73,7 +75,7 @@ const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailu
     case "not-running":
       return `${plugin} is installed but not running. It may be disabled or still starting. ${setting}`;
     case "no-code-query":
-      return `${plugin} has no compatible 'code-query' tool. ${setting}`;
+      return `${plugin} has no compatible 'code-query' operation. ${setting}`;
     case "thread-unavailable":
       return `${plugin} cannot read this thread. The thread or its project may be archived or deleted.`;
     case "plugin-error":
@@ -163,16 +165,24 @@ const findCodeQuery = (
   pluginId: string,
   runtime: FeatureRuntime.FeatureRuntime["Service"] | undefined,
 ) => {
-  const tool = runtime?.tools.find(
-    (entry) =>
-      entry.pluginId === pluginId &&
-      entry.declaration.localId === "code-query" &&
-      entry.declaration.access === "read" &&
-      entry.declaration.operationId === "code-query" &&
-      entry.version === "1",
-  );
-  if (runtime && tool) return { runtime, tool };
   const installed = runtime?.catalog.find((entry) => entry.pluginId === pluginId);
+  if (
+    runtime &&
+    installed?.available &&
+    installed.generation &&
+    installed.operations.some(IntelligencePlugins.isCodeQuery)
+  ) {
+    const { releaseId, generation } = installed;
+    const isCurrent = () =>
+      runtime.catalog.some(
+        (entry) =>
+          entry.pluginId === pluginId &&
+          entry.releaseId === releaseId &&
+          entry.generation === generation &&
+          entry.available,
+      );
+    return { runtime, provider: { pluginId, releaseId, generation }, isCurrent };
+  }
   const problem: ProjectCodePluginFailure = !installed
     ? "not-installed"
     : installed.available === false
@@ -243,12 +253,12 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       yield* authorize;
       const found = findCodeQuery(pluginId, features);
       if (found.problem !== undefined) return yield* fail(found.problem);
-      const { runtime, tool } = found;
+      const { runtime, provider, isCurrent } = found;
       const toFailure = (error: PluginOperationError): ProjectCodePluginFailure => {
         if (error.resultTooLarge) return "too-large";
         if (error.code === "deadline") return "timed-out";
         if (error.code === "invalid-scope") return "thread-unavailable";
-        return tool.isCurrent() ? "plugin-error" : "not-running";
+        return isCurrent() ? "plugin-error" : "not-running";
       };
       const { projectId, threadId, repositoryId } = input;
       if (repositoryId !== undefined || threadId === undefined) {
@@ -259,7 +269,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
           repositoryId !== undefined
             ? runtime
                 .bindRepositories(
-                  tool,
+                  provider,
                   { environmentId, projectId, threadId },
                   principal,
                   sessionCurrent,
@@ -268,7 +278,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
                   Effect.flatMap(({ query }) => query("project", "engine", request, repositoryId)),
                 )
             : runtime.queryProjectRoot(
-                tool,
+                provider,
                 { type: "project", environmentId, projectId },
                 principal,
                 sessionCurrent,
@@ -277,24 +287,26 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
                 request,
               );
         const result = yield* reply.pipe(
-          Effect.mapError(() => fail(tool.isCurrent() ? "plugin-error" : "not-running")),
+          Effect.mapError(() => fail(isCurrent() ? "plugin-error" : "not-running")),
         );
         yield* authorize;
-        if (!tool.isCurrent()) return yield* fail("not-running");
+        if (!isCurrent()) return yield* fail("not-running");
         if (!fitsPluginOperation(result)) return yield* fail("too-large");
         const unavailable = decodeUnavailable(result);
         if (Option.isSome(unavailable)) return yield* workerFailure(result);
         return result;
       }
       const result = yield* runtime
-        .invokeTool(
+        .invoke(
           {
-            name: tool.name,
+            ...provider,
+            operationId: IntelligencePlugins.codeQuery.localId,
+            operationVersion: IntelligencePlugins.codeQuery.version,
             requestId: SecureRandom.uuidV4Unsafe(),
-            environmentId,
-            projectId,
-            threadId,
-            input: input.query,
+            scope: { environmentId, projectId, threadId },
+            input: yield* decodeQuery(input.query).pipe(
+              Effect.mapError(() => fail("plugin-error")),
+            ),
             deadlineMs: CODE_QUERY_DEADLINE_MS,
           },
           principal,
@@ -314,7 +326,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
           ),
         );
       yield* authorize;
-      if (!tool.isCurrent()) return yield* fail("not-running");
+      if (!isCurrent()) return yield* fail("not-running");
       return result.value;
     });
     const bindRepositories = Effect.fn("CodeIntelligence.bindRepositories")(function* (
@@ -325,7 +337,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       const found = findCodeQuery(pluginId, features);
       if (found.problem !== undefined) return yield* failed("", found.problem);
       return yield* found.runtime.bindRepositories(
-        found.tool,
+        found.provider,
         { environmentId, ...scope },
         principal,
         sessionCurrent,

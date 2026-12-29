@@ -123,16 +123,17 @@ interface HeldStart {
 /** The search text picks how the fake plugin behaves. */
 const fakePlugin = Effect.fnUntraced(function* (
   options: {
-    readonly tool?: boolean;
+    readonly otherVersion?: boolean;
     readonly held?: HeldStart;
     readonly worker?: QueryProjectWorker;
   } = {},
 ) {
   const started = yield* Deferred.make<void>();
   const answerSlow = yield* Deferred.make<void>();
+  const version = options.otherVersion ? "2" : "1";
   const operation = defineFeatureOperation({
     localId: "code-query",
-    version: "1",
+    version,
     scope: "thread",
     access: "read",
     input: ProjectCodeQuery,
@@ -192,23 +193,12 @@ const fakePlugin = Effect.fnUntraced(function* (
     hostApiVersion: FEATURE_PLUGIN_API_VERSION,
     effectVersion: effectPackageJson.version,
     reactVersion: "19.2.4",
-    operations: [{ localId: "code-query", version: "1", scope: "thread", access: "read" }],
+    operations: [{ localId: "code-query", version, scope: "thread", access: "read" }],
     contributions: [],
     ...(options.worker && { projectWorkers: [workerDeclaration] }),
     artifacts: {
       node: { entry: "https://plugins.example.test/mf-manifest.json", expose: "./feature" },
     },
-    ...(options.tool !== false && {
-      tools: [
-        {
-          localId: "code-query",
-          title: "Code",
-          description: "Query code.",
-          operationId: "code-query",
-          access: "read",
-        },
-      ],
-    }),
   };
   const load: FeatureRuntime.FeatureRemoteLoader = () =>
     Promise.resolve({
@@ -283,7 +273,7 @@ interface Selected {
   /** Null selects nothing. */
   readonly configured?: string | null;
   readonly enabled?: boolean;
-  readonly tool?: boolean;
+  readonly otherVersion?: boolean;
   readonly held?: HeldStart;
   /** Runs the host's own repository and checkout checks around this worker. */
   readonly worker?: QueryProjectWorker;
@@ -359,10 +349,10 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
           Effect.map(FeatureRuntime.FeatureRuntime, (active) => ({
             ...active,
             queryProjectRoot: projectWorker ?? active.queryProjectRoot,
-            invokeTool: beforeThreadDispatch
+            invoke: beforeThreadDispatch
               ? (input, principal) =>
-                  beforeThreadDispatch.pipe(Effect.andThen(active.invokeTool(input, principal)))
-              : active.invokeTool,
+                  beforeThreadDispatch.pipe(Effect.andThen(active.invoke(input, principal)))
+              : active.invoke,
           })),
         ).pipe(Layer.provide(features))
       : features;
@@ -514,7 +504,12 @@ describe("code queries through a plugin", () => {
       "need the 'example/typo' plugin. Install it",
     ],
     ["not-running", "any", { enabled: false }, `'${pluginId}' is installed but not running`],
-    ["no-code-query", "any", { tool: false }, `'${pluginId}' has no compatible 'code-query' tool`],
+    [
+      "no-code-query",
+      "any",
+      { otherVersion: true },
+      `'${pluginId}' has no compatible 'code-query' operation`,
+    ],
   ] as const)("says a query failed as %s (%s)", ([failure, text, selected, message]) =>
     Effect.gen(function* () {
       const code = yield* setup(selected);
@@ -593,7 +588,7 @@ describe("code queries through a plugin", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("gives agents only the cited files that changed, and clients every digest", () =>
+  it.effect("calls a plugin without an agent tool and gives only clients every digest", () =>
     Effect.gen(function* () {
       const code = yield* setup();
       const agent = yield* code.mcp("any");
@@ -612,9 +607,9 @@ it.effect(
     Effect.gen(function* () {
       const sessions: Array<string> = [];
       const code = yield* setup({
-        projectWorker: (tool, scope, principal, current, worker, resource, input) =>
+        projectWorker: (provider, scope, principal, current, worker, resource, input) =>
           Effect.gen(function* () {
-            expect(tool.pluginId).toBe(pluginId);
+            expect(provider.pluginId).toBe(pluginId);
             expect(scope).toEqual({ type: "project", environmentId, projectId });
             expect(yield* current).toBe(true);
             expect([worker, resource]).toEqual(["project", "engine"]);

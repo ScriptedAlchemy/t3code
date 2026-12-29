@@ -249,6 +249,8 @@ export interface BoundRepositories {
   ) => Effect.Effect<Schema.Json, FeatureServiceError>;
 }
 
+type CodeProvider = Pick<PluginOperationInput, "pluginId" | "releaseId" | "generation">;
+
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
@@ -283,7 +285,7 @@ export class FeatureRuntime extends Context.Service<
       principal: FeaturePrincipal,
     ) => Effect.Effect<PluginOperationResult, PluginOperationError>;
     readonly queryProjectRoot: (
-      tool: FeatureToolBinding,
+      provider: CodeProvider,
       scope: PluginProjectScope,
       principal: FeaturePrincipal,
       isSessionCurrent: Effect.Effect<boolean>,
@@ -296,7 +298,7 @@ export class FeatureRuntime extends Context.Service<
      * from one scope selects nothing in another.
      */
     readonly bindRepositories: (
-      tool: FeatureToolBinding,
+      provider: CodeProvider,
       scope: {
         readonly environmentId: EnvironmentId;
         readonly projectId: ProjectId;
@@ -2497,20 +2499,22 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       Fiber.interrupt,
     );
   });
-  /** The checks every host code read shares: the tool, the caller and the project. */
+  /** The checks every host code read shares: the active provider, the caller and the project. */
   const admitCodeRead = Effect.fn("FeatureRuntime.admitCodeRead")(function* (
-    tool: FeatureToolBinding,
+    provider: CodeProvider,
     scope: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
     principal: FeaturePrincipal,
     isSessionCurrent: Effect.Effect<boolean>,
   ) {
-    const activation = activations.get(tool.pluginId);
+    const activation = activations.get(provider.pluginId);
+    const operation = activation?.operations.get(IntelligencePlugins.codeQuery.localId);
     if (
       scope.environmentId !== environmentId ||
-      !tools.includes(tool) ||
-      tool.declaration.access !== "read" ||
       !activation?.queryWorker ||
-      activation.generation !== tool.generation ||
+      activation.releaseId !== provider.releaseId ||
+      activation.generation !== provider.generation ||
+      operation?.version !== IntelligencePlugins.codeQuery.version ||
+      operation.scope !== IntelligencePlugins.codeQuery.scope ||
       Option.isNone(checkouts) ||
       Option.isNone(repositories)
     )
@@ -2521,7 +2525,8 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       (active) =>
         active &&
         !isClosed() &&
-        tool.isCurrent() &&
+        activation.scope.state._tag !== "Closed" &&
+        activations.get(provider.pluginId) === activation &&
         principal.sessionId === sessionId &&
         principal.scopes.includes(AuthOrchestrationReadScope) &&
         principal.scopes.includes(AuthFilesystemReadScope),
@@ -2546,9 +2551,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   });
   const queryProjectRoot: FeatureRuntime["Service"]["queryProjectRoot"] = Effect.fn(
     "FeatureRuntime.queryProjectRoot",
-  )(function* (tool, scope, principal, isSessionCurrent, workerId, resourceId, input) {
+  )(function* (provider, scope, principal, isSessionCurrent, workerId, resourceId, input) {
     const { projectFolder, ...admitted } = yield* admitCodeRead(
-      tool,
+      provider,
       scope,
       principal,
       isSessionCurrent,
@@ -2559,9 +2564,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   });
   const bindRepositories: FeatureRuntime["Service"]["bindRepositories"] = Effect.fn(
     "FeatureRuntime.bindRepositories",
-  )(function* (tool, { threadId, ...scope }, principal, isSessionCurrent) {
+  )(function* (provider, { threadId, ...scope }, principal, isSessionCurrent) {
     const { projectFolder: _, ...admitted } = yield* admitCodeRead(
-      tool,
+      provider,
       scope,
       principal,
       isSessionCurrent,

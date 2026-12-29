@@ -1,5 +1,5 @@
 import type { PluginIntelligenceCapability } from "@t3tools/contracts/pluginCatalog";
-import { PluginOperationInput } from "@t3tools/contracts/plugins";
+import { type FeatureOperationDeclaration, PluginOperationInput } from "@t3tools/contracts/plugins";
 import type { InstalledFeatureRelease } from "@t3tools/plugin-api/feature-release";
 import { ProviderInstallationError, readPluginFile } from "@t3tools/plugin-api/installation";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -114,6 +114,19 @@ const selected = Effect.gen(function* () {
 
 export const codePlugin = Effect.map(selected, ({ code }) => code.pluginId);
 
+export const codeQuery = {
+  localId: "code-query",
+  version: "1",
+  scope: "thread",
+  access: "read",
+} as const satisfies FeatureOperationDeclaration;
+
+export const isCodeQuery = (op: FeatureOperationDeclaration) =>
+  op.localId === codeQuery.localId &&
+  op.access === codeQuery.access &&
+  op.version === codeQuery.version &&
+  op.scope === codeQuery.scope;
+
 export function supports(
   release: InstalledFeatureRelease,
   capability: PluginIntelligenceCapability,
@@ -122,19 +135,7 @@ export function supports(
   switch (capability) {
     case "code":
       return Boolean(
-        release.tools?.some(
-          (tool) =>
-            tool.localId === "code-query" &&
-            tool.access === "read" &&
-            tool.operationId === "code-query",
-        ) &&
-        release.operations.some(
-          (op) =>
-            op.localId === "code-query" &&
-            op.access === "read" &&
-            op.version === "1" &&
-            op.scope === "thread",
-        ) &&
+        release.operations.some(isCodeQuery) &&
         release.projectWorkers?.some(
           (worker) =>
             worker.localId === "project" &&

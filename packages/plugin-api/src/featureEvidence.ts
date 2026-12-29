@@ -1,4 +1,4 @@
-import { IsoDateTime, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestrationV2LinkedSender } from "@t3tools/contracts/messageProvenance";
 import {
   OrchestrationV2ConversationMessage,
@@ -15,6 +15,30 @@ import { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { defineFeatureOperation } from "./feature.ts";
+
+/** Project search can suggest sources. The host checks SHA-256 of JSON.stringify(message.text)
+ * and returns the original message with its own attribution. */
+export const ThreadSearchEvidence = defineFeatureOperation({
+  localId: "thread-search-evidence",
+  version: "1",
+  scope: "project",
+  access: "read",
+  input: Schema.Struct({
+    query: Schema.String.check(Schema.isBetweenLength(2, 200)),
+    limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
+  }),
+  output: Schema.Struct({
+    matches: Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        messageId: MessageId,
+        digest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+      }),
+    ).check(Schema.isMaxLength(5)),
+  }),
+  error: Schema.Never,
+});
 
 const position = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const identifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(512));

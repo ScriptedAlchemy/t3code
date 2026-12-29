@@ -164,6 +164,13 @@ const pluginAnswer: ProjectCodeQueryResult = {
 const decodePluginAnswer = Schema.decodeUnknownSync(ProjectCodeQueryResult);
 
 it.effect.each([
+  {
+    name: "no project outside a thread",
+    access: "read-only",
+    omitProject: true,
+    dispatches: false,
+    failure: { code: "invalid_request", message: "projectId" },
+  },
   { name: "full-access project", access: "full-access", dispatches: true },
   { name: "read-only worktree", access: "read-only", threadId: "thread", dispatches: true },
   {
@@ -227,37 +234,35 @@ it.effect.each([
           Effect.map(decodePluginAnswer),
         ),
     });
-    const runtime = Layer.mock(FeatureRuntime.FeatureRuntime)({
-      catalog: [],
-      tools: [
-        {
-          pluginId: "example/code",
-          releaseId: "v1",
-          hostApiVersion: "1",
-          generation: "one",
-          scope: "thread",
-          name: "code",
-          version: "1",
-          declaration: {
-            localId: "code-query",
-            title: "Code",
-            description: "Query code.",
-            operationId: "code-query",
-            access: "read",
+    const runtime = Layer.succeed(FeatureRuntime.FeatureRuntime, {
+      ...(yield* FeatureRuntime.FeatureRuntime.pipe(Effect.provide(FeatureRuntime.layerEmpty))),
+      get catalog() {
+        return [
+          {
+            pluginId: "example/code",
+            releaseId: "v1",
+            hostApiVersion: "1",
+            available: true,
+            generation: pluginCurrent ? "one" : "two",
+            operations: [
+              {
+                localId: "code-query",
+                version: "1",
+                scope: "thread" as const,
+                access: "read" as const,
+              },
+            ],
           },
-          input: Schema.Unknown,
-          output: Schema.Unknown,
-          isCurrent: () => pluginCurrent,
-        },
-      ],
+        ];
+      },
       queryProjectRoot: () => answer,
-      invokeTool: ({ requestId }) => Effect.map(answer, (value) => ({ requestId, value })),
+      invoke: ({ requestId }) => Effect.map(answer, (value) => ({ requestId, value })),
     });
     const scope = caller(row.access);
     const result = yield* call(
       "t3_project_code_query",
       {
-        projectId: "project",
+        ...(!("omitProject" in row) && { projectId: "project" }),
         ...("threadId" in row && { threadId: row.threadId }),
         query: { operation: "status" },
       },
@@ -310,5 +315,36 @@ it.effect("refuses a project worker read outside the calling provider's project"
     );
     expect(result).toContain("capability_denied");
     expect(result).toContain("own active project");
+  }),
+);
+
+it.effect("binds an untargeted graph query to the provider's own checkout", () =>
+  Effect.gen(function* () {
+    const shell = liveThreadShell(ThreadId.make("worktree-thread"));
+    const code = Layer.mock(CodeIntelligence.CodeIntelligence)({
+      query: (input) => {
+        expect(input).toMatchObject({ projectId: shell.projectId, threadId: shell.id });
+        return Effect.succeed(decodePluginAnswer(pluginAnswer));
+      },
+    });
+    const result = yield* call(
+      "t3_project_code_query",
+      { query: { operation: "status" } },
+      {
+        ...caller(),
+        client: undefined,
+        thread: {
+          threadId: shell.id,
+          providerSessionId: "session",
+          providerInstanceId: shell.providerInstanceId,
+        },
+      },
+    ).pipe(
+      Effect.provide(server([], code)),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_PROJECT_CODE_PLUGIN: "example/code",
+      }),
+    );
+    expect(JSON.parse(result)).toEqual(pluginAnswer);
   }),
 );

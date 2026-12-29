@@ -362,6 +362,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import { bindThreadSearch } from "./plugins/ThreadSearchEvidence.ts";
 import * as FeatureProviderDispatches from "./textGeneration/FeatureProviderDispatches.ts";
 import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import { DomainCommit } from "./plugins/DomainCommit.ts";
@@ -3824,6 +3825,13 @@ const layerWsRpc = (
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
+        const evidence = currentSession.scopes.includes(AuthOrchestrationReadScope)
+          ? bindThreadSearch(
+              featureRuntime,
+              yield* serverEnvironment.getEnvironmentId,
+              currentSessionId,
+            )
+          : undefined;
 
         const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -4270,7 +4278,7 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
             ThreadSearch.searchThreadsWithOlderSettledRows({
               request: input,
-              search: threadSearch.search,
+              search: (request) => threadSearch.search(request, evidence),
               searchOlderSettled: threadSearch.searchOlderSettled,
               sql,
               readThreads: (threadIds) =>

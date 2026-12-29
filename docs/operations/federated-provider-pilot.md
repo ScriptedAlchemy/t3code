@@ -504,17 +504,25 @@ The optional thread-context example pairs a composer action with a read-only ser
 
 For automatic model checks, [enable the server-only TLA-ts plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/tla-ts). It sends the thread’s agent a bounded result for models in the current checkout, including the actions that caused a violation.
 
+### Contribute sources to thread search
+
+Declare the project read [`ThreadSearchEvidence`](../../packages/plugin-api/src/featureEvidence.ts) in the release operations and register its handler with `implementFeatureOperation`. The host calls this JavaScript operation directly. A browser `search.source` contributes separate palette entries.
+
+For an unquoted search scoped to one project, the host can fill unused slots on a single page with related messages. The operation receives `{ query, limit }`. Return `{ matches: [{ threadId, messageId, digest }] }` in relevance order. Compute the lowercase SHA-256 hex digest of the UTF-8 bytes of `JSON.stringify(message.text)`. Respect the project's recall settings. Search existing records only.
+
+T3 asks up to four providers concurrently with a 250 ms deadline each. It checks the project, message visibility and digest, then returns the original message snippet with `relatedBy` set to the plugin ID. The agent's explicit `source=messages` and `source=threads` searches, linked agent requests and paginated results keep their native behavior. A missing or failed provider adds no results.
+
 ### Serve code queries from a plugin
 
 T3 Code has no code index of its own. Until a plugin is selected, code queries fail and ask for TraceDecay.
 
-Install and enable a feature release on the server that owns the checkout. Its read tool and thread operation must both be named `code-query`, with operation version `1`. The operation receives the [project code query](../../packages/contracts/src/projectCode.ts) and returns a `ProjectCodeQueryResult` for that operation and checkout. For TraceDecay, use a release with a matching native engine for the server platform.
+Install and enable a feature release on the server that owns the checkout. Declare the thread read operation `code-query` at version `1`. T3 calls the JavaScript handler directly. If the selected release also declares a matching agent tool, T3 exposes only its built-in `t3_project_code_query`. The operation receives the [project code query](../../packages/contracts/src/projectCode.ts) and returns a `ProjectCodeQueryResult` for that operation and checkout. For TraceDecay, use a release with a matching native engine for the server platform.
 
 For TraceDecay, [enable the paired release](#install-a-paired-release) for `tracedecay/workspace`. A companion saved for Find Symbol alone does not enable that release. T3 calls its federated services directly. No standalone TraceDecay MCP server is needed.
 
 Open the installed release in **Settings → Plugins**, turn on **Code search in drafts and threads** and restart. Operators can override the saved choice with `T3CODE_PROJECT_CODE_PLUGIN=tracedecay/workspace` and a restart.
 
-Queries without a thread ID, such as those from drafts, go to the `project` worker's `engine` resource as `{ projectCode: query }` at the registered project root. T3 checks the physical checkout and project before and after the read. Checkpoint file history stays in T3.
+Inside a T3 thread, omit both IDs to query its own checkout. Queries with only a project ID, such as those from drafts, go to the `project` worker's `engine` resource as `{ projectCode: query }` at the registered project root. T3 checks the physical checkout and project before and after the read. Checkpoint file history stays in T3.
 
 A project or task folder can hold several repositories without being one. A query there fails and lists the registered repositories by name and ID. Pass the chosen ID as `repositoryId`. T3 reads that repository through the plugin's `project` worker, for threads too, and checks its ownership before and after. An ID works only for the project or thread it was listed for. T3 never picks a repository itself, and an ID it does not recognize reads nothing. The apps cannot send an ID, so they name the repositories to open as projects.
 

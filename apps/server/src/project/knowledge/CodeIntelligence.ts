@@ -111,7 +111,11 @@ function normalizeQueryPaths(
   checkoutPath: string,
   workspacePaths: WorkspacePaths.WorkspacePaths["Service"],
 ): Effect.Effect<ProjectCodeQueryType, WorkspacePaths.WorkspacePathsError> {
-  if (query.operation === "dependencies" || query.operation === "affected") {
+  if (
+    query.operation === "dependencies" ||
+    query.operation === "affected" ||
+    query.operation === "dead-code"
+  ) {
     return workspacePaths
       .resolveRelativePathWithinRoot({
         workspaceRoot: checkoutPath,

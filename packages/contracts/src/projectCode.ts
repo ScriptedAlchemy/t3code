@@ -26,6 +26,11 @@ export const ProjectCodeQuery = Schema.Union([
     text: NonEmptyText.check(Schema.isMaxLength(2048)),
     limit,
   }),
+  Schema.Struct({
+    operation: Schema.Literal("dead-code"),
+    filePath: NonEmptyText.check(Schema.isMaxLength(2048)),
+    limit,
+  }),
   // Without a name, lists the declarations in `filePath`.
   Schema.Struct({
     operation: Schema.Literal("symbols"),
@@ -301,6 +306,7 @@ export const ProjectCodeQueryResult = Schema.Struct({
     "status",
     "tests",
     "affected",
+    "dead-code",
     "freshness",
     "path",
   ]),
