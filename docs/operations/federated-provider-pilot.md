@@ -512,6 +512,15 @@ For an unquoted search scoped to one project, the host can fill unused slots on 
 
 T3 asks up to four providers concurrently with a 250 ms deadline each. It checks the project, message visibility and digest, then returns the original message snippet with `relatedBy` set to the plugin ID. The agent's explicit `source=messages` and `source=threads` searches, linked agent requests and paginated results keep their native behavior. A missing or failed provider adds no results.
 
+### Add evidence to native reads
+
+The [authoring skill](../../.agents/skills/author-t3-plugin/SKILL.md) maps native actions to SDK contracts. Register read operations from [featureEvidence.ts](../../packages/plugin-api/src/featureEvidence.ts) on the Node feature. No new agent tool is needed for these hooks.
+
+- `thread-read-evidence` v1 receives up to three run IDs for the first messages page. Each summary supplies its run, text and message IDs with the same digest as thread search. T3 returns at most one per run, with the citing plugin and original item IDs. Only complete local messages on that page qualify. Exact items, activity, continuations and the original page budget take precedence.
+- `linked-work-evidence` v1 receives a linked issue key or a PR identity with head SHA, check counts and up to twenty review paths. The caller must own the active linked thread and have project code and orchestration access. The hook may return up to five file observations with turn item and run references. A thread observation cannot establish which files were merged or tested.
+- Both hooks are optional local reads with a 250 ms deadline. A disabled, stale or failed provider leaves the native answer intact. No new forge or model request is needed.
+- The selected code provider can implement `code-lineage` v1 for file history. T3 uses the thread and optional repository ID with a 1.5 second deadline. It keeps checkpoint observations separate from recorded edits. Only matched hunks in a verified checkout can contribute current symbol names. In web and desktop, open **Prior work** in a file or **Code index** in thread details for read-only graph statistics.
+
 ### Serve code queries from a plugin
 
 T3 Code has no code index of its own. Until a plugin is selected, code queries fail and ask for TraceDecay.

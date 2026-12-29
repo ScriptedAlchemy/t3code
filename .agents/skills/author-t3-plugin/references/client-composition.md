@@ -1,0 +1,50 @@
+# Compose a plugin with T3 clients
+
+A remote client can reach a server without loading its web bundle. Give every client a path to the core action.
+
+## Choose what runs where
+
+- **All four clients** draw server-declared `screens` and settings fields under Settings → Plugins. A Node artifact alone can supply lists, forms, detail screens and commands.
+- **Web and desktop** load React contributions. For web-only installs, [PackableBrowserFeatureRelease](../../../../packages/plugin-api/src/featureRelease.ts) accepts [UiContributionDeclaration](../../../../packages/plugin-api/src/uiMetadata.ts) plus `browser.navigation.deny`. The broader `BrowserUiContributionDeclaration` describes the merged host selection.
+- **Pair Node and web** when a React control calls your server operations or uses feature-only contributions such as `settings.page`, `command`, `search.source` and `view.*`. [Linked Items](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/linked-items/src) exports an empty Node activation because [HostViewSurface.tsx](../../../../apps/web/src/components/plugins/HostViewSurface.tsx) admits views only for a matching release running in the owning environment.
+- **React Native alone** can load a separately selected native page or sheet. Neither mobile client runs browser contributions. Nitro has no native federation loader.
+
+## Give every client the same action
+
+1. Follow [Tool Output Search](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/tool-output-search/src) from `release.ts` through `screens.ts` to `server.ts`. In format 29, map each screen's `operationId` to a project or environment read. Use `defineFeatureScreenOperation` and register `implementFeatureOperation` in `featurePlugin.activate`.
+2. Validate `screenId`, parameters and ownership on every request. Return [PluginScreenView](../../../../packages/contracts/src/pluginScreens.ts) sections in the request's `locale`. Use `link` for drill-down, `linkOnly` for a destination that needs parameters and `submit` to read again with current inputs. Page results within 64 KiB. Return `continues` only with `canContinue`.
+3. For writes, declare a domain command with `defineFeatureScreenCommand`. Reference its `domainId` and `commandId` in a `command` item. Declare `confirm` for destructive actions. Enforce permission on the server. Retry the same invocation with its original ID and input. See [archiveMetadata.ts](../../../../examples/plugin-thread-context/src/archiveMetadata.ts) and [archiveServer.ts](../../../../examples/plugin-thread-context/src/archiveServer.ts).
+4. Give `settings.page` fields stable IDs, scopes, labels and defaults. Store only `secret-reference` values for secrets. Follow `threadContextPagesRelease` in [release.ts](../../../../examples/plugin-thread-context/src/release.ts). Phones render the fields without loading the component.
+5. Use `PluginPageProps.settings` in the loaded component. Handle a null `get` and a refused `set` or `reset`. Show the value's source. [resolvePluginSetting](../../../../packages/client-runtime/src/pluginCatalog/extensionSettings.ts) checks project, environment, then default. Never redirect a refused edit to a broader scope.
+
+## Fit the existing web or desktop surface
+
+Declare order in the release. Export `uiPlugin` targeting `web`. [validateUiPluginIdentity](../../../../packages/plugin-api/src/uiRelease.ts) checks plugin ID, release ID, API version and every contribution's `localId`, kind, surface and implementation.
+
+- Add a `toolbar` action with `useComposerController` and `ComposerParts.ActionButton` as in [Draft Action](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/draft-action/src/client.tsx). Respect `snapshot.canEdit`. For delayed edits check `actions.supportsExpectedRevision`, pass `expectedRevision` and handle refusal. Keep `composer.intent.validate` synchronous.
+- For a synchronous change to a submission use [composer.intent.prepare](../../../../packages/plugin-api/src/uiIntent.ts) and return only declared fields. Check the intent is still current before dispatch. Test a rejected send and a pending user reply. Preserve plugin context through `composer.context.codec` and use the [draft version rules](../../../../packages/plugin-api/src/uiDrafts.ts) when changing draft behavior.
+- Use [sidebar.collection](../../../../packages/plugin-api/src/uiCollections.ts) for pure filtering and ordering of loaded rows. Preserve protected keys and account for unloaded history. For a status badge, extend the existing row or view with a scoped read. Collection policies cannot fetch data or render controls.
+- Render every host part once in `composer.layout`. Preserve `controls` and `toolbar` in a footer `replacement`. Use `selectedLayout`, `selectedReplacement` or `selectedEditor` to opt in. Preserve drafts, attachments, Send and Stop on fallback.
+- For a view in [uiViews.ts](../../../../packages/plugin-api/src/uiViews.ts), add a `view.contribution` beside existing content, wrap `Original` in a `view.decorator` or opt into one `view.replacement` through `selectedViews`. For a PR review layout use the [bound PR read and reveal actions](../../../../packages/pr-review-plugin-api/index.d.ts) on `pull-request.code-view` as in [PR Lens](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pr-lens).
+- Use a `workspace.panel` like [Follow](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/follow/src/client.tsx) alongside work. Open a `navigation.page` with `openPluginView` and a qualified page ID. Validate a search hit's `resultKey` within its original scope.
+- Declare a palette `command` with scope and optional shortcut. Keep `available` synchronous and honor the signal in `execute`. For preview tabs use [useBrowserController](../../../../examples/plugin-browser-action/src/client.tsx) and respect the control lease.
+
+## Keep the host in control
+
+- Use [usePluginScope, usePluginActions and usePluginProjectNavigation](../../../../packages/plugin-api/src/uiHost.ts) from `t3_api/ui` only inside pages, settings pages and panels. Check optional actions and open only listed projects. Avoid private app imports and raw RPC.
+- Inside a feature client provider, call `useFeatureClient()` from `t3_api/feature-client` in render. Pass the owner's [exact scope](../../../../packages/plugin-api/src/featureClient.ts) and abort signal. Check `availability` before [invoke](../../../../examples/plugin-thread-context/src/client.tsx) and `commandAvailability` before [command](../../../../examples/plugin-thread-context/src/indexClient.tsx). Handle typed failures. Use `watch` for subscriptions.
+- Abort work, unsubscribe and discard old results on unmount or changes to scope, permissions, session or release. Clear project data even with `retainAcrossProjects`. Never cache a client in `presentation`. Keep `uiPlugin.activate(onCleanup)` synchronous and register every release-wide disposer.
+- Only load trusted code. [definePlugin](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/rslib.shared.ts) uses [t3_api/build](../../../../scripts/t3-api/options.ts) to share React, JSX runtimes and Effect subpaths as strict singletons without local fallbacks. Import contexts through the host's `t3_api` remote. Check [appModules](../../../../packages/plugin-api/src/federation.ts) for runtime exports.
+- For missing UI, trace selection through [featurePlugins.ts](../../../../apps/web/src/federation/featurePlugins.ts), [uiPlugins.ts](../../../../apps/web/src/federation/uiPlugins.ts) and [uiRegistry.ts](../../../../packages/plugin-api/src/uiRegistry.ts). Compare the emitted `mf-manifest.json` entry, expose, shares and chunks, then check service dependencies, selection and environment admission.
+
+## Add a React Native page
+
+Follow [native.js](../../../../scripts/fixtures/native-federation/native.js). Export `nativePlugin` with `defineNativePlugin` from `@t3tools/plugin-api/native`. Declare page IDs, locations and presentation in [NativePluginRelease](../../../../packages/plugin-api/src/nativeRelease.ts). Set `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` before Metro or the build. Match the installed platform, Expo runtime, API, React, React Native, Effect and compiled capabilities.
+
+Use `useNativePage()` for navigation and scope. Check `canInsertComposerToken` before insertion. Pages cannot send. With `server.read.v1`, `readServer` accesses matching Node reads within the route. Format 2 adds scoped device services via `service`. Run the [native device check](../../../../docs/operations/federated-provider-pilot.md#native-mobile-ui-releases) against the intended binary.
+
+## Extend and prove the contract
+
+- For a missing host hook, add the smallest reusable data or action to the typed surface and its owning renderer. For a new kind, follow declaration, projection in [featureReleaseUi.ts](../../../../packages/plugin-api/src/featureReleaseUi.ts), validation, registration and fallback. Share behavior in [client-runtime](../../../../packages/client-runtime/src/pluginCatalog/screens.ts). Follow the renderers in [web](../../../../apps/web/src/components/settings/PluginScreens.tsx), [React Native](../../../../apps/mobile/src/features/settings/SettingsPluginScreenRouteScreen.tsx) and [Nitro](../../../../apps/mobile-nitro/src/features/settings/PluginViewScreen.tsx).
+- Use host controls, scoped styles and localized labels. Check keyboard order, visible focus, Escape or Back, focus restoration, screen reader names and states, touch targets, narrow widths and both themes.
+- [Install the emitted build](verify-features.md) in a disposable home. Follow [the app tests](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/test/app/plugins.test.ts) to assert a visible result. Check [parity](../../../../docs/internals/18_client-parity.md) on local and remote web, packaged desktop and both mobile clients. Test settings override and reset, denied access and switching projects during a read. Check fallback both with the plugin disabled and with its remote missing. Restore it and confirm one successful action without stale data.

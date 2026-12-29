@@ -1,35 +1,29 @@
 ---
 name: author-t3-plugin
-description: Build, extend, or debug a T3 Code Module Federation plugin in t3-plugins using t3_api. Use for server features, automatic agent context, project workers, plugin tools, browser contributions, or provider remotes.
+description: Design, build, review or debug T3 Code Module Federation plugins and their host SDK hooks. Use for native feature integration, agent tools and skills, provider remotes, client contributions, settings, packaging or activation in T3 Code and external producers.
 ---
 
 # Author a T3 Code plugin
 
-Start with the user-visible behavior. Identify what triggers it, where it runs, and what should happen when the plugin is absent or disabled. Use the smallest existing host contract that covers those cases. For durable automation across threads, use [t3-workflows](../../../skills/t3-workflows/SKILL.md).
+Start with the action people or agents already take. Find the T3 service that answers it, the UI or tool that calls it and the authority that owns the data. State what the plugin adds, how it is selected, and what the same action does when the plugin is off. Use the current checkout and the producer’s target release. A fork can have hooks that upstream lacks.
 
-## Pick a working producer
+## Choose the smallest contract
 
-| Need                                                         | Start here                                                                                                                                                                                                                                             |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Automatic agent feedback, a scoped tool, or a project worker | [TLA-ts](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/tla-ts) and the [server feature recipe](references/server-features.md)                                                                                                        |
-| Server data plus a web or desktop control                    | [Thread Context](../../../examples/plugin-thread-context/src/release.ts) and its [paired installation](../../../docs/operations/federated-provider-pilot.md#install-a-paired-release)                                                                  |
-| A screen or settings on every client, phones included        | [Archive example](../../../examples/plugin-thread-context/src/archiveServer.ts) and [host-drawn screens](../../../docs/operations/federated-provider-pilot.md#environment-operations-and-host-drawn-screens)                                           |
-| A change for the whole machine, from a screen or an agent    | The archive example's commands and [environment commands](../../../docs/operations/federated-provider-pilot.md#change-something-for-the-whole-environment)                                                                                             |
-| Browser-only UI                                              | [PR Lens](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pr-lens) or [composer contributions](../../../docs/operations/federated-provider-pilot.md#composer-ui-composition)                                                           |
-| A model provider or secret provider                          | Use the [provider contract](../../../docs/operations/federated-provider-pilot.md#publish-a-remote) or [secret provider contract](../../../docs/operations/federated-provider-pilot.md#secret-provider-plugins). Each has its own loader and selection. |
+| Desired behavior                                                                                    | Start here                                                        |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Enrich an existing read, supply a selected implementation, or share functionality between plugins   | [Native services and SDK hooks](references/native-integration.md) |
+| Read or change state, react to turns, supply agent context, use models or run a checkout worker     | [Server features](references/server-features.md)                  |
+| Add settings, a screen, a view, a command, a composer action or mobile UI                           | [Client composition](references/client-composition.md)            |
+| Expose a distinct agent action, deliver a skill pack, route threads or handle a program invocation  | [Agent integration](references/agents.md)                         |
+| Add a model driver, adapt an existing account, read usage limits, supply a vault or extend previews | [Providers, vaults and previews](references/specialized-hosts.md) |
+| Build, install, debug missing behavior, update or roll back                                         | [Release verification](references/verify-features.md)             |
 
-Work in [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) for official plugins. Follow its build and test instructions and the closest producer under `plugins/`. Reserve this repository’s `examples/` for host fixtures. Give new plugins unique IDs and container names. Preserve an existing plugin’s ID and change its release ID when publishing changed code.
+## Work from the host out
 
-## Connect the feature
+1. **Trace one round trip.** Follow the native caller through authorization, storage or cache and response rendering. Check the server, WebSocket client, agent and scheduled task paths that actually exist. Compare the corresponding upstream path when changing the fork. Reuse T3’s identifiers, pagination, checkout selection and navigation.
+2. **Separate ownership.** T3 owns grants, session lifetime, user choices, original records and platform controls. The remote owns its algorithm, derived state and presentation. Prefer a typed JavaScript operation behind the native action. Reserve a new agent tool for an independently useful action. A skill can teach a workflow, but it cannot register or authorize a capability.
+3. **Build one vertical slice.** Start with the closest working producer. Keep official plugin code in [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) and an independently distributed companion in its own repository, such as [TraceDecay](https://github.com/ScriptedAlchemy/tracedecay/tree/master/plugin/t3). Use T3’s [examples](../../../examples/) for host fixtures. If the SDK lacks a hook, add the narrow reusable contract in T3 and exercise it with a fixture before depending on it in the remote.
+4. **Match the running host.** Check [release admission](../../../packages/plugin-api/src/featureRelease.ts), including `isHostedFeatureRelease`, and [runtime exports by target](../../../packages/plugin-api/src/federation.ts). A valid manifest or a successful type import alone cannot prove the host will load the implementation. Preserve plugin IDs, give new containers unique names and publish changed code under a new release ID.
+5. **Demonstrate the difference.** Use the [verification recipe](references/verify-features.md) with a trusted emitted artifact and an isolated home. Trigger the same native action with the plugin off, on, failing and restored. Verify the added result, the unchanged host behavior and the absence of duplicate calls. Include tested versions, surfaces, permissions, missing coverage and the disable or rollback path in the handoff.
 
-- Check [feature release validation](../../../packages/plugin-api/src/featureRelease.ts), especially `isHostedFeatureRelease`. A decodable descriptor can still request capabilities the host cannot execute. Follow the [UI contract](../../../packages/plugin-api/src/uiRelease.ts) for browser-only plugins.
-- Keep declarations and executable code in sync. Match the exposed module, identity, target, operation versions and contribution IDs against what the host loads. Import host modules through `t3_api/<name>`, for example `t3_api/ui` or `t3_api/feature-server`. Check [which modules are available on each target](../../../packages/plugin-api/src/federation.ts). Let the host load the implementation from its manifest. Static imports in the app bypass selection and add startup cost.
-- Configure the standard Module Federation plugin in Rspack or Rsbuild with `t3_api@t3:plugin-api`. The app supplies it in memory. Outside the app, use the running host or set `T3_API_URL` to the matching published API base above `node/` and `web/`. Keep React and Effect shared as singletons. Verify the exposes, shares and remotes in `mf-manifest.json`.
-- If the SDK lacks a capability, add a narrow, reusable hook. Keep scope, authorization, cancellation and release lifetime in the host. Keep product behavior in the remote. Exercise a host with no plugin selected.
-
-## Prove the release
-
-1. Build in t3-plugins and run the focused Rstest suite against the matching `t3_api`. For Node-only or paired features, use the [isolated install recipes](references/verify-features.md). Treat plugins as trusted executable code.
-2. Load the emitted remote through the real host. Trigger a visible result, verify disable or unavailability, and check recovery. For UI changes, stage the browser artifacts and use [test-t3-app](../test-t3-app/SKILL.md). Check client support separately from server availability.
-3. Run the app tests in t3-plugins against the target release. For changes to the host contract, also check the [federation workflow](../../../.github/workflows/federated-provider-pilot.yml) in this repository.
-4. Document how to opt in, reproduce one result and turn the plugin off. Report the tested artifact and host, the surfaces exercised, and any missing coverage.
+For a durable multi-thread workflow built with existing tools, see [t3-workflows](../../../skills/t3-workflows/SKILL.md).
