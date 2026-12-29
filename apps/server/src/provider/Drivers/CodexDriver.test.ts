@@ -994,12 +994,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }),
   );
 
-  it.effect("probes again once a missing default Codex home is created and watched", () =>
+  it.effect("probes again once a missing Codex home is created and watched", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-missing-home-" });
-      const codexHome = path.join(parent, ".codex");
+      const codexHome = path.join(parent, "fresh");
       const homeChecks = yield* Queue.unbounded<boolean>();
       const watchedPath = yield* Deferred.make<string>();
       const watchRegistered = yield* Deferred.make<void>();
@@ -1010,10 +1010,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
         displayName: "Codex missing home",
         enabled: true,
         environment: [],
-        config: CodexDriver.defaultConfig(),
+        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
       }).pipe(
-        Effect.provideService(HostProcess.HomeDirectory, parent),
-        Effect.provideService(HostProcess.Environment, {}),
         Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,

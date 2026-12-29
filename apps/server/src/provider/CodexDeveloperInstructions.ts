@@ -1,7 +1,5 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
-import type { CodexComputerUseAvailability } from "./CodexComputerUse.ts";
-import * as Schema from "effect/Schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -67,20 +65,10 @@ export function buildCodexAdditionalContext(
   };
 }
 
-const encodeSkillPath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
-
-export function buildCodexComputerUseInstructions(
-  availability: CodexComputerUseAvailability | { readonly status: "peekaboo" },
-): string {
-  if (availability.status === "peekaboo") {
-    return "The user selected Peekaboo for Computer Use on the execution Mac. This supersedes previous Computer Use instructions. Only for explicit Mac app UI requests, find T3 tools by suffix peekaboo_apps, peekaboo_windows, peekaboo_observe and peekaboo_stop. Select the exact requested window, observe, then use t3_feature_preview_click once with window-local logical points. Observe again to confirm the change. Stop when done or asked. Respect confirmation requirements. Never use these tools for CLI or ordinary coding. If unavailable, denied, stopped or uncertain, report it. Never switch backends, invoke a shell or use node_repl for Mac UI.";
-  }
-  if (availability.status === "unavailable") {
-    return "T3 has not verified native Computer Use for this turn. This supersedes any earlier T3 locator. Do not use native Computer Use or the node_repl sky service this turn, even if its instructions remain in the conversation. For Mac-app UI requests, report that Computer Use is unavailable. Do not install or reconfigure Computer Use unless the user explicitly asks.";
-  }
-  const path = encodeSkillPath(availability.skillPath);
-  const instructions = `Native Codex Computer Use is configured on the server environment's Mac, including when your client is remote. For Mac-app UI work, first read the entire installed skill at ${path} and follow it, including its confirmation policy. Use its node_repl workflow. Normal coding does not need Computer Use. Configuration does not guarantee usability. If native Computer Use fails, report it. Do not install or reconfigure Computer Use unless the user explicitly asks.`;
-  return Buffer.byteLength(instructions, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES
-    ? instructions
-    : buildCodexComputerUseInstructions({ status: "unavailable" });
-}
+/** Peekaboo replaces native Computer Use, so a session gets one set of Mac instructions. */
+export const PEEKABOO_INSTRUCTIONS = {
+  selected:
+    "The user selected Peekaboo for Computer Use on the execution Mac. This supersedes previous Computer Use instructions. Only for explicit Mac app UI requests, find T3 tools by suffix peekaboo_apps, peekaboo_windows, peekaboo_observe and peekaboo_stop. Select the exact requested window, observe, then use t3_feature_preview_click once with window-local logical points. Observe again to confirm the change. Stop when done or asked. Respect confirmation requirements. Never use these tools for CLI or ordinary coding. If unavailable, denied, stopped or uncertain, report it. Never switch backends, invoke a shell or use node_repl for Mac UI.",
+  unavailable:
+    "T3 has not verified native Computer Use for this turn. This supersedes any earlier T3 locator. Do not use native Computer Use or the node_repl sky service this turn, even if its instructions remain in the conversation. For Mac-app UI requests, report that Computer Use is unavailable. Do not install or reconfigure Computer Use unless the user explicitly asks.",
+} as const;

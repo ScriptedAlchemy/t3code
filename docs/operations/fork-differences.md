@@ -11,6 +11,7 @@
 - Loading, installing, updating and rolling back plugins and vaults, with their permissions, workers and storage: `apps/server/src/plugins`, `packages/plugin-api`, `packages/provider-core`
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
+- Codex session calls (`CodexSessionPlugins.ts`). A plugin can prepare a home before the first thread, list skills and add context to each turn. The Codex Computer Use plugin needs them. The host does not make them while Peekaboo is installed.
 
 [pstack](../user/plugins.md#restore-pstack-after-an-update) owns its skills, roles and project note migration.
 The host applies a saved opt-out before loading any plugin. Keep that check on desktop launch,
@@ -56,6 +57,8 @@ native scanner.
 
 TLA-ts models cover the steering, Stop and restart rules.
 
+Codex homes work as they do upstream: a configured home that does not exist stays unavailable until `codex login` creates it. The CLIProxyAPI plugin creates the home of its own accounts, which never log in.
+
 Both iOS clients already match [upstream’s socket fix](https://github.com/pingdotgg/t3code/pull/58868). Keep the Rstest import when merging that change.
 
 ## Other exceptions
@@ -64,7 +67,6 @@ Keep these host responsibilities when taking upstream changes.
 
 - Mobile keeps unsent side questions and their attachments across a restart. Restore them only for the same user and thread.
 - Secret approval covers one use, including a browser field fill. Do not cache the grant for 24 hours.
-- Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
 - Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
 - Linked environments can use an SSH address.
 

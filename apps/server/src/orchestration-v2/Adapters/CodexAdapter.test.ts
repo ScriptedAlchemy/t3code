@@ -56,6 +56,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { CodexSessionPlugins } from "../../plugins/CodexSessionPlugins.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -710,7 +711,6 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
-    readonly enableComputerUse?: boolean;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -739,7 +739,6 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
-    ...(options.enableComputerUse && { enableComputerUse: true }),
     environment: options.environment ?? {},
     clientFactory: {
       open: () =>
@@ -2124,11 +2123,52 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("session plugins see the home first and add context to each turn", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly operation: string; readonly requests: ReadonlyArray<string> }> =
+        [];
+      let requests = (): ReadonlyArray<string> => [];
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "session-plugins",
+        environment: { CODEX_HOME: "/separate-home" },
+      }).pipe(
+        Effect.provideService(CodexSessionPlugins, {
+          bind: () => Effect.void,
+          call: (_client, input) =>
+            Effect.sync(() => {
+              if (input.operation === "start") assert.equal(input.homePath, "/separate-home");
+              calls.push({ operation: input.operation, requests: requests() });
+              return [{ pluginId: "t3/example", context: `Turn ${calls.length}` }];
+            }),
+        }),
+      );
+      assert.deepEqual(calls, [{ operation: "start", requests: [] }]);
+      requests = () => controller.requests().map(({ method }) => method);
+      for (const expected of ["Turn 2", "Turn 3"]) {
+        yield* thread.turn("Continue");
+        const start = controller.requests().findLast(({ method }) => method === "turn/start");
+        const params = start?.params as
+          | { readonly additionalContext?: Record<string, unknown> }
+          | undefined;
+        assert.deepEqual(params?.additionalContext?.["plugin_t3_example"], {
+          kind: "application",
+          value: expected,
+        });
+      }
+      assert.deepEqual(
+        calls.map(({ operation }) => operation),
+        ["start", "turn", "turn"],
+      );
+      assert.notInclude(calls[1]!.requests, "turn/start");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "routes a selected Peekaboo companion through T3 MCP and never substitutes a native locator",
     () =>
       Effect.gen(function* () {
         const scenario = "peekaboo";
+        const pluginCalls: Array<string> = [];
         const sessions = yield* McpProviderSessions.McpProviderSessions;
         const config = {
           environmentId: EnvironmentId.make("test"),
@@ -2154,10 +2194,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             disabledAgentMcpServers: [],
           },
         });
-        const { thread, controller } = yield* openCodexHarness({
-          scenario,
-          enableComputerUse: true,
-        });
+        const { thread, controller } = yield* openCodexHarness({ scenario }).pipe(
+          Effect.provideService(CodexSessionPlugins, {
+            bind: () => Effect.void,
+            call: (_client, { operation }) =>
+              Effect.sync(() => {
+                pluginCalls.push(operation);
+                return [];
+              }),
+          }),
+        );
         const route = Effect.fnUntraced(function* () {
           yield* thread.turn("Inspect the requested Mac app");
           const params = controller.requests().findLast((r) => r.method === "turn/start")
@@ -2177,6 +2223,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         assert.isFalse(controller.requests().some((r) => r.method === "config/batchWrite"));
         yield* sessions.set({ ...config, peekaboo: "unavailable" });
         assert.include(yield* route(), "Computer Use is unavailable");
+        assert.deepEqual(pluginCalls, []);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

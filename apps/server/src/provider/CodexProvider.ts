@@ -62,11 +62,7 @@ import {
   type CodexResetCreditsSummary,
 } from "./codexUsageLimits.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  CODEX_COMPUTER_USE_SKILL,
-  isCodexComputerUseSkillName,
-  resolveCodexComputerUse,
-} from "./CodexComputerUse.ts";
+import { CodexSessionPlugins, type SessionPlugins } from "../plugins/CodexSessionPlugins.ts";
 import packageJson from "../../package.json" with { type: "json" };
 const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 
@@ -597,30 +593,28 @@ function parseCodexSkillsListResponse(
 
 const readCodexProviderSkills = Effect.fn("CodexProvider.readSkills")(function* (
   client: CodexClient.CodexAppServerClient["Service"],
+  plugins: SessionPlugins,
   cwd: string,
   forceReload = false,
 ) {
   const catalog = yield* client.request("skills/list", {
     cwds: [cwd],
-    ...(forceReload ? { forceReload: true } : {}),
+    ...(forceReload ? { forceReload } : {}),
   });
   const skills = parseCodexSkillsListResponse(catalog, cwd);
-  if (skills.some((skill) => isCodexComputerUseSkillName(skill.name))) return skills;
-  const CodexClient = yield* Effect.promise(() => import("effect-codex-app-server/client"));
-  const native = yield* resolveCodexComputerUse({ cwd, catalog }).pipe(
-    Effect.provideService(CodexClient.CodexAppServerClient, client),
-  );
-  if (native.status !== "available") return skills;
-  // Keep the verified entry in the Agent Tools inventory, but do not offer a $mention
-  // that Codex cannot expand from its own catalog.
+  const added = yield* plugins.call(client, { operation: "skills", cwd, catalog });
   return [
     ...skills,
-    {
-      name: CODEX_COMPUTER_USE_SKILL,
-      path: native.skillPath,
-      enabled: true,
-      userInvocable: false,
-    },
+    // Agent Tools can switch these, but Codex cannot expand a $mention its catalog lacks.
+    ...added
+      .flatMap((reply) => reply.skills ?? [])
+      .filter(({ name }) => !skills.some((skill) => skill.name === name))
+      .map(({ name, path }): ServerProviderSkill => ({
+        name,
+        path,
+        enabled: true,
+        userInvocable: false,
+      })),
   ];
 });
 
@@ -788,11 +782,14 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
     Effect.provide(clientContext),
   );
+  const plugins = yield* CodexSessionPlugins;
   const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
   const initialize = yield* client.request("initialize", buildCodexInitializeParams());
   yield* client.notify("initialized", undefined);
   const listSkills = (cwd: string, forceReload = false) =>
-    pluginSkillsReady.pipe(Effect.andThen(readCodexProviderSkills(client, cwd, forceReload)));
+    pluginSkillsReady.pipe(
+      Effect.andThen(readCodexProviderSkills(client, plugins, cwd, forceReload)),
+    );
   return { client, initialize, pid: child.pid, listSkills };
 });
 
@@ -1049,7 +1046,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
     const keys = Array.from(yield* RcMap.keys(helpers));
     yield* Effect.forEach(keys, (key) => RcMap.invalidate(helpers, key), { discard: true });
   });
-  const withClient = Effect.fn("CodexAppServerHelper.withClient")(function* <A, E, R>(
+  const withClient = Effect.fn("CodexAppServerHelper.withClient")(function* <A, E>(
     input: {
       readonly binaryPath: string;
       readonly homePath?: string | undefined;
@@ -1058,7 +1055,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
     },
     use: (
       opened: Effect.Success<ReturnType<typeof withCodexAppServerClient>>,
-    ) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E>,
   ) {
     const launch = {
       binaryPath: input.binaryPath,
