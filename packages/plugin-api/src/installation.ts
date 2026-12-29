@@ -1476,8 +1476,13 @@ export const readPstackOptOut = Effect.fn("FeatureInstallation.readPstackOptOut"
   function* (root: string) {
     const fs = yield* FileSystem.FileSystem;
     const file = yield* pstackOptOutFile(root);
-    if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) return undefined;
-    return yield* decodePstackOptOut(yield* fs.readFileString(file));
+    const raw = yield* fs.readFileString(file).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+    return raw === undefined ? undefined : yield* decodePstackOptOut(raw);
   },
   Effect.orElseSucceed((): typeof PstackOptOut.Type => ({ applied: false })),
 );
@@ -1499,7 +1504,9 @@ const isPstackOptOutPending = Effect.fnUntraced(function* (stateDir: string) {
   const setting = yield* readPstackSetting(stateDir);
   if (setting !== undefined && setting !== false) return false;
   const optOut = yield* readPstackOptOut(yield* featureInstallationRoot(stateDir));
-  return optOut ? !optOut.applied : setting === false;
+  if (optOut) return !optOut.applied;
+  // Cleanup can remove both the key and its marker between the two reads.
+  return setting === false && (yield* readPstackSetting(stateDir)) === false;
 });
 
 export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function* (

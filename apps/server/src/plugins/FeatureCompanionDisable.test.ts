@@ -375,21 +375,35 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             yield* service.enable(other.source, other.pin);
             yield* service.enable(pstack.source, pstack.pin);
             yield* t.optOut;
-            const start = t.start.pipe(
-              Effect.provideService(PluginSettingsLock, () =>
-                Effect.fail(
-                  new ServerSettingsError({
-                    settingsPath: t.settingsPath,
-                    operation: "write-file",
-                    cause: "read-only",
-                  }),
+            const readOnly = Effect.provideService(PluginSettingsLock, () =>
+              Effect.fail(
+                new ServerSettingsError({
+                  settingsPath: t.settingsPath,
+                  operation: "write-file",
+                  cause: "read-only",
+                }),
+              ),
+            );
+            expect(yield* t.start.pipe(readOnly)).toEqual(off);
+            yield* service.enableInstalled("t3/pstack").pipe(readOnly);
+            expect(yield* t.start.pipe(readOnly)).toEqual(on);
+
+            // A desktop launch can read the selection while a backend retries cleanup.
+            const saved = yield* readFeaturePin(t.stateDir);
+            const launch = onHost(readFeatureLaunchPin(t.stateDir)).pipe(
+              Effect.provide([NodeServices.layer, NodeCrypto.layerDigest]),
+              Effect.orDie,
+            );
+            const retry = t.start.pipe(
+              Effect.provideService(PluginSettingsLock, (edit) =>
+                launch.pipe(
+                  Effect.map((pin) => expect(pin).toEqual(saved)),
+                  Effect.andThen(edit),
                 ),
               ),
             );
-            expect(yield* start).toEqual(off);
-            // The key that is still there must not undo a later choice.
-            yield* service.enableInstalled("t3/pstack");
-            expect(yield* start).toEqual(on);
+            expect(yield* retry).toEqual(on);
+            expect(JSON.parse(yield* t.fs.readFileString(t.settingsPath))).toEqual({});
           }).pipe(Effect.scoped),
         );
       });

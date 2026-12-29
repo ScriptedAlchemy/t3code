@@ -696,21 +696,26 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   const finishOptOut = Effect.fn("FeaturePluginInstaller.finishOptOut")(function* (
     previous?: unknown,
   ) {
-    yield* previous === undefined
-      ? savePstackOptOut(root)
-      : savePstackOptOut(root, { applied: true, previous });
-    if ((yield* readSetting) === undefined) return;
-    yield* (yield* PluginSettingsLock)(
-      updateSettingsFile(settingsPath, ({ pstackEnabled: _retired, ...settings }) => settings),
-    ).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not remove the retired pstack setting.", { cause }).pipe(
-          Effect.andThen(
-            previous === undefined ? savePstackOptOut(root, { applied: true }) : Effect.void,
-          ),
-        ),
-      ),
-    );
+    const hasSetting = (yield* readSetting) !== undefined;
+    // Desktop reads the selection without this lock. Keep the applied marker until the
+    // retired key is gone, even if cleanup is interrupted or fails again.
+    if (previous !== undefined || hasSetting) {
+      yield* savePstackOptOut(
+        root,
+        previous === undefined ? { applied: true } : { applied: true, previous },
+      );
+    }
+    if (hasSetting) {
+      const cleanup = yield* (yield* PluginSettingsLock)(
+        updateSettingsFile(settingsPath, ({ pstackEnabled: _retired, ...settings }) => settings),
+      ).pipe(Effect.result);
+      if (Result.isFailure(cleanup)) {
+        return yield* Effect.logWarning("Could not remove the retired pstack setting.", {
+          cause: cleanup.failure,
+        });
+      }
+    }
+    if (previous === undefined) yield* savePstackOptOut(root);
   });
   /** Call under the lock, before anything uses or rewrites the previous selection. */
   const settlePreviousOptOut = Effect.gen(function* () {
