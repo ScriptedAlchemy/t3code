@@ -62,6 +62,7 @@ export function createPluginPreviewSnapshotAtom(
   );
 }
 
+/** The live sessions of a thread. The server also keeps finished ones, for a viewer that reconnects. */
 export function createThreadPluginPreviewSessionsAtom(
   snapshot: ReturnType<typeof createPluginPreviewSnapshotAtom>,
 ) {
@@ -73,7 +74,9 @@ export function createThreadPluginPreviewSessionsAtom(
           : AsyncResult.getOrElse(
               get(snapshot(environmentId)),
               () => EMPTY_PLUGIN_PREVIEW_SNAPSHOT,
-            ).sessions.filter((session) => session.scope.threadId === threadId),
+            ).sessions.filter(
+              (session) => session.scope.threadId === threadId && session.status === "active",
+            ),
       ).pipe(
         Atom.setIdleTTL(0),
         Atom.withEquality<ReadonlyArray<PluginPreviewSession>>(

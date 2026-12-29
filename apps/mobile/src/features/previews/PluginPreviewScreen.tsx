@@ -4,12 +4,12 @@ import type { PluginPreviewSession } from "@t3tools/contracts/pluginPreview";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useAppForeground } from "../../lib/appState";
@@ -19,6 +19,7 @@ import {
   usePluginPreviewImage,
   usePluginPreviewSessions,
 } from "../../state/pluginPreviews";
+import { useEnvironmentPresentation } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PluginPreviewFrame } from "./PluginPreviewFrame";
 
@@ -56,13 +57,13 @@ export function PluginPreviewScreen(props: {
   const gt = useGT();
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const sessions = usePluginPreviewSessions(environmentId, threadId);
   return (
-    <View className="flex-1 bg-screen" style={{ paddingTop: onMaximize ? 0 : insets.top }}>
+    <View className="flex-1 bg-screen">
       {onMaximize ? (
-        <View className="self-end px-4">
+        // In a pane the content sits below the pane's bar, which it otherwise slides under.
+        <View className="self-end px-4" style={{ paddingTop: Math.max(barOverlap, 12) }}>
           <Button label={gt`Expand`} tone="secondary" onPress={onMaximize} />
         </View>
       ) : (
@@ -78,7 +79,7 @@ export function PluginPreviewScreen(props: {
       )}
       <ScrollView
         className="flex-1"
-        style={{ marginTop: barOverlap }}
+        contentInsetAdjustmentBehavior={onMaximize ? "never" : "automatic"}
         contentContainerClassName="p-4"
       >
         {sessions.length === 0 ? (
@@ -114,14 +115,14 @@ function PluginPreviewCard(props: {
   const stop = useAtomCommand(pluginPreviewEnvironment.stop);
   const [stopping, setStopping] = useState(false);
   const [failedMediaId, setFailedMediaId] = useState<string | null>(null);
-  const active = session.status === "active";
+  const { presentation } = useEnvironmentPresentation(environmentId);
   const input = {
     environmentId,
     threadId: session.scope.threadId,
     sessionId: session.sessionId,
     incarnation: session.incarnation,
   };
-  const preview = usePluginPreviewImage(active && props.visible ? input : null);
+  const preview = usePluginPreviewImage(props.visible ? input : null);
   const image = preview.frame;
   const failed = image !== null && image.observation.mediaId === failedMediaId;
 
@@ -132,29 +133,27 @@ function PluginPreviewCard(props: {
   };
 
   const status =
-    session.status === "ended" || preview.status === "ended"
+    preview.status === "ended"
       ? gt`Session ended`
-      : !active
-        ? gt`Preview unavailable`
-        : preview.status === "forbidden"
-          ? gt`Preview access denied`
-          : preview.status === "disconnected"
-            ? gt`Preview disconnected`
-            : preview.status === "capture-failed" || failed
-              ? gt`Unable to display preview`
-              : image === null
-                ? gt`Connecting...`
-                : gt`Current observation`;
+      : preview.status === "forbidden"
+        ? gt`Preview access denied`
+        : preview.status === "disconnected"
+          ? gt`Preview disconnected`
+          : preview.status === "capture-failed" || failed
+            ? gt`Unable to display preview`
+            : image === null
+              ? gt`Connecting...`
+              : gt`Current observation`;
 
   return (
     <View className="gap-2 rounded-xl border border-border bg-card p-3">
       <View className="flex-row items-start gap-3">
         <View className="min-w-0 flex-1">
           <AppText numberOfLines={1} className="font-t3-medium text-sm text-foreground">
-            {session.previewTitle}
+            {session.target.title}
           </AppText>
           <AppText numberOfLines={1} className="text-xs text-foreground-muted">
-            {session.target.executionHostId} · {session.target.title}
+            {[session.previewTitle, presentation?.entry.target.label].filter(Boolean).join(" · ")}
           </AppText>
           <AppText className="text-xs text-foreground-muted" role="status">
             {status}
@@ -166,7 +165,7 @@ function PluginPreviewCard(props: {
         <Button
           label={gt({ context: "ends a preview session" })`Stop`}
           tone="danger"
-          disabled={!canStop || stopping || !active}
+          disabled={!canStop || stopping}
           onPress={() => void stopSession()}
         />
       </View>

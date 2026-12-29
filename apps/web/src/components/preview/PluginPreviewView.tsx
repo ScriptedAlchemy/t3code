@@ -7,6 +7,7 @@ import { useState } from "react";
 import { T, useGT } from "gt-react";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { useEnvironmentLabel } from "../../state/environments";
 import {
   pluginPreviewEnvironment,
   usePluginPreviewImage,
@@ -31,6 +32,7 @@ export function PluginPreviewView({
   const session = usePluginPreviewSession(threadRef, target);
   const settings = useEnvironmentSettings(threadRef.environmentId);
   const canStop = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
+  const environmentLabel = useEnvironmentLabel(threadRef.environmentId);
   const [paused, setPaused] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -93,8 +95,9 @@ export function PluginPreviewView({
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-2 py-1.5">
         <div className="min-w-0 flex-1 text-xs">
           <div className="truncate font-medium">
-            {session?.previewTitle ?? gt`Plugin preview`}
-            {session ? ` · ${session.target.executionHostId} · ${session.target.title}` : ""}
+            {[session?.previewTitle ?? gt`Plugin preview`, environmentLabel, session?.target.title]
+              .filter(Boolean)
+              .join(" · ")}
           </div>
           <div className="text-muted-foreground" role="status">
             {status}
@@ -138,6 +141,7 @@ export function PluginPreviewPanel({
   const gt = useGT();
   const ownerRef = scopeThreadRef(threadRef.environmentId, ownerThreadId ?? threadRef.threadId);
   const sessions = usePluginPreviewSessions(ownerRef);
+  const environmentLabel = useEnvironmentLabel(threadRef.environmentId);
   if (target !== null)
     return (
       <PluginPreviewView
@@ -168,12 +172,7 @@ export function PluginPreviewPanel({
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-medium">{session.target.title}</div>
               <div className="text-xs text-muted-foreground">
-                {session.previewTitle} · {session.target.executionHostId} ·{" "}
-                {session.status === "active"
-                  ? gt`Active`
-                  : session.status === "ended"
-                    ? gt`Session ended`
-                    : gt`Preview unavailable`}
+                {[session.previewTitle, environmentLabel].filter(Boolean).join(" · ")}
               </div>
             </div>
             <Button

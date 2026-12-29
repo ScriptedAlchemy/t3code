@@ -10,6 +10,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import {
   pluginPreviewEnvironment,
   usePluginPreviewImage,
@@ -65,8 +66,8 @@ function PluginPreviewCard({
     sessionId: session.sessionId,
     incarnation: session.incarnation,
   };
-  const active = session.status === "active";
-  const { frame, status } = usePluginPreviewImage(visible && active ? input : null);
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const { frame, status } = usePluginPreviewImage(visible ? input : null);
   const canStop = useAtomValue(pluginPreviewEnvironment.stop.permissionAtom(environmentId));
   const [stopping, setStopping] = useState(false);
   const stop = async () => {
@@ -75,35 +76,33 @@ function PluginPreviewCard({
     setStopping(false);
   };
   const label =
-    session.status === "ended" || status === "ended"
+    status === "ended"
       ? m(msg("Session ended"))
-      : !active
-        ? m(msg("Preview unavailable"))
-        : status === "forbidden"
-          ? m(msg("Preview access denied"))
-          : status === "disconnected"
-            ? m(msg("Preview disconnected"))
-            : status === "capture-failed"
-              ? m(msg("Unable to display preview"))
-              : frame === null
-                ? m(msg("Connecting..."))
-                : m(msg("Current observation"));
+      : status === "forbidden"
+        ? m(msg("Preview access denied"))
+        : status === "disconnected"
+          ? m(msg("Preview disconnected"))
+          : status === "capture-failed"
+            ? m(msg("Unable to display preview"))
+            : frame === null
+              ? m(msg("Connecting..."))
+              : m(msg("Current observation"));
   return (
     <View layout={{ padding: 12, gap: 8 }} style={{ background: theme.subtle, cornerRadius: 12 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View layout={{ flex: 1, gap: 4 }}>
           <Text color={theme.foreground} fontWeight="medium">
-            {session.previewTitle}
+            {session.target.title}
           </Text>
           <Text color={theme.muted}>
-            {session.target.executionHostId} · {session.target.title}
+            {[session.previewTitle, presentation?.entry.target.label].filter(Boolean).join(" · ")}
           </Text>
           <Text color={theme.muted}>{label}</Text>
         </View>
         <Button
           label={m(msg({ context: "ends a preview session" })`Stop`)}
           tone="danger"
-          disabled={!canStop || stopping || !active}
+          disabled={!canStop || stopping}
           onPress={() => void stop()}
         />
       </View>
