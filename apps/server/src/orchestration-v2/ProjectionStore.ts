@@ -176,7 +176,6 @@ import {
   OPEN_REMOTE_DELEGATED_TASK,
   REMOTE_DELEGATED_TASK_CONDITION,
 } from "./remoteDelegatedTask.ts";
-import { indexToolItem, toolSearchIndexExists } from "./toolSearchIndex.ts";
 import { promptWasNeverSent } from "./ProviderStartEvidence.ts";
 import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import {
@@ -3507,7 +3506,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
-    const hasToolIndex = yield* Effect.cached(toolSearchIndexExists(sql));
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -5085,7 +5083,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               } else {
                 writes.push(sql`${insert} VALUES (${row}) ${full}`);
               }
-              if (yield* hasToolIndex) writes.push(indexToolItem(sql, event.payload));
               break;
             }
             case "checkpoint-scope.created": {

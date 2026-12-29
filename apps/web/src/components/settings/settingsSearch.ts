@@ -1363,12 +1363,6 @@ const SETTINGS_ROWS = [
     searchTerms: ["build plan composer old"],
   },
   {
-    id: "legacy-context-window-indicator",
-    title: msg("Context window indicator (legacy)"),
-    to: "/settings/labs",
-    searchTerms: ["composer meter usage tokens circle old"],
-  },
-  {
     id: "keybindings",
     title: msg("Keybindings"),
     to: "/settings/keybindings",

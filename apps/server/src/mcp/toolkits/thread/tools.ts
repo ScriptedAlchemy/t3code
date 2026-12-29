@@ -41,7 +41,6 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
-import * as ToolSearch from "../../../orchestration-v2/ToolSearch.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -235,12 +234,12 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search finished messages, source=tools output, or source=threads: active threads by title, branch, PR, project, then text. All words must match one item; quote phrases. One hit per thread. complete=false means indexing. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read around a hit via t3_thread_read, itemId, view=activity and a small beforePosition/afterPosition page.",
+    "Search finished messages or use source=threads for active threads by title, branch, PR, project, then text. All words must match one item; quote phrases. One hit per thread. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read around a hit via t3_thread_read, itemId, view=activity and a small beforePosition/afterPosition page.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
     projectId: Schema.optional(ProjectId),
-    source: Schema.optional(Schema.Literals(["messages", "tools", "threads"])),
+    source: Schema.optional(Schema.Literals(["messages", "threads"])),
   }),
   success: Schema.Struct({
     ...OrchestrationSearchThreadsResult.fields,
@@ -249,10 +248,6 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
       Schema.Union([
         Schema.Struct({
           ...OrchestrationThreadSearchMatch.fields,
-          link: Schema.optional(Schema.String),
-        }),
-        Schema.Struct({
-          ...ToolSearch.ToolSearchMatch.fields,
           link: Schema.optional(Schema.String),
         }),
         Schema.Struct({
@@ -267,9 +262,8 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
         }),
       ]),
     ),
-    complete: Schema.optional(Schema.Boolean),
   }),
-  dependencies: [...commandTool.dependencies, ThreadSearch.ThreadSearch, ToolSearch.ToolSearch],
+  dependencies: [...commandTool.dependencies, ThreadSearch.ThreadSearch],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);

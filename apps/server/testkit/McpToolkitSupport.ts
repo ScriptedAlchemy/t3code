@@ -36,7 +36,6 @@ import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExe
 import * as ThreadImportService from "../src/orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
-import * as ToolSearch from "../src/orchestration-v2/ToolSearch.ts";
 import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
 import * as HandoffGit from "../src/peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "../src/peer/handoff/HandoffImport.ts";
@@ -115,7 +114,6 @@ const layerFoundation = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromAdapters([]),
   PendingUploadOwners.layer,
   ThreadSearch.layer,
-  ToolSearch.layer,
   ThreadImportService.layer,
   SecretResolver.layer,
   Scheduler.layer,

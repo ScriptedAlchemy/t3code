@@ -35,7 +35,6 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
-import * as ToolSearch from "../../../orchestration-v2/ToolSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { HELD_FOR_PERSON_NOTE } from "../../../orchestration-v2/queuedMessageAuthor.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
@@ -242,20 +241,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         source: _source,
         ...query
       } = input;
-      if (input.source === "tools") {
-        const tools = yield* ToolSearch.ToolSearch;
-        const result = yield* tools
-          .search({ ...query, ...(projectId === undefined ? {} : { projectId }) })
-          .pipe(Effect.mapError(unavailable));
-        return {
-          ...result,
-          currentThreadId: scope.thread?.threadId ?? null,
-          matches: result.matches.map((match) => ({
-            ...match,
-            link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
-          })),
-        };
-      }
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       if (input.source === "threads") {
         if (input.cursor !== undefined || input.includeArchived === true)

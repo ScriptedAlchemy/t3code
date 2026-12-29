@@ -58,21 +58,19 @@ TLA-ts models cover the steering, Stop and restart rules.
 
 Both iOS clients already match [upstream’s socket fix](https://github.com/pingdotgg/t3code/pull/58868). Keep the Rstest import when merging that change.
 
-## Features still in the core
+## Other exceptions
 
-These are neither fixes nor plugin support, and they make merges harder. Move each one to a plugin, offer it upstream or drop it. Do not add to this list.
+Keep these host responsibilities when taking upstream changes.
 
-| Feature                                                                    | Notes                                                            |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Side questions on phones that survive a restart                            |                                                                  |
-| Approval for each use of a secret, and filling approved browser fields     | Replaces upstream's behaviour of storing the value for 24 hours. |
-| Native Codex Computer Use and separate Codex homes                         |                                                                  |
-| Follow-ups and new threads from a proposed plan                            | Upstream dropped this.                                           |
-| Context meter                                                              | Upstream dropped this. Off by default.                           |
-| Search, sort and unlink in the linked pull requests panel                  |                                                                  |
-| Managed `gh` for agents, and pull requests by URL without a project remote |                                                                  |
-| Agent links over `ssh://`                                                  |                                                                  |
-| Search in tool output                                                      |                                                                  |
+- Mobile keeps unsent side questions and their attachments across a restart. Restore them only for the same user and thread.
+- Secret approval covers one use, including a browser field fill. Do not cache the grant for 24 hours.
+- Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
+- Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
+- Linked environments can use an SSH address.
+
+The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
+and operator activity markers when updating those controls. The old tool output index is only
+cleared during database maintenance and copying for compatibility with older releases.
 
 Migration IDs differ from 68 onwards. See [Merging upstream](./upstream-merges.md#migrations).
 To [archive facts from a closed backup](./fork-adoption.md), use the exporter from Nightly .606.

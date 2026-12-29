@@ -28,8 +28,6 @@ function setup() {
     isRunning: true,
     canInterrupt: true,
     canResume: false,
-    showPlanFollowUpPrompt: false,
-    promptHasText: false,
     isSendBusy: false,
     sendDisabledReason: null,
     isEnvironmentUnavailable: false,
@@ -39,7 +37,6 @@ function setup() {
     onInterrupt: rs.fn(),
     onResume: rs.fn(),
     onSubmitMessage: rs.fn(),
-    onImplementPlanInNewThread: rs.fn(),
   } satisfies ComponentProps<typeof ComposerPrimaryActions>;
 }
 
@@ -121,19 +118,6 @@ it.each(["resume", "draft", "question"] as const)(
         name: "Stop generation",
       }),
     ).toBeEnabled();
-  },
-);
-
-it.each([
-  ["Refine", true],
-  ["Implement", false],
-] as const)(
-  "hands the %s click to the composer, which tells panels who sent it",
-  async (name, promptHasText) => {
-    const props = { ...setup(), showPlanFollowUpPrompt: true, promptHasText };
-    await using screen = await render(<ComposerPrimaryActions {...props} />);
-    await screen.getByRole("button", { name, exact: true }).click();
-    expect(props.onSubmitMessage).toHaveBeenCalledOnce();
   },
 );
 
