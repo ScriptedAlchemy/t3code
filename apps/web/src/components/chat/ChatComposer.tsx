@@ -1,4 +1,9 @@
-import type { ComposerIntent, ComposerModelChoice, ComposerSnapshot } from "@t3tools/plugin-api/ui";
+import type {
+  ComposerIntent,
+  ComposerModelChoice,
+  ComposerSnapshot,
+  ComposerThreadHost,
+} from "@t3tools/plugin-api/ui";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "~/state/server";
 import {
@@ -372,10 +377,7 @@ import {
   type ComposerPromptHistoryPosition,
 } from "./composerPromptHistory";
 import { usePendingUserInputDraft } from "./usePendingThreadRequests";
-import type {
-  PendingApproval,
-  PendingUserInput,
-} from "../../session-logic";
+import type { PendingApproval, PendingUserInput } from "../../session-logic";
 import {
   composerRunsDraftLocally,
   resolveComposerDispatchMode,
@@ -674,6 +676,8 @@ export interface ChatComposerProps {
     | ((move: QueuedMessageStashMove) => Promise<boolean>)
     | undefined;
 
+  /** What composer plugins may read and do on this thread. */
+  extensionThread: ComposerThreadHost | null;
   onCompactContext: () => void;
   onSend: (
     e?: { preventDefault: () => void },
@@ -5705,6 +5709,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onSubmit={submitComposerExtensionDraftStable}
             onInteractionMode={chooseComposerExtensionModeStable}
             onModel={chooseComposerExtensionModelStable}
+            thread={props.extensionThread}
           >
             <ComposerPromptEditor
               draftKey={composerDraftTargetKey}
@@ -5832,6 +5837,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onSubmit={submitComposerExtensionDraftStable}
       onInteractionMode={chooseComposerExtensionModeStable}
       onModel={chooseComposerExtensionModelStable}
+      thread={props.extensionThread}
     >
       {auxiliaryControls}
     </ComposerExtensionSurface>
@@ -6070,6 +6076,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               onSubmit={submitComposerExtensionDraftStable}
               onInteractionMode={chooseComposerExtensionModeStable}
               onModel={chooseComposerExtensionModelStable}
+              thread={props.extensionThread}
               parts={{
                 editor: renderComposerBody(),
                 attachments: (

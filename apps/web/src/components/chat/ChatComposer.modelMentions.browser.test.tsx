@@ -176,6 +176,7 @@ function setup() {
     activeThreadModelSelection: thread.modelSelection,
     activeProjectId: thread.projectId,
     compactThreadUnavailable: true,
+    extensionThread: null,
     compactDisabled: true,
     resolvedTheme: "light",
     settings: DEFAULT_UNIFIED_SETTINGS,

@@ -49,6 +49,20 @@ Enable the plugin to turn it back on, then restart that environment.
 To bring over older model choices and project notes, follow
 [the plugin's guide](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pstack#move-from-the-built-in-pstack).
 
+## Bring back the context meter and plan actions
+
+The context window indicator in the composer and the actions for a proposed plan are now plugins. If
+you had them on, T3 Code offers each one once on web and desktop. You can also install them in
+**Settings → Plugins**, then restart.
+
+- **Context meter** shows how full the agent's context is. Point at the ring for details, or to
+  compact the context.
+- **Plan follow-ups** needs plan mode, in **Settings → Labs**. When a plan is ready and the composer is
+  empty, select **Implement**, or **Implement in a new thread** to do it in the same checkout. To
+  change the plan, type your feedback and send it.
+
+Uninstall a plugin to turn its feature off.
+
 ## Attach context from a plugin
 
 Some plugins add a search button to the composer on web and desktop. In an empty draft, your pick

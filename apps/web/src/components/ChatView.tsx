@@ -51,6 +51,7 @@ import { useComposerSend } from "./chat/useComposerSend";
 import { OperatorActionContext, useOperatorAction } from "./chat/useOperatorAction";
 import { useComposerResume } from "./chat/useComposerResume";
 import { useWorkLocally } from "./chat/useWorkLocally";
+import { useComposerThreadHost } from "./chat/useComposerThreadHost";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
@@ -3713,6 +3714,38 @@ export default function ChatView(props: ChatViewProps) {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
   };
+  const threadIdle =
+    latestRunSettled && pendingApprovals.length === 0 && pendingUserInputs.length === 0;
+  const composerThreadHost = useComposerThreadHost({
+    environmentId,
+    routeThreadKey,
+    threadRef: isServerThread ? routeThreadDetailRef : null,
+    activeThread,
+    activeThreadBranch,
+    composerRef,
+    contextWindow:
+      threadDetailLoading &&
+      threadHasStarted(serverThreadShell) &&
+      (activeProviderStatus === null || activeProviderStatus.reportsContextWindow === true)
+        ? undefined
+        : contextWindowIsSelectedProviders
+          ? activeContextWindow
+          : null,
+    threadIdle,
+    canStartTurn:
+      threadIdle &&
+      canOperateThread &&
+      isServerThread &&
+      !isWorking &&
+      !activeEnvironmentUnavailable &&
+      missingWorkspace === null,
+    canOperateThread,
+    compactionSupported: manualCompactionProviderAvailable,
+    compactDisabled,
+    defaultRuntimeMode,
+    onCompact: onCompactContext,
+    sendStandaloneCommand,
+  });
 
   const {
     getModelDisabledReason,
@@ -4758,6 +4791,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onPageScrollKeyDown={onComposerPageScrollKeyDownStable}
                                 onPageScrollKeyUp={onComposerPageScrollKeyUpStable}
                                 onPageScrollRelease={onComposerPageScrollReleaseStable}
+                                extensionThread={composerThreadHost}
                                 onCompactContext={onComposerCompactContextStable}
                                 onSend={onComposerSendStable}
                                 onSteerNextQueuedMessage={steerNextQueuedMessageStable}

@@ -1,3 +1,4 @@
+import type { ComposerTurnRequest } from "./uiComposerThread.ts";
 import type {
   ComposerActions,
   ComposerController,
@@ -102,6 +103,9 @@ export async function runUiCommand(
         requestSubmit: guard(actions.requestSubmit),
         requestInteractionMode: guard(actions.requestInteractionMode),
         requestModelSelection: guard(actions.requestModelSelection),
+        requestCompact: () => live() && actions.requestCompact(),
+        startTurn: async (request: ComposerTurnRequest) =>
+          live() && (await actions.startTurn(request)),
       }),
     }),
   });

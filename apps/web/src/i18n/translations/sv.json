@@ -3180,6 +3180,11 @@
   "b811b5f23bd8c714": ["Behörigheterna har ändrats för ", ["label"]],
   "84e3d9146dd3e79f": "Den här anslutningen använder fortfarande de gamla behörigheterna, så vissa åtgärder kanske inte längre är tillgängliga. Parkoppla igen med en ny länk med de behörigheter du behöver.",
   "0456cc6a5159b7f9": "Öppna Delning och åtkomst",
+  "9f4045ef2dcf4e75": "Indikatorn för kontextfönstret är nu ett plugin",
+  "57001b5b9d9d697a": "Installera Context meter för att se den i meddelandefältet igen.",
+  "923fbf70e3dacf29": "Att genomföra en plan är nu ett plugin",
+  "354021e2176e9b98": "Installera Plan follow-ups för att genomföra en föreslagen plan här eller i en ny tråd.",
+  "616c49c18fc70c33": "Visa plugin",
   "5f1f54e42cd5b57a": "Föregående worktree",
   "68b22e747355ffc4": ["Klonar ", ["name"]],
   "744985ab3a0d1e4e": "Avbryt",
@@ -5422,6 +5427,10 @@
   "261365d87de40a75": [
     ["count", "plural", { "one": ["Prompten återställdes eller togs bort innan ", ["count"], " bild hade sparats. Bifoga den igen om du fortfarande behöver den."], "other": ["Prompten återställdes eller togs bort innan ", ["count"], " bilder hade sparats. Bifoga dem igen om du fortfarande behöver dem."] }]
   ],
+  "4afdb026703b9016": "Det gick inte att starta den nya tråden",
+  "19b5a4139e1cbf9c": "Ett fel uppstod när den nya tråden skapades.",
+  "7e3892bc66e97e75": "Det gick inte att skicka meddelandet.",
+  "d8af9ef5b1e4d98d": "Komprimering är inte tillgänglig just nu",
   "c9cebcbb002b8170": "Behåll bilagorna på den här datorn",
   "57c5c4fe882f1167": "Ta bort bilagorna innan du väljer automatisk routning och bifoga dem sedan på den valda datorn.",
   "f7f2709e6c390635": "Kunde inte byta dator",

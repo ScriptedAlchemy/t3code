@@ -3436,6 +3436,11 @@
   "b811b5f23bd8c714": ["Les autorisations de ", ["label"], " ont changé"],
   "84e3d9146dd3e79f": "Cette connexion utilise encore les anciennes autorisations ; certaines actions peuvent donc ne plus être disponibles. Appairez-la à nouveau avec un nouveau lien qui a les autorisations nécessaires.",
   "0456cc6a5159b7f9": "Ouvrir Partage et accès",
+  "9f4045ef2dcf4e75": "L’indicateur de fenêtre de contexte est maintenant un plugin",
+  "57001b5b9d9d697a": "Installez Context meter pour le revoir dans la zone de saisie.",
+  "923fbf70e3dacf29": "La mise en œuvre d’un plan est maintenant un plugin",
+  "354021e2176e9b98": "Installez Plan follow-ups pour mettre en œuvre un plan proposé ici ou dans un nouveau fil.",
+  "616c49c18fc70c33": "Voir le plugin",
   "5f1f54e42cd5b57a": "Worktree précédent",
   "68b22e747355ffc4": ["Clonage de ", ["name"]],
   "744985ab3a0d1e4e": "Annuler",
@@ -5708,6 +5713,10 @@
       }
     ]
   ],
+  "4afdb026703b9016": "Impossible de démarrer le nouveau fil",
+  "19b5a4139e1cbf9c": "Une erreur s’est produite lors de la création du nouveau fil.",
+  "7e3892bc66e97e75": "Échec de l’envoi du message.",
+  "d8af9ef5b1e4d98d": "Le compactage est indisponible pour le moment",
   "c9cebcbb002b8170": "Garder les pièces jointes sur cette machine",
   "57c5c4fe882f1167": "Retirez les pièces jointes avant de choisir le routage automatique, puis joignez-les sur la machine sélectionnée.",
   "f7f2709e6c390635": "Impossible de changer de machine",
