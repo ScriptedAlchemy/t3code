@@ -39,6 +39,18 @@ replacing the official source's copy with one installed from its own address, an
 that copy to the official one. To use code search again, make sure TraceDecay is installed and
 enabled, turn on **Code search in drafts and threads**, then restart.
 
+## Restore pstack after an update
+
+Open **Settings → Plugins** in each environment where you want pstack skills. Install
+**pstack** if it is missing. If you turned off the built-in version, T3 Code carries
+that choice over to an existing plugin installation, including its rollback selection.
+Enable the plugin to turn it back on, then restart that environment.
+
+Check your model choices on the plugin page. Choices saved in Settings carry over. If you
+kept choices only in `pstack/models.md`, enter any missing ones on the plugin page.
+To bring older project notes across, ask `$pstack:setup-pstack` to copy them in the
+environment that has them. [The originals stay in place](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pstack#move-from-the-built-in-pstack).
+
 ## Attach context from a plugin
 
 Some plugins add a search button to the composer on web and desktop. In an empty draft, your pick
