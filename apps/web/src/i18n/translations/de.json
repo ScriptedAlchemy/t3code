@@ -12932,7 +12932,7 @@
   "496fc9e4772e4714": "Die Codesuche ist auf diesem Server nicht verfügbar.",
   "3e1749a1f67076a5": ["Die Codesuche mit ", ["plugin"], " hat zu lange gedauert. Versuche eine engere Suche."],
   "5b0c76b51989d46e": ["Die Codesuche mit ", ["plugin"], " hat zu viele Ergebnisse für eine Antwort gefunden. Versuche eine engere Suche."],
-  "983ddeb944ea0008": ["Für die Codesuche wird ", ["plugin"], " benötigt. Installiere es auf diesem Server, aktiviere dafür im Web oder auf dem Desktop unter Einstellungen → Plugins die Option „Codesuche in Entwürfen und Threads“ und starte den Server dann neu."],
+  "2ccc9ce43b794927": ["Für die Codesuche wird ", ["plugin"], " benötigt. Installiere es auf diesem Server, aktiviere dafür unter Einstellungen → Plugins die Option „Codesuche in Entwürfen und Threads“ und starte den Server dann neu."],
   "c07746aecd121e8b": ["Dieser Server soll Code mit ", ["plugin"], " durchsuchen, aber das Plugin läuft nicht. Möglicherweise ist es deaktiviert."],
   "c1942b196a7371d2": ["Dieser Server soll Code mit ", ["plugin"], " durchsuchen, aber das Plugin unterstützt keine Codesuche."],
   "394cfc05f613bb47": ["Die Codesuche mit ", ["plugin"], " kann diesen Thread nicht lesen. Möglicherweise ist er archiviert."],

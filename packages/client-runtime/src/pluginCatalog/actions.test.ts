@@ -1,7 +1,12 @@
 import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { describe, expect, it } from "@rstest/core";
 
-import { pluginActionInput, pluginActions, pluginConfirmation } from "./actions.ts";
+import {
+  pluginActionInput,
+  pluginActions,
+  pluginCodeSearch,
+  pluginConfirmation,
+} from "./actions.ts";
 
 const digest = "a".repeat(64);
 const catalog: PluginCatalog = {
@@ -44,6 +49,26 @@ describe("pluginActions", () => {
     const overridden = { provider: false, feature: true };
     expect(pluginActions({ ...catalog, overridden }, plugin)).toEqual([]);
   });
+});
+
+it("can clear a disabled code provider without enabling it or bypassing an override", () => {
+  const entry = (selected: boolean, overridden = false) => ({
+    ...plugin,
+    installed: { releaseId: "1", digest, enabled: false },
+    intelligence: [{ capability: "code" as const, selected, overridden }],
+  });
+  expect(pluginCodeSearch(catalog, plugin)).toBeNull();
+  expect(pluginCodeSearch(catalog, entry(false))?.disabled).toBe(true);
+  expect(pluginCodeSearch(catalog, entry(true))?.disabled).toBe(false);
+  expect(pluginCodeSearch(catalog, entry(true, true))?.disabled).toBe(true);
+  for (const selected of [true, false]) {
+    expect(pluginActionInput(selected ? "selectCodeSearch" : "clearCodeSearch", plugin)).toEqual({
+      action: "setIntelligencePlugin",
+      pluginId: plugin.pluginId,
+      capability: "code",
+      selected,
+    });
+  }
 });
 
 it("updates from the listing's own registry", () => {

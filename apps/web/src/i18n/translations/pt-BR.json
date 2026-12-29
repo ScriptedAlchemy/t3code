@@ -12645,7 +12645,7 @@
   "496fc9e4772e4714": "A busca de código não está disponível neste servidor.",
   "3e1749a1f67076a5": ["A busca de código com ", ["plugin"], " demorou demais. Tente uma busca mais específica."],
   "5b0c76b51989d46e": ["A busca de código com ", ["plugin"], " encontrou resultados demais para uma única resposta. Tente uma busca mais específica."],
-  "983ddeb944ea0008": ["A pesquisa de código precisa do ", ["plugin"], ". Instale-o neste servidor, ative “Pesquisa de código em rascunhos e conversas” em Configurações → Plugins na web ou no desktop e reinicie o servidor."],
+  "2ccc9ce43b794927": ["A pesquisa de código precisa do ", ["plugin"], ". Instale-o neste servidor, ative “Pesquisa de código em rascunhos e conversas” em Configurações → Plugins e reinicie o servidor."],
   "c07746aecd121e8b": ["Este servidor está configurado para buscar código com ", ["plugin"], ", que não está em execução. Ele pode estar desativado."],
   "c1942b196a7371d2": ["Este servidor está configurado para buscar código com ", ["plugin"], ", que não oferece suporte à busca de código."],
   "394cfc05f613bb47": ["A busca de código com ", ["plugin"], " não consegue ler esta thread. Ela pode estar arquivada."],

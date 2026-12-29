@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   generationPluginIds,
   pluginDailyLimitOptions,
@@ -14,12 +16,20 @@ import { useState } from "react";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { pluginGeneration } from "../../state/pluginGeneration";
 import { useEnvironmentQuery } from "../../state/query";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { uniformMobileSetting, type ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import type { SettingsTarget } from "./settings-environment-filter";
+import {
+  managedSettingReason,
+  resolveMobileSettingsTargets,
+  uniformMobileSetting,
+  type ScopedMobileSettingsTarget,
+} from "./settings-scoped-server";
 
 export function PluginGenerationSettings(props: {
   readonly targets: readonly ScopedMobileSettingsTarget[];
@@ -69,7 +79,42 @@ export function PluginGenerationSettings(props: {
   );
 }
 
+export function PluginModelUse(props: {
+  readonly environment: SettingsTarget;
+  readonly pluginId: string;
+}) {
+  const { environment, pluginId } = props;
+  const { environmentId, serverConfig } = environment;
+  const m = useMessages();
+  const canWrite = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!supportsPluginGeneration(serverConfig) || !usesPluginGeneration(serverConfig, pluginId))
+    return null;
+  const targets = resolveMobileSettingsTargets([environment], null);
+  const managed = managedSettingReason(targets, ["pluginGeneration"], m);
+  return (
+    <PluginGenerationSection
+      detail
+      pluginId={pluginId}
+      targets={targets}
+      projectSelected={false}
+      problem={managed ?? problem}
+      disabled={!canWrite || saving || managed !== undefined}
+      write={async (patch) => {
+        setSaving(true);
+        const result = await update({ environmentId, input: { patch } });
+        setProblem(pluginCommandProblem(result, m));
+        setSaving(false);
+      }}
+    />
+  );
+}
+
 function PluginGenerationSection(props: {
+  readonly detail?: boolean;
+  readonly problem?: string | null;
   readonly pluginId: string;
   readonly targets: readonly ScopedMobileSettingsTarget[];
   readonly projectSelected: boolean;
@@ -97,7 +142,10 @@ function PluginGenerationSection(props: {
     m,
   );
   return (
-    <SettingsSection title={pluginId}>
+    <SettingsSection
+      title={props.detail ? gt`Model use` : pluginId}
+      problem={props.problem ?? undefined}
+    >
       <SettingsSwitchRow
         icon="bolt.circle"
         label={gt`Call a model in the background`}
@@ -129,7 +177,9 @@ function PluginGenerationSection(props: {
           ))
         : null}
       {paused === null ? null : (
-        <Text className="px-4 pb-3 text-sm font-t3-medium text-foreground">{paused}</Text>
+        <Text className="px-4 pb-3 text-sm font-t3-medium text-foreground">
+          {props.detail ? gt`Paused for all plugins.` : paused}
+        </Text>
       )}
       {environments.map((target) => (
         <PluginUsage

@@ -12428,7 +12428,7 @@
   "496fc9e4772e4714": "Kodsökning är inte tillgänglig på den här servern.",
   "3e1749a1f67076a5": ["Kodsökningen med ", ["plugin"], " tog för lång tid. Prova en snävare sökning."],
   "5b0c76b51989d46e": ["Kodsökningen med ", ["plugin"], " hittade för mycket för ett enda svar. Prova en snävare sökning."],
-  "983ddeb944ea0008": ["Kodsökning kräver ", ["plugin"], ". Installera det på den här servern, slå på ”Kodsökning i utkast och trådar” för det i Inställningar → Plugins på webben eller datorn och starta sedan om servern."],
+  "2ccc9ce43b794927": ["Kodsökning kräver ", ["plugin"], ". Installera det på den här servern, slå på ”Kodsökning i utkast och trådar” för det i Inställningar → Plugins och starta sedan om servern."],
   "c07746aecd121e8b": ["Den här servern är inställd på att söka i kod med ", ["plugin"], ", som inte körs. Det kan vara inaktiverat."],
   "c1942b196a7371d2": ["Den här servern är inställd på att söka i kod med ", ["plugin"], ", som inte stöder kodsökning."],
   "394cfc05f613bb47": ["Kodsökningen med ", ["plugin"], " kan inte läsa den här tråden. Den kan vara arkiverad."],

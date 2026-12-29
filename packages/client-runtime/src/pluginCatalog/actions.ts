@@ -30,7 +30,27 @@ export const pendingPluginChangeAtom = Atom.family((environmentId: EnvironmentId
  * What the phone apps offer for one plugin. Confirming a new source's access to accounts and
  * replacing the files of an installed version need the review on web or desktop.
  */
-export type PluginAction = "install" | "update" | "enable" | "disable" | "uninstall";
+export type PluginAction =
+  | "install"
+  | "update"
+  | "enable"
+  | "disable"
+  | "uninstall"
+  | "selectCodeSearch"
+  | "clearCodeSearch";
+
+export function pluginCodeSearch(catalog: PluginCatalog, plugin: PluginCatalogEntry) {
+  const choice = plugin.intelligence?.find(({ capability }) => capability === "code");
+  if (!choice || !plugin.installed) return null;
+  return {
+    selected: choice.selected,
+    overridden: choice.overridden || catalog.overridden[plugin.kind],
+    disabled:
+      choice.overridden ||
+      catalog.overridden[plugin.kind] ||
+      (!choice.selected && (!plugin.installed.enabled || !!plugin.installed.unavailable)),
+  };
+}
 
 export function pluginActions(
   catalog: PluginCatalog,
@@ -53,6 +73,13 @@ export function pluginActionInput(
   action: PluginAction,
   { pluginId, registryId }: PluginCatalogEntry,
 ): PluginChangeInput | null {
+  if (action === "selectCodeSearch" || action === "clearCodeSearch")
+    return {
+      action: "setIntelligencePlugin",
+      pluginId,
+      capability: "code",
+      selected: action === "selectCodeSearch",
+    };
   if (action !== "install" && action !== "update") return { action, pluginId };
   return registryId === undefined ? null : { action: "install", registryId, pluginId };
 }

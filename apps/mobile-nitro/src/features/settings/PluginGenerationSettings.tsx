@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/pluginGeneration";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -80,7 +81,18 @@ export function PluginGenerationSettings() {
   );
 }
 
+export function PluginModelUse(props: {
+  readonly environmentId: EnvironmentId;
+  readonly pluginId: string;
+}) {
+  const environments = useSettingsEnvironments().filter(
+    ({ environmentId }) => environmentId === props.environmentId,
+  );
+  return <PluginSection pluginId={props.pluginId} environments={environments} detail />;
+}
+
 function PluginSection(props: {
+  readonly detail?: boolean;
   readonly pluginId: string;
   readonly environments: ReadonlyArray<ProvidersEnvironment>;
 }) {
@@ -96,7 +108,7 @@ function PluginSection(props: {
     m,
   );
   return (
-    <GroupedSection separated title={pluginId}>
+    <GroupedSection separated title={props.detail ? m(msg("Model use")) : pluginId}>
       <ScopedSettingSwitch
         title={m(msg("Call a model in the background"))}
         targets={enabled}
@@ -113,7 +125,9 @@ function PluginSection(props: {
           update(environment, { pluginGeneration: { [pluginId]: { dailyCallLimit: limit } } })
         }
       />
-      {paused === null ? null : <TextBlock lines={[paused]} />}
+      {paused === null ? null : (
+        <TextBlock lines={[props.detail ? m(msg("Paused for all plugins.")) : paused]} />
+      )}
       {dailyCallLimit.map(({ environment, value }) => (
         <PluginUsage
           key={environment.environmentId}

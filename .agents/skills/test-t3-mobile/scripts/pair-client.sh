@@ -3,11 +3,24 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 <server-port> <base-dir> <mobile-origin> <agent-device-command> <target-args...>" >&2
+  echo "Usage: $0 [--app mobile|nitro-ios|nitro-android] <server-port> <base-dir> <mobile-origin> <agent-device-command> [target-args...]" >&2
   exit 2
 }
 
-[[ $# -ge 5 ]] || usage
+app=mobile
+if [[ "${1:-}" == --app ]]; then
+  [[ $# -ge 2 ]] || usage
+  app="$2"
+  shift 2
+fi
+[[ $# -ge 4 && -n "$4" ]] || usage
+
+case "$app" in
+  mobile) bundle_id=com.t3tools.t3code.dev ;;
+  nitro-ios) bundle_id=com.t3tools.nitrotrial.dev ;;
+  nitro-android) bundle_id=com.t3tools.nitrotrial ;;
+  *) usage ;;
+esac
 
 server_port="$1"
 base_dir="$2"
@@ -35,16 +48,15 @@ if [[ -z "$pairing_url" ]]; then
   exit 1
 fi
 
-deep_link="$(PAIRING_URL="$pairing_url" node - <<'NODE'
-const query = new URLSearchParams({
-  pairingUrl: process.env.PAIRING_URL,
-  autoConnect: "1",
-});
-process.stdout.write(`t3code-dev://connections/new?${query}`);
+deep_link="$(PAIRING_URL="$pairing_url" APP="$app" node - <<'NODE'
+const mobile = process.env.APP === "mobile";
+const query = new URLSearchParams({ pairingUrl: process.env.PAIRING_URL });
+if (mobile) query.set("autoConnect", "1");
+process.stdout.write(`${mobile ? "t3code-dev" : "t3nitro-dev"}://connections/new?${query}`);
 NODE
 )"
 
-if ! "$agent_device_command" open com.t3tools.t3code.dev "$deep_link" "$@" \
+if ! "$agent_device_command" open "$bundle_id" "$deep_link" "$@" \
   >/dev/null 2>&1; then
   echo "AgentDevice could not open the pairing route. Check the Device panel and retry with a fresh credential." >&2
   exit 1

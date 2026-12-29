@@ -3,6 +3,7 @@ import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCa
 import {
   type PluginAction,
   pluginActions,
+  pluginCodeSearch,
   pluginNotes,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
 import { pluginHasModelRoles } from "@t3tools/client-runtime/pluginCatalog/screens";
@@ -22,6 +23,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
 import { pluginActionKey, usePlugins } from "./plugins.ts";
+import { PluginModelUse } from "./PluginGenerationSettings.tsx";
 import { PluginOptions } from "./PluginOptions.tsx";
 import { RestartingSection, RestartSection } from "./PluginsScreen.tsx";
 
@@ -46,6 +48,7 @@ export function PluginScreen() {
   const [title, setTitle] = useState(plugin?.title);
   if (plugin && plugin.title !== title) setTitle(plugin.title);
   const actions = catalog && plugin && plugins.canChange ? pluginActions(catalog, plugin) : [];
+  const code = catalog && plugin ? pluginCodeSearch(catalog, plugin) : null;
   const perform = (action: PluginAction) => {
     if (!catalog || !plugin) return;
     void plugins.perform(action, catalog, plugin, () => {
@@ -165,6 +168,37 @@ export function PluginScreen() {
                 ) : null}
               </GroupedSection>
             )}
+            {code ? (
+              <GroupedSection
+                key="intelligence"
+                title={m(msg("Project intelligence"))}
+                footer={
+                  code.overridden
+                    ? m(msg("An environment variable controls this setting."))
+                    : m(
+                        msg(
+                          "Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.",
+                        ),
+                      )
+                }
+              >
+                <ToggleRow
+                  title={m(msg("Code search in drafts and threads"))}
+                  value={code.selected}
+                  disabled={!plugins.canChange || pending !== null || code.disabled}
+                  onChange={(selected) =>
+                    perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+                  }
+                />
+              </GroupedSection>
+            ) : null}
+            {plugin.installed ? (
+              <PluginModelUse
+                key="model-use"
+                environmentId={environmentId}
+                pluginId={plugin.pluginId}
+              />
+            ) : null}
             {plugin.installed ? (
               <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
             ) : null}

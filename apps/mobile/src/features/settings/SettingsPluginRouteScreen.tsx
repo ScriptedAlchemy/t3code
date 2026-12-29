@@ -9,6 +9,7 @@ import {
 import {
   type PluginAction,
   pluginActions,
+  pluginCodeSearch,
   pluginNotes,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
 import { pluginHasModelRoles } from "@t3tools/client-runtime/pluginCatalog/screens";
@@ -30,6 +31,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
 import { EnvironmentEvaluationSettings } from "./ModelEvaluationSettings";
+import { PluginModelUse } from "./PluginGenerationSettings";
 import { PluginOptions } from "./PluginOptions";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { pluginActionKey, usePlugins } from "./plugins";
@@ -63,6 +65,7 @@ export function SettingsPluginRouteScreen({
   const [title, setTitle] = useState(plugin?.title);
   if (plugin && plugin.title !== title) setTitle(plugin.title);
   const actions = catalog && plugin && plugins.canChange ? pluginActions(catalog, plugin) : [];
+  const code = catalog && plugin ? pluginCodeSearch(catalog, plugin) : null;
   const perform = (action: PluginAction) => {
     if (!catalog || !plugin) return;
     plugins.perform(action, catalog, plugin, () => {
@@ -176,8 +179,33 @@ export function SettingsPluginRouteScreen({
                 ) : null}
               </SettingsSection>
             )}
+            {code ? (
+              <SettingsSection
+                title={gt`Project intelligence`}
+                footer={
+                  code.overridden
+                    ? gt`An environment variable controls this setting.`
+                    : gt`Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.`
+                }
+              >
+                <SettingsSwitchRow
+                  label={gt`Code search in drafts and threads`}
+                  value={code.selected}
+                  disabled={!plugins.canChange || pending !== null || code.disabled}
+                  onValueChange={(selected) =>
+                    perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+                  }
+                />
+              </SettingsSection>
+            ) : null}
             {plugin.installed ? (
               <>
+                {environment?.serverConfig ? (
+                  <PluginModelUse
+                    environment={{ ...environment, serverConfig: environment.serverConfig }}
+                    pluginId={plugin.pluginId}
+                  />
+                ) : null}
                 <HostPluginSettings environmentId={environmentId} pluginId={plugin.pluginId} />
                 <PluginOptions environmentId={environmentId} plugin={plugin} />
               </>

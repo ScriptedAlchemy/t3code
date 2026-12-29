@@ -13509,7 +13509,7 @@
   "496fc9e4772e4714": "Wyszukiwanie kodu jest niedostępne na tym serwerze.",
   "3e1749a1f67076a5": ["Wyszukiwanie kodu za pomocą ", ["plugin"], " trwało zbyt długo. Zawęź wyszukiwanie."],
   "5b0c76b51989d46e": ["Wyszukiwanie kodu za pomocą ", ["plugin"], " zwróciło zbyt wiele wyników na jedną odpowiedź. Zawęź wyszukiwanie."],
-  "983ddeb944ea0008": ["Wyszukiwanie kodu wymaga wtyczki ", ["plugin"], ". Zainstaluj ją na tym serwerze, włącz dla niej „Wyszukiwanie kodu w wersjach roboczych i wątkach” w Ustawienia → Wtyczki w przeglądarce lub aplikacji desktopowej, a potem uruchom serwer ponownie."],
+  "2ccc9ce43b794927": ["Wyszukiwanie kodu wymaga wtyczki ", ["plugin"], ". Zainstaluj ją na tym serwerze, włącz dla niej „Wyszukiwanie kodu w wersjach roboczych i wątkach” w Ustawienia → Wtyczki, a potem uruchom serwer ponownie."],
   "c07746aecd121e8b": ["Ten serwer ma wyszukiwać kod za pomocą ", ["plugin"], ", ale ta wtyczka nie działa. Może być wyłączona."],
   "c1942b196a7371d2": ["Ten serwer ma wyszukiwać kod za pomocą ", ["plugin"], ", ale ta wtyczka nie obsługuje wyszukiwania kodu."],
   "394cfc05f613bb47": ["Wyszukiwanie kodu za pomocą ", ["plugin"], " nie może odczytać tego wątku. Może być zarchiwizowany."],
