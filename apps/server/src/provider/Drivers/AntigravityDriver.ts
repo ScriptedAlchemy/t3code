@@ -465,7 +465,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    // The health check does not run a PATH agy, so start from the version and commands last saved.
+    // The health check does not run a PATH agy, so start from the metadata last saved.
     const cachedStatus = yield* resolveProviderStatusCachePath({
       cacheDir: host.paths.providerStatusCacheDir,
       instanceId,
@@ -478,7 +478,11 @@ export const AntigravityDriver: ProviderDriver<
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
       cachedStatus.auth.type === auth.authMethod
-        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+        ? {
+            version: cachedStatus.version,
+            slashCommands: cachedStatus.slashCommands,
+            models: cachedStatus.models,
+          }
         : undefined;
     for (const directory of [
       directories.runtimeTemp,
@@ -1202,6 +1206,10 @@ export const AntigravityDriver: ProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
+    // Until a session reports models, the picker shows the ones last saved.
+    const models = Effect.map(provider.snapshot.getSnapshot, (snapshot) =>
+      snapshot.models.length > 0 ? snapshot.models : (rememberedMetadata?.models ?? []),
+    );
     const supportsNativeGoals = provider.snapshot.getSnapshot.pipe(
       Effect.map(
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
@@ -1239,7 +1247,7 @@ export const AntigravityDriver: ProviderDriver<
           makeRuntime,
           withProcess: authFlow.withProcess,
           defaultModel,
-          models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
+          models,
           supportsNativeGoals,
           profileDirectory,
           onSessionStarted: (started, cwd, session) =>
@@ -1272,6 +1280,7 @@ export const AntigravityDriver: ProviderDriver<
           makeAntigravityTextGeneration({
             profileDirectory,
             defaultModel,
+            models,
             withProcess: authFlow.withProcess,
             makeRuntime: (cwd) =>
               makeRuntime({

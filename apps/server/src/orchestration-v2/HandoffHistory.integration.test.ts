@@ -228,7 +228,9 @@ describe("conversation history across a handoff", () => {
           Effect.scoped,
           Effect.provide(
             ProviderRuntimeRecoveryService.layer.pipe(
-              Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(
+                Layer.mergeAll(IdAllocator.layer, ServerSettings.layerTest(), layerRegistry),
+              ),
               Layer.provide(SqlitePersistence.layerMemory),
               Layer.provide(SecureRandom.layerWebCrypto),
               Layer.provideMerge(
@@ -952,7 +954,9 @@ describe("conversation history across a handoff", () => {
             Effect.scoped,
             Effect.provide(
               ProviderRuntimeRecoveryService.layer.pipe(
-                Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+                Layer.provide(
+                  Layer.mergeAll(IdAllocator.layer, ServerSettings.layerTest(), layerRegistry),
+                ),
                 Layer.provide(layerDatabase),
                 Layer.provide(SecureRandom.layerWebCrypto),
                 Layer.provideMerge(

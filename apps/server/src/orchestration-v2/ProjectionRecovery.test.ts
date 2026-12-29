@@ -57,6 +57,7 @@ const layerTest = Layer.mergeAll(
   EffectOutbox.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 const layerRecoveryTest = ProviderRuntimeRecovery.layer.pipe(
+  Layer.provideMerge(ProviderAdapterRegistry.layerFromAdapters([])),
   Layer.provideMerge(
     EventSink.layer.pipe(
       Layer.provideMerge(
