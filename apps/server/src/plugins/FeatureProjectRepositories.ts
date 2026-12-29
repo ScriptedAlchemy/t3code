@@ -534,11 +534,15 @@ const make = Effect.gen(function* () {
     // Look up just its ancestors and confirm the recorded root still names each one.
     const tasksByLocation = Map.groupBy(rootsOfTasks, ({ realRoot }) => spelling(realRoot));
     /** Whether another project has the folder. */
-    const contains = Effect.fnUntraced(function* (worktree: string) {
+    const contains = Effect.fnUntraced(function* (worktree: string, checkout?: string) {
       const start = yield* located(worktree);
       const owner = yield* innermost(
         start,
         Effect.fnUntraced(function* (identity, folder) {
+          // Search can reach the explicitly added checkout even if another project opened it.
+          // The innermost walk still stops at any separate claim below that root.
+          if (identity && identity === checkout && followers.get(identity)?.has(project.projectId))
+            return followers.get(identity);
           if (identity && !near(folder)) {
             for (const { projectId, root } of tasksByLocation.get(spelling(folder)) ?? []) {
               if (known.has(projectId) && reachable(root) && (yield* identify(root)) === identity)
@@ -664,11 +668,12 @@ const make = Effect.gen(function* () {
         [active.path],
         observed,
       );
+      const checkout = active.identity === source.identity ? active.identity : undefined;
       const decisions = yield* Effect.forEach(
         candidates,
         Effect.fnUntraced(function* (candidate) {
           if (!candidate) return "unknown" as const;
-          if (yield* others.contains(candidate.path)) return "excluded" as const;
+          if (yield* others.contains(candidate.path, checkout)) return "excluded" as const;
           if (registered.has(candidate.path)) return "included" as const;
           return ignored.some(
             (parent) =>
