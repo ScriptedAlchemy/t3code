@@ -8,9 +8,10 @@ import {
 } from "@t3tools/plugin-api/feature-project-workers";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import type { CheckoutByteRead } from "../workspace/WorkspaceFileSystem.ts";
+import { isCheckoutFileName, type CheckoutByteRead } from "../workspace/WorkspaceFileSystem.ts";
 
 export interface CheckoutSearchResult {
   readonly found: ReadonlyMap<string, ReadonlyArray<number>>;
@@ -133,6 +134,9 @@ const PROBE_FILES = 32;
 /**
  * Leaves out what this invocation may not read. A folder decision that cannot be proven counts only
  * for files that are gone, and a match whose file T3 would refuse to read withdraws the search.
+ *
+ * A match comes from Git's index, and Git has just compared each file on disk with it, which finds
+ * files behind a link too. So their names decide, unless T3 keeps files of its own in the checkout.
  */
 export const admitSearch = Effect.fn("FeatureCheckoutSearch.admitSearch")(function* <E, R>(
   { found, unsearched }: CheckoutSearchResult,
@@ -140,7 +144,11 @@ export const admitSearch = Effect.fn("FeatureCheckoutSearch.admitSearch")(functi
     query: FeatureCheckoutExclusionsQuery,
   ) => Effect.Effect<FeatureCheckoutExclusionsPage, E, R>,
   readBytes: (query: FeatureCheckoutBytesQuery) => Effect.Effect<ReadonlyArray<CheckoutByteRead>>,
+  holdsServerFiles: boolean,
+  /** Files that earlier searches of this question found gone. Its folder decisions are verified at the end. */
+  gone: Set<string>,
 ) {
+  const { sep } = yield* Path.Path;
   const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
   const folders = [...new Set([...found.keys(), ...unsearched].map(folderOf))].filter(Boolean);
   // The checkout's own root needs no decision.
@@ -163,14 +171,22 @@ export const admitSearch = Effect.fn("FeatureCheckoutSearch.admitSearch")(functi
     return new Map(batches.flat().map((result, index) => [paths[index]!, result.state]));
   });
 
-  const unproven = yield* probe([...found.keys(), ...unsearched].filter(decided("unknown")));
-  if ([...unproven.values()].some((state) => state !== "missing" && state !== "denied"))
-    return yield* new CheckoutSearchError();
+  const unproven = yield* probe(
+    [...found.keys(), ...unsearched].filter((path) => decided("unknown")(path) && !gone.has(path)),
+  );
+  for (const [path, state] of unproven) {
+    if (state === "missing") gone.add(path);
+    else if (state !== "denied") return yield* new CheckoutSearchError();
+  }
 
-  const states = yield* probe([...found.keys()].filter(decided("included")));
+  const included = [...found.keys()].filter(decided("included"));
+  if (!included.every((path) => isCheckoutFileName(path, sep)))
+    return yield* new CheckoutSearchError();
+  const states = holdsServerFiles ? yield* probe(included) : undefined;
   const admitted = new Map<string, ReadonlyArray<number>>();
   const changed: Array<string> = [];
-  for (const [path, state] of states) {
+  for (const path of included) {
+    const state = states?.get(path);
     if (state === "denied" || state === "unavailable") return yield* new CheckoutSearchError();
     if (state === "changed" || state === "missing") changed.push(path);
     else admitted.set(path, found.get(path)!);

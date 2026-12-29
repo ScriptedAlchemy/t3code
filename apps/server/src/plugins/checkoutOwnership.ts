@@ -50,7 +50,8 @@ const make = Effect.gen(function* () {
     GIT_NO_LAZY_FETCH: "1",
   };
 
-  const directory = Effect.fn("CheckoutOwnership.directory")(function* (candidate: string) {
+  // Untraced: one question about a large checkout asks for thousands of folders.
+  const directory = Effect.fnUntraced(function* (candidate: string) {
     const canonical = yield* fs.realPath(candidate).pipe(Effect.mapError(asUnavailable));
     const stat = yield* fs.lstat(canonical).pipe(Effect.mapError(asUnavailable));
     if (stat.type !== "Directory" || Option.isNone(stat.ino)) {

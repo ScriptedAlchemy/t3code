@@ -7,6 +7,20 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 
+/** Whether some of the server's own state files can be in this folder, or around it. */
+export const holdsServerInternalPaths = Effect.fn("ServerInternalPaths.holdsServerInternalPaths")(
+  function* (config: ServerConfig.ServerConfig["Service"], folder: string) {
+    const path = yield* Path.Path;
+    const [root, ...own] = yield* Effect.forEach(
+      [folder, config.stateDir, config.secretsDir],
+      (value) => Effect.promise(() => NodeFSP.realpath(value).catch(() => path.resolve(value))),
+    );
+    return own.some(
+      (directory) => isWithinRoot(path, directory, root!) || isWithinRoot(path, root!, directory),
+    );
+  },
+);
+
 /** Builds a check for the server's own state files, which client file reads do not serve. */
 export const makeIsServerInternalPath = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
