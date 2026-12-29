@@ -61,8 +61,8 @@ These are neither fixes nor plugin support, and they make merges harder. Move ea
 | Agent links over `ssh://`                                                  |                                                                  |
 | Search in tool output                                                      |                                                                  |
 | Decision model experiment                                                  | Off unless `T3_INCOMING_DECISION` is set.                        |
-| Archive tool for facts in old fork databases                               | Drop it once no old database is left.                            |
 
 Migration IDs differ from 68 onwards. See [Merging upstream](./upstream-merges.md#migrations).
+To [archive facts from a closed backup](./fork-adoption.md), use the exporter from Nightly .606.
 
 To list every changed file, run `git diff --name-status -M $(git merge-base origin/main upstream/main) origin/main`.

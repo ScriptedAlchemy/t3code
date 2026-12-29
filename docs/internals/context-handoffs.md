@@ -77,7 +77,8 @@ The server still accepts queued `conversation-summary.generate` effects and mark
 without calling a model. An unknown pending effect would count as an active turn and block its thread.
 
 Built-in project memory is gone too. Its tables, migrations and preview reconcilers stay because
-existing databases must still open and `export-fork-adoption.ts` reads the saved facts. Nothing
+existing databases must still open. The [offline exporter](../operations/fork-adoption.md)
+reads closed backups with the original schemas. Nothing
 deletes a saved fact or its history. Old delivery receipts copied excerpts of other threads'
 messages, so deleting a thread or project still blanks the excerpts that cite it. Edited messages and
 rolled-back runs no longer do, so a reader of `project_knowledge_deliveries` must check those itself.
