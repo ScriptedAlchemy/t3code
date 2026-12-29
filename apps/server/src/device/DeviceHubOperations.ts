@@ -342,8 +342,9 @@ export const makeDeviceHubOperations = (options: {
         }
       }
     }
+    // Checked after the direct simctl listing: when that worked, its simulators are the current ones.
     const simulatorsUnlisted =
-      hubList.simulators.length === 0 &&
+      !devices.some((device) => device.platform === "ios") &&
       (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
     return {
       devices,
