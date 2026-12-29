@@ -63,7 +63,7 @@ export function PluginPreviewScreen(props: {
     <View className="flex-1 bg-screen">
       {onMaximize ? (
         // In a pane the content sits below the pane's bar, which it otherwise slides under.
-        <View className="self-end px-4" style={{ paddingTop: barOverlap }}>
+        <View className="self-end px-4" style={{ paddingTop: Math.max(barOverlap, 12) }}>
           <Button label={gt`Expand`} tone="secondary" onPress={onMaximize} />
         </View>
       ) : (
