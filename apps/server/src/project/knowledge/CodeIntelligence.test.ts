@@ -12,6 +12,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeCryptoEffect from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   OrchestrationV2AppThread,
@@ -47,7 +48,7 @@ import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 import * as CodeIntelligence from "./CodeIntelligence.ts";
 import { indexRootFor, linkCheckoutSources } from "./codeIndexLayout.ts";
-import { pinPublishedGeneration } from "./codeIndexLocks.ts";
+import * as CodeIndexLocks from "./codeIndexLocks.ts";
 import { rankListing } from "./codeIntelligenceWorker.ts";
 import * as FileHistory from "./FileHistory.ts";
 
@@ -1470,7 +1471,7 @@ it.effect("keeps a generation a reader pins while removing the rest of the index
       );
       const root = indexRoot(fixture.root);
       assert.deepEqual(yield* refresh(), { _tag: "Published", generation: 1 });
-      const pin = yield* Effect.sync(() => pinPublishedGeneration(root));
+      const pin = yield* Effect.sync(() => CodeIndexLocks.pinPublishedGeneration(root));
       assert.equal(pin.generation, 1);
 
       yield* removeCheckoutIndex(fixture.root);
@@ -1848,7 +1849,14 @@ it.effect("clears an older version's folders from checkouts and leaves their ind
         });
       });
 
-      yield* removeLegacyIndexes([broken, fixture.root]);
+      // A permission prompt in the server process would block every HTTP request.
+      const localScan = vi.spyOn(CodeIndexLocks, "hasLegacyIndexFiles");
+      try {
+        yield* removeLegacyIndexes([broken, fixture.root]);
+        assert.strictEqual(localScan.mock.calls.length, 0);
+      } finally {
+        localScan.mockRestore();
+      }
 
       assert.isFalse(NodeFS.existsSync(control));
       assert.isTrue(yield* hasCheckoutIndex(fixture.root));

@@ -143,7 +143,8 @@ const make = Effect.gen(function* () {
     );
     // Sequentially: each release waits on the checkout's build lock.
     for (const worktreePath of candidates.values()) {
-      if (!(yield* codeIntelligence.hasCheckoutIndex(worktreePath))) continue;
+      if (!(yield* codeIntelligence.hasCheckoutIndex(worktreePath, { currentOnly: true })))
+        continue;
       yield* releaseWorktreeIndex(worktreePath).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("code index sweep failed for a worktree", { worktreePath, cause }),

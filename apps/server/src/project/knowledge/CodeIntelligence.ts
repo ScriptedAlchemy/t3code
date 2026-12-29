@@ -49,12 +49,10 @@ import {
   writeIndexedCheckout,
 } from "./codeIndexLayout.ts";
 import {
-  hasLegacyIndexFiles,
   isBuildRunning,
   pinPublishedGeneration,
   removeGenerationUnlessRead,
   removeIndexRoot,
-  removeLegacyIndexFromCheckout,
   tryLockBuild,
 } from "./codeIndexLocks.ts";
 import type { CodeIntelligenceCommand } from "./codeIntelligenceWorkerThread.ts";
@@ -168,7 +166,10 @@ export class CodeIntelligence extends Context.Service<
     /** Clears an older version's folders from each checkout, leaving its current index alone. */
     readonly removeLegacyIndexes: (checkoutPaths: ReadonlyArray<string>) => Effect.Effect<void>;
     /** Whether the checkout has an index, current or left by an older version. */
-    readonly hasCheckoutIndex: (checkoutPath: string) => Effect.Effect<boolean>;
+    readonly hasCheckoutIndex: (
+      checkoutPath: string,
+      options?: { readonly currentOnly: boolean },
+    ) => Effect.Effect<boolean>;
     /**
      * Removes indexes for checkouts that are gone or that `isKnown` rejects. A running build always
      * holds its lock and has a record, so this only finds leftovers.
@@ -189,6 +190,9 @@ export class CodeIntelligence extends Context.Service<
 >()("t3/project/knowledge/CodeIntelligence") {}
 
 const WorkerReply = Schema.Union([
+  Schema.Struct({
+    legacy: Schema.Struct({ found: Schema.Boolean, failed: Schema.Array(Schema.String) }),
+  }),
   Schema.Struct({ result: ProjectCodeQueryResult }),
   Schema.Struct({ built: Schema.Struct({ changed: Schema.Boolean }) }),
   Schema.Struct({
@@ -450,15 +454,6 @@ export interface CodeIntelligenceOptions {
   readonly beforeBuildCommand?: (analysisPid: number) => Effect.Effect<void>;
 }
 
-const removeLegacyIndexFiles = (checkoutPath: string) =>
-  Effect.sync(() => {
-    if (hasLegacyIndexFiles(checkoutPath)) removeLegacyIndexFromCheckout(checkoutPath);
-  }).pipe(
-    Effect.catchCause((cause) =>
-      Effect.logWarning("failed to remove a checkout's old index files", { checkoutPath, cause }),
-    ),
-  );
-
 const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntelligenceOptions) {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -473,6 +468,25 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     executablePath: yield* HostProcess.ExecutablePath,
     isExecutable: yield* HostProcess.IsExecutable,
   };
+  // Listing a checkout can wait indefinitely on a macOS permission dialog. One child
+  // handles the whole sweep so no checkout read blocks the server event loop.
+  const legacyIndexes = Effect.fn("CodeIntelligence.legacyIndexes")(
+    function* (paths: ReadonlyArray<string>, remove: boolean) {
+      if (paths.length === 0) return false;
+      const reply = yield* runInAnalysisProcess(launch, { type: "legacy", paths, remove }).pipe(
+        Effect.timeout("10 seconds"),
+      );
+      if (!("legacy" in reply))
+        return yield* new CodeIntelligenceWorkerError({ reason: "invalid-result" });
+      for (const checkoutPath of reply.legacy.failed) {
+        yield* Effect.logWarning("failed to remove a checkout's old index files", { checkoutPath });
+      }
+      return reply.legacy.found;
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("legacy index scan failed", { cause }).pipe(Effect.as(false)),
+    ),
+  );
   const serviceScope = yield* Effect.scope;
   const checkouts = new Map<string, CheckoutIndex>();
   const stateOf = (checkoutPath: string) => {
@@ -627,7 +641,7 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
           ? Effect.succeed({ _tag: "BuildingElsewhere" } as const)
           : Effect.gen(function* () {
               // Folders an older version left in the checkout go on the first build that sees them.
-              yield* removeLegacyIndexFiles(checkoutPath);
+              yield* legacyIndexes([checkoutPath], true);
               return yield* buildGeneration(checkoutPath);
             }),
       (release) => Effect.sync(() => release?.()),
@@ -908,13 +922,11 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     // The interrupt returns only after the build process is killed and its lock released.
     if (state?.fiber != null) yield* Fiber.interrupt(state.fiber);
     checkouts.delete(checkoutPathKey(path));
-    const hadFiles = yield* Effect.sync(
-      () => listGenerations(indexRootOf(path)).length > 0 || hasLegacyIndexFiles(path),
-    );
+    const hadFiles = listGenerations(indexRootOf(path)).length > 0;
+    const hadLegacy = yield* legacyIndexes([path], true);
     const removal = yield* Effect.exit(
       Effect.sync(() => {
         removeIndexRoot(indexRootOf(path));
-        if (hasLegacyIndexFiles(path)) removeLegacyIndexFromCheckout(path);
       }),
     );
     if (Exit.isFailure(removal)) {
@@ -924,27 +936,24 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
       });
     }
     // A mounted badge reads again on any event; without one it would keep showing Ready.
-    if (hadFiles || hadBuild) yield* publishReRead(path);
+    if (hadFiles || hadLegacy || hadBuild) yield* publishReRead(path);
   });
 
   const removeLegacyIndexes: CodeIntelligence["Service"]["removeLegacyIndexes"] = Effect.fn(
     "CodeIntelligence.removeLegacyIndexes",
   )(function* (checkoutPaths) {
-    yield* Effect.forEach(checkoutPaths, removeLegacyIndexFiles, { discard: true });
+    yield* legacyIndexes(checkoutPaths, true);
   });
 
   const hasCheckoutIndex: CodeIntelligence["Service"]["hasCheckoutIndex"] = Effect.fn(
     "CodeIntelligence.hasCheckoutIndex",
-  )(function* (checkoutPath) {
+  )(function* (checkoutPath, options) {
     const path = yield* workspacePaths
       .normalizeWorkspaceRoot(checkoutPath)
       .pipe(Effect.orElseSucceed(() => NodePath.resolve(checkoutPath)));
-    return yield* Effect.sync(
-      () =>
-        listGenerations(indexRootOf(path)).length > 0 ||
-        isBuildRunning(indexRootOf(path)) ||
-        hasLegacyIndexFiles(path),
-    );
+    if (listGenerations(indexRootOf(path)).length > 0 || isBuildRunning(indexRootOf(path)))
+      return true;
+    return options?.currentOnly ? false : yield* legacyIndexes([path], false);
   });
 
   const removeOrphanedIndexes: CodeIntelligence["Service"]["removeOrphanedIndexes"] = Effect.fn(
