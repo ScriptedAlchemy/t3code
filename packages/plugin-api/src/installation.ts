@@ -1500,7 +1500,7 @@ export const savePstackOptOut = Effect.fn("FeatureInstallation.savePstackOptOut"
 });
 
 /** The user turned pstack off, but the saved selection does not say so yet. */
-const isPstackOptOutPending = Effect.fnUntraced(function* (stateDir: string) {
+export const isPstackOptOutPending = Effect.fnUntraced(function* (stateDir: string) {
   const setting = yield* readPstackSetting(stateDir);
   if (setting !== undefined && setting !== false) return false;
   const optOut = yield* readPstackOptOut(yield* featureInstallationRoot(stateDir));

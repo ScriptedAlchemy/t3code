@@ -20,7 +20,6 @@ import {
   providerInstallationRoot,
   readFeatureActivation,
   readFeatureCompanionPins,
-  readFeaturePin,
   readProviderActivation,
   readProviderPin,
 } from "@t3tools/plugin-api/installation";
@@ -222,7 +221,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
 
   const savedSelections = Effect.all({
     provider: readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
-    feature: readFeaturePin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
+    feature: features.launchPin.pipe(Effect.orElseSucceed(() => unknownSelection)),
     intelligence: featureInstallationRoot(stateDir).pipe(
       Effect.flatMap(IntelligencePlugins.read),
       Effect.result,
