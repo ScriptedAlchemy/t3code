@@ -4,6 +4,7 @@ import {
   createPluginPreviewMediaAccessAtom,
   createPluginPreviewSnapshotAtom,
   createPluginPreviewViewerAtoms,
+  createThreadPluginPreviewSessionsAtom,
   EMPTY_PLUGIN_PREVIEW_SNAPSHOT,
 } from "@t3tools/client-runtime/state/pluginPreviews";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -25,13 +26,10 @@ export const pluginPreviewSnapshotAtom = createPluginPreviewSnapshotAtom(
   serverEnvironment.configValueAtom,
 );
 
-export function usePluginPreviewSessions(
-  threadRef: ScopedThreadRef,
-): ReadonlyArray<PluginPreviewSession> {
-  const result = useAtomValue(pluginPreviewSnapshotAtom(threadRef.environmentId));
-  return AsyncResult.getOrElse(result, () => EMPTY_PLUGIN_PREVIEW_SNAPSHOT).sessions.filter(
-    (session) => session.scope.threadId === threadRef.threadId,
-  );
+const threadSessionsAtom = createThreadPluginPreviewSessionsAtom(pluginPreviewSnapshotAtom);
+
+export function usePluginPreviewSessions(threadRef: ScopedThreadRef) {
+  return useAtomValue(threadSessionsAtom(threadRef.environmentId)(threadRef.threadId));
 }
 export function usePluginPreviewSession(
   threadRef: ScopedThreadRef | null,
