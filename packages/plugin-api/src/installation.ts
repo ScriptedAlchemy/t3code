@@ -1447,7 +1447,7 @@ const withEntries = (
 };
 
 // Upstream has no pstack setting. A plugin cannot read host settings, so the host moves the retired
-// opt-out to the plugin selection once. Delete this with `migratePstackOptOut`.
+// opt-out to the plugin selection once. Delete this with the installer migration.
 export const PSTACK_PLUGIN_ID = "t3/pstack";
 /** `previous` is the exact selection that still has to change once it can be read. */
 const PstackOptOut = Schema.fromJsonString(
@@ -1524,9 +1524,11 @@ export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function*
  * the first backend can migrate a pstack opt-out, so it already includes that change.
  */
 export const readFeatureLaunchPin = Effect.fn("FeatureInstallation.readLaunchPin")(
-  function* (stateDir: string) {
-    const pin = yield* readFeaturePin(stateDir);
-    if (pin === "none" || !(yield* isPstackOptOutPending(stateDir))) return pin;
+  function* (stateDir: string, pinned?: FeatureInstallPointer) {
+    // Migration can finish between reads. Read the opt-out before the selection it changes.
+    const pending = yield* isPstackOptOutPending(stateDir);
+    const pin = pinned ?? (yield* readFeaturePin(stateDir));
+    if (pin === "none" || !pending) return pin;
     const verified = yield* verifyFeatureInstallation(
       yield* featureInstallationRoot(stateDir),
       pin,
@@ -1548,10 +1550,10 @@ export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(fun
   pin?: FeatureInstallPointer | "none" | "unreadable",
   packagedDefaults?: DesktopPackagedPluginDefaults,
 ) {
-  const pointer = pin === undefined ? yield* readFeaturePin(stateDir) : pin;
-  if (pointer === "unreadable") {
+  if (pin === "unreadable") {
     return yield* new ProviderInstallationError({ problem: "Cannot read feature activation." });
   }
+  const pointer = pin === "none" ? pin : yield* readFeatureLaunchPin(stateDir, pin);
   if (pointer === "none") {
     if (packagedDefaults === undefined) return undefined;
     const packaged = yield* readPackagedSelection("feature", packagedDefaults);
