@@ -83,8 +83,11 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 To approve every use of a vault secret instead, install **Approve each secret use** in
 **Settings → Plugins** on that environment and restart it. The plugin can only make access stricter,
 and it never sees a secret. After you disable it and restart, new requests are kept for one use again.
-The same happens if the plugin can't start, and its page then says so. A card that was already open
-keeps its rule.
+A card that was already open keeps its rule.
+
+The plugin can stop running, for example when an update of T3 Code needs a newer version of it. New
+requests are then kept for one use as well. Each new card says that approval is off, and so do
+**Settings → Plugins** and **Settings → Secrets**. Update the plugin and restart to turn it back on.
 
 If you used T3 Code before this became a plugin, it goes on asking for each use after the update. It
 does so until the plugin has run once. To stop it, install the plugin, restart, then disable the

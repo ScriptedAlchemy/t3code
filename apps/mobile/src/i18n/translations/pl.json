@@ -3078,6 +3078,8 @@
   "49b211568dc2cce6": "Wypełnia to pole jeden raz i nie wysyła formularza. Potem witryna i agent mogą odczytać wartość.",
   "8e204ff0a93b163a": "Poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
   "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
+  "1434101384d3a74d": "Zatwierdzanie każdego użycia sekretu jest wyłączone, bo odpowiadająca za to wtyczka nie działa. Przy nowych prośbach o sekret odpowiedź jest zamiast tego przechowywana do 24 godzin. Zaktualizuj wtyczkę lub T3 Code, a potem uruchom ponownie.",
+  "5d2450ce0a73807a": "Zatwierdzanie każdego użycia jest wyłączone, bo odpowiadająca za to wtyczka nie działa. Ta odpowiedź jest przechowywana na jedno użycie, do 24 godzin.",
   "72c6b7436463f88a": "Witryna",
   "c5b4a12203e1c253": "Pole",
   "a5d0450a81e31cfa": "Wklej sekret",

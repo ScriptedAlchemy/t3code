@@ -3535,6 +3535,7 @@ const make = Effect.gen(function* () {
               );
       let browserUse: BrowserCredentialBinding | undefined;
       const useApproval = yield* secretRequests.eachUse;
+      const approvalPluginDown = yield* secretRequests.approvalPluginDown;
       const record = (
         secretStatus: "pending" | "cancelled",
         secretEnd?: OrchestrationV2SecretRequestEnd,
@@ -3563,6 +3564,7 @@ const make = Effect.gen(function* () {
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
             ...(useApproval ? { useApproval: "each-use" as const } : {}),
+            ...(approvalPluginDown ? { approvalPluginDown } : {}),
             secretStatus,
             ...(secretEnd === undefined ? {} : { secretEnd }),
           })

@@ -71,6 +71,10 @@ it.effect("a new install follows upstream until a plugin runs", () =>
     assert.isFalse(policy.confirmed());
     become("on");
     assert.isTrue(policy.confirmed());
+    assert.isFalse(policy.pluginDown());
+    become("failed");
+    assert.isFalse(policy.eachUse());
+    assert.isTrue(policy.pluginDown());
 
     // The salt it writes later does not make it an updated install.
     stored.set(SecretUsePolicy.SECRET_REQUEST_SALT, new Uint8Array(32));
@@ -83,11 +87,12 @@ it.effect("a new install follows upstream until a plugin runs", () =>
 it.effect("an updated install keeps asking until the plugin has run once", () =>
   Effect.gen(function* () {
     const stored = updatedInstall();
-    for (const state of ["off", "starting", "off"] as const) {
+    for (const state of ["off", "starting", "failed", "off"] as const) {
       const { policy, follow } = yield* start(stored, state);
       yield* follow;
       assert.isTrue(policy.eachUse(), state);
       assert.isTrue(policy.confirmed(), state);
+      assert.isFalse(policy.pluginDown(), state);
     }
     const handedOver = yield* start(stored, "on");
     yield* handedOver.follow;

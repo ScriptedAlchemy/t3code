@@ -56,33 +56,33 @@ native scanner.
 
 ## Bug fixes
 
-| Area                         | What we fixed                                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent tool calls             | A retried call finishes the same operation instead of repeating it.                                                                               |
-| Steering                     | A steer is delivered once or reported as uncertain.                                                                                               |
-| Stop                         | Stop names the attempt it stops, so a late Stop cannot end a retried setup or newer work. This also holds on linked machines and after a restart. |
-| Restart                      | A prompt that may have been delivered is not sent again.                                                                                          |
-| Scheduled tasks              | An error after a run's launch was accepted no longer marks the task failed, loses its thread or leaves its prompt unsent.                         |
-| Deleted projects and threads | Late writes cannot bring them back.                                                                                                               |
-| Rewind                       | A rewind changes the conversation that holds the target and keeps thread order.                                                                   |
-| Worktree cleanup             | A worktree stays while its reflog has commits that no branch or tag holds.                                                                        |
-| Shared worktrees             | A branch switch no longer reorders threads.                                                                                                       |
-| Browser preview              | One session cannot remove or inherit the binding of another. A `tabId` in a script result does not change the agent’s tab.                        |
-| Browser history              | An address typed in a preview is saved only if its page was shown.                                                                                |
-| Preview servers              | On macOS, stopping a server that an agent started in a pipeline still finds the agent’s command.                                                  |
-| Desktop start                | Another app on the same port cannot receive the desktop token.                                                                                    |
-| SQLite                       | Short commands no longer exit with code 13 while the database closes.                                                                             |
-| Device discovery             | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                       |
-| Device sessions              | If the device list still shows the preboot ID, `device_open` returns the device ID from the opened session.                                       |
-| Side questions on phones     | Closing the app while a side question is being sent no longer loses it. It comes back above newer text, so it stays private.                      |
-| iOS menus                    | A removed or reordered row no longer runs its neighbour.                                                                                          |
-| Settings                     | Saving a project no longer undoes a change made at the same moment.                                                                               |
-| OpenCode                     | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                              |
-| Pull requests by URL | `pull_request_read` and `ci_logs` take the URL or host that their own errors ask for, and stay available in a project without a known remote. Upstream hides both tools there. |
-| Projects with several repositories | `pull_request_create` takes the folder to open the pull request from, and PRs linked from any of them resolve by number. |
-| Failed checks                | `ci_logs` shows the error instead of the end of a long log.                                                                                       |
-| Access changes               | Merge back and Disconnect are no longer offered after access is revoked.                                                                          |
-| Nitro settings               | VoiceOver and TalkBack read rows as buttons and name text fields. After an error, the field you were typing in stays above the keyboard.          |
+| Area                               | What we fixed                                                                                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Agent tool calls                   | A retried call finishes the same operation instead of repeating it.                                                                                                            |
+| Steering                           | A steer is delivered once or reported as uncertain.                                                                                                                            |
+| Stop                               | Stop names the attempt it stops, so a late Stop cannot end a retried setup or newer work. This also holds on linked machines and after a restart.                              |
+| Restart                            | A prompt that may have been delivered is not sent again.                                                                                                                       |
+| Scheduled tasks                    | An error after a run's launch was accepted no longer marks the task failed, loses its thread or leaves its prompt unsent.                                                      |
+| Deleted projects and threads       | Late writes cannot bring them back.                                                                                                                                            |
+| Rewind                             | A rewind changes the conversation that holds the target and keeps thread order.                                                                                                |
+| Worktree cleanup                   | A worktree stays while its reflog has commits that no branch or tag holds.                                                                                                     |
+| Shared worktrees                   | A branch switch no longer reorders threads.                                                                                                                                    |
+| Browser preview                    | One session cannot remove or inherit the binding of another. A `tabId` in a script result does not change the agent’s tab.                                                     |
+| Browser history                    | An address typed in a preview is saved only if its page was shown.                                                                                                             |
+| Preview servers                    | On macOS, stopping a server that an agent started in a pipeline still finds the agent’s command.                                                                               |
+| Desktop start                      | Another app on the same port cannot receive the desktop token.                                                                                                                 |
+| SQLite                             | Short commands no longer exit with code 13 while the database closes.                                                                                                          |
+| Device discovery                   | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                                                    |
+| Device sessions                    | If the device list still shows the preboot ID, `device_open` returns the device ID from the opened session.                                                                    |
+| Side questions on phones           | Closing the app while a side question is being sent no longer loses it. It comes back above newer text, so it stays private.                                                   |
+| iOS menus                          | A removed or reordered row no longer runs its neighbour.                                                                                                                       |
+| Settings                           | Saving a project no longer undoes a change made at the same moment.                                                                                                            |
+| OpenCode                           | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                                                           |
+| Pull requests by URL               | `pull_request_read` and `ci_logs` take the URL or host that their own errors ask for, and stay available in a project without a known remote. Upstream hides both tools there. |
+| Projects with several repositories | `pull_request_create` takes the folder to open the pull request from, and PRs linked from any of them resolve by number.                                                       |
+| Failed checks                      | `ci_logs` shows the error instead of the end of a long log.                                                                                                                    |
+| Access changes                     | Merge back and Disconnect are no longer offered after access is revoked.                                                                                                       |
+| Nitro settings                     | VoiceOver and TalkBack read rows as buttons and name text fields. After an error, the field you were typing in stays above the keyboard.                                       |
 
 TLA-ts models cover the steering, Stop, restart and side question rules.
 

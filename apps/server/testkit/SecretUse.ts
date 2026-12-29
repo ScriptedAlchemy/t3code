@@ -8,5 +8,6 @@ export const layerSecretUse = (eachUse: boolean) =>
   Layer.succeed(SecretUsePolicy.SecretUsePolicy, {
     eachUse: () => eachUse,
     confirmed: () => eachUse,
+    pluginDown: () => false,
     follow: () => Effect.void,
   });

@@ -228,6 +228,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
+import * as SecretUsePolicy from "./secrets/SecretUsePolicy.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -486,6 +487,7 @@ interface FeaturePluginsUpdated {
   readonly type: "featurePluginsUpdated";
   readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
   readonly distributionDefaultAvailable: boolean | undefined;
+  readonly secretApprovalPluginDown: boolean;
 }
 
 interface PluginSkillsUpdated {
@@ -640,13 +642,18 @@ const withLateConfigDiscovery = <E, R>(
           }
           case "featurePluginsUpdated": {
             // The first catalog is usually the one the snapshot already carries.
-            const { distributionThreadPolicyDefaultAvailable: available, ...rest } = current;
+            const {
+              distributionThreadPolicyDefaultAvailable: available,
+              secretApprovalPluginDown = false,
+              ...rest
+            } = current;
             const { externalHistory, ...capabilities } = current.environment.capabilities;
             if (
               event.externalHistory === (externalHistory === 1) &&
               event.modelEvaluations === (capabilities.modelEvaluations === true) &&
               event.featurePlugins === (current.featurePlugins ?? event.featurePlugins) &&
-              event.distributionDefaultAvailable === available
+              event.distributionDefaultAvailable === available &&
+              event.secretApprovalPluginDown === secretApprovalPluginDown
             )
               return [current, []];
             const next = {
@@ -664,6 +671,7 @@ const withLateConfigDiscovery = <E, R>(
               ...(event.distributionDefaultAvailable !== undefined && {
                 distributionThreadPolicyDefaultAvailable: event.distributionDefaultAvailable,
               }),
+              ...(event.secretApprovalPluginDown && { secretApprovalPluginDown: true }),
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
@@ -2511,6 +2519,7 @@ export const layerServerConfigWsRpc = (options: {
     Effect.gen(function* () {
       const { currentSession, settingsClient, directFileAttachments } = options;
       const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+      const secretUse = yield* SecretUsePolicy.SecretUsePolicy;
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
@@ -2638,6 +2647,7 @@ export const layerServerConfigWsRpc = (options: {
         const pluginSkills = yield* skillPacks.catalog;
         const distributionDefaultAvailable =
           yield* featureRuntime.distributionThreadPolicyDefaultAvailable;
+        const secretApprovalPluginDown = secretUse.pluginDown();
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2695,7 +2705,10 @@ export const layerServerConfigWsRpc = (options: {
             distributionThreadPolicyDefaultAvailable: distributionDefaultAvailable,
           }),
           ...(currentSession.scopes.includes(AuthOrchestrationReadScope)
-            ? { pluginPreviews: true }
+            ? {
+                pluginPreviews: true,
+                ...(secretApprovalPluginDown && { secretApprovalPluginDown }),
+              }
             : {}),
           ...discovery,
           observability: {
@@ -3173,6 +3186,7 @@ export const layerServerConfigWsRpc = (options: {
                           modelEvaluations: capabilities.modelEvaluations === true,
                           featurePlugins,
                           distributionDefaultAvailable,
+                          secretApprovalPluginDown: secretUse.pluginDown(),
                         }),
                       ),
                     ),

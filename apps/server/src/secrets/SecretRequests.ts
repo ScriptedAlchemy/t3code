@@ -118,6 +118,8 @@ export class SecretRequests extends Context.Service<
   {
     /** Whether a card opened now needs approval of each use. See SecretUsePolicy. */
     readonly eachUse: Effect.Effect<boolean>;
+    /** Whether it does not need it only because the plugin that asks cannot run. */
+    readonly approvalPluginDown: Effect.Effect<boolean>;
     readonly answer: (
       input: SecretRequestAnswerInput,
       principal?: AuthenticatedSession,
@@ -860,6 +862,7 @@ const make = Effect.gen(function* () {
 
   return SecretRequests.of({
     eachUse: Effect.sync(policy.eachUse),
+    approvalPluginDown: Effect.sync(policy.pluginDown),
     answer,
     savedRef,
     consume,

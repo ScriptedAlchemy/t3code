@@ -210,6 +210,24 @@ const guards = [
     steps: ["press", "agree", "serverRuns", "connectionDrops", "tryAgainFails"],
   },
   {
+    model: "plugin-offer.tla.ts",
+    off: ["KEEPS_OLD_SETTING"],
+    property: "offerIsNotLost",
+    steps: ["startWithFeatureOn", "saveAnotherSetting"],
+  },
+  {
+    model: "plugin-offer.tla.ts",
+    off: ["READS_CATALOG_FIRST"],
+    property: "offersOnlyWhatHelps",
+    steps: ["startWithFeatureOn", "offer"],
+  },
+  {
+    model: "plugin-offer.tla.ts",
+    off: ["INSTALLED_IS_ANSWER"],
+    property: "removedPluginStaysRemoved",
+    steps: ["startWithFeatureOn", "publishPlugin", "readCatalog", "install", "uninstall", "offer"],
+  },
+  {
     model: "plugin-read-proof.tla.ts",
     off: ["PROVES_AFTER_READ"],
     property: "onlySendsWhatWasReadWithAccess",
@@ -283,10 +301,34 @@ const guards = [
     steps: ["open", "serverAnswers(0)", "restartPlugin", "answerArrives(0)"],
   },
   {
+    model: "plugin-turn.tla.ts",
+    off: ["TURN_NAMES_PLAN"],
+    property: "planIsImplementedOnce",
+    steps: ["press", "otherClientImplements", "serverTakesFirstTurn"],
+  },
+  {
+    model: "plugin-turn.tla.ts",
+    off: ["REMOVES_ONLY_EMPTY"],
+    property: "runningThreadIsKept",
+    steps: ["press", "serverTakesFirstTurn", "openThreadFails"],
+  },
+  {
+    model: "plugin-turn.tla.ts",
+    off: ["REMOVES_EMPTY"],
+    property: "noEmptyThreadIsLeft",
+    steps: ["press", "otherClientImplements", "serverTakesFirstTurn", "finishRefused"],
+  },
+  {
     model: "search-folder-decisions.tla.ts",
     off: ["VERIFIES_KEPT_DECISIONS"],
     property: "neverNamesAnotherProjectsFolder",
     steps: ['search("a")', 'takeFolder("a")', "finish"],
+  },
+  {
+    model: "secret-use-handover.tla.ts",
+    off: ["CARD_TELLS_PLUGIN_IS_DOWN"],
+    property: "cardNeverFallsBackSilently",
+    steps: ["setEnabled(TRUE)", "restart", "pluginStarts", "handOver", "pluginFails", "openCard"],
   },
   {
     model: "secret-use-handover.tla.ts",

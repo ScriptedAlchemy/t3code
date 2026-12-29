@@ -1,5 +1,6 @@
 import {
   secretRequestAnswerInput,
+  secretRequestApprovalNotice,
   secretRequestBrowserTarget,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -47,6 +48,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { Notice } from "../../components/ui/Notice";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -206,6 +208,7 @@ function PendingSecretRequestForm(props: {
       : source?.available === true && reference.trim().length > 0;
   const link = secretRequestLink(item);
   const browserTarget = secretRequestBrowserTarget(item, m);
+  const approvalNotice = secretRequestApprovalNotice(item, m);
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
@@ -240,6 +243,7 @@ function PendingSecretRequestForm(props: {
           {secretRequestPrivacyNote(item, m)}
         </Text>
       ) : null}
+      {approvalNotice !== null ? <Notice tone="warning" message={approvalNotice} /> : null}
       {link !== null ? (
         <View className="gap-1.5">
           <Button

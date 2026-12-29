@@ -61,6 +61,7 @@ import * as EvaluationPlugin from "../modelEvaluations/EvaluationPlugin.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
+  CodeUnavailableFeatures,
   type FeatureCompanionLookup,
   FeatureCompanions,
   FeatureSelectionCheck,
@@ -1439,6 +1440,14 @@ describe("feature activation and operations", () => {
       const select = (enabled: boolean) => ({ format: 1, plugins: [{ enabled, release: asking }] });
       expect((yield* build(fixture())).secretUse?.()).toBe("off");
       expect((yield* build(fixture({ selected: select(false) }))).secretUse?.()).toBe("off");
+      const outdated = { ...asking, hostApiVersion: "0" };
+      const updated = { format: 1, plugins: [{ enabled: true, release: outdated }] };
+      expect((yield* build(fixture({ selected: updated }))).secretUse?.()).toBe("failed");
+      // The installer turns a plugin off when its files are damaged or built for another version.
+      const damaged = yield* build(fixture({ selected: select(false) })).pipe(
+        Effect.provideService(CodeUnavailableFeatures, new Set([release.pluginId])),
+      );
+      expect(damaged.secretUse?.()).toBe("failed");
 
       const resume = yield* Deferred.make<void>();
       let attempts = 0;
@@ -1454,7 +1463,7 @@ describe("feature activation and operations", () => {
         }),
       ).pipe(Scope.provide(scope));
       yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
-      expect(runtime.secretUse?.()).toBe("off");
+      expect(runtime.secretUse?.()).toBe("failed");
       expect(yield* runtime.retry(release.pluginId)).toBe("started");
       expect(runtime.secretUse?.()).toBe("starting");
       yield* Deferred.succeed(resume, undefined);

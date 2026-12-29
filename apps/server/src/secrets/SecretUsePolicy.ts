@@ -25,6 +25,8 @@ export class SecretUsePolicy extends Context.Service<
     readonly eachUse: () => boolean;
     /** True only once the rule is known to apply, so its browser tools can be offered. */
     readonly confirmed: () => boolean;
+    /** True while nothing asks only because an enabled plugin that would ask cannot run. */
+    readonly pluginDown: () => boolean;
     readonly follow: (
       runtime: Pick<FeatureRuntime.FeatureRuntime["Service"], "secretUse" | "catalogChanges">,
     ) => Effect.Effect<void, never, Scope.Scope>;
@@ -69,8 +71,12 @@ const make = Effect.gen(function* () {
   });
 
   return SecretUsePolicy.of({
-    eachUse: () => held || readPlugin === undefined || readPlugin() !== "off",
+    eachUse: () => {
+      const plugin = readPlugin?.();
+      return held || (plugin !== "off" && plugin !== "failed");
+    },
     confirmed: () => held || readPlugin?.() === "on",
+    pluginDown: () => !held && readPlugin?.() === "failed",
     follow: Effect.fn("SecretUsePolicy.follow")(function* (runtime) {
       readPlugin = () => runtime.secretUse?.() ?? "off";
       yield* handOver;

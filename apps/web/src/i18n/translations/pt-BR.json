@@ -234,6 +234,8 @@
   "49b211568dc2cce6": "Preenche este campo uma vez e não envia o formulário. Depois disso, o site e o agente podem ler o valor.",
   "8e204ff0a93b163a": "Fora do chat, em um arquivo privado que os comandos deste agente podem ler por 24 horas",
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
+  "1434101384d3a74d": "A aprovação de cada uso de um segredo está desativada porque o plugin responsável não está em execução. Nas novas solicitações de segredo, sua resposta fica guardada por até 24 horas. Atualize o plugin ou o T3 Code e depois reinicie.",
+  "5d2450ce0a73807a": "A aprovação de cada uso está desativada porque o plugin responsável não está em execução. Esta resposta fica guardada para um único uso, por até 24 horas.",
   "72c6b7436463f88a": "Site",
   "c5b4a12203e1c253": "Campo",
   "22aa380db6f12f31": "Salvar com segurança",

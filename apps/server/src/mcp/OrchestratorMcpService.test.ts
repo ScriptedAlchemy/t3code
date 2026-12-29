@@ -73,6 +73,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -437,6 +438,9 @@ interface McpServiceOverrides {
   readonly wrapThreadLaunch?: (
     real: ThreadLaunchService.ThreadLaunchService["Service"],
   ) => ThreadLaunchService.ThreadLaunchService["Service"];
+  readonly wrapSecretRequests?: (
+    real: SecretRequests.SecretRequests["Service"],
+  ) => SecretRequests.SecretRequests["Service"];
   readonly wrapGit?: (
     real: GitVcsDriver.GitVcsDriver["Service"],
   ) => GitVcsDriver.GitVcsDriver["Service"];
@@ -509,6 +513,17 @@ const layerOrchestratorMcp = (
         Layer.effect(
           ThreadLaunchService.ThreadLaunchService,
           Effect.map(ThreadLaunchService.ThreadLaunchService, wrap),
+        ),
+      ),
+    );
+  }
+  if (overrides.wrapSecretRequests !== undefined) {
+    const wrap = overrides.wrapSecretRequests;
+    layer = layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          SecretRequests.SecretRequests,
+          Effect.map(SecretRequests.SecretRequests, wrap),
         ),
       ),
     );
@@ -2115,6 +2130,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const pending = yield* Deferred.make<void>();
       const returned = yield* Deferred.make<void>();
       const statuses = yield* Ref.make<ReadonlyArray<string>>([]);
+      const rules: Array<unknown> = [];
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const waiting = yield* service
@@ -2130,12 +2146,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         yield* TestClock.adjust(Duration.millis(600_000 - 1));
         assert.isFalse(yield* Deferred.isDone(returned));
         assert.deepEqual(yield* Ref.get(statuses), ["pending"]);
+        // The plugin that would ask for each use cannot run, and the card says so.
+        assert.deepEqual(rules[0], { useApproval: undefined, approvalPluginDown: true });
         yield* TestClock.adjust(Duration.millis(1));
         assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
         assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({
+            wrapSecretRequests: (real) => ({
+              ...real,
+              eachUse: Effect.succeed(false),
+              approvalPluginDown: Effect.succeed(true),
+            }),
             wrapThreads: (real) =>
               ThreadManagementService.ThreadManagementService.of({
                 ...real,
@@ -2144,6 +2167,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   if (command.type !== "secret_request.record") {
                     return Effect.die("Unexpected command");
                   }
+                  const { useApproval, approvalPluginDown } = command;
+                  rules.push({ useApproval, approvalPluginDown });
                   return Ref.update(statuses, (values) => [...values, command.secretStatus]).pipe(
                     Effect.andThen(Deferred.succeed(pending, undefined)),
                     Effect.as(emptyDispatchResult),

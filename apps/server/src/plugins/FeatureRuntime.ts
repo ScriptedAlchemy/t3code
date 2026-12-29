@@ -249,13 +249,16 @@ export interface BoundRepositories {
   ) => Effect.Effect<Schema.Json, FeatureServiceError>;
 }
 
-/** `starting` covers every state in which a restart or a slow start decides it. */
-export type SecretUseState = "on" | "starting" | "off";
+/**
+ * `starting` covers every state in which a restart or a slow start decides it. `failed` is an enabled
+ * plugin that cannot run, for example after an update of T3 Code.
+ */
+export type SecretUseState = "on" | "starting" | "failed" | "off";
 
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   ToolDispatch & {
-    /** Whether a plugin that declares `secretUse` runs. A failed or disabled one is `off`. */
+    /** Whether a plugin that declares `secretUse` runs. A disabled one is `off`. */
     readonly secretUse?: () => SecretUseState;
     readonly historySearch?: () => HistorySearch | undefined;
     /** The history service depends on this runtime, so it supplies its reader once it has started. */
@@ -1518,11 +1521,16 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     },
     secretUse: () => {
       let state: SecretUseState = "off";
-      for (const { release, status } of starts.values()) {
+      for (const { enabled, release } of selected.plugins) {
         if (release.secretUse === undefined) continue;
+        // A plugin that the host refused has no start, and the installer turns off damaged code.
+        const status = starts.get(release.pluginId)?.status;
         if (status === "active" && !closed) return "on";
         // A changed selection waits for a restart, so nobody has turned this off yet.
-        if (closed || status === "changed" || isStarting(release.pluginId)) state = "starting";
+        if (status && (closed || status === "changed" || isStarting(release.pluginId)))
+          state = "starting";
+        else if (state === "off" && (enabled || codeUnavailable.has(release.pluginId)))
+          state = "failed";
       }
       return state;
     },

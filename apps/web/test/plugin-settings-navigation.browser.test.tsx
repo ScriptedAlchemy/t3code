@@ -829,3 +829,21 @@ it("keeps a plugin screen's pressed button focused when its answer adds a messag
   await expect.element(review).toBeFocused();
   await expect.element(page.getByRole("textbox", { name: "Limit" })).toHaveValue("99");
 });
+
+it("says in Settings that approval of each secret use is off while its plugin cannot run", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router } = await mountHost(stack, []);
+  await act(() =>
+    publishServerConfig({ secretProviderSettings: true, featureFlags: { secretProviders: true } }),
+  );
+  const notice = page.getByText(
+    /Approving each secret use is off because its plugin isn't running/,
+  );
+  await act(() => router.navigate({ to: "/settings/secrets" }));
+  await expect.element(page.getByText("No secret providers configured.")).toBeVisible();
+  await expect.element(notice).not.toBeAttached();
+  await act(() => publishServerConfig({ secretApprovalPluginDown: true }));
+  await expect.element(notice).toBeVisible();
+  await act(() => publishServerConfig({ secretApprovalPluginDown: false }));
+  await expect.element(notice).not.toBeAttached();
+});

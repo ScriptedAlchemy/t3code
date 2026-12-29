@@ -234,6 +234,8 @@
   "49b211568dc2cce6": "Remplit ce champ une seule fois, sans envoyer le formulaire. Ensuite, le site web et l'agent peuvent lire la valeur.",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
+  "1434101384d3a74d": "L’approbation de chaque utilisation d’un secret est désactivée, car son extension ne fonctionne pas. Pour les nouvelles demandes de secret, votre réponse est conservée jusqu’à 24 heures. Mettez à jour l’extension ou T3 Code, puis redémarrez.",
+  "5d2450ce0a73807a": "L’approbation de chaque utilisation est désactivée, car son extension ne fonctionne pas. Cette réponse est conservée pour une seule utilisation, pendant 24 heures au maximum.",
   "72c6b7436463f88a": "Site web",
   "c5b4a12203e1c253": "Champ",
   "22aa380db6f12f31": "Enregistrer de façon sécurisée",

@@ -908,7 +908,7 @@ const layerSecretUseFollower = Layer.effectDiscard(
     yield* policy.follow(yield* FeatureRuntime.FeatureRuntime);
   }),
 ).pipe(
-  Layer.provide(SecretUsePolicy.layer),
+  Layer.provideMerge(SecretUsePolicy.layer),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(layerFeatureRuntime),
 );
@@ -1247,7 +1247,6 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
-    Layer.provide(SecretUsePolicy.layer.pipe(Layer.provide(ServerSecretStore.layer))),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
