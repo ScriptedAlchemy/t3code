@@ -264,7 +264,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             update: { ...update, source: updateSource! },
             other: { ...other, source: otherSource! },
             optOut: fs.writeFileString(settingsPath, JSON.stringify({ pstackEnabled: false })),
-            // Any settings save drops the retired key.
+            // An older client or a manual edit can still drop the retired key.
             saveSettings: fs.writeFileString(settingsPath, "{}"),
             stateDir,
             /** Every plugin of the started selection. Undefined when none is loaded. */

@@ -523,6 +523,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       yield* fs.writeFileString(
         settingsPath,
         JSON.stringify({
+          pstackEnabled: false,
           cliProxy: { addresses: ["https://obsolete.example"], apiKey: "old-inline-key" },
           providerInstances: {
             [routed]: {
@@ -542,7 +543,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(settings.providerInstances[direct], manual);
       const disk = yield* fs.readFileString(settingsPath);
       assert.notInclude(disk, "useCliProxy");
-      assert.equal(JSON.parse(disk).cliProxy.apiKey, "old-inline-key");
+      const saved = JSON.parse(disk);
+      assert.isFalse(saved.pstackEnabled);
+      assert.notProperty(settings, "pstackEnabled");
+      assert.equal(saved.cliProxy.apiKey, "old-inline-key");
       assert.notInclude(JSON.stringify(settings), "old-inline-key");
       assert.notInclude(JSON.stringify(settings), "obsolete.example");
       const stored = yield* secrets.get("cli-proxy-client-api-key");
@@ -550,6 +554,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       if (Option.isSome(stored))
         assert.equal(new TextDecoder().decode(stored.value), "old-stored-key");
 
+      // A later save must not restore an opt-out that the plugin installer already migrated.
+      const { pstackEnabled: _retired, ...migrated } = saved;
+      yield* fs.writeFileString(settingsPath, JSON.stringify(migrated));
       yield* service.updateProviderInstance({
         operation: "upsert",
         instanceId: routed,
@@ -558,10 +565,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const restored = (yield* service.getSettings).providerInstances[routed]!;
       assert.isUndefined(readProviderPreparationSelection(restored.environment));
       assert.deepEqual(restored.config, instance.config);
-      assert.equal(
-        JSON.parse(yield* fs.readFileString(settingsPath)).cliProxy.apiKey,
-        "old-inline-key",
-      );
+      const updated = JSON.parse(yield* fs.readFileString(settingsPath));
+      assert.notProperty(updated, "pstackEnabled");
+      assert.equal(updated.cliProxy.apiKey, "old-inline-key");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

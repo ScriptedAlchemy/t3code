@@ -106,10 +106,12 @@ export {
 } from "@t3tools/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
-// `cliProxy` is retired but stays on disk until its owner reads it.
+// Offline commands can save settings before the first launch migrates installed plugins.
+// Preserve their retired fields on disk only. The installer owns their removal.
 const StoredServerSettings = Schema.Struct({
   ...ServerSettings.fields,
   cliProxy: Schema.optionalKey(Schema.Unknown),
+  pstackEnabled: Schema.optionalKey(Schema.Boolean),
 });
 const encodeSparseServerSettings = Schema.encodeUnknownEffect(StoredServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(
@@ -1299,13 +1301,15 @@ function decodeSettingsFile(
     Exit.isSuccess(decoded) && failure === undefined
       ? decoded.value
       : rejectedFileSettings(managed);
+  const source =
+    Exit.isSuccess(parsed) && isSettingsRecord(parsed.value) ? parsed.value : undefined;
   return {
     settings,
     legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
     retiredInferenceSecrets: retiredInference?.secretNames ?? [],
     retiredCliConfig: retiredInference?.retiredCliConfig ?? false,
-    retiredProxy:
-      Exit.isSuccess(parsed) && isSettingsRecord(parsed.value) ? parsed.value.cliProxy : undefined,
+    retiredProxy: source?.cliProxy,
+    retiredPstack: source?.pstackEnabled,
     skippedProviderInstances:
       failure === undefined && Exit.isSuccess(sanitized)
         ? sanitized.value.skipped
@@ -1655,7 +1659,7 @@ const make = Effect.gen(function* () {
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (
       settings: ServerSettings,
-      legacyProxyOnDisk: unknown,
+      legacyOnDisk: Pick<typeof StoredServerSettings.Type, "cliProxy" | "pstackEnabled">,
       skippedProviderInstances: SkippedProviderInstances = EMPTY_SKIPPED_PROVIDER_INSTANCES,
     ) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
@@ -1665,10 +1669,7 @@ const make = Effect.gen(function* () {
           : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
               ATOMIC_SETTINGS_KEYS.has(key),
             );
-      const sparseSettings =
-        legacyProxyOnDisk === undefined || !isSettingsRecord(stored)
-          ? stored
-          : { ...stored, cliProxy: legacyProxyOnDisk };
+      const sparseSettings = isSettingsRecord(stored) ? { ...stored, ...legacyOnDisk } : stored;
       const sparseSettingsJson =
         skippedProviderInstances.ids.length === 0
           ? yield* encodeServerSettingsJson(sparseSettings)
@@ -1775,6 +1776,7 @@ const make = Effect.gen(function* () {
     let hasRetiredPoolKeys = false;
     let retiredCliConfig = false;
     let retiredProxy: unknown;
+    let retiredPstack: unknown;
     let retiredInferenceSecrets: ReadonlyArray<string> = [];
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let fault: SettingsFileFault | undefined;
@@ -1806,6 +1808,7 @@ const make = Effect.gen(function* () {
       retiredInferenceSecrets = file.retiredInferenceSecrets;
       retiredCliConfig = file.retiredCliConfig;
       retiredProxy = file.retiredProxy;
+      retiredPstack = file.retiredPstack;
       fault = file.failure;
       if (fault !== undefined) {
         yield* Effect.logWarning("settings.json was rejected, using defaults", {
@@ -1836,6 +1839,10 @@ const make = Effect.gen(function* () {
       retiredProxy.apiKey !== SECRET_REDACTED
         ? retiredProxy
         : undefined;
+    const legacyOnDisk = {
+      ...(legacyProxyOnDisk !== undefined && { cliProxy: legacyProxyOnDisk }),
+      ...(typeof retiredPstack === "boolean" && { pstackEnabled: retiredPstack }),
+    };
     const readProviderHistory = sql<{
       readonly providerName: string;
       readonly providerInstanceId: string | null;
@@ -1947,7 +1954,7 @@ const make = Effect.gen(function* () {
       for (const name of retiredSecretNames) {
         yield* secretStore.remove(name).pipe(Effect.ignore);
       }
-      yield* writeSettingsAtomically(migrated, legacyProxyOnDisk, skippedProviderInstances);
+      yield* writeSettingsAtomically(migrated, legacyOnDisk, skippedProviderInstances);
       // Source control secrets move after the write, so a failed copy leaves the old name in use.
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
@@ -1957,7 +1964,7 @@ const make = Effect.gen(function* () {
     return {
       settings: migrated,
       fileIssue: yield* trackFileIssue(fault),
-      legacyProxyOnDisk,
+      legacyOnDisk,
       skippedProviderInstances,
     };
   });
@@ -2308,7 +2315,7 @@ const make = Effect.gen(function* () {
         const {
           settings: current,
           fileIssue,
-          legacyProxyOnDisk,
+          legacyOnDisk,
           skippedProviderInstances,
         } = yield* reloadSettings;
         if (fileIssue !== undefined) {
@@ -2381,7 +2388,7 @@ const make = Effect.gen(function* () {
               return yield* Effect.failCause(materializedExit.cause);
             }
             const writeExit = yield* Effect.exit(
-              writeSettingsAtomically(next, legacyProxyOnDisk, skippedProviderInstances),
+              writeSettingsAtomically(next, legacyOnDisk, skippedProviderInstances),
             );
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;
@@ -2390,7 +2397,7 @@ const make = Effect.gen(function* () {
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               fileIssue: undefined,
-              legacyProxyOnDisk,
+              legacyOnDisk,
               skippedProviderInstances,
             });
             lastGoodSettings = next;

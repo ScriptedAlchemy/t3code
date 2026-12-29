@@ -146,7 +146,11 @@ it.effect(
       yield* runCli(["project", "rename", workspaceRoot, "Beta", "--base-dir", baseDir]);
       assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Beta");
 
+      // The offline CLI can rewrite settings before the first launch migrates plugin choices.
+      const { settingsPath } = yield* makeConfig(baseDir);
+      yield* fs.writeFileString(settingsPath, JSON.stringify({ pstackEnabled: false }));
       yield* runCli(["project", "remove", added?.id ?? "", "--base-dir", baseDir]);
+      assert.isFalse(JSON.parse(yield* fs.readFileString(settingsPath)).pstackEnabled);
       assert.deepEqual((yield* readProjects(baseDir)).projects, []);
 
       const shared = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-shared-" });
