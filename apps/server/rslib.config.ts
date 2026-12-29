@@ -40,6 +40,20 @@ export default defineConfig({
       chain.module.rules.delete("rslib:new-url");
     },
     rspack: {
+      // Keep shared plugin namespaces with their re-exports. Rspack otherwise
+      // emits namespace getters that reference bindings in other chunks without importing them.
+      optimization: {
+        splitChunks: {
+          cacheGroups: {
+            pluginShares: {
+              test: /[\\/](?:packages[\\/](?:contracts|plugin-api)[\\/]src|node_modules[\\/]effect)[\\/]/,
+              name: "plugin-shares",
+              chunks: "all",
+              enforce: true,
+            },
+          },
+        },
+      },
       output: {
         filename: "[name].mjs",
         chunkFilename: "[name]-[contenthash:8].mjs",

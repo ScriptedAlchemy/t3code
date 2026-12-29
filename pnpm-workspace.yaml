@@ -27,7 +27,8 @@ allowBuilds:
   # Ships prebuilds; its host-architecture probe triggers source builds during cross-packaging.
   koffi: false
   node-pty: true
-  pnpm: false
+  # pnpm 12 replaces the extensionless placeholder with a native launcher for Windows shims.
+  "pnpm@12.26.0": true
   # Ships N-API prebuilds; its install script only rebuilds from source.
   objc-js: false
   # Ships CPU prebuilds; its postinstall downloads CUDA providers on linux x64.
