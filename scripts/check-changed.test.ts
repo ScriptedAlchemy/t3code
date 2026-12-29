@@ -179,52 +179,50 @@ function launcherFixture() {
   write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
+  write("node_modules/pnpm/package.json", JSON.stringify({ type: "module", name: "pnpm" }));
   write(
-    "node_modules/vite-plus/package.json",
-    JSON.stringify({ type: "module", exports: { "./bin": "./cli.js" } }),
-  );
-  write(
-    "node_modules/vite-plus/cli.js",
+    "node_modules/pnpm/bin/pnpm.mjs",
     `
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
+    const formatting = args[0] === 'exec' && args[1] === 'oxfmt';
+    const step = formatting ? 'oxfmt' : args[0] === 'exec' && args[1] === 'rs' ? args[2] : args[0];
     const lockfile = args[0] === 'install' && fs.existsSync('pnpm-lock.yaml') ? fs.readFileSync('pnpm-lock.yaml', 'utf8') : undefined;
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), lockfile }));
-    if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
+    if (process.env.FORMAT_ADD_FILE && formatting && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, 'export const concurrent = 1;\\n');
     }
-    if (process.env.FORMAT_REWRITE && args[0] === 'fmt' && !args.includes('--check')) {
+    if (process.env.FORMAT_REWRITE && formatting && !args.includes('--check')) {
       const target = args.at(-1);
       fs.writeFileSync(path.join(process.cwd(), target), fs.readFileSync(path.join(process.cwd(), target), 'utf8') + '// formatted\\n');
     }
-    if (process.env.MUTATE_STEP === args[0] && process.env.MUTATE_FILE) {
+    if (process.env.MUTATE_STEP === step && process.env.MUTATE_FILE) {
       const dest = path.join(process.cwd(), process.env.MUTATE_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, 'export declare const generated: number;\\n');
     }
-    if (args[0] === 'install' && process.env.REAL_VP) {
-      await import(process.env.REAL_VP);
-    } else if (process.env.NOISY_STEP === args[0]) {
+    if (args[0] === 'install' && process.env.REAL_PNPM) {
+      await import(process.env.REAL_PNPM);
+    } else if (process.env.NOISY_STEP === step) {
       for (let i = 1; i <= 50; i += 1) console.log('✓ ok line ' + i);
       console.log('FAIL packages/example/foo.test.ts');
       console.error('AssertionError: expected 1 to be 2');
     } else {
-      console.log('fixture stdout: ' + args[0]);
-      console.error('fixture stderr: ' + args[0]);
+      console.log('fixture stdout: ' + step);
+      console.error('fixture stderr: ' + step);
     }
-    const step = args[0] === 'exec' && args[1] === 'rs' ? args[2] : args[0];
-    if (step !== 'install' || !process.env.REAL_VP) process.exit(step === process.env.FAIL_STEP ? 23 : 0);
+    if (step !== 'install' || !process.env.REAL_PNPM) process.exit(step === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
   // Select the Windows launcher without changing the Effect runtime's host platform.
   write(
     "scripts/check-changed.ts",
     NodeFS.readFileSync(NodePath.join(import.meta.dirname, "check-changed.ts"), "utf8").replace(
-      "vitePlusCommand(args, platform)",
-      'vitePlusCommand(args, "win32")',
+      "pnpmCommand(args, platform)",
+      'pnpmCommand(args, "win32")',
     ),
   );
   for (const name of ["effect", "@effect/platform-node", "@t3tools/shared"]) {
@@ -311,19 +309,21 @@ it("checks changed source paths through the Windows launcher", () => {
   const result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const calls = project.calls();
-  expect(calls.find(({ args }) => args[0] === "exec")).toEqual({
+  expect(calls.find(({ args }) => args[1] === "effect-tsgo")).toEqual({
     args: [
       "exec",
       "effect-tsgo",
-      "vp",
-      "check",
-      "--no-fmt",
+      "oxlint",
+      "--config",
+      "oxlint.config.ts",
+      "--type-aware",
+      "--type-check",
       "--no-error-on-unmatched-pattern",
       "packages/example",
     ],
     cwd: project.root,
   });
-  expect(calls.some(({ args }) => args[0] === "fmt" && args.includes(project.source))).toBe(true);
+  expect(calls.some(({ args }) => args[1] === "oxfmt" && args.includes(project.source))).toBe(true);
   expect(calls.some(({ args }) => args[0] === "install")).toBe(false);
   expect(result.stdout).toContain("fixture stdout: exec");
   expect(result.stdout).toContain("fixture stderr: exec");
@@ -387,7 +387,7 @@ importers:
     "packages:\n  - packages/*\npatchedDependencies:\n  dropped@1.0.0: patches/dropped.patch\n",
   );
   project.write("pnpm-lock.yaml", lockfile);
-  const env = { REAL_VP: import.meta.resolve("vite-plus/bin") };
+  const env = { REAL_PNPM: import.meta.resolve("pnpm/bin/pnpm.mjs") };
 
   const result = project.run("", [], env);
   expect(result.status, result.stdout + result.stderr).toBe(1);
@@ -446,9 +446,9 @@ it("--compact omits passing step output, shows failing diagnostics, preserves ex
 
   const failed = project.run("exec", ["--compact"], { NOISY_STEP: "exec" });
   expect(failed.status, failed.stdout + failed.stderr).toBe(1);
-  expect(failed.stdout).not.toContain("fixture stdout: fmt");
-  expect(failed.stdout).not.toContain("> vp format");
-  expect(failed.stdout).toContain("> vp check  FAIL");
+  expect(failed.stdout).not.toContain("fixture stdout: oxfmt");
+  expect(failed.stdout).not.toContain("> pnpm format");
+  expect(failed.stdout).toContain("> pnpm check  FAIL");
   expect(failed.stdout).toContain("FAIL packages/example/foo.test.ts");
   expect(failed.stdout).toContain("AssertionError: expected 1 to be 2");
   expect(failed.stdout).toContain("earlier lines omitted");
@@ -486,14 +486,16 @@ it("--format formats changed files before running checks and caches the post-for
 
   const formatted = project.run("", ["--format"], { FORMAT_REWRITE: "1" });
   expect(formatted.status, formatted.stdout + formatted.stderr).toBe(0);
-  const fmtCalls = project.calls().filter(({ args }) => args[0] === "fmt");
+  const fmtCalls = project.calls().filter(({ args }) => args[1] === "oxfmt");
   expect(fmtCalls.map(({ args }) => args)).toContainEqual([
-    "fmt",
+    "exec",
+    "oxfmt",
     "--no-error-on-unmatched-pattern",
     project.source,
   ]);
   expect(fmtCalls.map(({ args }) => args)).toContainEqual([
-    "fmt",
+    "exec",
+    "oxfmt",
     "--check",
     "--no-error-on-unmatched-pattern",
     project.source,
@@ -520,7 +522,7 @@ it("--format rebuilds the check plan after formatting so concurrent edits are ch
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const checkFmtCall = project
     .calls()
-    .find(({ args }) => args[0] === "fmt" && args.includes("--check"));
+    .find(({ args }) => args[1] === "oxfmt" && args.includes("--check"));
   expect(checkFmtCall?.args).toContain(added);
 });
 

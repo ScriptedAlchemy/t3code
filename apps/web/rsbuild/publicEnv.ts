@@ -9,7 +9,7 @@ Object.assign(process.env, repoEnv);
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
 const isSingleOriginDev = process.env.T3CODE_SINGLE_ORIGIN_DEV === "1";
 
-// `vp run dev --share --built` rebuilds on every change and pairs the client with a server run
+// `pnpm run dev --share --built` rebuilds on every change and pairs the client with a server run
 // from source, so it reports the manifest version and skips the 2 s license manifest.
 export const builtDev = process.env.T3CODE_BUILT_DEV === "1";
 

@@ -3,11 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
-import * as NodeURL from "node:url";
-import { build } from "vite-plus/pack";
+import { buildDesktopEntries } from "./build-desktop-entries.mjs";
 import { assert, it } from "@rstest/core";
-
-import desktopConfig from "../vite.config.ts";
 
 it("keeps lazy Linux imports and worker bundles from executing desktop startup twice", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-bundle-"));
@@ -48,22 +45,11 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
         ),
       ),
     ]);
-    assert.ok(Array.isArray(desktopConfig.pack));
-    const fixtureEntries = new Set(["src/main.ts", ...workerEntries]);
-    for (const packConfig of desktopConfig.pack) {
-      if (!Array.isArray(packConfig.entry)) continue;
-      if (!packConfig.entry.some((entry) => fixtureEntries.has(entry))) continue;
-      await build({
-        ...packConfig,
-        config: false,
-        cwd: directory,
-        tsconfig: false,
-        sourcemap: false,
-        onSuccess: undefined,
-        logLevel: "silent",
-      });
-    }
-
+    await buildDesktopEntries(
+      ["src/main.ts", ...workerEntries],
+      NodePath.join(directory, "dist-electron"),
+      directory,
+    );
     const outputDirectory = NodePath.join(directory, "dist-electron");
     const filenames = (await NodeFSP.readdir(outputDirectory, { recursive: true })).filter(
       (filename) => filename.endsWith(".cjs"),
@@ -121,25 +107,10 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
 it("loads the emitted packaged boot entry and backend cache preload", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-boot-"));
   try {
-    const entries = ["src/boot.ts", "src/compileCache.ts"];
-    assert.ok(Array.isArray(desktopConfig.pack));
-    for (const packConfig of desktopConfig.pack) {
-      if (!Array.isArray(packConfig.entry)) continue;
-      if (!packConfig.entry.some((entry) => entries.includes(entry))) continue;
-      await build({
-        ...packConfig,
-        entry: packConfig.entry.map((entry) =>
-          NodeURL.fileURLToPath(new URL(`../${entry}`, import.meta.url)),
-        ),
-        outDir: NodePath.join(directory, "dist-electron"),
-        config: false,
-        cwd: directory,
-        tsconfig: false,
-        sourcemap: false,
-        onSuccess: undefined,
-        logLevel: "silent",
-      });
-    }
+    await buildDesktopEntries(
+      ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
+      NodePath.join(directory, "dist-electron"),
+    );
     const outputDirectory = NodePath.join(directory, "dist-electron");
     const fixture = `console.log(require('node:module').getCompileCacheDir() ? 'cached' : 'uncached');`;
     await NodeFSP.writeFile(NodePath.join(outputDirectory, "main.cjs"), fixture);

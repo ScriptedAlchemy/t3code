@@ -102,7 +102,7 @@ runs:
 
     - name: Prepare native Android project
       shell: bash
-      run: vp run --filter @t3tools/mobile-nitro prepare:native
+      run: pnpm --filter @t3tools/mobile-nitro run prepare:native
 
     - name: Write the Firebase config
       if: inputs.google-services-json != ''

@@ -24,7 +24,7 @@ import { ScenarioError } from "./shell.ts";
 
 // The dev runner's web port is 5733 plus an offset. Mirror of BASE_WEB_PORT in dev-runner.ts.
 const BASE_WEB_PORT = 5733;
-// The replay agent `vp run dev` registers: free, recorded turns through the real adapter.
+// The replay agent `pnpm run dev` registers: free, recorded turns through the real adapter.
 const REPLAY = { instanceId: "devReplay", model: "showcase" };
 // Generated text (titles) cannot go to the replay agent: the server swaps an ACP agent for the
 // first enabled real provider, else its default, Codex. So every provider it could fall back to
@@ -282,7 +282,7 @@ const command = Command.make(
   {
     surface: Argument.Literals("surface", ["web", "mobile"]).pipe(
       Argument.withDescription(
-        "web: server and Vite. mobile: server on every interface and Metro.",
+        "web: server and Rsbuild. mobile: server on every interface and Metro.",
       ),
     ),
     home: Argument.String("t3-home").pipe(Argument.withDescription("T3 home to recreate.")),

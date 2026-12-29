@@ -82,24 +82,24 @@ export const DEFAULT_T3_HOME = Effect.map(Effect.service(Path.Path), (path) =>
 
 const MODE_ARGS = {
   dev: [
-    "run",
     "--filter=@t3tools/contracts",
     "--filter=@t3tools/web",
     "--filter=t3",
+    "run",
     "--parallel",
     "dev",
   ],
-  "dev:server": ["run", "--filter=t3", "dev"],
-  "dev:web": ["run", "--filter=@t3tools/web", "dev"],
-  "dev:desktop": ["run", "--filter=@t3tools/desktop", "--filter=@t3tools/web", "dev"],
+  "dev:server": ["--filter=t3", "run", "dev"],
+  "dev:web": ["--filter=@t3tools/web", "run", "dev"],
+  "dev:desktop": ["--filter=@t3tools/desktop", "--filter=@t3tools/web", "run", "--parallel", "dev"],
 } as const satisfies Record<string, ReadonlyArray<string>>;
 
 // `--built`: the web package rebuilds into apps/web/dist and the backend serves
 // it, so no web dev server runs.
 const BUILT_DEV_ARGS = [
-  "run",
   "--filter=@t3tools/web",
   "--filter=t3",
+  "run",
   "--parallel",
   "dev:built",
 ] as const;
@@ -163,7 +163,7 @@ export class DevRunnerProcessError extends Schema.TaggedError<DevRunnerProcessEr
   {
     operation: Schema.Literals(["spawn", "wait-for-exit"]),
     mode: Schema.Literals(["dev", "dev:server", "dev:web", "dev:desktop"]),
-    executable: Schema.Literal("vp"),
+    executable: Schema.Literal("pnpm"),
     argumentCount: Schema.Number,
     shell: Schema.Boolean,
     cause: Schema.Defect(),
@@ -178,7 +178,7 @@ export class DevRunnerProcessExitError extends Schema.TaggedError<DevRunnerProce
   "DevRunnerProcessExitError",
   {
     mode: Schema.Literals(["dev", "dev:server", "dev:web", "dev:desktop"]),
-    executable: Schema.Literal("vp"),
+    executable: Schema.Literal("pnpm"),
     argumentCount: Schema.Number,
     shell: Schema.Boolean,
     exitCode: Schema.Number,
@@ -677,7 +677,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
       const info = yield* fs.stat(file).pipe(Effect.option);
       if (Option.isSome(info) && Number(info.value.size) > LARGE_DEV_DATABASE_BYTES) {
         yield* Effect.logWarning(
-          `[dev-runner] ${file} is ${Math.round(Number(info.value.size) / 1024 / 1024)} MB. With the dev server stopped, \`vp run migrate-dev-db\` rebuilds statev2.sqlite as a small copy of recent data.`,
+          `[dev-runner] ${file} is ${Math.round(Number(info.value.size) / 1024 / 1024)} MB. With the dev server stopped, \`pnpm run migrate-dev-db\` rebuilds statev2.sqlite as a small copy of recent data.`,
         );
       }
     }
@@ -693,7 +693,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
       if (Option.isSome(info)) {
         if (Number(info.value.size) > LARGE_DEV_DATABASE_BYTES) {
           yield* Effect.logWarning(
-            `[dev-runner] ${source} exceeds 500 MiB; skipping automatic database seeding and starting with an empty database. Run \`vp run migrate-dev-db\` manually with dev stopped if needed; it may use substantial disk space before pruning.`,
+            `[dev-runner] ${source} exceeds 500 MiB; skipping automatic database seeding and starting with an empty database. Run \`pnpm run migrate-dev-db\` manually with dev stopped if needed; it may use substantial disk space before pruning.`,
           );
         } else {
           yield* Effect.logInfo(
@@ -739,7 +739,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
       );
       if (exitCode !== 0) {
         yield* Effect.logWarning(
-          "[dev-runner] could not build the resource monitor; starting without process telemetry. Install Rust and run `vp run build:resource-monitor`.",
+          "[dev-runner] could not build the resource monitor; starting without process telemetry. Install Rust and run `pnpm run build:resource-monitor`.",
         );
       }
     }
@@ -942,10 +942,10 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   });
 
   const args = [...(built ? BUILT_DEV_ARGS : MODE_ARGS[input.mode]), ...input.runArgs];
-  const spawnCommand = yield* resolveSpawnCommand("vp", args, { env });
+  const spawnCommand = yield* resolveSpawnCommand("pnpm", args, { env });
   const processContext = {
     mode: input.mode,
-    executable: "vp" as const,
+    executable: "pnpm" as const,
     argumentCount: args.length,
     shell: spawnCommand.shell,
   } as const;
@@ -956,9 +956,9 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     env,
     extendEnv: false,
     shell: spawnCommand.shell,
-    // Its own process group: teardown signals the whole group, because vp
+    // Its own process group: teardown signals the whole group, because pnpm
     // does not pass SIGTERM on to the web and backend servers. Windows tears down with
-    // taskkill /T instead, and a detached shell there leaves vp to open a
+    // taskkill /T instead, and a detached shell there leaves pnpm to open a
     // visible console of its own.
     detached: (yield* HostProcess.Platform) !== "win32",
     forceKillAfter: "1500 millis",
@@ -1048,7 +1048,7 @@ const devRunnerCli = Command.make("dev-runner", {
     Flag.map(Option.getOrUndefined),
   ),
   dryRun: Flag.Boolean("dry-run").pipe(
-    Flag.withDescription("Resolve mode/ports/env and print, but do not spawn Vite+."),
+    Flag.withDescription("Resolve mode/ports/env and print, but do not spawn pnpm."),
     Flag.withDefault(false),
   ),
   share: Flag.Boolean("share").pipe(
@@ -1082,7 +1082,7 @@ const devRunnerCli = Command.make("dev-runner", {
     ),
   ),
   runArgs: Argument.String("run-arg").pipe(
-    Argument.withDescription("Additional Vite+ run args (pass after `--`)."),
+    Argument.withDescription("Additional pnpm run args (pass after `--`)."),
     Argument.variadic(),
   ),
 }).pipe(

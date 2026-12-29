@@ -109,14 +109,10 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=t3code-relay...
+          install-args: --filter=t3code-relay...
 
       # Destroy also runs the preview tunnel sweep, which is part of the stack.
       # Secrets in Alchemy state are sealed with infra/state-key's KMS key; this
@@ -128,7 +124,7 @@ jobs:
           aws-region: us-west-2
 
       - name: Destroy preview stage
-        run: vp run --filter t3code-relay destroy --stage "$STAGE" --yes --no-input
+        run: pnpm --filter t3code-relay run destroy --stage "$STAGE" --yes --no-input
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PLANETSCALE_API_TOKEN_ID: ${{ secrets.PLANETSCALE_API_TOKEN_ID }}
@@ -265,15 +261,11 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         if: steps.eligible.outputs.eligible == 'yes'
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=t3code-relay...
+          install-args: --filter=t3code-relay...
 
       # Secrets in Alchemy state are sealed with infra/state-key's KMS key; this
       # environment's role may only open its own stages.
@@ -285,7 +277,7 @@ jobs:
 
       - name: Destroy preview stage
         if: steps.eligible.outputs.eligible == 'yes'
-        run: vp run --filter t3code-relay destroy --stage "$STAGE" --yes --no-input
+        run: pnpm --filter t3code-relay run destroy --stage "$STAGE" --yes --no-input
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PLANETSCALE_API_TOKEN_ID: ${{ secrets.PLANETSCALE_API_TOKEN_ID }}

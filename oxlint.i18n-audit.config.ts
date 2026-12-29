@@ -1,0 +1,11 @@
+import { defineConfig } from "oxlint";
+import { lintIgnorePatterns, untranslatedCopy } from "./oxlint.config.ts";
+
+// This counter needs an AST rule, not the full Effect-aware lint and type check.
+export default defineConfig({
+  ignorePatterns: lintIgnorePatterns,
+  categories: { correctness: "off" },
+  jsPlugins: ["./oxlint-plugin-t3code/index.ts"],
+  overrides: [untranslatedCopy],
+  options: { typeAware: false, typeCheck: false },
+});

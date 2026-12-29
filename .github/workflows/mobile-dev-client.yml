@@ -3,7 +3,7 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('Dev client {0}
 
 # Builds the simulator and emulator development client for a commit's native
 # fingerprint and shares it through the native-client cache, the one
-# `vp run mobile:install` reads on every machine. Android builds with Gradle,
+# `pnpm run mobile:install` reads on every machine. Android builds with Gradle,
 # ccache, and pnpm state in the Actions cache; iOS builds on a macOS runner, so no
 # machine needs Xcode or an EAS build for it. Both clients build here: apps/mobile
 # (expo) and apps/mobile-nitro (nitro), each under its own fingerprint.

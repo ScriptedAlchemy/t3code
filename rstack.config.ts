@@ -16,6 +16,40 @@ const packageProjects = [
 
 define.extends([sharedConfig]);
 
+define.staged({
+  "*": ["oxfmt --no-error-on-unmatched-pattern", "node scripts/lint-staged.ts"],
+});
+
+define.lint([
+  {
+    ignores: [
+      ".repos/**",
+      "**/dist/**",
+      "**/dist-electron/**",
+      "infra/task-cache/vendor/**",
+      "**/*.graphql.ts",
+      "**/routeTree.gen.ts",
+      "apps/mobile/android/**",
+      "apps/mobile/ios/**",
+      "apps/mobile/uniwind-types.d.ts",
+      "apps/mobile-nitro/Modules/**/*.nitro.ts",
+      "packages/source-control-github/schema/**",
+      "apps/server/schema/**",
+    ],
+  },
+  {
+    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+    rules: {
+      "no-dupe-args": "error",
+      "no-dupe-keys": "error",
+      "no-duplicate-case": "error",
+      "no-func-assign": "error",
+      "no-import-assign": "error",
+      "no-unreachable": "error",
+    },
+  },
+]);
+
 // A workspace borrowing this config runs from its own directory.
 if (NodePath.relative(import.meta.dirname, process.cwd()) === "") {
   const files = await cliTestFiles();

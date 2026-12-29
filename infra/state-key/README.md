@@ -25,11 +25,11 @@ This stack is deployed by an account administrator, never from CI:
 ```sh
 aws sso login
 cd infra/state-key
-vp exec alchemy deploy --stage prod
+pnpm exec alchemy deploy --stage prod
 ```
 
 Then set each GitHub environment's `ALCHEMY_STATE_ROLE_ARN` variable to its role from the `roles`
-output (`vp exec alchemy state read T3StateKey/prod/output`).
+output (`pnpm exec alchemy state read T3StateKey/prod/output`).
 
 Never delete the key: every sealed secret becomes unreadable. To stop encrypting, deploy each stage
 with `AWS.stateEncryption({ disable: true })` first, then remove the layer.

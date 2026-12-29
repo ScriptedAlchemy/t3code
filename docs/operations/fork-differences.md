@@ -45,6 +45,8 @@ native scanner.
 ## Build and release
 
 - Rstest and Rsbuild in place of Vitest and Vite, with scripts that convert upstream's tests
+- pnpm runs workspace scripts. Rslib and Rspack build the server and Electron bundles. Rstack manages Git hooks and runs Rslint. Standalone Oxlint and Oxfmt preserve upstream’s Effect checks and formatting.
+- The upstream private test cache still needs its native Vite Task client. Only `test:cached` and the protocol smoke test invoke it.
 - Nightly releases only, from this repository, with their own update feed
 - CI on the owner's runners, federation checks and a Linux memory report
 

@@ -11,7 +11,7 @@ If your agent is editing T3 Code on the same machine as your desktop app, paste 
 ```text
 I want to see your UI edits live in my running T3 Code desktop app.
 Reuse the web dev server for the worktree you're editing, or start one
-with `vp run dev:web` from that worktree's root. Don't start a backend.
+with `pnpm run dev:web` from that worktree's root. Don't start a backend.
 Send me the exact Local URL as soon as the web server is ready, and keep it
 running while you work.
 ```
@@ -22,7 +22,7 @@ running while you work.
 
 Open **View → Use Custom Frontend…** in the desktop app. On Windows and Linux, tap **Alt** to show the menu. Paste a development server URL or a build folder path, then choose **Trust and Use**. T3 Code remembers this choice on this device.
 
-- **Live edits** — In a compatible T3 Code checkout, run `vp run dev:web` and paste the **Local** URL. React and CSS changes usually appear without a page reload. Changes outside a component can reload the whole window.
+- **Live edits** — In a compatible T3 Code checkout, run `pnpm run dev:web` and paste the **Local** URL. React and CSS changes usually appear without a page reload. Changes outside a component can reload the whole window.
 - **Built files** — Paste the full path to the folder containing `index.html`, such as `~/projects/t3code/apps/web/dist`, or choose **Browse…**. T3 Code watches the folder and reloads when the build changes.
 
 Use a checkout compatible with your desktop app and servers. The URL option requires T3 Code’s signed frontend middleware. For other build tools, use a build folder.
@@ -31,15 +31,15 @@ Use a checkout compatible with your desktop app and servers. The URL option requ
 
 Check **About T3 Code** for your installed version. If there’s a matching release tag, start your branch from that tag. The installed app supplies the desktop bridge and local server, so a newer frontend can expect features they don’t have yet. When the app updates, [bring your fork up to date](#keep-your-fork-up-to-date).
 
-Follow the [development guide](../operations/00_development.md) to set up Vite+. Start the build from the root of your checkout.
+Follow the [development guide](../operations/00_development.md) to set up Node and pnpm. Start the build from the root of your checkout.
 
 ```sh
-vp i
+pnpm i
 cd apps/web
-vp run dev:built
+pnpm run dev:built
 ```
 
-After the first build, choose **View → Use Custom Frontend…** and browse to `apps/web/dist` or paste its absolute path. Leave the command running to rebuild on edits. For a one-off build, use `vp run build`.
+After the first build, choose **View → Use Custom Frontend…** and browse to `apps/web/dist` or paste its absolute path. Leave the command running to rebuild on edits. For a one-off build, use `pnpm run build`.
 
 Keep these parts of the web app intact when customizing it.
 
@@ -63,19 +63,19 @@ conflicts you resolved before I reload.
 1. Add `https://github.com/pingdotgg/t3code.git` as the `upstream` remote if it’s missing, then run `git fetch upstream --tags`.
 2. The release tag is `v` followed by the installed version, such as `v0.1.16-nightly.20261208.5905`. If no such tag exists, stop and tell the user. Their app may be a local or preview build.
 3. Commit or set aside uncommitted work, then rebase the fork’s branch onto the tag with `git rebase <tag>`. Resolve conflicts by keeping the fork’s intent while adopting upstream’s new APIs. Never push to `upstream`.
-4. Run `vp i`, then `vp run check`, and fix any errors the rebase introduced.
-5. Rebuild the way the user runs their fork. For a build folder, run `vp run build` in `apps/web`, or restart `vp run dev:built`. The window reloads when the new `index.html` lands. For `vp run dev:web`, restart the web dev server. The window reconnects on its own.
+4. Run `pnpm i`, then `pnpm run check`, and fix any errors the rebase introduced.
+5. Rebuild the way the user runs their fork. For a build folder, run `pnpm run build` in `apps/web`, or restart `pnpm run dev:built`. The window reloads when the new `index.html` lands. For `pnpm run dev:web`, restart the web dev server. The window reconnects on its own.
 6. Report the new tag, the conflicts you resolved and anything left for the user to check.
 
 ## Use your existing T3 Connect sign-in
 
-The desktop app keeps your sign-in when you switch frontends. If your frontend has no T3 Connect settings, it uses the public settings bundled with the desktop app. This works with both `vp run dev:web` and a build folder. You can leave `.env` alone.
+The desktop app keeps your sign-in when you switch frontends. If your frontend has no T3 Connect settings, it uses the public settings bundled with the desktop app. This works with both `pnpm run dev:web` and a build folder. You can leave `.env` alone.
 
 If your fork configures its own deployment, supply the full set of Clerk and relay settings, and use a desktop build configured for that deployment too. The installed app only allows sign-in scripts from its own Clerk deployment. T3 Code keeps the two deployments separate. Older frontends need a rebuild from a version that supports desktop defaults.
 
 ## Connect over Tailscale or a LAN
 
-On the other machine, run `vp run dev:web --share` for Tailscale and use the HTTPS address of the shared web server. For a trusted LAN, run `HOST=<LAN-IP> vp run dev` from `apps/web` and use the **Network** address. Only expose a development server to people you trust. Prefer HTTPS or Tailscale. Plain HTTP leaves source code and hot reload traffic visible to the network.
+On the other machine, run `pnpm run dev:web --share` for Tailscale and use the HTTPS address of the shared web server. For a trusted LAN, run `HOST=<LAN-IP> pnpm run dev` from `apps/web` and use the **Network** address. Only expose a development server to people you trust. Prefer HTTPS or Tailscale. Plain HTTP leaves source code and hot reload traffic visible to the network.
 
 Paste the server’s root URL, without a path, pairing code or query string. Compare the fingerprint shown by T3 Code with the one printed in the development server’s terminal. Cancel if they differ. A new identity at a saved address needs your approval again.
 

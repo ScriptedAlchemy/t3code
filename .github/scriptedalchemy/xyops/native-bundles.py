@@ -21,7 +21,7 @@ def run_steps(steps, platform):
             action = action.split("@", 1)[0]
             if action == "./.github/actions/setup-ci-deps":
                 flags = shlex.split(step.get("with", {}).get("install-args", ""))
-                subprocess.run(["vp", "install", *flags], check=True)
+                subprocess.run(["pnpm", "install", *flags], check=True)
             elif action not in ("actions/checkout", "./.github/actions/drop-checkout-credentials"):
                 raise ValueError(f"Unhandled native bundles action {action}")
             continue

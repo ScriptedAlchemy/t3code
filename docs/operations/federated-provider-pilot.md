@@ -11,8 +11,8 @@ The page lists the saved releases. **Roll back** acts on the entire selection. E
 To try the [fixture](../../examples/provider-fixture), run these commands from the repository root with the [development toolchain](./00_development.md) and dependencies installed. Leave the fixture server running.
 
 ```sh
-vp run --filter @t3tools/provider-fixture build:federation
-vp run --filter @t3tools/provider-fixture serve:federation
+pnpm --filter @t3tools/provider-fixture run build:federation
+pnpm --filter @t3tools/provider-fixture run serve:federation
 ```
 
 Paste the printed URL into **Add source** or run the printed `add` command in another terminal, then check the selection. For your own plugin, substitute its release URL.
@@ -69,7 +69,7 @@ A registry is one JSON file that lists plugins. T3 Code reads it when someone op
 These commands publish the [fixture](../../examples/provider-fixture) from the repository root and serve it on this machine.
 
 ```sh
-vp run --filter @t3tools/provider-fixture build:federation
+pnpm --filter @t3tools/provider-fixture run build:federation
 mkdir -p /tmp/registry/fixture
 t3 plugins pack examples/provider-fixture/dist/federation /tmp/registry/fixture/v1 | sed -n 's/^SHA-256 //p' > /tmp/registry/sha256
 cat > /tmp/registry/registry.json <<JSON
@@ -150,7 +150,7 @@ Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, se
 Run these commands from the T3 repository root to try the reference provider. For your own provider, you need only the second command with your build directory. Choose a new output directory.
 
 ```sh
-vp run --filter @t3tools/provider-fixture build:federation
+pnpm --filter @t3tools/provider-fixture run build:federation
 t3 plugins pack examples/provider-fixture/dist/federation ./store
 ```
 
@@ -226,21 +226,21 @@ Build `example_tools` with an expose named `./read`. Put its manifest, entry and
 
 [Grok Build](../../packages/provider-cursor) (`cursor`) replaces the built-in implementation and keeps the same accounts. This development pilot pairs it with the fixture. Use an isolated checkout and the [pinned development toolchain](./00_development.md).
 
-Install dependencies with `vp install`, then build the Node and browser containers and stage both complete browser subtrees:
+Install dependencies with `pnpm install`, then build the Node and browser containers and stage both complete browser subtrees:
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture build:federation
-vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
+pnpm -r --workspace-concurrency 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture run build:federation
+pnpm --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture run stage:federation
 ```
 
 In separate terminals, keep the independent Node artifact servers running before starting T3:
 
 ```sh
-vp run --filter @t3tools/provider-cursor serve:federation
+pnpm --filter @t3tools/provider-cursor run serve:federation
 ```
 
 ```sh
-vp run --filter @t3tools/provider-fixture serve:federation
+pnpm --filter @t3tools/provider-fixture run serve:federation
 ```
 
 They bind loopback ports `3101` and `3102`. Both accept a positional port override. The pilot uses the Node manifest at the root of each server. The fixture also serves its release descriptor and both targets for URL registration.
@@ -251,7 +251,7 @@ Generate the same selection used by the packaged checks and start with an isolat
 
 ```sh
 export T3CODE_PROVIDER_PLUGINS="$(node scripts/provider-plugin-smoke-selection.ts)"
-vp run dev --home-dir /tmp/t3-provider-plugin-pilot
+pnpm run dev --home-dir /tmp/t3-provider-plugin-pilot
 ```
 
 Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Rsbuild configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
@@ -310,7 +310,7 @@ It creates an account through the real persisted settings service, then starts f
 The existing Grok Build artifact checker remains available while the Grok artifact server is running:
 
 ```sh
-vp run --filter t3 check:federation:grok \
+pnpm --filter t3 run check:federation:grok \
   --entry http://127.0.0.1:3101/mf-manifest.json
 ```
 
@@ -357,12 +357,12 @@ node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --remote-provid
 This check opens a stock package three times with one temporary home. A thread's routing plugin is available in the first launch, missing in the second and restored in the third. Stop and Decline must work without the plugin. Approval must wait for it, then start the original request once. The provider and plugin are fixtures and call no model.
 
 ```sh
-vp run --filter @t3tools/provider-fixture build:federation
-vp run --filter @t3tools/plugin-thread-context build:policy-recovery
-vp run --filter @t3tools/plugin-thread-context build:context
-vp run --filter @t3tools/plugin-thread-context build:conversation
-vp run --filter @t3tools/plugin-thread-context build:request-navigation
-vp run --filter @t3tools/plugin-thread-context build:index
+pnpm --filter @t3tools/provider-fixture run build:federation
+pnpm --filter @t3tools/plugin-thread-context run build:policy-recovery
+pnpm --filter @t3tools/plugin-thread-context run build:context
+pnpm --filter @t3tools/plugin-thread-context run build:conversation
+pnpm --filter @t3tools/plugin-thread-context run build:request-navigation
+pnpm --filter @t3tools/plugin-thread-context run build:index
 node scripts/smoke-policy-recovery.ts --executable "$APP_EXECUTABLE" --artifacts-dir policy-recovery-check
 ```
 
@@ -379,7 +379,7 @@ Web and desktop builds can load optional composer plugins independently of provi
 ```sh
 node scripts/stage-composer-federation.ts
 export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
-vp run dev --home-dir /tmp/t3-composer-plugin-pilot
+pnpm run dev --home-dir /tmp/t3-composer-plugin-pilot
 ```
 
 Use a fresh temporary home. The selection enables the layout's `frame` decorator and `compact` replacement, plus a toolbar action and a validator from a second plugin. Choose **Insert fixture draft** in an editable composer. Add `[fixture-block]` to reject a send, then remove it to allow the message. Add `[fixture-crash]` to trigger a render failure in the decorator. The editor, attachments, send controls, toolbar action and validator stay available.
@@ -608,7 +608,7 @@ Declare a tool that changes only the plugin's own data as `effects: "data"`. Age
 To check these reads from an emitted plugin, run:
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:project-reads
+pnpm --filter @t3tools/plugin-thread-context run build:project-reads
 node apps/server/scripts/check-feature-project-reads-runtime.ts
 ```
 
@@ -620,12 +620,12 @@ To try your own build, run these commands from the repository root. The packer t
 
 ```sh
 work=$(mktemp -d)
-vp run --filter @t3tools/plugin-thread-context build:federation
+pnpm --filter @t3tools/plugin-thread-context run build:federation
 node scripts/feature-plugin-smoke-selection.ts > "$work/feature.json"
 pin=$(node scripts/pack-feature-plugin.ts "$work/feature.json" examples/plugin-thread-context/dist/federation "$work/release")
 node apps/server/src/bin.ts plugins feature install "$work/release" --lock-sha256 "$pin" --base-dir "$work/home"
 node apps/server/src/bin.ts plugins feature status --base-dir "$work/home"
-vp run dev --no-seed --home-dir "$work/home"
+pnpm run dev --no-seed --home-dir "$work/home"
 ```
 
 Open a saved thread and choose **Insert thread context**. The project and thread titles appear in the draft. The server reads its installed copy, so you can move the distribution after installation.
@@ -689,21 +689,21 @@ Use the environment-based pilot to develop against a running artifact server. An
 Build the feature containers and stage the browser files from the repository root.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:federation
+pnpm --filter @t3tools/plugin-thread-context run build:federation
 node scripts/stage-feature-federation.ts
 ```
 
 Serve the Node artifact in a separate terminal.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context serve:federation
+pnpm --filter @t3tools/plugin-thread-context run serve:federation
 ```
 
 Select the paired release before launching the web app and server with a fresh home directory.
 
 ```sh
 export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts)"
-vp run dev --home-dir /tmp/t3-feature-plugin-pilot
+pnpm run dev --home-dir /tmp/t3-feature-plugin-pilot
 ```
 
 The action uses labels saved on the connected environment. It needs no model or provider credentials.
@@ -719,7 +719,7 @@ The Nightly workflow uses the packaged CLI to install a pinned TLA-ts release an
 The pull request check packages and installs both local thread-context releases alongside a provider fixture. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context build:federation
+pnpm -r --workspace-concurrency 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context run build:federation
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-federation.ts
 cd apps/web
@@ -734,7 +734,7 @@ The packaged Linux checks use `--feature-plugins` for a matching release, `--fea
 This check loads two built plugins into one host: one routes messages and one continues finished runs. It needs no provider account.
 
 ```sh
-(cd examples/plugin-thread-context && vp exec rslib build --config rslib.policy-composition-node.config.ts)
+(cd examples/plugin-thread-context && pnpm exec rslib build --config rslib.policy-composition-node.config.ts)
 node apps/server/scripts/check-policy-composition.ts
 ```
 
@@ -789,7 +789,7 @@ Run the format 29 Node example from the repository root. It serves the emitted a
 The example builds into `examples/plugin-thread-context/dist/thread-policy/node`. The [paired release](#install-a-paired-release) requires exactly `node` and `web` under `dist/federation`. If you built the policy example there with an older checkout, start with a clean build directory before rebuilding the paired release.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:thread-policy
+pnpm --filter @t3tools/plugin-thread-context run build:thread-policy
 node apps/server/scripts/check-thread-policy-runtime.ts
 ```
 
@@ -800,7 +800,7 @@ The check binds the review kind, changes its configuration and forks a thread wi
 Run the format 29 Node fixture from the repository root. It serves its own artifact on loopback and uses a temporary SQLite database. The check closes both resources on exit.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:thread-routing
+pnpm --filter @t3tools/plugin-thread-context run build:thread-routing
 node apps/server/scripts/check-thread-routing-runtime.ts
 ```
 
@@ -818,7 +818,7 @@ loopback port. The check uses a temporary SQLite database and leaves provider
 workers off.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:thread-continuation
+pnpm --filter @t3tools/plugin-thread-context run build:thread-continuation
 node apps/server/scripts/check-thread-continuation-runtime.ts
 ```
 
@@ -843,7 +843,7 @@ raises it. A new user run starts a new chain.
 The format 29 controls fixture calls `useFeatureClient().threadPolicy` from the composer. Run this opt-in check from the repository root with Chromium installed.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:thread-policy-web
+pnpm --filter @t3tools/plugin-thread-context run build:thread-policy-web
 node scripts/stage-feature-federation.ts --thread-policy
 (cd apps/web && pnpm exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1 test/feature-thread-policy.browser.test.tsx)
 (cd apps/server && pnpm exec rs test run --pool.maxWorkers=1 src/orchestration-v2/ThreadPolicyCommand.test.ts)
@@ -858,7 +858,7 @@ The transaction example pairs a format 29 Node release with a composer action. I
 Run these checks from the repository root with the workspace dependencies installed.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/plugin-thread-context build:federation
+pnpm -r --workspace-concurrency 1 --filter @t3tools/plugin-thread-context run build:federation
 node scripts/stage-feature-federation.ts
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-transaction-runtime.ts
@@ -896,8 +896,8 @@ A format 24 or later release can list a domain command in `tools` with `access: 
 Build both releases and load the emitted artifacts together in a temporary installation.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:federation
-vp run --filter @t3tools/plugin-thread-context build:index
+pnpm --filter @t3tools/plugin-thread-context run build:federation
+pnpm --filter @t3tools/plugin-thread-context run build:index
 node apps/server/scripts/check-feature-index-runtime.ts
 node scripts/stage-feature-federation.ts --index
 (cd apps/web && pnpm exec rs test run -c test/feature-ui.rstack.config.ts test/feature-index.browser.test.tsx)
@@ -922,7 +922,7 @@ The Node check loads both releases in one host and recovers a ready checkpoint f
 The packaged Linux pilot builds with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and checks scoring in its own launch with `--feature-scoring-smoke`. The transaction check runs in a separate launch because each one expects a single settled task. The smoke runner seeds a pending checkpoint task in a disposable copy of the launch database and configures a loopback text generator with a fixture key. The packaged worker must send one request with the committed answer, save 87/100 with trigger and completion receipts, and publish a scoring notice. The composer must read the saved score while keeping the draft, attachment and submit control. Look for `scoring/feature-scoring.json` and the before and after screenshots in the `federated-provider-packaged-linux` artifact.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:federation
+pnpm --filter @t3tools/plugin-thread-context run build:federation
 node scripts/stage-feature-federation.ts
 node apps/server/scripts/check-feature-scoring-runtime.ts
 cd apps/web
@@ -942,7 +942,7 @@ Disabling a feature, removing it or losing its artifact preserves the document a
 Run these commands at the repository root. They build separate format 29 Node containers for an optional project note and a required project policy.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:context
+pnpm --filter @t3tools/plugin-thread-context run build:context
 node apps/server/scripts/check-feature-context-runtime.ts
 ```
 
@@ -959,7 +959,7 @@ A format 29 feature release can declare `browser.toolbar`, `browser.menu` and `b
 Build the [browser toolbar fixture](../../examples/plugin-browser-action) and run it in Chromium:
 
 ```sh
-vp run --filter @t3tools/plugin-browser-action build:federation
+pnpm --filter @t3tools/plugin-browser-action run build:federation
 cd apps/web
 pnpm exec rs test run -c test/browser-toolbar.rstack.config.ts
 ```
@@ -1021,7 +1021,7 @@ To package a vault, put its release in `vault.json` beside `node/`. There is no 
 result with the digest that `pack` prints:
 
 ```sh
-vp run --filter @t3tools/secret-provider-fixture build:federation
+pnpm --filter @t3tools/secret-provider-fixture run build:federation
 t3 plugins pack examples/secret-provider-fixture/dist/federation ./vault
 t3 plugins vault install ./vault --lock-sha256 "$TRUSTED_LOCK_SHA256" --base-dir <disposable-home>
 ```
@@ -1032,7 +1032,7 @@ needs the variable. T3 versions without `t3 plugins vault` ignore the installed 
 Build and exercise the independent vault fixture with:
 
 ```sh
-vp run --filter @t3tools/secret-provider-fixture build:federation
+pnpm --filter @t3tools/secret-provider-fixture run build:federation
 node apps/server/scripts/check-federated-secret-provider.ts
 ```
 
@@ -1041,7 +1041,7 @@ through selected, disabled, missing, incompatible and restored artifacts.
 
 ### 1Password Node artifact
 
-Build with `vp run --filter @t3tools/secret-provider-onepassword build:federation` and serve the
+Build with `pnpm --filter @t3tools/secret-provider-onepassword run build:federation` and serve the
 contents of `packages/secret-provider-onepassword/dist/federation/node` from a trusted artifact
 host. Use the manifest URL to generate the release selection before starting the server.
 
@@ -1075,7 +1075,7 @@ To check a real vault, make a test item with a field that holds exactly
 one field:
 
 ```sh
-vp run --filter @t3tools/secret-provider-onepassword build:federation
+pnpm --filter @t3tools/secret-provider-onepassword run build:federation
 node apps/server/scripts/check-live-vault.ts --account my.1password.com --reference 'op://Private/T3 canary/credential'
 ```
 
@@ -1183,7 +1183,7 @@ The result can carry a `message` for the user and `close: true` to leave the scr
 
 Hosts that predate `screens`, `confirm` or the environment scope refuse the whole release. Older clients leave out a plugin whose operations or commands use a scope they do not know. They skip a `command` item.
 
-Build the example with `vp run --filter @t3tools/plugin-thread-context build:archive`.
+Build the example with `pnpm --filter @t3tools/plugin-thread-context run build:archive`.
 
 ## Native mobile UI releases
 
@@ -1198,7 +1198,7 @@ The `server.read.v1` capability lets a page call `useNativePage().readServer(ope
 To prove that bridge in the real app, build the Node release and run the device check against a disposable booted device with a freshly installed dev client. It starts its own server, reads from threads in two projects, then stops the server and expects the open page to report `unavailable`.
 
 ```sh
-(cd examples/plugin-thread-context && vp exec rslib build --config rslib.node.config.ts)
+(cd examples/plugin-thread-context && pnpm exec rslib build --config rslib.node.config.ts)
 node scripts/check-native-federation-device.ts --server-read \
   --platform ios --device SIMULATOR_UDID --out /tmp/t3-native-server-read
 ```
@@ -1222,7 +1222,7 @@ Serve the complete platform output from a trusted HTTPS origin (HTTP loopback wo
 
 ```sh
 cd apps/mobile
-vp run bundle:federation --platform ios \
+pnpm run bundle:federation --platform ios \
   --bundle-output ../../artifacts/native-host/main.jsbundle \
   --assets-dest ../../artifacts/native-host/assets
 ```

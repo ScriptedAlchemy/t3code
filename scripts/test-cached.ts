@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { testClient } from "../infra/task-cache/src/testClient.ts";
 import { matchesTestPath, readRunSummary } from "./lib/cached-tests.ts";
 import { listTestFiles } from "./lib/sharded-tests.ts";
 
@@ -28,7 +29,7 @@ const { values, positionals } = NodeUtil.parseArgs({
 });
 if (values.help) {
   console.log(
-    "vp run test:cached [--group-size 1] [--concurrency 1] [--shard index/count] [--uncached file] [test files or directories]",
+    "pnpm run test:cached [--group-size 1] [--concurrency 1] [--shard index/count] [--uncached file] [test files or directories]",
   );
   process.exit(0);
 }
@@ -82,8 +83,8 @@ function runCachedTests(requestFile: string) {
   const env = { ...process.env, T3_CACHED_TESTS_FILE: requestFile };
   const started = performance.now();
   const result = NodeChildProcess.spawnSync(
-    NodePath.join(root, "node_modules/.bin/vp"),
-    ["run", "--concurrency-limit", String(concurrency), "test-cache"],
+    process.execPath,
+    [testClient, "run", "--concurrency-limit", String(concurrency), "test-cache"],
     {
       cwd: root,
       env,
@@ -119,8 +120,8 @@ function runCachedTests(requestFile: string) {
         console.log(`Verifying cached result without cache: ${task.task_name}`);
         const start = performance.now();
         const audit = NodeChildProcess.spawnSync(
-          NodePath.join(root, "node_modules/.bin/vp"),
-          ["run", "--no-cache", "--remote-cache", "off", task.task_name],
+          process.execPath,
+          [testClient, "run", "--no-cache", "--remote-cache", "off", task.task_name],
           { cwd: root, env, stdio: "inherit" },
         );
         if (audit.error) throw audit.error;

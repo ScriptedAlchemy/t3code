@@ -768,7 +768,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
 
   yield* Effect.service(ChildProcessSpawner.ChildProcessSpawner).pipe(
     Effect.flatMap((spawner) =>
-      spawner.spawn(ChildProcess.make("vp", ["fmt", generatedDir, "--write"])),
+      spawner.spawn(ChildProcess.make("oxfmt", [generatedDir, "--write"])),
     ),
     Effect.flatMap((child) => child.exitCode),
     Effect.tap((code) =>
@@ -776,7 +776,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
         ? Effect.void
         : Effect.fail(
             new GeneratorError({
-              detail: `vp fmt failed with exit code ${code}`,
+              detail: `pnpm exec oxfmt failed with exit code ${code}`,
             }),
           ),
     ),

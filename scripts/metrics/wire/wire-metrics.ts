@@ -81,7 +81,7 @@ const runVitestSuite = Effect.fn("wireMetrics.runVitestSuite")(function* (input:
       ),
     );
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const command = ChildProcess.make("vp", ["test", "run", input.testFile], {
+  const command = ChildProcess.make("pnpm", ["exec", "rs", "test", "run", input.testFile], {
     cwd: repoRoot,
     env: input.extraEnv,
     extendEnv: true,
@@ -260,9 +260,9 @@ const wireMetricsCommand = Command.make("wire-metrics").pipe(
     `Measure and compare T3 Code wire bytes (RX + TX) and client wire efficiency.
 
 Examples:
-  vp run report:wire run --out /tmp/wire-before.json
-  vp run report:wire run --only server --out /tmp/server-wire.json
-  vp run report:wire compare /tmp/wire-before.json /tmp/wire-after.json`,
+  pnpm run report:wire run --out /tmp/wire-before.json
+  pnpm run report:wire run --only server --out /tmp/server-wire.json
+  pnpm run report:wire compare /tmp/wire-before.json /tmp/wire-after.json`,
   ),
   Command.withSubcommands([runCommand, compareCommand, summaryCommand]),
 );

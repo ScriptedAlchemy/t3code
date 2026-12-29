@@ -32,8 +32,8 @@ npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/tools" "pnpm@$pnpm_versi
 export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
 pnpm install --frozen-lockfile --filter @t3tools/monorepo --filter @t3tools/mobile... \
   --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
-(cd scripts && vp exec rs test run -c ../rstack.config.ts mobile-behavior)
-(cd examples/plugin-thread-context && vp exec rslib build --config rslib.node.config.ts)
+(cd scripts && pnpm exec rs test run -c ../rstack.config.ts mobile-behavior)
+(cd examples/plugin-thread-context && pnpm exec rslib build --config rslib.node.config.ts)
 
 # Prepared clients are stored under a digest of their native inputs.
 clients="$XYOPS_CACHE/native-clients-$xcode_build"

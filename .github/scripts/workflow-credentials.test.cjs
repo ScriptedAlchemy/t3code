@@ -21,9 +21,7 @@ function jobs(path) {
 
 const steps = (block) => block.split(/^ {4,6}- /m).slice(1);
 const runsProjectCode = (block) =>
-  /setup-vp@|setup-ci-deps|eas-local-build|expo-github-action|\b(?:vp|pnpm|npm|npx|eas) /.test(
-    block,
-  );
+  /setup-ci-deps|eas-local-build|expo-github-action|\b(?:pnpm|npm|npx|eas) /.test(block);
 
 test("the web preview gives the Vercel token to the deploy step only, after an install without lifecycle scripts", () => {
   const deploy = jobs("workflows/web-preview.yml").deploy;
@@ -31,7 +29,7 @@ test("the web preview gives the Vercel token to the deploy step only, after an i
   const withSecrets = steps(deploy).filter((step) => step.includes("secrets."));
   assert.equal(withSecrets.length, 1);
   assert.match(withSecrets[0], /name: Deploy preview/);
-  assert.match(deploy, /run-install: \|\n {12}args:\n {14}- --ignore-scripts\n/);
+  assert.match(deploy, /install-args: --ignore-scripts /);
 });
 
 const mobileWorkflows = [

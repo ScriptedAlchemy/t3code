@@ -29,7 +29,7 @@ function runStep(script, stdout, exitCode = 0) {
       "bash",
       [
         "-c",
-        'vp() { printf "%s\\n" "$FIXTURE_STDOUT"; return "$FIXTURE_EXIT"; }\n' +
+        'pnpm() { printf "%s\\n" "$FIXTURE_STDOUT"; return "$FIXTURE_EXIT"; }\n' +
           'curl() { printf \'{"id":"fixture-project","stargazers_count":1}\\n\'; }\n' +
           script.replace(/^          /gm, "").replace(/\$\{\{.*?\}\}/g, "fixture"),
       ],

@@ -20,11 +20,13 @@ on:
       - pnpm-workspace.yaml
       - third-party-licenses.config.json
       - tsconfig*.json
-      - vite.config.ts
+      - oxlint.config.ts
+      - oxfmt.config.ts
       - patches/**
       - apps/server/package.json
       - apps/server/tsconfig.json
-      - apps/server/vite.config.ts
+      - apps/server/rslib.config.ts
+      - apps/server/tsdown.config.ts
       - scripts/check-project-index-search.ts
       - scripts/mobile-behavior/environment.ts
       - apps/server/scripts/check-live-vault.ts
@@ -163,7 +165,7 @@ on:
       - apps/web/src/components/settings/providerStatus*
       - apps/web/src/components/settings/Secret*
       - apps/web/src/connection/runtime.ts
-      - apps/web/src/vite-env.d.ts
+      - apps/web/src/rsbuild-env.d.ts
       - apps/web/test/federation*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
@@ -186,7 +188,7 @@ on:
       - apps/web/test/render.tsx
       - apps/desktop/**
       - packages/client-runtime/package.json
-      - packages/client-runtime/vite.config.ts
+      - packages/client-runtime/rstack.config.ts
       - packages/client-runtime/src/operations/commands*
       - packages/client-runtime/src/providerClients*
       - packages/client-runtime/src/providerPlugins*
@@ -279,7 +281,7 @@ jobs:
       - name: Drop checkout credentials
         uses: ./.github/actions/drop-checkout-credentials
 
-      # Uses the repository's Node, pnpm, and Vite+ pins without changing install policy.
+      # Uses the repository's Node and pnpm pins without changing install policy.
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
@@ -287,7 +289,7 @@ jobs:
 
       - name: Check the affected packages
         run: >-
-          vp exec effect-tsgo vp check --no-fmt
+          pnpm exec effect-tsgo oxlint --config oxlint.config.ts --type-aware --type-check
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
           examples/plugin-thread-context examples/plugin-browser-action packages/contracts
           evals/mcp-tool-use
@@ -296,20 +298,20 @@ jobs:
           scripts/pack-feature-plugin.ts scripts/pack-provider-plugin.ts scripts/provider-plugin-smoke-selection.ts scripts/smoke-policy-recovery.ts
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-thread-context build:federation
+        run: pnpm -r --no-sort --workspace-concurrency 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-thread-context run build:federation
 
       - name: Check the repository models and their counterexamples
-        run: vp exec rs test run scripts/tla.test.ts
+        run: pnpm exec rs test run scripts/tla.test.ts
 
       - name: Verify provider context from two independent Node plugins
         run: |
-          vp run --filter @t3tools/plugin-thread-context build:context
+          pnpm --filter @t3tools/plugin-thread-context run build:context
           node apps/server/scripts/check-feature-context-runtime.ts
 
       - name: Check feature tool discovery and recorded results offline
         working-directory: evals
         run: |
-          vp exec rs test run -c ../rstack.config.ts --pool.maxWorkers=1 mcp-tool-use
+          pnpm exec rs test run -c ../rstack.config.ts --pool.maxWorkers=1 mcp-tool-use
           cases=mcp-tool-use/cases/federated-features.ndjson
           node mcp-tool-use/run.ts --cases "$cases" --dry-run > /dev/null
           node mcp-tool-use/run.ts --cases "$cases" --model gpt-6.3-astra --dry-run > /dev/null
@@ -319,7 +321,7 @@ jobs:
         run: node apps/server/scripts/check-peekaboo-companion.ts
 
       - name: Stage the complete browser artifact subtree
-        run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
+        run: pnpm --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture run stage:federation
 
       - name: Stage composer UI artifacts
         run: node scripts/stage-composer-federation.ts
@@ -330,33 +332,33 @@ jobs:
           diff -r examples/plugin-thread-context/dist/federation/web apps/web/public/federation/thread-context
           test ! -e apps/web/public/federation/index-progress
 
-          vp run --filter @t3tools/plugin-thread-context build:index
+          pnpm --filter @t3tools/plugin-thread-context run build:index
           node scripts/stage-feature-federation.ts --index
           diff -r examples/plugin-thread-context/dist/index/web apps/web/public/federation/index-progress
 
       - name: Build and stage the independent thread policy controls
         run: |
-          vp run --filter @t3tools/plugin-thread-context build:thread-policy-web
+          pnpm --filter @t3tools/plugin-thread-context run build:thread-policy-web
           node scripts/stage-feature-federation.ts --thread-policy
 
       - name: Test plugin release compatibility and ownership
-        run: vp run --filter @t3tools/plugin-api test
+        run: pnpm --filter @t3tools/plugin-api run test
 
       - name: Verify durable thread continuations across SQLite restarts
         run: |
-          vp run --filter @t3tools/plugin-thread-context build:thread-continuation
+          pnpm --filter @t3tools/plugin-thread-context run build:thread-continuation
           node apps/server/scripts/check-thread-continuation-runtime.ts
           cd apps/server
-          vp exec rs test run --pool.maxWorkers=1 src/plugins/ThreadPolicyContinuationStore.test.ts src/orchestration-v2/ThreadContinuation.integration.test.ts
+          pnpm exec rs test run --pool.maxWorkers=1 src/plugins/ThreadPolicyContinuationStore.test.ts src/orchestration-v2/ThreadContinuation.integration.test.ts
 
       - name: Test the 1Password CLI driver and reference validation
         working-directory: packages/secret-provider-onepassword
-        run: vp exec rs test run -c ../../rstack.config.ts --pool.maxWorkers=1
+        run: pnpm exec rs test run -c ../../rstack.config.ts --pool.maxWorkers=1
 
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server
         run: >-
-          vp exec rs test run --pool.maxWorkers=2
+          pnpm exec rs test run --pool.maxWorkers=2
           src/provider/ProviderDriverCatalog.test.ts
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
@@ -401,14 +403,14 @@ jobs:
       - name: Verify emitted Node services in both cold load orders
         timeout-minutes: 3
         run: |
-          vp run --filter @t3tools/plugin-thread-context build:node-services
+          pnpm --filter @t3tools/plugin-thread-context run build:node-services
           node apps/server/scripts/check-feature-services-runtime.ts --order forward
           node apps/server/scripts/check-feature-services-runtime.ts --order reverse
 
       - name: Verify worktree and pull request reads from an emitted plugin
         timeout-minutes: 3
         run: |
-          vp run --filter @t3tools/plugin-thread-context build:project-reads
+          pnpm --filter @t3tools/plugin-thread-context run build:project-reads
           node apps/server/scripts/check-feature-project-reads-runtime.ts
 
       - name: Verify emitted worker crash recovery, unload, restart, project move and process cleanup
@@ -418,7 +420,7 @@ jobs:
       - name: Test delegated Stop and provider recovery
         working-directory: apps/server
         run: >-
-          vp exec rs test run --pool.maxWorkers=1
+          pnpm exec rs test run --pool.maxWorkers=1
           src/orchestration-v2/EffectOutbox.test.ts
           src/orchestration-v2/EffectWorker.test.ts
           src/orchestration-v2/ProjectionRecovery.test.ts
@@ -428,7 +430,7 @@ jobs:
       - name: Test thread policy binding and dispatch
         working-directory: apps/server
         run: >-
-          vp exec rs test run --pool.maxWorkers=1
+          pnpm exec rs test run --pool.maxWorkers=1
           src/plugins/ThreadPolicyRegistry.test.ts
           src/plugins/DomainProjectionRollback.test.ts
           src/orchestration-v2/ThreadPolicy.integration.test.ts
@@ -442,7 +444,7 @@ jobs:
       - name: Test the shared client catalog
         working-directory: packages/client-runtime
         run: >-
-          vp exec rs test run --pool.maxWorkers=2
+          pnpm exec rs test run --pool.maxWorkers=2
           src/providerClients.test.ts
           src/providerStatus.test.ts
           src/providerPlugins.test.ts
@@ -456,12 +458,12 @@ jobs:
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
-        run: vp exec rs test run -c ../rstack.config.ts lib/third-party-licenses.test.ts --pool.maxWorkers=1
+        run: pnpm exec rs test run -c ../rstack.config.ts lib/third-party-licenses.test.ts --pool.maxWorkers=1
 
       - name: Test browser bootstrap and unavailable remotes
         working-directory: apps/web
         run: >-
-          vp exec rs test run --project unit --pool.maxWorkers=2
+          pnpm exec rs test run --project unit --pool.maxWorkers=2
           src/federation/providerClients.test.ts
           src/federation/uiPlugins.test.ts
           src/federation/featurePlugins.test.ts
@@ -476,7 +478,7 @@ jobs:
       - name: Verify the changed composer still compiles with React Compiler
         working-directory: apps/web
         run: >-
-          vp exec rs test run --project unit --pool.maxWorkers=1
+          pnpm exec rs test run --project unit --pool.maxWorkers=1
           src/reactCompilerCoverage.test.ts
           -t 'ChatComposer|ComposerExtensionSurface|federation/(ui|feature)'
 
@@ -492,52 +494,52 @@ jobs:
         run: |
           node apps/server/scripts/check-browser-credential.ts
           cd apps/server
-          vp exec rs test run --pool.maxWorkers=1 src/preview/ServerBrowser.test.ts -t "fills only the field"
+          pnpm exec rs test run --pool.maxWorkers=1 src/preview/ServerBrowser.test.ts -t "fills only the field"
 
       - name: Verify provider settings and discovery against connected environments
         working-directory: apps/web
         timeout-minutes: 5
         run: >-
-          vp exec rs test run --project browser --pool.maxWorkers=1
+          pnpm exec rs test run --project browser --pool.maxWorkers=1
           src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
 
       - name: Verify scoped services between independent web artifacts
         timeout-minutes: 5
         run: |
-          (cd examples/plugin-thread-context && vp exec rslib build --config rslib.web-services.config.ts)
+          (cd examples/plugin-thread-context && pnpm exec rslib build --config rslib.web-services.config.ts)
           cd apps/web
-          vp exec rs test run --project browser --pool.maxWorkers=1 src/federation/featureClient.services.browser.test.tsx
-          vp exec rs test run -c test/feature-web-services.rstack.config.ts
+          pnpm exec rs test run --project browser --pool.maxWorkers=1 src/federation/featureClient.services.browser.test.tsx
+          pnpm exec rs test run -c test/feature-web-services.rstack.config.ts
 
       - name: Load the real browser artifact in Chromium
         working-directory: apps/web
         timeout-minutes: 3
-        run: vp exec rs test run -c test/federation.rstack.config.ts
+        run: pnpm exec rs test run -c test/federation.rstack.config.ts
 
       - name: Build the browser toolbar fixture
-        run: vp run --filter @t3tools/plugin-browser-action build:federation
+        run: pnpm --filter @t3tools/plugin-browser-action run build:federation
 
       - name: Run the emitted toolbar actions in Chromium
         working-directory: apps/web
         timeout-minutes: 3
-        run: vp exec rs test run -c test/browser-toolbar.rstack.config.ts
+        run: pnpm exec rs test run -c test/browser-toolbar.rstack.config.ts
 
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web
         timeout-minutes: 5
-        run: vp exec rs test run -c test/composer-ui.rstack.config.ts --pool.maxWorkers=1
+        run: pnpm exec rs test run -c test/composer-ui.rstack.config.ts --pool.maxWorkers=1
 
       - name: Use the host hooks from emitted plugins and a nested remote
         working-directory: apps/web
         timeout-minutes: 5
-        run: vp exec rs test run -c test/plugin-host.rstack.config.ts
+        run: pnpm exec rs test run -c test/plugin-host.rstack.config.ts
 
       - name: Verify keyboard request navigation in the composer and timeline
         working-directory: apps/web
         timeout-minutes: 5
         run: >-
-          vp exec rs test run --project browser --pool.maxWorkers=1
+          pnpm exec rs test run --project browser --pool.maxWorkers=1
           src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx
           src/components/chat/MessagesTimeline.browser.test.tsx
           src/components/plugins/workspaceRuntimeRequests.browser.test.tsx
@@ -547,7 +549,7 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 5
         run: >-
-          vp exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1
+          pnpm exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1
           test/feature-ui.browser.test.tsx
           test/feature-layout.browser.test.tsx
           test/feature-defaults.browser.test.tsx
@@ -561,7 +563,7 @@ jobs:
 
       - name: Recover a policy change through the emitted composer controls
         working-directory: apps/web
-        run: vp exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1 test/feature-thread-policy.browser.test.tsx
+        run: pnpm exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1 test/feature-thread-policy.browser.test.tsx
 
       - name: Upload thread policy controls before and after recovery
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -584,7 +586,7 @@ jobs:
       - name: Match emitted plugin MCP observations to authorized viewer frames
         timeout-minutes: 3
         run: |
-          vp run --filter @t3tools/plugin-thread-context build:preview
+          pnpm --filter @t3tools/plugin-thread-context run build:preview
           node apps/server/scripts/check-feature-preview-runtime.ts
           # The opt-in exact-window path, against a disposable fake CLI: no Mac, display or permission.
           T3_PEEKABOO_PROOF_FAKE_CLI=1 node apps/server/scripts/check-feature-preview-runtime.ts
@@ -593,16 +595,16 @@ jobs:
       - name: Verify the emitted Node thread policy across SQLite reopens
         timeout-minutes: 3
         run: |
-          vp run --filter @t3tools/plugin-thread-context build:thread-policy
+          pnpm --filter @t3tools/plugin-thread-context run build:thread-policy
           node apps/server/scripts/check-thread-policy-runtime.ts
 
       - name: Verify policy routing and atomic delegated work
         timeout-minutes: 5
         run: |
-          vp run --filter @t3tools/plugin-thread-context build:thread-routing
+          pnpm --filter @t3tools/plugin-thread-context run build:thread-routing
           node apps/server/scripts/check-thread-routing-runtime.ts
           cd apps/server
-          vp exec rs test run --pool.maxWorkers=1 src/orchestration-v2/ThreadRouting.integration.test.ts
+          pnpm exec rs test run --pool.maxWorkers=1 src/orchestration-v2/ThreadRouting.integration.test.ts
 
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3
@@ -615,7 +617,7 @@ jobs:
       - name: Compose two built policy plugins and recover them after SIGKILL
         timeout-minutes: 3
         run: |
-          (cd examples/plugin-thread-context && vp exec rslib build --config rslib.policy-composition-node.config.ts)
+          (cd examples/plugin-thread-context && pnpm exec rslib build --config rslib.policy-composition-node.config.ts)
           node apps/server/scripts/check-policy-composition.ts
 
       - name: Register an independent provider and retain its account across restarts
@@ -639,8 +641,8 @@ jobs:
           git archive "$revision" -- . ':(exclude).repos' ':(exclude)apps/mobile/modules/t3-terminal/Vendor/**/*.a' | tar -x -C "$previous"
           (
             cd "$previous"
-            vp install --frozen-lockfile --filter=t3... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts...
-            vp run --filter @t3tools/provider-fixture build:federation
+            pnpm install --frozen-lockfile --filter=t3... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts...
+            pnpm --filter @t3tools/provider-fixture run build:federation
           )
           checker=apps/server/scripts/check-provider-federation.ts
           cp "$checker" "$previous/$checker"
@@ -746,17 +748,17 @@ jobs:
             libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick xvfb xauth
 
       - name: Ensure Electron runtime is installed
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: pnpm --filter @t3tools/desktop run ensure:electron
 
       - name: Build the fixture artifacts
         if: matrix.variant == 'stock'
         run: |
-          vp run --filter @t3tools/provider-fixture build:federation
-          vp run --filter @t3tools/plugin-thread-context build:policy-recovery
-          vp run --filter @t3tools/plugin-thread-context build:context
-          vp run --filter @t3tools/plugin-thread-context build:conversation
-          vp run --filter @t3tools/plugin-thread-context build:request-navigation
-          vp run --filter @t3tools/plugin-thread-context build:index
+          pnpm --filter @t3tools/provider-fixture run build:federation
+          pnpm --filter @t3tools/plugin-thread-context run build:policy-recovery
+          pnpm --filter @t3tools/plugin-thread-context run build:context
+          pnpm --filter @t3tools/plugin-thread-context run build:conversation
+          pnpm --filter @t3tools/plugin-thread-context run build:request-navigation
+          pnpm --filter @t3tools/plugin-thread-context run build:index
           companion="$PWD/examples/plugin-thread-context/dist/index-companion"
           echo 'T3CODE_DESKTOP_INDEX_FIXTURE=true' >> "$GITHUB_ENV"
           printf 'INDEX_PIN=%s\n' "$(sha256sum "$companion/federation-artifacts.json" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
@@ -764,8 +766,8 @@ jobs:
       - name: Build and stage the federation artifacts
         if: matrix.variant == 'packaged'
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context build:federation
-          vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
+          pnpm -r --no-sort --workspace-concurrency 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context run build:federation
+          pnpm --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture run stage:federation
           node scripts/stage-composer-federation.ts
           node scripts/stage-feature-federation.ts
 

@@ -7,7 +7,7 @@ import {
   modelFile,
   type CatalogData,
 } from "@handy-computer/models";
-import { format } from "vite-plus/fmt";
+import { format } from "oxfmt";
 
 // ASR architectures registered in transcribe.cpp v0.6.0's src/transcribe-arch.cpp.
 const ASR_FAMILIES = new Set([

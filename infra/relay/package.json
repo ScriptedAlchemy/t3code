@@ -39,7 +39,6 @@
     "@types/node": "catalog:",
     "drizzle-kit": "1.0.0-rc.5",
     "effect-rstest": "catalog:",
-    "pg": "catalog:",
-    "vite": "catalog:"
+    "pg": "catalog:"
   }
 }

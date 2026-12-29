@@ -1,6 +1,6 @@
 /**
  * Linear's GraphQL API, signed with the API key saved in Settings. The operations live in
- * `LinearApi.graphql` and their client is generated (`vp run generate`). A rate-limit refusal
+ * `LinearApi.graphql` and their client is generated (`pnpm run generate`). A rate-limit refusal
  * arrives as HTTP 429 or as a `RATELIMITED` GraphQL error on a 400; both map to `rate-limited`.
  */
 import * as Clock from "effect/Clock";

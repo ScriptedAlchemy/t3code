@@ -61,7 +61,7 @@ export const checkCatalogs = Effect.fn("i18nCheck")(function* (apps: ReadonlyArr
   if (failed) {
     if (drifted) {
       yield* Console.error(
-        "\nIf catalogs drifted, run `vp run i18n:generate` in the app and translate any new keys.",
+        "\nIf catalogs drifted, run `pnpm run i18n:generate` in the app and translate any new keys.",
       );
     }
     yield* Effect.sync(() => (process.exitCode = 1));

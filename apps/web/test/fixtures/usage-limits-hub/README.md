@@ -20,7 +20,7 @@ its usage unreadable, so Limits leaves it out.
 1. Start a dev server with empty provider homes, so local logins add no accounts:
 
    ```sh
-   CODEX_HOME=$(mktemp -d) CLAUDE_CONFIG_DIR=$(mktemp -d) vp run dev
+   CODEX_HOME=$(mktemp -d) CLAUDE_CONFIG_DIR=$(mktemp -d) pnpm run dev
    ```
 
 2. Write `state.json` as `{"scenario": "A", "n0": 1792515540000}`. That `n0` is 2026-10-20T16:59:00Z, the instant every published capture uses. Then start the hub:

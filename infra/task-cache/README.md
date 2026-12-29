@@ -6,9 +6,11 @@ The Worker uses Effect services for request handling, developer authentication, 
 
 Vite+ 1.3 includes an experimental remote client even though its TypeScript configuration and CLI help omit it. The native client reads `run.cache.remote.url`, `VP_REMOTE_CACHE_URL`, and `VP_REMOTE_CACHE`. An opt-in Node preload patches the Vite+ JavaScript entrypoint in memory and invokes an optional repository hook before and after the native task runner. The global executable and PATH are unchanged. Vite config loads saved credentials into its in-memory remote URL, and the hook selects the native cache mode and exports task summaries. Saved credentials are never exported into task environments. Normal dependency installs do not patch Vite+. The hook is installed only by explicit maintainer setup or our own CI; without credentials it does not collect or queue telemetry.
 
+The fork keeps the native client in this package. Only the compatibility cache tasks remain in the root Vite config.
+
 ## Deploy
 
-Install dependencies with `vp install`, then authenticate with Alchemy's Cloudflare profile. Alternatively, provide `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` through your environment. Alchemy stores deployment state remotely with `Cloudflare.state()`. Its secrets are sealed with the KMS key from [`infra/state-key`](../state-key/README.md), so deploying also needs AWS credentials for that key (`aws sso login`).
+Install dependencies with `pnpm install`, then authenticate with Alchemy's Cloudflare profile. Alternatively, provide `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` through your environment. Alchemy stores deployment state remotely with `Cloudflare.state()`. Its secrets are sealed with the KMS key from [`infra/state-key`](../state-key/README.md), so deploying also needs AWS credentials for that key (`aws sso login`).
 
 ```sh
 cd infra/task-cache
@@ -45,11 +47,11 @@ Our repository’s CI explicitly installs the Vite+ hook. Same-repository PRs ta
 
 ```sh
 node infra/task-cache/scripts/smoke.ts
-vp run --filter @t3tools/task-cache test
-vp run check
+pnpm --filter @t3tools/task-cache run test
+pnpm run test:cached --verify-hits 1 apps/server/scripts/cliExecutableTarget.test.ts
 ```
 
-The smoke check uploads a unique fixture, restores its output into a cold second directory, changes its input, and confirms recomputation. It also checks that anonymous reads and uploads are rejected. Cacheable commands must run through `vp run`; direct `pnpm exec rs test` or `vp check` invocations do not use this cache.
+The smoke check uploads a unique fixture, restores its output into a cold second directory, changes its input, and confirms recomputation. It also checks that anonymous reads and uploads are rejected. Only the explicit `test:cached` command and this smoke check use the upstream native protocol client. Ordinary builds, checks and tests run independently of it.
 
 ## Native clients
 
@@ -60,13 +62,13 @@ The smoke check uploads a unique fixture, restores its output into a cold second
 - Vite Task separates operating systems and CPU architectures. macOS results do not satisfy Linux CI; Linux developer machines can populate compatible CI results.
 - Each execution key keeps its most recent results (eight in our deployment, the scope's `entries_per_key`), and a fetch returns them all as candidates. Older results are retired, so many competing source versions can still evict each other. Inputs are validated before reuse, so this causes misses rather than stale hits. Merging to main does not promote or reset the cache.
 - A local hit makes no remote request and is not uploaded retroactively. Clear only an isolated worktree's task cache when testing uploads of an already-cached task.
-- Production retains results for seven days within a 64 GB budget. Remote errors fall back to execution. `VP_REMOTE_CACHE=off vp run ...` disables the remote tier for one invocation.
+- Production retains results for seven days within a 64 GB budget. Remote errors fall back to execution. `VP_REMOTE_CACHE=off pnpm run test:cached ...` disables the remote tier for one invocation.
 
 ## Savings and tracing
 
 Alchemy also owns the `t3-task-cache-traces` Axiom dataset, its ingest-only Worker token, a savings dashboard, and a separate retained D1 database for lifetime counters. Deployment needs an Axiom Alchemy profile or `AXIOM_TOKEN`/`AXIOM_ORG_ID` as well as Cloudflare credentials. Contributor machines never receive the Axiom token.
 
-Both `vp run` and its `vpr` shortcut invoke the hook. The hook observes Vite+'s atomic `last-summary.json` files, including nested runs. It reports package/task names, confirmed local and remote hits, avoided task runtime, developer identity, host, OS/architecture, and CI run ID. For executed tasks it adds why the lookup missed as one category (cold, directory entries, file content, config/environment, remote failure by HTTP status class, or unknown) and whether the upload failed. Vite+ names only the first difference it finds. It does not send commands, arguments, source paths, environment variables, error messages, or task output. Developer identity comes from the authenticated cache writer; CI uses GitHub's verified OIDC actor. Same-repository PRs may upload artifacts as well as telemetry. Fork jobs do not install the hook or report telemetry.
+The native client invoked by `pnpm run test:cached` runs the hook. The hook observes Vite+'s atomic `last-summary.json` files, including nested runs. It reports package/task names, confirmed local and remote hits, avoided task runtime, developer identity, host, OS/architecture, and CI run ID. For executed tasks it adds why the lookup missed as one category (cold, directory entries, file content, config/environment, remote failure by HTTP status class, or unknown) and whether the upload failed. Vite+ names only the first difference it finds. It does not send commands, arguments, source paths, environment variables, error messages, or task output. Developer identity comes from the authenticated cache writer; CI uses GitHub's verified OIDC actor. Same-repository PRs may upload artifacts as well as telemetry. Fork jobs do not install the hook or report telemetry.
 
 Reports spool locally and retry on subsequent commands. The completion hook queues the final summary, including failed runs. Local runs start a detached, short-lived Node process; CI awaits its bounded flush before the runner can terminate it. Collection or export failures never change the task exit status. No background service is installed. Queues retain at most 2,000 reports, each sent with a three-second timeout and a 15-second budget per flush. Stable report IDs and transactional D1 receipts prevent duplicate lifetime increments. Receipts expire after 31 days; accepted reports must be less than 30 days old. Lifetime totals survive raw trace expiration and are re-exported hourly, including inactive developers and hosts. Collection starts when the hook is installed; existing cache history is not backfilled.
 
@@ -76,4 +78,4 @@ Host labels use `~/.agents/MACHINE` when present, otherwise the hostname. GitHub
 
 Node processes running with filesystem permissions must allow the installed preload and hook directory. Remove the task-cache import from `NODE_OPTIONS` for a restricted process that cannot allow those files.
 
-Local telemetry is queued to disk before command exit and uploaded by a short-lived detached Node process. Slow or offline endpoints do not delay `vp run`; unsent reports retry on a later run.
+Local telemetry is queued to disk before command exit and uploaded by a short-lived detached Node process. Slow or offline endpoints do not delay `test:cached`; unsent reports retry on a later run.

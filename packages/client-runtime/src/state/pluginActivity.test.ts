@@ -23,7 +23,8 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
-import { parseAst, transformWithOxc } from "vite-plus";
+import { parseSync } from "oxc-parser";
+import { transform } from "oxc-transform";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
@@ -784,7 +785,7 @@ describe("plugin activity projection", () => {
       visited.add(file.href);
       const filename = NodeURL.fileURLToPath(file);
       const source = NodeFS.readFileSync(file, "utf8");
-      const { code } = await transformWithOxc(source, filename, {
+      const { code } = await transform(filename, source, {
         typescript: { onlyRemoveTypeImports: true },
         define: {
           window: "__pluginActivityDomGlobal",
@@ -794,7 +795,7 @@ describe("plugin activity projection", () => {
         },
       });
       expect(code, filename).not.toContain("__pluginActivityDomGlobal");
-      for (const specifier of runtimeImports(parseAst(code))) {
+      for (const specifier of runtimeImports(parseSync(filename, code).program)) {
         seen.add(specifier);
         expect(specifier, filename).not.toMatch(bannedPackage);
         expect(specifier, filename).not.toMatch(bannedPath);

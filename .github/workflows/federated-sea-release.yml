@@ -36,7 +36,8 @@ on:
       - apps/server/package.json
       - apps/server/scripts/cli.ts
       - apps/server/scripts/cliExecutableTarget.ts
-      - apps/server/vite.config.ts
+      - apps/server/rslib.config.ts
+      - apps/server/tsdown.config.ts
       - apps/server/src/bootstrap.ts
       - apps/server/src/os-jank.ts
       - apps/server/src/plugins/**
@@ -285,7 +286,7 @@ jobs:
           sudo apt-get install -y build-essential python3 patchelf libsecret-1-dev pkg-config
           version=$(node -p 'require("./apps/server/package.json").version')
           echo "FEDERATED_SEA_VERSION=$version" >> "$GITHUB_ENV"
-          vp run --filter t3 build
+          pnpm --filter t3 run build
           brand=production
           if [[ "$version" =~ -nightly\.[0-9]{8}\.[0-9]+$ ]]; then brand=nightly; fi
           node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
@@ -341,7 +342,7 @@ jobs:
           echo "Archive layout, bundled libatomic, launcher and server smoke passed for \`$(basename "$archive")\`." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Emit the independent provider fixture
-        run: vp run --filter @t3tools/provider-fixture build:federation
+        run: pnpm --filter @t3tools/provider-fixture run build:federation
 
       - name: Check provider activation inside the extracted Linux arm64 SEA
         timeout-minutes: 6

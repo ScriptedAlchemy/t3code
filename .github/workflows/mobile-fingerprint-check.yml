@@ -142,16 +142,10 @@ jobs:
             /native/apple-speech/
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/mobile...
-
-      - name: Expose pnpm
-        run: |
-          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
-          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
-          "$vp_pnpm_bin/pnpm" --version
 
       - name: Fingerprint merge result
         working-directory: apps/mobile

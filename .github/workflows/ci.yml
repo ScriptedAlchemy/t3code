@@ -108,7 +108,7 @@ jobs:
             exit 1
           fi
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
@@ -123,7 +123,7 @@ jobs:
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: pnpm --filter @t3tools/desktop run ensure:electron
 
       # Only main saves this and Chromium. A pull request's copy is readable by its own
       # reruns alone, saves them a 2s download, and evicts caches every branch reads.
@@ -149,16 +149,16 @@ jobs:
           }
 
           start "Check generated GitHub GraphQL operations" \
-            vp run --filter @t3tools/source-control-github generate --check
-          start "Check generated Expo GraphQL operations" vp run --filter t3 generate --check
+            pnpm --filter @t3tools/source-control-github run generate --check
+          start "Check generated Expo GraphQL operations" pnpm --filter t3 run generate --check
           start "Check generated Linear GraphQL operations" \
-            vp run --filter @t3tools/issue-tracker-linear generate --check
-          start "Check generated HTML preview assets" vp run html-render:generate --check
-          start "Check i18n catalogs" vp run i18n:check
+            pnpm --filter @t3tools/issue-tracker-linear run generate --check
+          start "Check generated HTML preview assets" pnpm run html-render:generate --check
+          start "Check i18n catalogs" pnpm run i18n:check
           # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-          start "Check unused code" vp run knip:check
+          start "Check unused code" pnpm run knip:check
           # Format, lint and type errors in one pass, with the Effect diagnostics.
-          start "Format, lint and type check" vpr check
+          start "Format, lint and type check" pnpm run check
 
           # Waits by PID: `wait -n` loses the PID and status of a check that a signal killed.
           failed=0
@@ -215,7 +215,7 @@ jobs:
       - uses: ./.github/actions/setup-apt-mirrors
         if: needs.changes.outputs.build != 'false'
 
-      # Runs in the background while Vite+ installs; the step before the build waits for it.
+      # Runs in the background while pnpm installs; the step before the build waits for it.
       # Xvfb is for the desktop launch check below.
       - name: Start installing browser secret helper build libraries
         if: needs.changes.outputs.build != 'false'
@@ -234,7 +234,7 @@ jobs:
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
@@ -252,7 +252,7 @@ jobs:
 
       - name: Ensure Electron runtime is installed
         id: electron
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: pnpm --filter @t3tools/desktop run ensure:electron
 
       - name: Finish installing browser secret helper build libraries
         id: apt
@@ -273,7 +273,7 @@ jobs:
       - name: Build desktop pipeline
         id: build
         if: ${{ !cancelled() && steps.electron.outcome == 'success' && steps.apt.outcome == 'success' && needs.changes.outputs.build != 'false' }}
-        run: vp run build:desktop
+        run: pnpm run build:desktop
 
       # Chromium for the built web client's boot check, from the cache Test Web shares.
       - name: Resolve Playwright version
@@ -381,7 +381,7 @@ jobs:
           if-no-files-found: ignore
 
   # Everything except `t3` (apps/server) and the web app, which has its own job
-  # below. `--parallel` drops the package dependency ordering that `vp run`
+  # below. `--parallel` drops the package dependency ordering that `pnpm run`
   # applies by default: these `test` tasks declare no `dependsOn` and resolve
   # workspace deps from source, so ordering only bought us idle runners between
   # dependency layers. The concurrency limit stays at the default 4 so peak load
@@ -422,7 +422,7 @@ jobs:
           contains(needs.changes.outputs.test_packages, '@t3tools/desktop'))
 
       # The desktop tests compile the browser secret helper. The install runs in
-      # the background while Vite+ installs; the step before the tests waits for it.
+      # the background while pnpm installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
         if: *test_desktop
         run: |
@@ -440,7 +440,7 @@ jobs:
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
@@ -456,7 +456,7 @@ jobs:
 
       - name: Ensure Electron runtime is installed
         if: *test_desktop
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: pnpm --filter @t3tools/desktop run ensure:electron
 
       - name: Test preview artifact validation
         if: matrix.suite == 'packages'
@@ -477,7 +477,7 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/apt-status")"
 
       # Main saves mobile separately. On a single runner prefer its compiler
-      # results; restoring both archives would overwrite the same Vite+ database.
+      # results; restoring both archives would overwrite the same pnpm database.
       - name: Restore fork test results
         uses: ./.github/actions/fork-test-results
         with:
@@ -506,7 +506,7 @@ jobs:
             filters+=(--filter '!@t3tools/mobile')
           fi
           # The runner's trace writer can crash on surrogate pairs in test output.
-          vp run --parallel --concurrency-limit 4 "${filters[@]}" test 2>&1 | python3 -u -c '
+          pnpm -r --no-sort --workspace-concurrency 4 "${filters[@]}" run test 2>&1 | python3 -u -c '
           import sys
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
@@ -548,9 +548,7 @@ jobs:
 
   # The web suite is the largest outside the server. In the shared Test job it
   # started last and ran alone for about 40s after everything else finished.
-  # Browser tests are bound by the Vite server transforming modules for each
-  # file, not by Chromium, so a second runner (and Vite server) halves the job
-  # that gated every run. release.yml mirrors this test, test_web, and test_server split.
+  # Shard the browser tests across runners. release.yml mirrors this split.
   test_web:
     permissions:
       contents: read
@@ -574,7 +572,7 @@ jobs:
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
@@ -618,7 +616,7 @@ jobs:
           suite: web-${{ matrix.shard }}
 
       - name: Test
-        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: pnpm --filter @t3tools/web run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Save fork test results
         uses: ./.github/actions/fork-test-results
@@ -637,7 +635,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.test_server != 'false' }}
     runs-on: ubuntu-24.04
     # Shards take 2-5 minutes. When the shared task cache throttles reads, each
-    # failed fetch stalls vp for 15-90s, which pushed shards past 10 minutes.
+    # failed fetch stalls pnpm for 15-90s, which pushed shards past 10 minutes.
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -680,11 +678,11 @@ jobs:
             /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
-          install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=!@t3tools/web
+          install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=@t3tools/task-cache --filter=!@t3tools/web
           save-pnpm-store: ${{ matrix.shard == 1 }}
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
@@ -734,7 +732,7 @@ jobs:
           T3CODE_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/wire-transfer-benchmark.json
         # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
         run: >-
-          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
+          pnpm run test:cached --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
           --uncached apps/server/benchmarks/transferBudgetV2.integration.test.ts
           --uncached apps/server/benchmarks/wireTransferBenchmark.integration.test.ts
           --verify-hits 1 apps/server
@@ -906,7 +904,7 @@ jobs:
             /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
-      # Runs in the background while Vite+ installs; the step before linting waits for it.
+      # Runs in the background while pnpm installs; the step before linting waits for it.
       - name: Start installing mobile native static analysis tools
         run: |
           (
@@ -919,7 +917,7 @@ jobs:
             echo "$?" > "$RUNNER_TEMP/brew-status"
           ) > "$RUNNER_TEMP/brew.log" 2>&1 < /dev/null &
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/scripts...
@@ -940,7 +938,7 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/brew-status")"
 
       - name: Lint mobile native sources
-        run: vp run lint:mobile
+        run: pnpm run lint:mobile
 
   release_smoke:
     permissions:
@@ -961,7 +959,7 @@ jobs:
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
+      - name: Setup pnpm
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}

@@ -1,18 +1,18 @@
 import * as NodeURL from "node:url";
 
-export function vitePlusCommand(
+export function pnpmCommand(
   args: ReadonlyArray<string>,
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node tooling has no Effect runtime; tests pass the platform explicitly.
   platform: NodeJS.Platform = process.platform,
 ): [command: string, args: Array<string>] {
-  // Windows cannot spawn the package manager's vp.cmd shim without a shell.
-  // Use Vite+'s exported JS entry with this Node instead, keeping paths and
+  // Windows cannot spawn the package manager's pnpm.cmd shim without a shell.
+  // Use pnpm's exported JS entry with this Node instead, keeping paths and
   // arguments literal. Resolve here, not from the patch check's temporary cwd.
   if (platform === "win32") {
     return [
       process.execPath,
-      [NodeURL.fileURLToPath(import.meta.resolve("vite-plus/bin")), ...args],
+      [NodeURL.fileURLToPath(import.meta.resolve("pnpm/bin/pnpm.mjs")), ...args],
     ];
   }
-  return ["vp", [...args]];
+  return ["pnpm", [...args]];
 }

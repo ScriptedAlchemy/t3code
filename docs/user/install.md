@@ -58,11 +58,11 @@ or build from this repository to run the fork.
 
 ### Intel Macs
 
-There is no standalone `t3` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/ScriptedAlchemy/t3code/blob/main/docs/operations/00_development.md#first-checkout)):
+There is no standalone `t3` binary for Intel Macs—use the desktop app, or build a server from source with `pnpm` ([development runbook](https://github.com/ScriptedAlchemy/t3code/blob/main/docs/operations/00_development.md#first-checkout)):
 
 ```bash
 git clone https://github.com/ScriptedAlchemy/t3code
-cd t3code && vp i && vp run build:desktop
+cd t3code && pnpm i && pnpm run build:desktop
 node apps/server/dist/bin.mjs
 ```
 

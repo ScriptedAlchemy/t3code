@@ -119,25 +119,25 @@ jobs:
         with:
           toolchain: stable
       - name: Ensure Electron
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: pnpm --filter @t3tools/desktop run ensure:electron
       - name: Install Chromium
         if: needs.changes.outputs.use_xyops != 'true'
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - name: Validate changed files
         if: github.event_name == 'pull_request' && needs.changes.outputs.use_xyops != 'true'
         # The test jobs run the full suites; a large merge has too many tests beside changes for one step.
-        run: vp run check:changed HEAD^1 --concurrency 1 --skip-tests
+        run: pnpm run check:changed HEAD^1 --concurrency 1 --skip-tests
       - name: Validate full repository
         if: github.event_name != 'pull_request'
         run: |
-          vp run check
-          vp run knip:check
-          vp run --filter t3 generate --check
-          vp run --filter @t3tools/source-control-github generate --check
-          vp run -r --cache --concurrency-limit 2 typecheck
+          pnpm run check
+          pnpm run knip:check
+          pnpm --filter t3 run generate --check
+          pnpm --filter @t3tools/source-control-github run generate --check
+          pnpm -r --workspace-concurrency 2 run typecheck
       - name: Build desktop pipeline
         if: needs.changes.outputs.build != 'false'
-        run: vp run build:desktop
+        run: pnpm run build:desktop
       - name: Verify preload bundle
         if: needs.changes.outputs.build != 'false'
         run: node apps/desktop/scripts/verify-preload-bundle.mjs
@@ -212,7 +212,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential libsecret-1-dev pkg-config
       - uses: ./.github/actions/setup-ci-deps
       - name: Ensure Electron
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: pnpm --filter @t3tools/desktop run ensure:electron
       - name: Test release checks
         run: |
           python3 -B .github/scripts/stage-preview-bundle.test.py
@@ -308,7 +308,7 @@ jobs:
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
           fi
-          vp run --parallel --concurrency-limit 2 "${filters[@]}" test
+          pnpm -r --no-sort --workspace-concurrency 2 "${filters[@]}" run test
 
   # One headless Chromium running every browser test file runs out of memory on a
   # standard runner and closes mid-run, so the files are split across machines.
@@ -337,7 +337,7 @@ jobs:
       - name: Install Chromium
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - name: Test web
-        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: pnpm --filter @t3tools/web run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   server:
     name: Server tests ${{ matrix.shard }}
@@ -445,18 +445,13 @@ jobs:
           git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach FETCH_HEAD
-      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+      - uses: ./.github/actions/setup-ci-deps
         if: runner.os == 'macOS'
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/scripts...
+          install-args: --filter=@t3tools/scripts...
       - name: Install native analysis tools
         if: runner.os == 'macOS'
         run: brew bundle install --file apps/mobile/Brewfile
-      # vp run loads every package config, and the server config needs packages this job skips.
       - name: Lint mobile native sources
         if: runner.os == 'macOS'
         run: node scripts/mobile-native-static-check.ts

@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 
 declare const __T3CODE_SERVER_ASSETS__: Record<string, string> | undefined;
 
-// The CLI and single executable have no source tree. vp pack embeds the same files.
+// The CLI and single executable have no source tree. Both builds embed the same files.
 const assets =
   typeof __T3CODE_SERVER_ASSETS__ === "undefined" ? undefined : __T3CODE_SERVER_ASSETS__;
 

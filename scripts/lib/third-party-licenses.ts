@@ -391,7 +391,7 @@ async function generatedNoticeText(
       const details = await readSpdxLicense(configDirectory, config.licenseId);
       if (!details) {
         throw new Error(
-          `SPDX license template ${config.licenseId} is missing. Run \`vp run licenses:sync\` and commit ${SPDX_TEMPLATE_DIRECTORY}.`,
+          `SPDX license template ${config.licenseId} is missing. Run \`pnpm run licenses:sync\` and commit ${SPDX_TEMPLATE_DIRECTORY}.`,
         );
       }
       return renderGeneratedNotice(config, details.licenseText);

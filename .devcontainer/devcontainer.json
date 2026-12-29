@@ -1,5 +1,5 @@
 // Dev container for T3 Code. Mirrors CI (ubuntu-24.04, Node 26, Rust stable)
-// and the canonical setup in docs/operations/00_development.md: global `vp`, `vp i`.
+// and the canonical setup in docs/operations/00_development.md: global `pnpm`, `pnpm i`.
 // Contributor doc: docs/operations/01_devcontainer.md
 {
   "name": "T3 Code",
@@ -26,7 +26,7 @@
     "T3CODE_HOME": "${containerWorkspaceFolder}/.t3"
   },
   "mounts": [
-    // vp keeps the pnpm content-addressable store and metadata cache under
+    // pnpm keeps the pnpm content-addressable store and metadata cache under
     // ~/.cache/pnpm (verified: the v11 store dir lives there); mounting a
     // volume there lets installs survive container rebuilds.
     "source=t3code-pnpm-store,target=/home/vscode/.cache/pnpm,type=volume",

@@ -10,7 +10,8 @@
     "replays",
     "testkit",
     "rstack.config.ts",
-    "vite.config.ts",
+    "rslib.config.ts",
+    "tsdown.config.ts",
     "scripts",
     "benchmarks",
     "../../scripts/lib"

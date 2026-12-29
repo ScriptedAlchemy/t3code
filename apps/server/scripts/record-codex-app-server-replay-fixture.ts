@@ -1001,7 +1001,7 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
   return Layer.effect(
     CodexClient.CodexAppServerClient,
     Effect.gen(function* () {
-      // Inheriting the vp shim's VP_TOOL_RECURSION makes Codex's shell `node` calls fail.
+      // Inheriting the pnpm shim's VP_TOOL_RECURSION makes Codex's shell `node` calls fail.
       const { VP_TOOL_RECURSION: _vpToolRecursion, ...environment } =
         yield* HostProcess.Environment;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

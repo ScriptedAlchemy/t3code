@@ -10,19 +10,13 @@ developed in many places). They cover the pre-provisioned VM environment and non
 
 ## Toolchain
 
-Pre-installed and wired into login shells (`~/.bashrc`/`~/.profile`): Node 24 (via nvm), the global
-`vp` (Vite+) CLI, and its bundled pnpm. `vp` is the package manager + task runner for this repo
-(`vp i`, `vp check`, `vp run typecheck`, `vp exec rs test`, `vp run --filter <pkg> <script>`).
-
-- Node gotcha: the base image also ships an older Node on `/exec-daemon` that wins on `PATH` in
-  non-login shells. Run commands in a login shell (`bash -lc '...'`) or prepend
-  `$HOME/.nvm/versions/node/v24.13.1/bin` so Node 24 (`engines.node: ^24.13.1`) is used.
-- `vp check` also runs the formatter (not just lint); markdown edits must be formatter-clean. Run
-  `vp check --fix` before committing.
+Use the Node and pnpm versions pinned in the root package.json. Verify them in login and
+non-login shells because the base image also ships an older Node on `/exec-daemon`.
+Use `pnpm run fmt` to format files and `pnpm run check` for the static checks.
 
 ## Running the web app
 
-- `npm run dev` (from repo root) starts contracts (watch), web (Vite, port 5733), and the server
+- `npm run dev` (from repo root) starts contracts (watch), web (Rsbuild, port 5733), and the server
   (`node --watch`, port 13773) together, auto-wiring `VITE_HTTP_URL`/`VITE_WS_URL`. Use
   `npm run dev:server` / `npm run dev:web` for one side. If base ports are taken it auto-offsets to
   the next free pair, so read the actual ports from stdout. Avoid production `build`/`start` in dev.
@@ -54,7 +48,7 @@ Gradle auto-downloads any additional pinned SDK packages on demand.
   `-PreactNativeArchitectures=arm64-v8a`. Verified working end-to-end on a native module:
   `./gradlew :react-native-worklets:assembleDebug` compiles Kotlin + C++ and emits an AAR + `.so`s.
 - No emulator: this VM has no `/dev/kvm` (nested virtualization), so a hardware-accelerated Android
-  emulator will not run. Use a physical device (`adb`) or EAS cloud builds (`vp run eas:android:*`) to
+  emulator will not run. Use a physical device (`adb`) or EAS cloud builds (`pnpm run eas:android:*`) to
   actually run the app. The full IDE GUI is unnecessary here — the SDK/NDK/Gradle toolchain that
   Android Studio bundles is what is installed.
 - Known blocker for the full-app `:app:assembleDebug` (pre-existing, app-level — not the environment):

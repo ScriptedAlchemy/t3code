@@ -12,7 +12,7 @@ name: Web Preview
 # backend) and open the pairing URL against the preview origin.
 #
 # The preview must be opened at the exact deployment URL from the PR comment.
-# Vite bakes that URL in as the hosted origin (via VERCEL_URL), and
+# Rsbuild bakes that URL in as the hosted origin (via VERCEL_URL), and
 # `isHostedStaticApp` matches on origin, so branch-alias URLs will not
 # self-identify as the hosted app.
 
@@ -54,16 +54,10 @@ jobs:
 
       # The Vercel CLI imports @vercel/config from here to read apps/web/vercel.ts.
       # No dependency lifecycle script runs in this job.
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --ignore-scripts
-              - --filter=@t3tools/scripts...
-              - --filter=@t3tools/web...
+          install-args: --ignore-scripts --filter=@t3tools/scripts... --filter=@t3tools/web...
 
       - id: deploy
         name: Deploy preview
@@ -84,7 +78,7 @@ jobs:
           vercel_scope="${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}"
 
           deployment_output="$(
-            vp dlx vercel@53.1.1 deploy \
+            pnpm dlx vercel@53.1.1 deploy \
               --archive=tgz \
               --yes \
               --token "$VERCEL_TOKEN" \

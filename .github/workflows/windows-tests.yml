@@ -52,14 +52,14 @@ jobs:
             echo "args=--filter={./$PACKAGE}... --filter=@t3tools/shared... --filter=@t3tools/monorepo" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Setup Vite+ and install
+      - name: Setup pnpm and install
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: ${{ steps.install.outputs.args }}
 
       - name: Ensure Electron runtime is installed
         if: inputs.package == '' || inputs.package == 'apps/desktop'
-        run: vp run --filter "@t3tools/desktop" ensure:electron
+        run: pnpm --filter "@t3tools/desktop" run ensure:electron
 
       - name: Install Chromium
         if: inputs.package == '' || inputs.package == 'apps/web'
@@ -80,7 +80,7 @@ jobs:
             $failed = @()
             foreach ($workspace in $packages) {
               Write-Output "::group::Test $workspace"
-              vp run --filter "./$workspace" test
+              pnpm --filter "./$workspace" run test
               $exitCode = $LASTEXITCODE
               Write-Output "::endgroup::"
               if ($exitCode -ne 0) { $failed += $workspace }
@@ -91,7 +91,7 @@ jobs:
             }
             exit 0
           } elseif ($files -eq '') {
-            vp run --filter "./$package" test
+            pnpm --filter "./$package" run test
           } else {
             $rootConfig = Join-Path (Get-Location) 'rstack.config.ts'
             Set-Location $package
@@ -99,5 +99,5 @@ jobs:
             if (!(Test-Path 'rstack.config.ts')) {
               $testArgs += @('-c', $rootConfig)
             }
-            vp exec rs @testArgs
+            pnpm exec rs @testArgs
           }

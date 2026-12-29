@@ -11,7 +11,7 @@ runs:
   using: composite
   steps:
     # Fork PRs do not get shared cache credentials, so they would otherwise run every test.
-    # Vite+ validates inputs before reusing an entry, so tests affected by the PR still run.
+    # The test cache validates inputs before reusing an entry, so tests affected by the PR still run.
     # Same-repo PRs skip this step and read the fresher shared cache.
     - name: Restore test results from main
       if: >-

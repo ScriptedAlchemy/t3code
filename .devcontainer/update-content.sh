@@ -11,6 +11,6 @@ for dir in "$HOME/.cache" "$HOME/.cache/pnpm" node_modules; do
   fi
 done
 
-CI=true vp i
+CI=true pnpm i
 # Repairs electron's path.txt and exec bits after install, same as CI.
-vp run --filter @t3tools/desktop ensure:electron
+pnpm --filter @t3tools/desktop run ensure:electron
