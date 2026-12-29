@@ -9,7 +9,7 @@ import type {
   PeerLinkSummary,
 } from "@t3tools/contracts/peerLink";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import {
@@ -117,17 +117,11 @@ export interface LinkableMachine {
   readonly urls: ReadonlyArray<string>;
 }
 
-export const linkableMachineUrls = (addresses: ReadonlyArray<string>): ReadonlyArray<string> =>
-  [...new Set(addresses)].filter((address) => {
-    const url = URL.parse(address);
-    return (
-      url !== null &&
-      !isLocalLoopbackHost(url.hostname) &&
-      (url.protocol === "https:" ||
-        url.protocol === "ssh:" ||
-        (url.protocol === "http:" && isTailnetHost(url.hostname)))
-    );
-  });
+/** A loopback address names whichever machine opens it: the linking server, not this one. */
+const isLoopbackUrl = (url: string) => {
+  const hostname = parsedUrl(url)?.hostname;
+  return hostname !== undefined && isLocalLoopbackHost(hostname);
+};
 
 /**
  * The catalog's machines other than the thread's own, in catalog order, then those only T3
@@ -166,11 +160,13 @@ export function linkableMachines(input: {
         connectOnly: false,
         linked: linkedIds.has(environment.environmentId),
         saved: { enabled: environment.entry.enabled, connection: environment.connection },
-        urls: linkableMachineUrls([
-          ...reported,
-          ...routes,
-          ...(connect === undefined ? [] : [connect.httpBaseUrl]),
-        ]),
+        urls: [
+          ...new Set([
+            ...reported,
+            ...routes,
+            ...(connect === undefined ? [] : [connect.httpBaseUrl]),
+          ]),
+        ].filter((url) => !isLoopbackUrl(url)),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -192,7 +188,7 @@ export function linkableMachines(input: {
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
         saved: null,
-        urls: linkableMachineUrls([environment.endpoint.httpBaseUrl]),
+        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
       };
     });
   return [...saved, ...connectOnly];
