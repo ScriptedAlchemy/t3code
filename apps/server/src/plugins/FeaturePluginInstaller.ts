@@ -22,6 +22,8 @@ import {
   ProviderInstallationError,
   MAX_METADATA_BYTES,
   PSTACK_PLUGIN_ID,
+  isPstackOptOutPending,
+  readFeatureLaunchPin,
   readPluginFile,
   readPstackOptOut,
   readPstackSetting,
@@ -234,6 +236,7 @@ export class FeaturePluginInstaller extends Context.Service<
   {
     /** An environment variable replaces the saved selection, so every change is refused. */
     readonly overridden: boolean;
+    readonly launchPin: Effect.Effect<FeatureInstallPointer | "none", ProviderInstallationError>;
     /**
      * Persist retired preferences before a settings save can erase them. The launch pin
      * honors a pending opt-out even when the selection lock is busy.
@@ -679,6 +682,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       current,
       enabled,
       (id) => pluginId === undefined || id === pluginId,
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderInstallationError({ problem: "Cannot encode feature selection.", cause }),
+      ),
     );
     return entries.every((entry, index) => entry === current.entries[index])
       ? current
@@ -997,9 +1005,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   const status: FeaturePluginInstaller["Service"]["status"] = Effect.fn(
     "FeaturePluginInstaller.status",
   )(function* (selection = "active", options) {
+    const pending = yield* isPstackOptOutPending(stateDir);
     const activation = yield* readFeatureActivation(root);
     if (activation?.[selection] === undefined) return undefined;
-    const current = yield* inspect(activation[selection]);
+    const saved = yield* inspect(activation[selection]);
+    const current = pending ? yield* withEnabled(saved, false, PSTACK_PLUGIN_ID) : saved;
     const canRollback = activation.previous !== undefined;
     return options?.checkCompanions === false
       ? { ...describe(current, canRollback), companions: [] }
@@ -1303,6 +1313,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
 
   return FeaturePluginInstaller.of({
     overridden,
+    launchPin: readFeatureLaunchPin(stateDir).pipe(Effect.provide(context)),
     prepareFeatureLaunch: migratePstackOptOut,
     stage,
     install,

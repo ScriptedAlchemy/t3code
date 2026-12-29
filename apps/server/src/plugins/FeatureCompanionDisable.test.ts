@@ -301,6 +301,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
               expect(yield* t.start).toEqual(expected);
               yield* t.saveSettings;
               expect(yield* t.startPinned(saved)).toEqual(expected);
+              if (state === "locked") {
+                expect(identities((yield* service.status())!)).toEqual([
+                  { enabled: true, pluginId: other.pluginId, releaseId: other.releaseId },
+                  { enabled: false, pluginId: pstack.pluginId, releaseId: update.releaseId },
+                ]);
+              }
               expect(yield* readFeaturePin(t.stateDir)).toEqual(saved);
               expect(yield* t.start).toEqual(expected);
               yield* restore;
