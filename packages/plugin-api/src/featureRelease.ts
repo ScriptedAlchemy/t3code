@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import * as SchemaParser from "effect/SchemaParser";
 
+import { FeatureAgentCommandsDeclaration } from "./agentCommands.ts";
 import { ProviderPluginRelease } from "./release.ts";
 import {
   FeatureContextDeclaration,
@@ -88,6 +89,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   modelRoles: unsupportedDeclaration,
   modelEvaluation: unsupportedDeclaration,
   secretUse: unsupportedDeclaration,
+  agentCommands: unsupportedDeclaration,
   skillPack: unsupportedDeclaration,
   finalizations: unsupportedDeclaration,
   subscriptions: unsupportedDeclaration,
@@ -183,6 +185,7 @@ const newerReleaseFields = {
    * the host enforces. No value says "allow", and the plugin is never asked or shown a secret.
    */
   secretUse: Schema.optionalKey(Schema.Literal("each-use")),
+  agentCommands: Schema.optionalKey(FeatureAgentCommandsDeclaration),
   skillPack: Schema.optionalKey(PluginSkillPack),
   modelRoles: Schema.optionalKey(
     Schema.NonEmptyArray(PluginModelRole).check(
@@ -393,6 +396,7 @@ function validateSelectedFeatures(selection: Pick<InstalledFeatureSelection, "pl
     throw new Error("A feature selection exceeds the thread kind limit.");
   const pluginIds = new Set<string>();
   const namespaces = new Set<string>();
+  const agentCommands = new Set<string>();
   for (const { enabled, release } of selection.plugins) {
     if (pluginIds.has(release.pluginId)) {
       throw new Error(`Feature plugin '${release.pluginId}' has more than one selected release.`);
@@ -406,6 +410,12 @@ function validateSelectedFeatures(selection: Pick<InstalledFeatureSelection, "pl
         throw new Error(`Feature state namespace '${namespace}' has more than one owner.`);
       }
       namespaces.add(namespace);
+    }
+    for (const name of (enabled && release.agentCommands) || []) {
+      if (agentCommands.has(name)) {
+        throw new Error(`Agent command '${name}' has more than one owner.`);
+      }
+      agentCommands.add(name);
     }
     const operationIds = new Set<string>();
     for (const operation of release.operations) {
@@ -447,6 +457,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     (release.format !== 29 || release.pluginId !== "t3/model-evaluations")
   )
     throw new Error("Only the model evaluations plugin can use the saved evaluation consent.");
+  if (release.agentCommands && release.format !== 29)
+    throw new Error("Agent commands require manifest format 29.");
   validateFeatureUiContributions(release.pluginId, release.contributions);
   if (release.secretUse && release.format !== 29)
     throw new Error("Approval of each secret use requires manifest format 29.");
@@ -537,6 +549,7 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.optionalServices === undefined &&
     release.modelEvaluation === undefined &&
     release.secretUse === undefined &&
+    release.agentCommands === undefined &&
     release.previews === undefined &&
     release.historySearch === undefined
   )

@@ -65,7 +65,10 @@ const layerCodex = (open: CodexAppServerClientFactory["Service"]["open"]) =>
         ),
         ServerSettings.layerTest().pipe(Layer.orDie),
         IdAllocator.layer,
-        Layer.succeed(HostProcess.Environment, { ...process.env, T3_GH_SHIM_DIR: undefined }),
+        Layer.succeed(HostProcess.Environment, {
+          ...process.env,
+          T3_AGENT_COMMANDS_DIR: undefined,
+        }),
         PortScanner.layerTest,
       ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),

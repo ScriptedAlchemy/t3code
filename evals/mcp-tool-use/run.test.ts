@@ -16,7 +16,6 @@ import {
   answerToolCall,
   buildBase,
   buildMessages,
-  cannedOutput,
   failedEarly,
   executeCodex,
   gradeSample,
@@ -411,53 +410,6 @@ it("answers simple mocked commands itself and gives the simulator the sample's h
     history?.text,
     '<call>Bash {"command":"git push"}</call>\n<output>\npushed\n</output>\n\nNew call:\n<call>Bash {"command":"git push && gh pr create --fill"}</call>',
   );
-});
-
-it("applies native and PATH GitHub gates before shell mocks without claiming absolute-path coverage", () => {
-  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const testCase = {
-    ...childCase,
-    setup: {
-      ...childCase.setup,
-      shellMocks: [{ match: "gh", output: "command executed" }],
-    },
-  };
-  const claude = makeSample(testCase, base);
-  const codex = makeSample(testCase, {
-    ...base,
-    codex: { input: [], reasoning: { effort: "high" } },
-  });
-  for (const command of [
-    "gh pr checks 123",
-    "git status && gh pr view 123 --json headRefOid,statusCheckRollup",
-  ]) {
-    assert.match(cannedOutput(claude, command) ?? "", /^<tool_use_error>.*pull_request_read/s);
-    assert.match(cannedOutput(codex, command) ?? "", /^T3 already reads this.*pull_request_read/s);
-  }
-  assert.match(
-    cannedOutput(claude, "T3_GH_DIRECT=1 gh pr checks 123 --watch") ?? "",
-    /Do not poll GitHub/,
-  );
-  for (const command of [
-    "T3_GH_DIRECT=1 gh pr checks 123",
-    "gh pr create --fill",
-    "gh run rerun 9001 --failed",
-    "gh issue view 77 --repo acme/app",
-  ]) {
-    assert.equal(cannedOutput(claude, command), "command executed");
-    assert.equal(cannedOutput(codex, command), "command executed");
-  }
-  assert.equal(cannedOutput(codex, "/usr/bin/gh pr checks 123"), "command executed");
-  assert.match(cannedOutput(claude, "/usr/bin/gh pr checks 123") ?? "", /pull_request_read/);
-  assert.match(
-    cannedOutput(codex, "T3_GH_DIRECT=1 gh pr checks 123 --watch") ?? "",
-    /Do not poll GitHub/,
-  );
-  assert.equal(
-    cannedOutput(codex, "GH_HOST=enterprise.example gh pr checks 123"),
-    "command executed",
-  );
-  assert.isUndefined(cannedOutput(claude, "git status"));
 });
 
 it("validates PR case regexes", () => {

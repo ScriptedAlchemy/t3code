@@ -70,7 +70,7 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   const host = yield* Effect.serviceOption(ProviderHost.ProviderHost);
   const prepared =
     Option.isSome(host) && host.value.prepareAgentEnvironment !== undefined
-      ? yield* host.value.prepareAgentEnvironment(next)
+      ? host.value.prepareAgentEnvironment(next)
       : next;
   return providerProcessEnvironment(prepared, platform);
 });

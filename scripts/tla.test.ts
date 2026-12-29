@@ -8,6 +8,32 @@ import { check, compile } from "tla";
 // Each rule this repository's models guard, with the shortest trace once its switches are off.
 const guards = [
   {
+    model: "agent-commands.tla.ts",
+    off: ["PATH_FOLLOWS_SELECTION"],
+    property: "runningPluginAnswersEveryAgent",
+    steps: ["start", "startAgent", "activate(TRUE)", "callProgram"],
+  },
+  {
+    model: "agent-commands.tla.ts",
+    off: ["CLEARS_LEFTOVERS"],
+    property: "stoppedPluginAnswersNobody",
+    steps: [
+      "start",
+      "activate(TRUE)",
+      "crash",
+      "start",
+      "startAgent",
+      "activate(FALSE)",
+      "callProgram",
+    ],
+  },
+  {
+    model: "agent-commands.tla.ts",
+    off: ["REMOVES_ON_STOP"],
+    property: "stoppedPluginAnswersNobody",
+    steps: ["start", "startAgent", "activate(TRUE)", "stopPlugin", "callProgram"],
+  },
+  {
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_ACTS_PAST_LATER_WORK"],
     property: "stopReachesSource",
@@ -62,6 +88,24 @@ const guards = [
       "parkSteerForLaterWork",
       "runCleanup",
     ],
+  },
+  {
+    model: "linked-items-arrangement.tla.ts",
+    off: ["FAILURE_DROPS_ARRANGEMENT"],
+    property: "failedViewsChangeNothing",
+    steps: ['hide("outer","top")', 'fail("outer")', 'fail("inner")'],
+  },
+  {
+    model: "linked-items-arrangement.tla.ts",
+    off: ["HIDDEN_ROWS_ADD_UP"],
+    property: "hiddenRowsStayHidden",
+    steps: ['hide("outer","top")'],
+  },
+  {
+    model: "linked-items-arrangement.tla.ts",
+    off: ["KEEPS_STACKS_TOGETHER"],
+    property: "stacksStayTogether",
+    steps: ['putFirst("outer","top")'],
   },
   {
     model: "mobile-side-question.tla.ts",

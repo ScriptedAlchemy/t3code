@@ -3,7 +3,6 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type {
   ThreadPullRequestKey,
@@ -24,14 +23,6 @@ import {
   isChangeRequestCloseCommand,
   sourceControlDefinitions,
 } from "../sourceControl/sourceControlDefinitions.ts";
-import {
-  classifyAgentShellCommands,
-  COMMAND_SEPARATOR,
-  COMMAND_START,
-  shellCode,
-  shellScript,
-  shellSegments,
-} from "../sourceControl/agentShellCommands.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -46,7 +37,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
-import * as Metrics from "../observability/Metrics.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -67,6 +57,10 @@ const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
 // A link whose host read failed waits a sweep, then twice as long after each further failure.
 const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 
+// Where a shell starts a command, past `NAME=value` and wrappers like `timeout 60` or `env -u NAME`.
+// A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
+const COMMAND_START =
+  "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env(?:[ \\t]+(?:-u[ \\t]*|--unset(?:=|[ \\t]+))[^\\s\\\\=;&|(){}`'\"<>]+)*|time|nohup|timeout\\s+\\S+)\\s+)*";
 const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
   ({ kind, changeRequestCreateCommand: command }) =>
     command === undefined
@@ -88,10 +82,196 @@ const PUSH_COMMAND = new RegExp(
   "u",
 );
 
+// Codex runs each command as `/bin/zsh -lc <script>`, quoting the script in pieces such as
+// `"a "'`b`'" c"`.
+const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
+const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
+const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
+const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
+const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 // Commands that print other change requests' URLs, so output beside them proves nothing.
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
+
+/** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
+function shellScript(input: string): string {
+  const [, wrapped] = SHELL_WRAPPER.exec(input) ?? [];
+  return wrapped === undefined
+    ? input
+    : Array.from(
+        wrapped.matchAll(SHELL_WORD_PIECE),
+        ([, double, single, escaped, bare]) =>
+          double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? escaped ?? bare,
+      ).join("");
+}
+
+function heredocOpener(script: string, at: number) {
+  HEREDOC_OPENER.lastIndex = at;
+  const [, , tag] = HEREDOC_OPENER.exec(script) ?? [];
+  return tag === undefined ? undefined : { end: HEREDOC_OPENER.lastIndex, tag };
+}
+
+/** Where a heredoc body starting after the newline at `lineStart` ends, or at EOF. */
+function heredocBodyEnd(script: string, lineStart: number, tag: string): number {
+  while (lineStart !== -1) {
+    const lineEnd = script.indexOf("\n", lineStart + 1);
+    const end = lineEnd === -1 ? script.length : lineEnd;
+    if (script.slice(lineStart + 1, end).trim() === tag) return end;
+    lineStart = lineEnd;
+  }
+  return script.length;
+}
+
+/** Where a heredoc opened at `at` ends: after its terminator line, or at the end of the script. */
+function heredocEnd(script: string, at: number): number | undefined {
+  const heredoc = heredocOpener(script, at);
+  if (heredoc === undefined) return undefined;
+  const lineStart = script.indexOf("\n", heredoc.end);
+  return lineStart === -1 ? undefined : heredocBodyEnd(script, lineStart, heredoc.tag);
+}
+
+/** Where a double-quoted string opened at `at` ends. A heredoc that `$(` opens inside it is read first. */
+function doubleQuoteEnd(script: string, at: number): number {
+  let index = at + 1;
+  while (index < script.length) {
+    const char = script[index];
+    if (char === '"') return index + 1;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (script.startsWith("$(", index)) {
+      let opener = index + 2;
+      while (opener < script.length && !'"()'.includes(script[opener] ?? "")) {
+        if (script.startsWith("<<", opener)) break;
+        opener++;
+      }
+      const end = heredocEnd(script, opener);
+      index = end ?? index + 2;
+      continue;
+    }
+    index++;
+  }
+  return script.length;
+}
+
+type CarriedText = {
+  readonly start: number;
+  readonly end: number;
+  readonly kind: "escape" | "text" | "heredoc";
+  readonly opener?: number;
+};
+
+/**
+ * The text a script carries rather than runs: escapes, quoted strings, comments and heredoc
+ * bodies, read in one left-to-right scan as the shell does. A `#` opens a comment only where an
+ * unquoted, unescaped separator comes before it. An unclosed quote carries the rest of the script.
+ */
+function carriedText(script: string): ReadonlyArray<CarriedText> {
+  const pieces: Array<CarriedText> = [];
+  const pending: Array<{ readonly opener: number; readonly tag: string }> = [];
+  let wordStart = true;
+  let index = 0;
+  const carry = (end: number, kind: CarriedText["kind"]) => {
+    pieces.push({ start: index, end: Math.min(end, script.length), kind });
+    index = end;
+    wordStart = false;
+  };
+  while (index < script.length) {
+    const char = script[index] ?? "";
+    if (char === "\n" && pending.length > 0) {
+      for (const { opener, tag } of pending) {
+        if (index >= script.length) break;
+        const end = heredocBodyEnd(script, index, tag);
+        pieces.push({ start: index, end, kind: "heredoc", opener });
+        index = end;
+      }
+      pending.length = 0;
+    } else if (char === "\\") carry(index + 2, "escape");
+    else if (script.startsWith("$'", index)) {
+      let end = index + 2;
+      while (end < script.length && script[end] !== "'") end += script[end] === "\\" ? 2 : 1;
+      carry(end + 1, "text");
+    } else if (char === "'") {
+      const close = script.indexOf("'", index + 1);
+      carry(close === -1 ? script.length : close + 1, "text");
+    } else if (char === '"') carry(doubleQuoteEnd(script, index), "text");
+    else if (char === "#" && wordStart) {
+      const lineEnd = script.indexOf("\n", index);
+      carry(lineEnd === -1 ? script.length : lineEnd, "text");
+    } else if (script.startsWith("<<<", index)) {
+      // A here-string, not a heredoc whose tag starts after its second `<`.
+      index += 3;
+      wordStart = false;
+    } else {
+      const heredoc = char === "<" ? heredocOpener(script, index) : undefined;
+      if (heredoc !== undefined) {
+        pending.push({ opener: index, tag: heredoc.tag });
+        index = heredoc.end;
+        wordStart = false;
+      } else {
+        wordStart = /[\s;&|(]/u.test(char);
+        index++;
+      }
+    }
+  }
+  return pieces;
+}
+
+/** The script with each piece of text it carries replaced. */
+function replaceCarriedText(
+  script: string,
+  replace: (piece: CarriedText) => string,
+  pieces = carriedText(script),
+): string {
+  let result = "";
+  let index = 0;
+  for (const piece of pieces) {
+    result += script.slice(index, piece.start) + replace(piece);
+    index = piece.end;
+  }
+  return result + script.slice(index);
+}
+
+/** The commands a script runs, without the text it carries. */
+const shellCode = (script: string) =>
+  replaceCarriedText(script, ({ start, end, kind }) =>
+    kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "" : "''",
+  );
+
+/**
+ * A script split at the command separators in its code, leaving carried text intact and keeping
+ * each heredoc body with the segment that opened it.
+ */
+function shellSegments(script: string): ReadonlyArray<string> {
+  const pieces = carriedText(script);
+  const masked = replaceCarriedText(script, ({ start, end }) => "_".repeat(end - start), pieces);
+  const heredocs = pieces.filter((piece) => piece.kind === "heredoc");
+  let body = 0;
+  let owner = 0;
+  const slice = (from: number, to: number) => {
+    let text = "";
+    let pos = from;
+    for (let h = heredocs[body]; h !== undefined && h.start < to; h = heredocs[++body]) {
+      text += script.slice(pos, h.start);
+      pos = h.end;
+    }
+    text += script.slice(pos, to);
+    for (let h = heredocs[owner]; h?.opener !== undefined && h.opener < to; h = heredocs[++owner]) {
+      text += script.slice(h.start, h.end);
+    }
+    return text;
+  };
+  const segments: Array<string> = [];
+  let start = 0;
+  for (const separator of masked.matchAll(COMMAND_SEPARATORS)) {
+    segments.push(slice(start, separator.index));
+    start = separator.index + separator[0].length;
+  }
+  segments.push(slice(start, script.length));
+  return segments;
+}
 
 const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
 
@@ -721,32 +901,6 @@ export const make = Effect.gen(function* () {
 
   // Threads that ran a close command this run, with the commands already read for.
   const closeCommands = new Map<ThreadId, Set<string>>();
-  // Forge commands already counted this run, so a command settles into the metric once.
-  const countedCommands = new Map<ThreadId, Set<string>>();
-  const countForgeCommands = (
-    event: { readonly threadId: ThreadId; readonly driver?: ProviderDriverKind | undefined },
-    item: CommandExecution,
-  ) =>
-    Effect.suspend(() => {
-      const commands = classifyAgentShellCommands(item.input);
-      if (commands.length === 0) return Effect.void;
-      const counted = countedCommands.get(event.threadId) ?? new Set<string>();
-      countedCommands.set(event.threadId, counted);
-      if (counted.has(item.id)) return Effect.void;
-      counted.add(item.id);
-      return Effect.forEach(
-        commands,
-        ({ forge, command, bypass }) =>
-          Metrics.increment(Metrics.agentForgeCommandsTotal, {
-            forge,
-            kind: command.kind,
-            intent: command.kind === "read" ? command.intent : undefined,
-            provider: event.driver ?? "unknown",
-            bypass,
-          }),
-        { discard: true },
-      );
-    });
   const refreshUnmergedLinks = (threadId: ThreadId) =>
     projections.getThreadsWithPullRequests(threadId).pipe(
       Effect.flatMap((threads) =>
@@ -787,6 +941,7 @@ export const make = Effect.gen(function* () {
   // An agent that opens a pull request from a shell gets it linked as link_pull_request would.
   const linkCreatedChangeRequests = Effect.fn("PullRequestSyncReactor.linkCreatedChangeRequests")(
     function* (threadId: ThreadId, item: CommandExecution) {
+      if (isOrchestrationV2WorkActive(item.status)) return;
       yield* Effect.forEach(
         changeRequestsCreatedBy(item.input, item.output ?? ""),
         (created) =>
@@ -816,7 +971,7 @@ export const make = Effect.gen(function* () {
   // thread never shows as done in between.
   const reopenWatchedChecks = Effect.fn("PullRequestSyncReactor.reopenWatchedChecks")(
     function* (threadId: ThreadId, item: CommandExecution) {
-      if (!isPushCommand(item.input)) return;
+      if (isOrchestrationV2WorkActive(item.status) || !isPushCommand(item.input)) return;
       const threads = yield* projections.getThreadsWithPullRequests(threadId);
       const watching = threads.some((thread) =>
         thread.pullRequests?.some((link) => link.watch !== undefined),
@@ -895,18 +1050,14 @@ export const make = Effect.gen(function* () {
                 reaction = Effect.andThen(reaction, refreshUnmergedLinks(event.threadId));
               }
             }
-            if (active) return Effect.void;
-            return countForgeCommands(event, item).pipe(
-              Effect.andThen(inThreadOrder(event.threadId, reaction)),
-            );
+            // Every reaction skips a running command, so only an ended one forks.
+            return active ? Effect.void : inThreadOrder(event.threadId, reaction);
           }
           // Settled threads are not swept, so read their links once to settle with fresh status.
           case "thread.settled":
             return inThreadOrder(event.threadId, refreshUnmergedLinks(event.threadId));
           case "run.updated":
-            if (!isTerminalRunStatus(event.payload.status)) return Effect.void;
-            countedCommands.delete(event.threadId);
-            return closeCommands.delete(event.threadId)
+            return isTerminalRunStatus(event.payload.status) && closeCommands.delete(event.threadId)
               ? inThreadOrder(event.threadId, refreshUnmergedLinks(event.threadId))
               : Effect.void;
           default:

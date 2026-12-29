@@ -20,6 +20,11 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
+import {
+  FeatureAgentCommandsImplementation,
+  validateFeatureAgentCommands,
+  type FeatureAgentCommands,
+} from "./agentCommands.ts";
 import type { FeatureOperation, FeatureOperationScope, FeaturePluginIdentity } from "./feature.ts";
 import type {
   FeatureEvidence,
@@ -270,10 +275,13 @@ const Evaluation = Schema.Struct({
 });
 export type FeatureModelEvaluation = typeof Evaluation.Type;
 
+export { AGENT_COMMANDS_DIR_ENV, type FeatureAgentCommands } from "./agentCommands.ts";
+
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly modelEvaluation?: FeatureModelEvaluation;
   readonly historySearch?: HistorySearch;
+  readonly agentCommands?: FeatureAgentCommands;
   readonly state?: FeatureStateImplementation;
   readonly projectStorage?: ReadonlyArray<FeatureProjectCollectionImplementation>;
   readonly projectWorkers?: ReadonlyArray<FeatureProjectWorkerImplementation>;
@@ -296,6 +304,7 @@ const ServerFeatureModule = Schema.Struct({
     hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
     modelEvaluation: Schema.optionalKey(Evaluation),
+    agentCommands: Schema.optionalKey(FeatureAgentCommandsImplementation),
     historySearch: Schema.optionalKey(
       Schema.Struct({
         local: Schema.declare(
@@ -364,6 +373,7 @@ export function validateServerFeaturePluginIdentity(
   }
   if ((release.modelEvaluation !== undefined) !== (featurePlugin.modelEvaluation !== undefined))
     throw new Error("The feature exported a different model evaluation capability.");
+  validateFeatureAgentCommands(featurePlugin.agentCommands, release.agentCommands);
   if (release.state === undefined && state !== undefined) {
     throw new Error("A stateless release exported an undeclared state implementation.");
   }

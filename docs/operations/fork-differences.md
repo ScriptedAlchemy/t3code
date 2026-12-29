@@ -10,6 +10,7 @@
 
 - Loading, installing, updating and rolling back plugins and vaults, with their permissions, workers and storage: `apps/server/src/plugins`, `packages/plugin-api`, `packages/provider-core`
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
+- `agentCommands`: a plugin answers a program, such as `gh`, for the agents T3 Code starts on this machine. The [Managed GitHub CLI plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/managed-gh) uses it.
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
 - Hooks in delegation: model roles that plugins declare, the full model list that role setup reads, model comparison notes, and the thread policy that can refuse a task before it starts
 - The host side of approving each use of a secret and filling approved browser fields: `ApprovedSecretUse.ts`, `SecretUsePolicy.ts` and the `BrowserCredential` files. Upstream's one-use value, kept for up to 24 hours, is the default. The **Approve each secret use** plugin only declares the stricter rule. The host enforces it, so a plugin can neither loosen access nor see a value.
@@ -76,6 +77,8 @@ native scanner.
 | iOS menus                    | A removed or reordered row no longer runs its neighbour.                                                                                          |
 | Settings                     | Saving a project no longer undoes a change made at the same moment.                                                                               |
 | OpenCode                     | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                              |
+| Pull requests by URL | `pull_request_read` and `ci_logs` take the URL or host that their own errors ask for, and stay available in a project without a known remote. Upstream hides both tools there. |
+| Projects with several repositories | `pull_request_create` takes the folder to open the pull request from, and PRs linked from any of them resolve by number. |
 | Failed checks                | `ci_logs` shows the error instead of the end of a long log.                                                                                       |
 | Access changes               | Merge back and Disconnect are no longer offered after access is revoked.                                                                          |
 | Nitro settings               | VoiceOver and TalkBack read rows as buttons and name text fields. After an error, the field you were typing in stays above the keyboard.          |
@@ -101,7 +104,6 @@ upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `
 Keep these host responsibilities when taking upstream changes.
 
 - Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
-- Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
 - Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.
 - Mobile can forget a linked environment. Upstream offers this on web only.
 - The web, desktop and React Native thread lists honor the saved offline filter. On mobile, selecting a machine shows its threads even when it is offline. A delegated task remains visible when its parent is outside the list.
@@ -114,11 +116,12 @@ sent. A linked write whose answer was lost is never sent again. A moved thread t
 only about prompts that were really delivered.
 
 The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
-and operator activity markers when updating those controls. A provider's interaction mode still
-applies to plugin requests and saved mobile drafts. Keep ordinary thread search and paged reads
-available to plugin skills such as pstack recall. Database maintenance and copying clear the old
-tool output index for compatibility with older releases. The Tool output search plugin replaces
-that search and keeps its own index.
+and operator activity markers when updating those controls. `LinkedItemsViewSurface` wraps the
+panel, and `useArrangedLinkedItems` applies the rows a plugin hides and the order it asks for. A
+provider's interaction mode still applies to plugin requests and saved mobile drafts. Keep ordinary
+thread search and paged reads available to plugin skills such as pstack recall. Database maintenance
+and copying clear the old tool output index for compatibility with older releases. The Tool output
+search plugin replaces that search and keeps its own index.
 
 The context meter and the follow-up actions for a proposed plan are plugins. They read the thread
 and start turns through `useComposerThreadHost.ts`. `PluginOfferNotice.ts` offers them to people who

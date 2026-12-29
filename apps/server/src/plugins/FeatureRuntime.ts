@@ -42,6 +42,7 @@ import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
+  type FeaturePluginSelection,
   projectServerFeatures,
   isHostedFeatureRelease,
   validateFeatureReleaseCompatibility,
@@ -117,6 +118,7 @@ import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifa
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { EvaluationPlugin } from "../modelEvaluations/EvaluationPlugin.ts";
+import * as AgentCommands from "./AgentCommands.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
 import { ContextDeliveryStore } from "./ContextDeliveryStore.ts";
 import { DomainCommit } from "./DomainCommit.ts";
@@ -491,6 +493,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   });
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
   const evaluationPlugin = yield* Effect.serviceOption(EvaluationPlugin);
+  const agentCommands = yield* Effect.serviceOption(AgentCommands.AgentCommands);
   const contexts = yield* Effect.serviceOption(ContextRegistry);
   const domains = yield* Effect.serviceOption(DomainRegistry);
   const domainStore = yield* Effect.serviceOption(DomainStore);
@@ -517,6 +520,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     if (!isHostedFeatureRelease(release)) return "Unsupported feature manifest or contribution.";
     if (release.projectStorage && Option.isNone(storage)) return "Project storage is unavailable.";
     if (release.previews && previews === undefined) return "Feature previews are unavailable.";
+    if (release.agentCommands && Option.isNone(agentCommands))
+      return "Agent commands are unavailable.";
     if (release.contexts && (Option.isNone(contexts) || Option.isNone(contextDelivery)))
       return "Context delivery is unavailable.";
     if (
@@ -1075,6 +1080,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         isPublished: () => published,
         isOpen: () => !closed && scope.state._tag !== "Closed",
       }).pipe(Scope.provide(scope));
+      if (plugin.agentCommands && Option.isSome(agentCommands)) {
+        yield* agentCommands.value
+          .install({ commands: plugin.agentCommands, isActive: () => published && isCurrent() })
+          .pipe(
+            Scope.provide(scope),
+            Effect.mapError((cause) => new FeatureActivationError({ cause })),
+          );
+      }
       const [firstCollection, ...otherCollections] = release.projectStorage ?? [];
       return {
         releaseId: release.releaseId,
@@ -2826,6 +2839,30 @@ const makeSelectionCheck = Effect.fn("FeatureRuntime.makeSelectionCheck")(functi
     return entry === undefined ? pin === started : entriesOf(pin).includes(entry);
   });
 });
+
+/** Built below the providers, which start before any plugin does. */
+export const layerAgentCommands = Layer.effect(
+  AgentCommands.AgentCommands,
+  Effect.gen(function* () {
+    const configured = (yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS?.trim();
+    const installation = yield* InstalledFeatures;
+    const none = { plugins: [] };
+    const { plugins }: Pick<FeaturePluginSelection, "plugins"> = configured
+      ? yield* decodeSelectionJson(configured).pipe(
+          Effect.map(decodeFeaturePluginSelection),
+          Effect.orElseSucceed(() => none),
+        )
+      : installation
+        ? projectServerFeatures(installation.selection)
+        : none;
+    return yield* AgentCommands.make({
+      stateDir: (yield* ServerConfig.ServerConfig).stateDir,
+      selected: plugins.some(
+        ({ enabled, release }) => enabled && release.agentCommands !== undefined,
+      ),
+    });
+  }),
+);
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
