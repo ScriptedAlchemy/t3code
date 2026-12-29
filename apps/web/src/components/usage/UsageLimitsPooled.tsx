@@ -13,7 +13,6 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { defaultInstanceIdForDriver } from "@t3tools/contracts/providerInstance";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -115,10 +114,7 @@ function AccountAvatar({
           String(account.driver)
         }
         accentColor={account.accentColor}
-        showBadge={
-          account.namedBy !== undefined &&
-          account.namedBy.instanceId !== defaultInstanceIdForDriver(account.driver)
-        }
+        showBadge={Boolean(account.displayName)}
         badgeText={badgeText}
         indicatorBackground="var(--popover)"
         className={cn("size-5", className)}

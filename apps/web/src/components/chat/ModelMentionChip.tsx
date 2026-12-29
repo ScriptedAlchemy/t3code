@@ -6,10 +6,10 @@ import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
-import { applyProviderInstanceBranding, deriveProviderInstanceEntry } from "~/providerInstances";
+import { brandProviderInstanceEntries, deriveProviderInstanceEntries } from "~/providerInstances";
 import { serverEnvironment } from "~/state/server";
-import { ContextChipPopover } from "../contextChipParts";
 import { contextChipAccentWithHueOf } from "~/themePalette";
+import { ContextChipPopover } from "../contextChipParts";
 import { ProviderInstanceIcon, providerLogoColor } from "./ProviderInstanceIcon";
 import { getDisplayModelName, getProviderRowLabel } from "./providerIconUtils";
 
@@ -48,10 +48,11 @@ const modelMentionPresentationAtom = Atom.family((key: string) =>
       .map((slug) => provider?.models.find((candidate) => candidate.slug === slug))
       .find((candidate) => candidate !== undefined);
     if (!config || !provider || !option) return null;
-    const entry = applyProviderInstanceBranding(
-      deriveProviderInstanceEntry(provider),
+    const [entry] = brandProviderInstanceEntries(
+      deriveProviderInstanceEntries([provider]),
       config.settings,
     );
+    if (!entry) return null;
     const next: ModelMentionPresentation = {
       slug: option.slug,
       label: getDisplayModelName(option),
@@ -88,6 +89,11 @@ export const modelMentionKeysAtom = Atom.family((environmentId: string) =>
   }).pipe(Atom.withLabel("model-mention-keys")),
 );
 
+function logoAccent(driverKind: ProviderDriverKind): string | undefined {
+  const color = providerLogoColor(driverKind);
+  return (color && contextChipAccentWithHueOf("model", color)) || undefined;
+}
+
 export function ModelMentionChip(props: {
   environmentId: EnvironmentId | null;
   instanceId: string;
@@ -97,19 +103,17 @@ export function ModelMentionChip(props: {
   const gt = useGT();
   const presentation = useAtomValue(
     modelMentionPresentationAtom(
-      `${props.environmentId ?? ""}\u0000${props.instanceId}\u0000${props.model}`,
+      `${props.environmentId ?? ""}\u0000${modelMentionKey(props.instanceId, props.model)}`,
     ),
   );
   if (!presentation) return props.source;
+  const accent = logoAccent(presentation.driverKind);
   const tail = props.model.slice(presentation.slug.length);
   const source = props.source.slice(0, props.source.length - tail.length);
   const chip = (
     <ContextChipPopover
       kind="neutral"
-      accent={(() => {
-        const color = providerLogoColor(presentation.driverKind);
-        return (color && contextChipAccentWithHueOf("model", color)) || undefined;
-      })()}
+      accent={accent}
       icon={
         <ProviderInstanceIcon
           driverKind={presentation.driverKind}
