@@ -103,6 +103,7 @@ describe("searchSettings", () => {
         tools,
       });
       const nav = settingsNavGroups(false, items).flatMap((group) => group.paths);
+      expect(searchSettings("peekaboo", items)).toEqual([]);
       const ids = searchSettings("tools", items)
         .filter((item) => item.to === "/settings/tools")
         .map((item) => item.id);
@@ -126,6 +127,7 @@ describe("searchSettings", () => {
     const offline = { ...host(mac, true), connection: { phase: "offline" as const } };
     expect(sections(getToolsSettingsEnvironments([offline], writable))).toEqual([]);
     const mixed = getToolsSettingsEnvironments([host(other, true), host(mac, true)], writable);
+    expect(sections(mixed)).toEqual(["mcp-servers"]);
     expect(mixed.get("peekaboo-access")).toEqual([mac]);
     expect(mixed.get("mcp-servers")).toEqual([other, mac]);
   });
@@ -222,6 +224,8 @@ describe("searchSettings", () => {
       "days-before-auto-settle",
       "linked-environments",
       "agent-feedback",
+      "external-history",
+      "skills-library",
       "blind-model-evaluations",
       "model-evaluation-judge",
     ]);
@@ -254,7 +258,16 @@ describe("searchSettings", () => {
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
+      hasExternalHistoryEnvironment: true,
+      hasSkillsLibraryEnvironment: true,
     });
+    for (const query of ["external history", "skills library"]) {
+      const result = searchSettings(query, items)[0]!;
+      expect(result.to).toBe("/settings/plugins");
+      expect(
+        isSettingsSearchScopeAvailable(getSettingsSearchTargetScope(result.id)!.scope, "all"),
+      ).toBe(true);
+    }
     for (const id of ["blind-model-evaluations", "model-evaluation-judge"]) {
       expect(items.find((item) => item.id === id)?.to).toBe("/settings/plugins");
       expect(getSettingsSearchTargetScope(id)?.modelEvaluationsOnly).toBe(true);

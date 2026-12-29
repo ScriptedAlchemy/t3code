@@ -9,9 +9,6 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { readServerSettingsFromDisk } from "../serverSettings.ts";
 import { hostShellWord } from "./invocation.ts";
 
-const PLUGIN_ID = "t3/model-evaluations";
-
-/** Tells someone who opted in to model evaluations that no plugin is there to score. Reads only. */
 export const reportModelEvaluationsPlugin = Effect.fn("cli.reportModelEvaluationsPlugin")(
   function* (config: ServerConfig.ServerConfig["Service"], explicitBaseDir: Option.Option<string>) {
     const settings = yield* readServerSettingsFromDisk.pipe(
@@ -27,32 +24,27 @@ export const reportModelEvaluationsPlugin = Effect.fn("cli.reportModelEvaluation
       Effect.flatMap((installer) => installer.status("active", { checkCompanions: false })),
       Effect.provide(layer(config.stateDir)),
     );
-    const plugin = status?.plugins.find(({ release }) => release.pluginId === PLUGIN_ID);
-    // An unavailable plugin also reads as disabled, but enabling it would not help.
-    const unavailable = status?.unavailable.some(({ pluginId }) => pluginId === PLUGIN_ID);
+    const plugin = status?.plugins.find(
+      ({ release }) => "operations" in release && release.modelEvaluation === "1",
+    );
     if (plugin?.enabled) return;
 
     const baseDir = Option.isSome(explicitBaseDir)
       ? ` --base-dir ${hostShellWord(yield* HostProcess.Platform, config.baseDir)}`
       : "";
-    const [state, fix] = unavailable
-      ? [
-          "installed but cannot run",
-          `Run \`t3 plugins list${baseDir}\` to see why. After fixing it, restart T3 Code.`,
-        ]
-      : plugin
-        ? [
-            "disabled",
-            "Enable it in Settings → Plugins, then restart T3 Code. `t3 plugins get` does not enable a disabled plugin.",
-          ]
-        : ["not installed", `Run \`t3 plugins get ${PLUGIN_ID}${baseDir}\`, then restart T3 Code.`];
+    const list = `\`t3 plugins list${baseDir}\``;
+    const [problem, action] = !plugin
+      ? ["no installed plugin supports them", `Run ${list} to see what your registries offer.`]
+      : status?.unavailable.some(({ pluginId }) => pluginId === plugin.release.pluginId)
+        ? ["the evaluation plugin is installed but cannot run", `Run ${list} to see why.`]
+        : ["the evaluation plugin is disabled", "Enable it in Settings → Plugins."];
     yield* Console.log(
       [
-        `Model evaluations are on, but the ${PLUGIN_ID} plugin is ${state}. T3 Code cannot score tasks without it. Saved scores are kept.`,
-        `  ${fix}`,
+        `Model evaluations are on, but ${problem}. T3 Code cannot score new tasks. Your settings and saved scores are kept.`,
+        `  ${action} Only install or enable plugins you trust. Restart T3 Code after making changes.`,
         settings.pausePluginGeneration
           ? "  Plugin model use is also paused. T3 Code does not call the judge model until you turn that off in Settings → Plugins."
-          : "  Judge model calls can start right after the restart, including for some earlier tasks. To prevent them, first turn on Pause plugin model use in Settings → Plugins.",
+          : "  Judge model calls can start right after the restart, including for some earlier tasks. Your provider may charge for these calls. To prevent them, first turn on Pause plugin model use in Settings → Plugins.",
       ].join("\n"),
     );
   },

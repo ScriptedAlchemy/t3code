@@ -10,7 +10,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SkillPacks from "./SkillPacks.ts";
-import { SKILL_PACK_LAYOUT_VERSION } from "./providerContract.ts";
+import { SKILL_PACK_LAYOUT_VERSION } from "@t3tools/plugin-api/feature-skill-pack";
 import * as ServerSettings from "../serverSettings.ts";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -293,6 +293,10 @@ it.layer(NodeServices.layer)("SkillPacks", (it) => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture();
+        fixture.plugin.files.set(
+          "skills/setup-pstack/SKILL.md",
+          "---\ndescription: Configure roles.\nuser-invocable: false\n---\nConfigure model roles.",
+        );
         yield* Effect.gen(function* () {
           const pack = yield* SkillPacks.SkillPacks;
           yield* pack.catalog;
@@ -309,6 +313,7 @@ it.layer(NodeServices.layer)("SkillPacks", (it) => {
             {
               name: "pstack:setup-pstack",
               description: "Configure roles.",
+              userInvocable: false,
               path: `${directory}/skills/setup-pstack/SKILL.md`,
               scope: "t3",
               enabled: true,
@@ -337,6 +342,11 @@ it.layer(NodeServices.layer)("SkillPacks", (it) => {
               { createdBy: "user" },
             )).text,
             "$pstack:unknown",
+          );
+          const hidden = { ...input, text: "$pstack:setup-pstack" };
+          assert.equal(
+            (yield* pack.expandComposer(hidden, { createdBy: "user" })).text,
+            hidden.text,
           );
           // T3 turns native pstack plugins off, so a plain mention must still find T3's pack.
           const mention = { ...input, text: "use pstack principles" };

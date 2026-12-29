@@ -44,6 +44,7 @@ export const appModules = {
     module: "@t3tools/plugin-api/feature-project-workers",
     node: "host",
   },
+  "feature-skill-pack": { module: "@t3tools/plugin-api/feature-skill-pack", node: "host" },
   "feature-resources": { module: "@t3tools/plugin-api/feature-resources", node: "host" },
   "provider-preparation": { module: "@t3tools/plugin-api/provider-preparation", node: "host" },
   "provider-host": { module: "@t3tools/provider-core/server/ProviderHost", node: "host" },

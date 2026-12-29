@@ -177,8 +177,8 @@ function EnvironmentPlugins(props: {
             accessibilityState={{ disabled: pending !== null, busy: pending === "refresh" }}
             disabled={pending !== null}
             onPress={plugins.checkForUpdates}
-            hitSlop={14}
-            className="px-2 active:opacity-70"
+            style={{ minHeight: 44 }}
+            className="justify-center px-2 active:opacity-70"
           >
             <Text
               textRole="footnote"

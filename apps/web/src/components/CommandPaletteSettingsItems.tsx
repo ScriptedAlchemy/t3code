@@ -8,6 +8,7 @@ import { PuzzleIcon, SettingsIcon } from "lucide-react";
 import { getUiComposition, useUiComposition } from "../federation/uiComposition";
 import { useClientSettings } from "../hooks/useSettings";
 import { shortcutContextForCommand } from "../keybindings";
+import { readEnvironment } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
@@ -16,13 +17,12 @@ import {
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
 } from "./settings/settingsSearch";
-import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
-import { useWithPluginSearchItems } from "./settings/usePluginSearchItems";
+import { useSettingsSearchItems } from "./settings/usePluginSearchItems";
 import { readPluginSettingsWorld } from "./plugins/openSiblingPage";
 import {
   pluginSettingsPageLink,
   pluginSettingsSearch,
-  useSettingsPages,
+  settingsPageGeneration,
 } from "./plugins/pluginPageSettings";
 
 const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
@@ -46,12 +46,10 @@ export function useCommandPaletteSettingsItems(
     select: ({ pathname, search }) =>
       pathname.startsWith("/settings/") ? search.machine : undefined,
   });
-  const settingsItems = useWithPluginSearchItems(
-    useAvailableSettingsSearchItems(),
+  const { items, settingsPages, environment } = useSettingsSearchItems(
     searching,
     settingsMachine ?? scope?.environmentId,
   );
-  const settingsPages = useSettingsPages();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const requiresModifier = useClientSettings((settings) =>
     composerRequiresModifier(settings.sendShortcut, ""),
@@ -67,6 +65,9 @@ export function useCommandPaletteSettingsItems(
     run: async () => {
       // A row kept open while its release unloads or is replaced must not navigate.
       if (
+        !environment ||
+        settingsPageGeneration(readEnvironment(environment.environmentId), page) !==
+          settingsPageGeneration(environment, page) ||
         getUiComposition() !== registry ||
         !registry
           .getSnapshot()
@@ -75,12 +76,15 @@ export function useCommandPaletteSettingsItems(
           )
       )
         return;
-      const search = scope ? pluginSettingsSearch(scope, readPluginSettingsWorld()) : undefined;
+      const search =
+        settingsMachine === undefined && scope
+          ? pluginSettingsSearch(scope, readPluginSettingsWorld())
+          : undefined;
       if (search === null) return;
       await navigate(pluginSettingsPageLink(page, search));
     },
   }));
-  const builtIn = settingsForThisPlatform(settingsItems).map<CommandPaletteActionItem>((item) => ({
+  const builtIn = settingsForThisPlatform(items).map<CommandPaletteActionItem>((item) => ({
     kind: "action",
     value: `setting:${item.id}`,
     // Matches the English and the displayed language, like the settings search.

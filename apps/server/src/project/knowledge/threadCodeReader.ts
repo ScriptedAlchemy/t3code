@@ -29,8 +29,6 @@ const CODE_QUERY_DEADLINE_MS = 18_000;
 // Selecting the checkout comes first, and both still fit in those 30 seconds.
 const REPOSITORY_DEADLINE_MS = 8_000;
 
-const TRACEDECAY_PLUGIN = "tracedecay/workspace";
-
 // The project worker answers with this when it gives up, for example when Git is too slow.
 const decodeUnavailable = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -54,8 +52,8 @@ const advice = {
   internal: "encountered an internal error. Report the failure to the plugin maintainer.",
 } satisfies Record<ProjectCodeFailureDetail["cause"], string>;
 
-export const installCodePlugin = (pluginId = TRACEDECAY_PLUGIN) =>
-  `Code queries need the '${pluginId}' plugin. Install it on this server, turn on Code search in drafts and threads for it in Settings → Plugins, then restart the server. Until then, search the files directly.`;
+export const installCodePlugin = () =>
+  "No code search plugin is selected. Choose one in Settings → Plugins, then restart the server. Until then, search the files directly.";
 
 /** What to tell an agent or an operator about a plugin that gave no answer. */
 const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailure) => {
@@ -69,7 +67,9 @@ const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailu
     case "too-large":
       return `${plugin} found more than fits in one answer (at most ${PLUGIN_OPERATION_MAX_BYTES / 1024} KB). Retry with a lower limit.`;
     case "not-installed":
-      return installCodePlugin(pluginId);
+      return pluginId
+        ? `${plugin} is not installed. ${setting} For now, search the files directly.`
+        : installCodePlugin();
     case "not-running":
       return `${plugin} is installed but not running. It may be disabled or still starting. ${setting}`;
     case "no-code-query":
@@ -204,7 +204,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       detail?: ProjectCodeFailureDetail,
     ) =>
       new ThreadCodePluginFailed({
-        pluginId: pluginId ?? TRACEDECAY_PLUGIN,
+        pluginId: pluginId ?? "",
         checkoutPath,
         failure,
         ...(detail && { detail }),

@@ -1,3 +1,4 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   UsageLimitSourceError,
@@ -42,6 +43,7 @@ const AuthFile = Schema.Struct({
   provider: Schema.String,
   email: Schema.optional(Schema.String),
   disabled: Schema.optional(Schema.Boolean),
+  modtime: Schema.optional(Schema.Unknown),
   id_token: Schema.optional(
     Schema.Struct({
       chatgpt_account_id: Schema.optional(Schema.String),
@@ -125,6 +127,11 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeCreditList = Schema.decodeUnknownEffect(Schema.fromJsonString(CreditList));
 const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
+const decodeClaudeProfile = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ organization: Schema.Struct({ uuid: TrimmedNonEmptyString }) }),
+  ),
+);
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const GROK_USAGE_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 const GrokUsageResponse = Schema.Struct({
@@ -251,6 +258,9 @@ type HubReading = Omit<UsageLimitSourceAccount, "id" | "driver">;
 interface HubProvider {
   readonly driver: ProviderDriverKind;
   readonly header: (account: AuthFile) => Record<string, string>;
+  readonly workspaceId?: (
+    call: HubCall,
+  ) => Effect.Effect<string, UsageLimitSourceError | Schema.SchemaError>;
   readonly read: (input: {
     readonly account: AuthFile;
     readonly call: HubCall;
@@ -366,6 +376,11 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         // The OAuth usage endpoint can return 429 without a Claude Code user agent.
         "User-Agent": "claude-code/2.1.273",
       }),
+      workspaceId: (call) =>
+        call("https://api.anthropic.com/api/oauth/profile").pipe(
+          Effect.flatMap(decodeClaudeProfile),
+          Effect.map(({ organization }) => organization.uuid),
+        ),
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
         const usage = yield* decodeClaudeUsage(
           yield* call("https://api.anthropic.com/api/oauth/usage"),
@@ -502,6 +517,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     return response.body;
   });
 
+  const workspaces = new Map<string, { readonly modtime: string; readonly id: string }>();
   const readAccount = Effect.fn("CliproxyApi.readAccount")(function* (
     hub: CliproxyHub,
     account: AuthFile,
@@ -517,7 +533,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh.",
         data,
       );
-    const reading = yield* provider.read({ account, call, checkedAt }).pipe(
+    const read = provider.read({ account, call, checkedAt }).pipe(
       Effect.catch((error) =>
         Effect.succeed({
           ...listedIdentity(account),
@@ -532,7 +548,29 @@ export const makeCliproxyApi = Effect.gen(function* () {
         }),
       ),
     );
-    return { id: account.id, driver: provider.driver, ...reading };
+    const email = account.email?.trim().toLowerCase();
+    if (!provider.workspaceId || !email) return { reading: yield* read };
+
+    // A new sign-in rewrites the auth file and can select a different organization.
+    const key = `${hub.url}\0${account.id}`;
+    const modtime = typeof account.modtime === "string" ? account.modtime : undefined;
+    const known = workspaces.get(key);
+    if (known && known.modtime === modtime) {
+      return { reading: yield* read, email, workspaceId: known.id };
+    }
+    const [reading, workspaceId] = yield* Effect.zip(
+      read,
+      provider.workspaceId(call).pipe(
+        Effect.timeout(OPTIONAL_HUB_CALL_TIMEOUT),
+        Effect.orElseSucceed(() => undefined),
+      ),
+      { concurrent: true },
+    );
+    if (workspaceId && modtime) {
+      workspaces.set(key, { modtime, id: workspaceId });
+      if (workspaces.size > 1024) workspaces.delete(workspaces.keys().next().value!);
+    }
+    return { reading, email, workspaceId };
   });
 
   const readAccounts = Effect.fn("CliproxyApi.readAccounts")(function* (
@@ -575,7 +613,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
           readable,
           ({ account }) =>
             routedModels(hub, account).pipe(
-              Effect.timeoutOption("2 seconds"),
+              Effect.timeoutOption(OPTIONAL_HUB_CALL_TIMEOUT),
               Effect.orElseSucceed(() => Option.none()),
             ),
           { concurrency: "unbounded" },
@@ -583,10 +621,23 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
+    // An unidentified login among multiple workspaces would otherwise count as another account.
+    const unidentified = new Set(
+      readings.flatMap(({ reading, email, workspaceId }) =>
+        email && !workspaceId && !reading.usageLimits.unavailable ? [email] : [],
+      ),
+    );
     return {
-      accounts: readings.map((reading, index) => {
+      accounts: readings.map(({ reading, email, workspaceId }, index) => {
+        const { account, provider } = readable[index]!;
         const listed = models[index];
-        return listed && Option.isSome(listed) ? { ...reading, models: listed.value } : reading;
+        return {
+          id: account.id,
+          driver: provider.driver,
+          ...reading,
+          ...(workspaceId && !unidentified.has(email) ? { workspaceId } : {}),
+          ...(listed && Option.isSome(listed) ? { models: listed.value } : {}),
+        };
       }),
       unreadProviders,
     };

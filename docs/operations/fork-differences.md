@@ -1,8 +1,8 @@
 # What this fork changes
 
-`main` follows [upstream T3 Code](https://github.com/pingdotgg/t3code) and has to stay easy to merge. New features are plugins from the [plugin repository](https://github.com/ScriptedAlchemy/t3-plugins). Keep core changes limited to plugin support, bug fixes, the fork’s build and release setup, and native discovery of paired machines.
+`main` follows [upstream T3 Code](https://github.com/pingdotgg/t3code) and has to stay easy to merge. Keep core changes limited to plugin support, bug fixes, the fork's build and release setup, and native discovery of paired machines.
 
-- Never remove a feature that upstream ships, even when a plugin does the same. Upstream's version stays the default, and an enabled plugin takes over.
+- Keep upstream features available by default. Let trusted plugins extend existing actions at runtime. List plugins from each environment's enabled sources in **Settings → Plugins**.
 - When upstream fixes a bug that is listed here, take upstream's fix and remove ours.
 - Update this page when a merge adds or removes a difference.
 
@@ -116,6 +116,7 @@ Keep three additions when updating them. A plugin read checks the pairing again 
 sent. A linked write whose answer was lost is never sent again. A moved thread tells the agent there
 only about prompts that were really delivered.
 
+Plan mode stays in core even though upstream removed it.
 The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
 and operator activity markers when updating those controls. `LinkedItemsViewSurface` wraps the
 panel, and `useArrangedLinkedItems` applies the rows a plugin hides and the order it asks for. A
@@ -123,12 +124,6 @@ provider's interaction mode still applies to plugin requests and saved mobile dr
 thread search and paged reads available to plugin skills such as pstack recall. Database maintenance
 and copying clear the old tool output index for compatibility with older releases. The Tool output
 search plugin replaces that search and keeps its own index.
-
-The context meter and the follow-up actions for a proposed plan are plugins. They read the thread
-and start turns through `useComposerThreadHost.ts`. `PluginOfferNotice.ts` offers them to people who
-had these features on. Remove it, with the retired `contextWindowMeterEnabled` setting, once
-upgrades from builds with the old features end. Plan mode itself is still in the core, although
-upstream removed it.
 
 Phones cannot load a plugin's code, so the side question fix stays in both apps. Upstream clears the
 saved draft before the send has an answer. `legacy-side-questions.ts` converts the questions that

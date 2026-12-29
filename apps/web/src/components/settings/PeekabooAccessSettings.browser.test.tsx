@@ -150,12 +150,12 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   );
   const missing = { state: "unknown", reason: "peekaboo-not-installed" } as const;
   await using screen = await render(details("absent", missing));
-  await expect.element(page.getByText(/Install and enable the Peekaboo plugin/)).toBeVisible();
+  await expect.element(page.getByText(/^Unavailable$/)).toBeVisible();
   await expect.element(page.getByText(/Peekaboo CLI/)).not.toBeAttached();
   // The running server reports "disabled" after an uninstall too, and "absent" until the restart.
   const enable = page.getByRole("button", { name: /Turn on full access/ });
   await screen.rerender(details("disabled", missing, "absent"));
-  await expect.element(page.getByText(/Install and enable the Peekaboo plugin/)).toBeVisible();
+  await expect.element(page.getByText(/^Unavailable$/)).toBeVisible();
   await expect.element(enable).not.toBeAttached();
   await screen.rerender(details("absent", missing, "absent"));
   await expect.element(enable).not.toBeAttached();

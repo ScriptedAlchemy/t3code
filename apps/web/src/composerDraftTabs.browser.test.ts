@@ -396,12 +396,20 @@ describe("the browser's storage", () => {
   const isUnsaved = (one: DraftTab) =>
     one.run<boolean>("return app.useDraftVersionStore.getState().unsaved.has(key);");
 
-  it("needs room for one copy of a draft with an image, not for two", async () => {
+  it("keeps the saved image draft until there is room for its replacement", async () => {
     const { a, b } = await openTwo("With an image");
     await a.run(addImage, image("photo", 400_000));
     using _full = await fill(100_000, a, b);
     await a.type("With an image, and more");
     await a.save();
+    expect(await isUnsaved(a)).toBe(true);
+    expect(await a.text()).toBe("With an image, and more");
+    expect(await saved(a)).toEqual(["With an image"]);
+    await b.act("reload");
+    expect(await b.text()).toBe("With an image");
+    expect(await b.run("return store.getComposerDraft(ref).images.length;")).toBe(1);
+
+    await a.run("localStorage.removeItem('fill'); app.draftSync.sync();");
     expect(await isUnsaved(a)).toBe(false);
     expect(await saved(a)).toEqual(["With an image, and more"]);
     await soon(async () => expect(await b.text()).toBe("With an image, and more"));

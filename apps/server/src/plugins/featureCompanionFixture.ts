@@ -39,6 +39,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly invalidExpansion?: boolean;
     readonly conflictingPath?: string;
     readonly nodeOnly?: boolean;
+    readonly modelEvaluation?: FeaturePluginRelease["modelEvaluation"];
     readonly codeQuery?: boolean;
     readonly resourceTarget?: string;
     readonly providedServices?: FeaturePluginRelease["providedServices"];
@@ -144,6 +145,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
       }),
     },
     ...(options.providedServices && { providedServices: options.providedServices }),
+    ...(options.modelEvaluation && { modelEvaluation: options.modelEvaluation }),
     ...options.finalizations,
     ...(!options.hosted &&
       !options.finalizations && {
