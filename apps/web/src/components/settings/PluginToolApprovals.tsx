@@ -1,8 +1,7 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { codexMcpToolApprovalKey } from "@t3tools/contracts/settings";
+import { approvedFeatureToolId } from "@t3tools/shared/agentTools";
 import { T, useGT } from "gt-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -12,14 +11,6 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-
-/** The plugin's own name for a tool, if the tool is this plugin's. The server hashes both into the tool name. */
-function ownToolId(pluginId: string, tool: string) {
-  const [, hash, localId] = /^t3_plugin_([0-9a-f]{16})_(.+)$/s.exec(tool) ?? [];
-  if (localId === undefined) return undefined;
-  const digest = bytesToHex(sha256(utf8ToBytes(JSON.stringify([pluginId, localId]))));
-  return digest.startsWith(hash!) ? localId : undefined;
-}
 
 /** The plugin's tools the user always allows, with the way to take that back. */
 export function PluginToolApprovals({
@@ -35,7 +26,7 @@ export function PluginToolApprovals({
   const canRevoke = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const approvals = settings.codexMcpToolApprovals.flatMap((approval) => {
-    const toolId = ownToolId(pluginId, approval.tool);
+    const toolId = approvedFeatureToolId(pluginId, approval.tool);
     return toolId === undefined ? [] : [{ approval, toolId }];
   });
   if (approvals.length === 0) return null;

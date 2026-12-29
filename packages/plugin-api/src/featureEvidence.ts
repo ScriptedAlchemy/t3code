@@ -110,8 +110,9 @@ export const LinkedWorkReadEvidence = defineFeatureOperation({
   error: Schema.Never,
 });
 
-/** The subset of code-lineage v1 consumed by file history. Extra provider details stay local. */
 const lineageId = Schema.String.check(Schema.isBetweenLength(1, 2048));
+
+/** The subset of code-lineage v1 consumed by file history. Extra provider details stay local. */
 export const CodeLineageEvidence = defineFeatureOperation({
   localId: "code-lineage",
   version: "1",

@@ -15,7 +15,9 @@ build_dir=$(mktemp -d)
 pnpm run build "$build_dir/out" tla-ts
 ```
 
-Substitute your slug. The output directory must be new. Format 29 uses platform variants even for pure JavaScript. [Tool Output Search](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tool-output-search/rslib.config.ts) points multiple variants at one files directory. [TLA-ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tla-ts/rslib.config.ts) stages separate worker resources for each target. Inspect the release under `$build_dir/out` and remove the temporary build when done. Check the emitted `mf-manifest.json` entry, expose, remote and shares. Compare the plugin ID, release ID, host API, React and Effect versions against the target host. The [runtime export table](../../../../packages/plugin-api/src/federation.ts) distinguishes published-only modules. The app supplies `t3_api@t3:plugin-api` in memory. Do not embed another host SDK. For production publication, keep immutable releases and verify the expected digest from a trusted source. Hashes detect changes. Plugins execute as trusted code.
+Substitute your slug. The output directory must be new. Set `T3_COMPANION_DIR` to the printed `out/<slug>/<releaseId>/<first 12 SHA-256 digits>/` folder that contains `federation-artifacts.json`. Use the CLI matching `T3_API_URL`. TraceDecay uses its own [per-target build, packaging and distribution](https://github.com/ScriptedAlchemy/tracedecay/blob/77872b39f9478b6a5b791dc7c4e383f69aca5b55/plugin/t3/DISTRIBUTION.md) instead of the official plugin build.
+
+Format 29 uses platform variants even for pure JavaScript. [Tool Output Search](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tool-output-search/rslib.config.ts) points multiple variants at one files directory. [TLA-ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tla-ts/rslib.config.ts) stages separate worker resources for each target. Inspect the release under `$build_dir/out` and remove the temporary build when done. Check the emitted `mf-manifest.json` entry, expose, remote and shares. Compare the plugin ID, release ID, host API, React and Effect versions against the target host. The [runtime export table](../../../../packages/plugin-api/src/federation.ts) distinguishes published-only modules. The app supplies `t3_api@t3:plugin-api` in memory. Do not embed another host SDK. For production publication, keep immutable releases and verify the expected digest from a trusted source. Hashes detect changes. Plugins execute as trusted code.
 
 Run focused Rstest cases and the app installation check appropriate to the change. The official `pnpm test:app` expects a full build under `out` and Chromium. A single-plugin build in a temporary folder does not prepare that suite. Use the isolated CLI recipe below for focused selection checks.
 
@@ -69,6 +71,12 @@ This [selection generator](../../../../scripts/feature-plugin-smoke-selection.ts
   node "$cli" plugins feature status --base-dir "$work/home"
 )
 ```
+
+## Check selection and rollback
+
+On the owning environment use [Settings → Plugins or the CLI](../../../../docs/user/plugins.md#use-the-command-line). `t3 plugins list` shows the catalog. `t3 plugins get <plugin-id>` installs or updates. `t3 plugins registry add <address>` adds a source. Restart that host and reload its clients. Rollback switches the whole feature or provider selection and can undo a disable. Uninstall removes installed files and [plugin grants](../../../../apps/server/src/plugins/pluginPermissions.ts) while retaining settings and plugin data. A rollback cannot restore an uninstall.
+
+Check `T3CODE_FEATURE_PLUGINS` and `T3CODE_PROVIDER_PLUGINS` for server selection overrides. Check `T3CODE_UI_PLUGINS` for a browser build override, `T3CODE_PLUGIN_REGISTRY_URL` for the build’s official source and `T3CODE_FEATURE_COMPANION_CATALOG` for host-approved companions.
 
 ## Confirm your own feature runs
 

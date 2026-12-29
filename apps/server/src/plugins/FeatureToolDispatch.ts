@@ -120,12 +120,19 @@ export function compileFeatureTools(
   isCurrent: () => boolean,
   registered: ReadonlyArray<FeatureToolBinding> = [],
 ): ReadonlyArray<FeatureToolBinding> {
-  const names = new Set(registered.map(({ name }) => name));
+  // Some providers expose dashes as underscores. They must still resolve to one binding.
+  const providerName = (name: string) => name.replaceAll("-", "_");
+  const names = new Set(registered.map(({ name }) => providerName(name)));
   const tools: FeatureToolBinding[] = [];
   for (const declaration of release.tools ?? []) {
     const name = featureToolName(release.pluginId, declaration.localId);
-    if (names.has(name)) throw new Error("A feature tool name is already registered.");
-    names.add(name);
+    if (name.length > 64)
+      throw new Error(
+        `Feature tool '${name}' exceeds 64 characters. Shorten the plugin or tool ID.`,
+      );
+    if (names.has(providerName(name)))
+      throw new Error(`Feature tool '${name}' conflicts with another registered tool.`);
+    names.add(providerName(name));
     const definition =
       declaration.access === "read"
         ? operations.get(declaration.operationId)

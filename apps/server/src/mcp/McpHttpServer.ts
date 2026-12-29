@@ -1785,7 +1785,6 @@ const registerFeatures = (
       !(
         pluginId === codePlugin &&
         declaration.access === "read" &&
-        declaration.operationId === declaration.localId &&
         IntelligencePlugins.isCodeQuery({
           localId: declaration.operationId,
           access: declaration.access,

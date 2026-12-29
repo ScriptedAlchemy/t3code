@@ -2,6 +2,8 @@
 
 Use the [TLA-ts package](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/tla-ts) for a Node-only feature. Substitute the new plugin’s operation and data. A cheap read can run directly in a handler. Add a worker when processing needs isolation, cancellation or reuse.
 
+A Node remote runs inside T3’s server. Workers can access files as the host user. Scopes constrain the [host APIs](../../../../docs/internals/04_environment-auth.md), but cannot isolate arbitrary JavaScript. Only load [trusted releases](../../../../docs/operations/federated-provider-pilot.md) and verify their origin and inventory.
+
 ## Bind one owner
 
 Choose scope before writing the handler. Pass identifiers resolved by T3. Keep one operation for all callers of the same read.
@@ -43,9 +45,9 @@ Give items unique local IDs and stable source IDs. To suppress repeats, consult 
 
 ## Isolate expensive work
 
-Follow the [worker contract](../../../../packages/plugin-api/src/featureProjectWorkers.ts) and [build recipe](https://github.com/ScriptedAlchemy/t3-plugins#build). Declare evidence and a `query-v1` worker for context queries. Declare `query-v2` instead if the worker reads T3’s file index of the checkout. Hosts without that index refuse the release. Send bounded JSON through the host-provided `queryProjectWorker`. The host supplies the checkout. Avoid caller-supplied paths or starting a process per turn. Keep the worker registration alive until cancellation. Check the cheap opt-in signal before starting expensive work.
+Follow the [worker contract](../../../../packages/plugin-api/src/featureProjectWorkers.ts) and [build recipe](https://github.com/ScriptedAlchemy/t3-plugins#build). Declare evidence and a `query-v1` worker for context queries. Use `query-v2` for T3’s checkout file index. Use `query-v3` when the worker also needs checkout bytes, as TraceDecay does. Verify the host supports that protocol. For both v2 and v3, cancel the matching request on `{ id, cancel: true }` and reply once with that ID and null. Send bounded JSON through the host-provided `queryProjectWorker`. The host supplies the checkout. Avoid caller-supplied paths or starting a process per turn. Keep the worker registration alive until cancellation. Check the cheap opt-in signal before starting expensive work.
 
-For a bounded helper in a domain task, use a [declared script resource](../../../../packages/plugin-api/src/featureResources.ts) with platform, architecture, digest, time and I/O limits. Keep worker resources distinct. In a query-v2 worker, check the advertised [checkout search](../../../../packages/plugin-api/src/featureCheckoutSearch.ts) and [Git](../../../../packages/plugin-api/src/featureCheckoutGit.ts) protocols. Use search frames only after `ready`.
+For a bounded helper in a domain task, use a [declared script resource](../../../../packages/plugin-api/src/featureResources.ts) with platform, architecture, digest, time and I/O limits. Keep worker resources distinct. In a query-v2 or query-v3 worker, check the advertised [checkout search](../../../../packages/plugin-api/src/featureCheckoutSearch.ts) and [Git](../../../../packages/plugin-api/src/featureCheckoutGit.ts) protocols. Use search frames only after `ready`.
 
 For a server-only companion, follow the format 29 release in TLA-ts and check the host’s supported subset. Omit `artifacts.web`, `targets.web` and the web files. Keep the Node manifest and declared resources in the verified inventory. Package it with `t3 plugins pack`, which hashes the files and writes one manifest for every platform. See the [`feature.json` format](../../../../docs/operations/federated-provider-pilot.md#package-a-provider-for-offline-use). T3 verifies the inventory and serves the Node entry. Keep remote consumption enabled so the plugin can import `t3_api`.
 

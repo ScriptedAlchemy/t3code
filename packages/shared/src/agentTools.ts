@@ -1,8 +1,38 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
+
+// A path separator is "__". The single "_" before a local ID is always followed by a
+// letter. Escape punctuation inside path components so nested plugins cannot claim a parent's tool.
+const featureToolPrefix = (pluginId: string) =>
+  `t3_plugin_${pluginId.replaceAll("_", "_1").replaceAll(".", "_0").replaceAll("/", "__")}_`;
+
+/** Stable across releases. Preserve ordinary local IDs, including suffixes used for discovery. */
+export const featureToolName = (pluginId: string, localId: string): string =>
+  featureToolPrefix(pluginId) + localId.replace(/_(?=[01])/g, "_1").replaceAll(".", "_0");
+
+/** For showing and revoking saved approvals only. Legacy names never enter the tool catalog. */
+export function approvedFeatureToolId(pluginId: string, tool: string): string | undefined {
+  const prefix = featureToolPrefix(pluginId);
+  if (tool.startsWith(prefix)) {
+    const localId = tool
+      .slice(prefix.length)
+      .replace(/_([01])/g, (_, code) => (code === "0" ? "." : "_"));
+    return /^[a-zA-Z][a-zA-Z0-9._-]{0,31}$/.test(localId) &&
+      featureToolName(pluginId, localId) === tool
+      ? localId
+      : undefined;
+  }
+  const legacy = /^t3_plugin_([0-9a-f]{16})_([a-zA-Z][a-zA-Z0-9._-]{0,31})$/.exec(tool);
+  if (!legacy) return undefined;
+  const [, hash, localId] = legacy;
+  const digest = bytesToHex(sha256(utf8ToBytes(JSON.stringify([pluginId, localId]))));
+  return digest.startsWith(hash!) ? localId : undefined;
+}
 
 type EffectiveTools = Pick<ServerSettings, "disabledSkills" | "mcpServers">;
 

@@ -816,7 +816,7 @@ describe("KiroAdapter", () => {
 });
 
 describe("KiroAdapter plugin data tools", () => {
-  const tool = "t3_plugin_0123456789abcdef_forget";
+  const tool = "t3_plugin_example__notes_forget";
   const permission = (serverName: string) => ({
     type: "emit_inbound" as const,
     label: "session/request_permission",

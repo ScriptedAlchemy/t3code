@@ -1178,7 +1178,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
-          pluginDataTools: () => new Set(["t3_plugin_0123456789abcdef_forget"]),
+          pluginDataTools: () => new Set(["t3_plugin_example__notes_forget"]),
         });
         return yield* openCodexHarness({
           scenario,
@@ -1240,7 +1240,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       ]);
 
       // A plugin's own data needs no answer at all, now or later.
-      toolName = "t3_plugin_0123456789abcdef_forget";
+      toolName = "t3_plugin_example__notes_forget";
       yield* second.thread.turn("Forget a fact.");
       assert.isEmpty(second.harness.requests());
       assert.deepEqual(responses.at(-1), { action: "accept", content: {} });

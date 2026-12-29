@@ -309,6 +309,10 @@ it.effect("requires a project fact to go through the plugin, not the agent's own
         stopReason: "end_turn",
       }).every((check) => check.pass);
     const searched = { step: 0, tool: search, input: { input: {} }, failed: false };
+    const decision = fixtures.get("FACT-DECISION")!;
+    expect(baseFor(decision).deferred.map(({ name }) => name)).toContain(`mcp__t3-code__${search}`);
+    assert.isTrue(passes(decision.id, "Tuesday.", [searched]));
+    assert.isFalse(passes(decision.id, "Tuesday.", []));
     const input = { kind: "decision", statement: "Deploy on Tuesdays.", memoryRevision: 7 };
     const saved = { step: 1, tool: save, input: { commandId: "save", input }, failed: false };
     const privateNote = { step: 0, tool: "Write", input: { file_path: "MEMORY.md" } };

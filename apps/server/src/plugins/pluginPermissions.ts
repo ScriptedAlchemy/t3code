@@ -1,10 +1,10 @@
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import { approvedFeatureToolId } from "@t3tools/shared/agentTools";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 
 import { readSettingsObject, updateSettingsFile } from "../cli/theme.ts";
-import { featureToolName } from "./canonicalIdentity.ts";
 
 type SettingsFile = Readonly<Record<string, unknown>>;
 
@@ -12,8 +12,6 @@ type SettingsFile = Readonly<Record<string, unknown>>;
 export const PluginSettingsLock = Context.Reference<
   <E, R>(edit: Effect.Effect<void, E, R>) => Effect.Effect<void, E | ServerSettingsError, R>
 >("t3/plugins/PluginSettingsLock", { defaultValue: () => (edit) => edit });
-
-const PLUGIN_TOOL = /^t3_plugin_[0-9a-f]{16}_(.+)$/s;
 
 /**
  * Drops what the user allowed these plugins: model use, and Codex tools allowed for a whole
@@ -27,10 +25,9 @@ function withoutPluginPermissions(
   const { pluginGeneration, codexMcpToolApprovals } = settings;
   const isTheirs = (approval: unknown) => {
     const tool = Predicate.hasProperty(approval, "tool") ? approval.tool : undefined;
-    const localId = typeof tool === "string" ? PLUGIN_TOOL.exec(tool)?.[1] : undefined;
     return (
-      localId !== undefined &&
-      [...pluginIds].some((pluginId) => featureToolName(pluginId, localId) === tool)
+      typeof tool === "string" &&
+      [...pluginIds].some((pluginId) => approvedFeatureToolId(pluginId, tool) !== undefined)
     );
   };
   return {

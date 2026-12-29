@@ -39,6 +39,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import { descriptorOf } from "../../../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
+import { featureToolName as nameOf } from "../../../plugins/canonicalIdentity.ts";
 import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import { stableId } from "../../../plugins/DomainPlanner.ts";
 import * as FeatureRuntime from "../../../plugins/FeatureRuntime.ts";
@@ -94,8 +95,6 @@ const mcpClient = McpSchema.McpServerClient.of({
 const pluginId = "example/usage";
 const releaseId = "usage-1";
 const operation = stableId(pluginId, releaseId, "1", "thread-activity", "activity", "1");
-const nameOf = (plugin: string, localId: string) =>
-  `t3_plugin_${stableId(plugin, localId).slice("feature-".length, "feature-".length + 16)}_${localId}`;
 const activityName = nameOf(pluginId, "thread-activity");
 const summaryName = nameOf(pluginId, "summary");
 const noteName = nameOf(pluginId, "note");
@@ -175,10 +174,10 @@ const fixture = (options: Options = {}) =>
           ? [
               {
                 ...base,
-                name: nameOf(plugin, "code-query"),
+                name: nameOf(plugin, "graph-search"),
                 version: "1",
                 declaration: {
-                  localId: "code-query",
+                  localId: "graph-search",
                   operationId: "code-query",
                   title: "Graph",
                   description: "Query the graph.",
@@ -527,7 +526,7 @@ it.layer(
           Effect.provideService(HostProcess.Environment, { T3CODE_PROJECT_CODE_PLUGIN: selected }),
         );
         const names = yield* test.visible(test.hostServer, hereScope);
-        expect(names.includes(nameOf(pluginId, "code-query"))).toBe(selected !== pluginId);
+        expect(names.includes(nameOf(pluginId, "graph-search"))).toBe(selected !== pluginId);
         expect(names).toContain(activityName);
       }
     }),
