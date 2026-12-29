@@ -552,6 +552,63 @@ it.effect(
     ),
 );
 
+it.effect("a later successful run on the refused model releases waiting delegates", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const slot = { capacity: 4, release: Effect.void };
+    const refused = "claude-opus-5-6";
+    const day = 24 * 60 * 60_000;
+    for (const scope of ["account", "model"] as const) {
+      const instance = ProviderInstanceId.make(`gateway-${scope}`);
+      const run = (model: string, startedAt: number) =>
+        launches.finish(RunAttemptId.make(`foreground-${scope}`), true, {
+          instanceId: instance,
+          model,
+          startedAt,
+        });
+      const refusedAt = yield* DateTime.now;
+      const at = DateTime.toEpochMillis(refusedAt);
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(at + day));
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make(`refused-${scope}`),
+          providerThreadId,
+          startedAt: refusedAt,
+          updatedAt: refusedAt,
+          status: "failed",
+          failure: { class: "usage_limit", code: "429", message: "429", retryable: true, resetAt },
+        },
+        {
+          timedRetries: new Map(),
+          model: refused,
+          ...(scope === "model" && { modelCooldown: { model: refused, resetAt } }),
+        },
+      );
+      const started = yield* Deferred.make<void>();
+      yield* launches
+        .acquire(instance, threadId, RunAttemptId.make(scope), slot, refused)
+        .pipe(
+          Effect.andThen(Deferred.succeed(started, undefined)),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+      yield* TestClock.adjust("1 minute");
+      // Neither another model nor a run from before the refusal says that this model works again.
+      yield* run("claude-sonnet-5-6", at + 30_000);
+      yield* run(refused, at - 1);
+      yield* TestClock.adjust("1 minute");
+      assert.isFalse(yield* Deferred.isDone(started));
+      yield* run(refused, at + 60_000);
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(yield* Deferred.isDone(started));
+      assert.deepEqual(yield* launches.quotaBlocks, []);
+    }
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");
