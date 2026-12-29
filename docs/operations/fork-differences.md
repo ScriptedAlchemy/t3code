@@ -96,7 +96,13 @@ Keep these host responsibilities when taking upstream changes.
 - Secret approval covers one use, including a browser field fill. Do not cache the grant for 24 hours.
 - Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
 - Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
-- Linked environments can use an SSH address.
+- Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.
+- Mobile can forget a linked environment. Upstream offers this on web only.
+
+Linked environments otherwise use upstream's tools, access levels, address choice and thread moves.
+Keep three additions when updating them. A plugin read checks the pairing again just before it is
+sent. A linked write whose answer was lost is never sent again. A moved thread tells the agent there
+only about prompts that were really delivered.
 
 The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
 and operator activity markers when updating those controls. The old tool output index is only
