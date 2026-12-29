@@ -25058,6 +25058,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 command.threadId,
                 ["runs", "messages", "subagents", "providerThreads"],
                 {
+                  // The fallback result excludes completed monitor updates.
+                  monitorNotificationsOnly: true,
                   messageRoles: ["user"],
                   omitSettledSubagents: true,
                   providerThreadsWithPendingBackgroundTasksOnly: true,
@@ -25066,8 +25068,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .pipe(mapDispatchError(command));
             const now = yield* DateTime.now;
             // A person can edit a queued message until this lock is held, so its owner is read here.
-            const queued = child.runs.flatMap((run) => {
-              const message = child.messages.find(({ id }) => id === run.userMessageId);
+            const pending = child.runs.filter((run) => run.status === "queued");
+            const messages =
+              pending.length === 0
+                ? []
+                : (yield* projectionStore
+                    .getThreadRecords(command.threadId, ["messages"], {
+                      messageIds: pending.map((run) => run.userMessageId),
+                      messageRoles: ["user"],
+                    })
+                    .pipe(mapDispatchError(command))).messages;
+            const queued = pending.flatMap((run) => {
+              const message = messages.find(({ id }) => id === run.userMessageId);
               // An answer to the open original task's question starts a run without a task id.
               const answersTask =
                 task !== undefined &&
@@ -25078,8 +25090,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               const ofTask =
                 answersTask || run.delegatedTaskId === input.taskId || run.id === input.childRunId;
               // Stop itself cancels a queued wake.
-              return run.status === "queued" &&
-                message !== undefined &&
+              return message !== undefined &&
                 message.delegatedCompletion === undefined &&
                 !isBufferedProviderNotification(message) &&
                 (ofTask || message.senderThreadId === input.parentThreadId)
