@@ -79,6 +79,7 @@ interface RepositoryCheckout {
 }
 
 export interface ProjectInventory {
+  readonly primaryMissing?: boolean;
   readonly verify: Effect.Effect<void, FeatureProjectRepositoryError>;
   readonly checkoutIds: ReadonlyArray<string>;
   readonly repositories: ReadonlyArray<Repository>;
@@ -1925,6 +1926,11 @@ const make = Effect.gen(function* () {
       repositories: Object.freeze(repositories),
       checkouts,
       verify,
+      primaryMissing:
+        projectFolder &&
+        access.visible.some(
+          ({ entry, missed, identity }) => entry.primary && missed && identity === undefined,
+        ),
       checkoutIds: access.repositories.map(({ id }) => id),
     };
   });
