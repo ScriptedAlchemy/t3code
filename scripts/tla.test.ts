@@ -120,6 +120,12 @@ const guards = [
     ],
   },
   {
+    model: "device-listing.tla.ts",
+    off: ["COUNTS_DIRECT_LISTING"],
+    property: "showsWhatEitherListingFound",
+    steps: ["create", "list(FALSE,TRUE)"],
+  },
+  {
     model: "linked-items-arrangement.tla.ts",
     off: ["FAILURE_DROPS_ARRANGEMENT"],
     property: "failedViewsChangeNothing",
