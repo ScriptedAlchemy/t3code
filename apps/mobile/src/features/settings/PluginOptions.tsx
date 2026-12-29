@@ -73,7 +73,7 @@ export function PluginOptions(props: {
   const { settingsPages, screens } = surface;
   const byProject = pluginSurfaceUsesProjects(surface);
   const shown = screens.filter(
-    ({ scope, linkOnly }) => !linkOnly && (scope === "environment" || projectId !== null),
+    ({ scope, linkOnly }) => !linkOnly && (scope === "environment" || projects.length > 0),
   );
   return (
     <>
@@ -100,6 +100,8 @@ export function PluginOptions(props: {
               label={screen.title}
               value={screen.description}
               valuePosition="below"
+              // It opens once a project is chosen above.
+              disabled={screen.scope === "project" && projectId === null}
               onPress={() =>
                 pushSettingsPage(navigation, "SettingsPluginScreen", {
                   environmentId,

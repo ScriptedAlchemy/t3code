@@ -9,8 +9,10 @@ import type {
 import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
 import { BotIcon, InfoIcon, PuzzleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -140,9 +142,39 @@ function LeftoverPluginsNotice({ environmentId }: { readonly environmentId: Envi
 }
 
 /** Releases carry no icon, so this shows where the plugin works: with providers or in the app. */
-export function PluginIcon({ kind }: { readonly kind: PluginKind }) {
+/** The plugin's own icon as a rounded tile, else a glyph for its kind on a plain one. */
+export function PluginIcon({
+  kind,
+  icon,
+  className = "size-10",
+}: {
+  readonly kind: PluginKind;
+  readonly icon?: string | undefined;
+  readonly className?: string;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (icon !== undefined && icon !== failed) {
+    return (
+      <img
+        src={icon}
+        alt=""
+        onError={() => setFailed(icon)}
+        className={cn("shrink-0 rounded-lg object-cover", className)}
+      />
+    );
+  }
   const Glyph = kind === "provider" ? BotIcon : PuzzleIcon;
-  return <Glyph aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground",
+        className,
+      )}
+    >
+      <Glyph className="size-1/2" />
+    </span>
+  );
 }
 
 export function PluginStateBadge({ plugin }: { readonly plugin: PluginCatalogEntry }) {

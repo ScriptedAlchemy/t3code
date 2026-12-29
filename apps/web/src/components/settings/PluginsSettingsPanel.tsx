@@ -122,6 +122,7 @@ function UnmanagedPlugins({ environmentLabel }: { readonly environmentLabel: str
 function PluginRow({
   pluginId,
   kind,
+  icon,
   source,
   title,
   badge,
@@ -131,6 +132,7 @@ function PluginRow({
 }: {
   readonly pluginId: string;
   readonly kind: PluginKind;
+  readonly icon?: string | undefined;
   /** The registry of this listing. An installed plugin keeps it for when it is uninstalled. */
   readonly source?: string | undefined;
   readonly title: string;
@@ -141,11 +143,15 @@ function PluginRow({
 }) {
   return (
     <SettingsRow
-      className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
+      className="relative ps-16 pe-9 wrap-anywhere hover:bg-accent/30 sm:ps-18 sm:pe-10"
       title={
         <span className="flex flex-wrap items-center gap-2">
           <span className="flex items-center gap-2">
-            <PluginIcon kind={kind} />
+            <PluginIcon
+              kind={kind}
+              icon={icon}
+              className="absolute start-3 top-3.5 size-10 sm:start-4"
+            />
             <Link
               to="/settings/plugins/$"
               params={{ _splat: pluginId }}
@@ -299,6 +305,7 @@ function PluginList({
                 key={plugin.pluginId}
                 pluginId={plugin.pluginId}
                 kind={plugin.kind}
+                icon={plugin.icon}
                 source={plugin.registryId}
                 title={plugin.title}
                 badge={
@@ -418,9 +425,12 @@ function LoadingRows() {
     <div role="status" aria-label={gt`Loading plugins`}>
       <SettingsSection title={gt`Installed`}>
         {[0, 1, 2].map((row) => (
-          <div key={row} className="space-y-2 px-3 py-3.5 sm:px-4">
-            <Skeleton className="h-4 w-32" />
-            <Skeleton className="h-3 w-72 max-w-full" />
+          <div key={row} className="flex gap-3 px-3 py-3.5 sm:gap-4 sm:px-4">
+            <Skeleton className="size-10" />
+            <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-3 w-72 max-w-full" />
+            </div>
           </div>
         ))}
       </SettingsSection>
@@ -449,6 +459,7 @@ const AvailableRow = memo(function AvailableRow({
     <PluginRow
       pluginId={plugin.pluginId}
       kind={plugin.kind}
+      icon={plugin.icon}
       source={plugin.registryId}
       title={plugin.title}
       badge={

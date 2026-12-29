@@ -4,6 +4,11 @@ import {
   EXTERNAL_HISTORY_PLUGIN_ID,
   externalHistoryUpdateNotice,
 } from "@t3tools/client-runtime/externalHistory";
+import {
+  MODEL_EVALUATIONS_PLUGIN_ID,
+  modelEvaluationJudgeReady,
+} from "@t3tools/client-runtime/modelEvaluations";
+import { SKILLS_LIBRARY_PLUGIN_ID } from "@t3tools/client-runtime/pluginCatalog";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -35,6 +40,7 @@ import type {
   PluginSettingsField,
 } from "@t3tools/contracts/pluginCatalog";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -78,9 +84,33 @@ export function PluginOptions(props: {
   const surface = pluginHostSurface(config, plugin.pluginId);
   const { settingsPages, screens } = surface;
   const byProject = pluginSurfaceUsesProjects(surface);
+  const judgeReady = config !== null && modelEvaluationJudgeReady(config);
   const shown = screens.filter(
-    ({ scope, linkOnly }) => !linkOnly && (scope === "environment" || projectId !== null),
+    ({ scope, linkOnly }) => !linkOnly && (scope === "environment" || projects.length > 0),
   );
+  const hostSwitch =
+    (plugin.pluginId === EXTERNAL_HISTORY_PLUGIN_ID &&
+      config?.environment.capabilities.externalHistory === 1) ||
+    (plugin.pluginId === SKILLS_LIBRARY_PLUGIN_ID &&
+      config?.environment.capabilities.skillsLibrary === true) ||
+    (plugin.pluginId === MODEL_EVALUATIONS_PLUGIN_ID &&
+      config?.environment.capabilities.modelEvaluations === true);
+  const pages = settingsPages.filter(
+    (page) =>
+      config !== null &&
+      extensionFormFields(page, projectId, config.settings.extensionSettings).length > 0,
+  );
+  const providerOptions =
+    plugin.hasSettings && !plugin.accountRequest && !plugin.startsAfterRestart;
+  // An empty child would still take the page's gap.
+  if (
+    !hostSwitch &&
+    shown.length === 0 &&
+    pages.length === 0 &&
+    !(byProject && projects.length > 0) &&
+    !providerOptions
+  )
+    return null;
   return (
     // One child of the page, so it spaces its own sections.
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
@@ -101,6 +131,41 @@ export function PluginOptions(props: {
       config?.environment.capabilities.externalHistory === 1 ? (
         <ExternalHistoryPermission environmentId={environmentId} />
       ) : null}
+      {config &&
+      plugin.pluginId === SKILLS_LIBRARY_PLUGIN_ID &&
+      config.environment.capabilities.skillsLibrary === true ? (
+        <HostSwitch
+          environmentId={environmentId}
+          title={m(msg("Skills library"))}
+          footer={m(
+            msg("Share skills across providers and accounts. Off restores separate skill folders."),
+          )}
+          path="skillsLibraryEnabled"
+          value={config.settings.skillsLibraryEnabled}
+          patch={(skillsLibraryEnabled) => ({ skillsLibraryEnabled })}
+        />
+      ) : null}
+      {config &&
+      plugin.pluginId === MODEL_EVALUATIONS_PLUGIN_ID &&
+      config.environment.capabilities.modelEvaluations === true ? (
+        <HostSwitch
+          environmentId={environmentId}
+          title={m(msg("Blind model evaluations"))}
+          footer={
+            judgeReady
+              ? m(msg("Each evaluation uses an additional model call."))
+              : m(
+                  msg(
+                    "Choose an available judge in Settings → Plugins on web or desktop before you turn this on.",
+                  ),
+                )
+          }
+          path="enableModelEvaluations"
+          value={config.settings.enableModelEvaluations}
+          blocked={!judgeReady}
+          patch={(enableModelEvaluations) => ({ enableModelEvaluations })}
+        />
+      ) : null}
       {shown.length > 0 ? (
         <GroupedSection separated>
           {shown.map((screen) => (
@@ -110,6 +175,8 @@ export function PluginOptions(props: {
               title={screen.title}
               {...(screen.description === undefined ? {} : { subtitle: screen.description })}
               chevron
+              // It opens once a project is chosen above.
+              disabled={screen.scope === "project" && projectId === null}
               onPress={() =>
                 navigation.push("PluginView", {
                   environmentId,
@@ -122,7 +189,7 @@ export function PluginOptions(props: {
           ))}
         </GroupedSection>
       ) : null}
-      {settingsPages.map((page) => (
+      {pages.map((page) => (
         <ExtensionPage
           key={`${page.id}:${projectId ?? ""}`}
           environmentId={environmentId}
@@ -130,7 +197,7 @@ export function PluginOptions(props: {
           projectId={projectId}
         />
       ))}
-      {plugin.hasSettings && !plugin.accountRequest && !plugin.startsAfterRestart ? (
+      {providerOptions ? (
         <ProviderOptions
           environmentId={environmentId}
           pluginId={plugin.pluginId}
@@ -143,22 +210,57 @@ export function PluginOptions(props: {
 
 /** apps/mobile's ExternalHistory switch. The server refuses every search and read while it is off. */
 function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentId }) {
-  const { environmentId } = props;
   const m = useMessages();
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  if (!config) return null;
+  return (
+    <HostSwitch
+      environmentId={props.environmentId}
+      title={m(msg("Allow external history search"))}
+      footer={m(
+        msg(
+          "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
+        ),
+      )}
+      path="externalHistory.enabled"
+      value={config.settings.externalHistory.enabled}
+      patch={(enabled) => ({ externalHistory: { enabled } })}
+    >
+      {externalHistoryNeedsUpdate(config) ? <Note>{m(externalHistoryUpdateNotice)}</Note> : null}
+    </HostSwitch>
+  );
+}
+
+/** A switch that T3 Code itself keeps for a plugin, on the page of that plugin. */
+function HostSwitch(props: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly footer: string;
+  /** The setting's path, which an administrator can lock. */
+  readonly path: string;
+  readonly value: boolean;
+  /** It can be turned off but not on. */
+  readonly blocked?: boolean;
+  readonly patch: (value: boolean) => ServerSettingsPatch;
+  readonly children?: ReactNode;
+}) {
+  const { environmentId, value } = props;
+  const m = useMessages();
+  const policy = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.managedPolicy,
+  );
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  if (!config) return null;
-  const policy = config.managedPolicy;
-  const managed = isManagedSettingPath(policy, "externalHistory.enabled");
-  const save = async (enabled: boolean) => {
+  const managed = isManagedSettingPath(policy, props.path);
+  const save = async (next: boolean) => {
     setPending(true);
     setProblem(null);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
-      { environmentId, input: { patch: { externalHistory: { enabled } } } },
+      { environmentId, input: { patch: props.patch(next) } },
       { reportFailure: false },
     );
     setPending(false);
@@ -171,20 +273,16 @@ function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentI
         managed
           ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
           : canWrite
-            ? m(
-                msg(
-                  "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
-                ),
-              )
+            ? props.footer
             : m(msg("This connection cannot change environment settings."))
       }
     >
-      {externalHistoryNeedsUpdate(config) ? <Note>{m(externalHistoryUpdateNotice)}</Note> : null}
+      {props.children}
       <ToggleRow
-        title={m(msg("Allow external history search"))}
-        value={config.settings.externalHistory.enabled}
-        disabled={managed || !canWrite || pending}
-        onChange={(enabled) => void save(enabled)}
+        title={props.title}
+        value={value}
+        disabled={managed || !canWrite || pending || (props.blocked === true && !value)}
+        onChange={(next) => void save(next)}
       />
     </GroupedSection>
   );

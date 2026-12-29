@@ -46,7 +46,8 @@ export async function downloadImage(url: string): Promise<ArrayBuffer> {
   return response.arrayBuffer();
 }
 
-export function imageLoaderFor(url: string): ImageLoader {
+/** `icon` is for a small image of any kind, which may have a palette. */
+export function imageLoaderFor(url: string, icon = false): ImageLoader {
   const cached = loaders.get(url);
   if (cached !== undefined) return cached;
   if (loaders.size >= MAX_LOADERS) loaders.delete(loaders.keys().next().value!);
@@ -61,8 +62,8 @@ export function imageLoaderFor(url: string): ImageLoader {
       }
       return downloadImage(url);
     },
-    // iOS can't prepare a palette .ico off the main thread, and the loader then fails; it does draw.
-    { allowCaching: true, decodeOnLoad: !ICO_URL.test(url) },
+    // iOS can't prepare a palette image off the main thread, and the loader then fails; it does draw.
+    { allowCaching: true, decodeOnLoad: !icon && !ICO_URL.test(url) },
   );
   loaders.set(url, loader);
   return loader;

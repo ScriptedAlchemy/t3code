@@ -71,6 +71,8 @@ const pluginPresentation = {
   description: Schema.String,
   publisher: Schema.optionalKey(Schema.String),
   homepage: Schema.optionalKey(Schema.String),
+  /** A square SVG or PNG as a data URL, so that showing it asks no other host. Clients round it. */
+  icon: Schema.optionalKey(Schema.String),
 };
 
 /**

@@ -34,20 +34,6 @@ export function ExternalHistoryRouteScreen({
     (entry) => entry.environmentId === environmentId,
   );
   const config = environment?.serverConfig;
-  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const save = async (enabled: boolean) => {
-    setPending(true);
-    setError(undefined);
-    const result = await update({
-      environmentId,
-      input: { patch: { externalHistory: { enabled } } },
-    });
-    setPending(false);
-    if (result._tag === "Failure") setError(String(squashAtomCommandFailure(result)));
-  };
   const installed = config?.environment.capabilities.externalHistory === 1;
   return (
     <SettingsScreen title={m(msg("External history"))}>
@@ -60,27 +46,7 @@ export function ExternalHistoryRouteScreen({
           <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>
         ) : (
           <>
-            {installed ? (
-              <SettingsSection
-                problem={error}
-                footer={
-                  canWrite
-                    ? m(
-                        msg(
-                          "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
-                        ),
-                      )
-                    : m(msg("This connection cannot change environment settings."))
-                }
-              >
-                <SettingsSwitchRow
-                  label={m(msg("Allow external history search"))}
-                  value={config.settings.externalHistory.enabled}
-                  disabled={pending || !canWrite}
-                  onValueChange={(enabled) => void save(enabled)}
-                />
-              </SettingsSection>
-            ) : null}
+            {installed ? <ExternalHistoryPermission environmentId={environmentId} /> : null}
             <SettingsSection>
               <SettingsRow
                 icon={installed ? "puzzlepiece.extension" : "exclamationmark.triangle"}
@@ -103,5 +69,49 @@ export function ExternalHistoryRouteScreen({
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+/** Every read needs this permission, which the host keeps. The plugin's own page shows it too. */
+export function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentId }) {
+  const { environmentId } = props;
+  const m = useMessages();
+  const enabled =
+    useEnvironments().environments.find((entry) => entry.environmentId === environmentId)
+      ?.serverConfig?.settings.externalHistory.enabled === true;
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const save = async (enabled: boolean) => {
+    setPending(true);
+    setError(undefined);
+    const result = await update({
+      environmentId,
+      input: { patch: { externalHistory: { enabled } } },
+    });
+    setPending(false);
+    if (result._tag === "Failure") setError(String(squashAtomCommandFailure(result)));
+  };
+  return (
+    <SettingsSection
+      problem={error}
+      footer={
+        canWrite
+          ? m(
+              msg(
+                "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
+              ),
+            )
+          : m(msg("This connection cannot change environment settings."))
+      }
+    >
+      <SettingsSwitchRow
+        label={m(msg("Allow external history search"))}
+        value={enabled}
+        disabled={pending || !canWrite}
+        onValueChange={(next) => void save(next)}
+      />
+    </SettingsSection>
   );
 }

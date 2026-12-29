@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
+import { MODEL_EVALUATIONS_PLUGIN_ID } from "@t3tools/client-runtime/modelEvaluations";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
@@ -44,7 +46,9 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
+import { ExternalHistorySettings } from "./ContextSettings";
 import { FeatureStartupSection } from "./FeatureStartupRows";
+import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
 import { readCodexSetupMode } from "@t3tools/client-runtime/provider-instance-settings";
 import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
 import { PluginModelUse } from "./PluginGenerationSettings";
@@ -60,6 +64,7 @@ import {
 } from "./PluginNotices";
 import { PluginOptionNames, PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginToolApprovals } from "./PluginToolApprovals";
+import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { pluginHostSurface } from "@t3tools/client-runtime/pluginCatalog/screens";
 import {
   isRunning,
@@ -76,6 +81,7 @@ import {
   pluginHomepage,
   pluginOrigin,
   pluginReleaseMismatch,
+  SKILLS_LIBRARY_PLUGIN_ID,
 } from "@t3tools/client-runtime/pluginCatalog";
 import {
   SettingsPageContainer,
@@ -302,12 +308,10 @@ function PluginSummary({
       className="space-y-4 rounded-xl wrap-anywhere outline-none"
     >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-3 sm:px-4">
+        <PluginIcon kind={plugin.kind} icon={plugin.icon} className="size-14 rounded-xl" />
         <div className="min-w-0 flex-1 basis-64 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2">
-              <PluginIcon kind={plugin.kind} />
-              <h2 className="text-lg font-semibold">{plugin.title}</h2>
-            </div>
+            <h2 className="text-lg font-semibold">{plugin.title}</h2>
             {isOfficialPlugin(catalog, plugin) ? <OfficialBadge /> : null}
             <PluginStateBadge plugin={plugin} />
           </div>
@@ -536,6 +540,29 @@ function AccountRequestNotice({
   );
 }
 
+/**
+ * What T3 Code itself keeps for a plugin. The Plugins page has these for several environments at
+ * once; here they are beside the plugin whose description sends people looking for them.
+ */
+function HostSettings({ pluginId }: { readonly pluginId: string }) {
+  switch (pluginId) {
+    case EXTERNAL_HISTORY_PLUGIN_ID:
+      return <ExternalHistorySettings />;
+    case MODEL_EVALUATIONS_PLUGIN_ID:
+      return <ModelEvaluationSettings />;
+    case SKILLS_LIBRARY_PLUGIN_ID:
+      return <SkillsLibrarySettings />;
+    default:
+      return null;
+  }
+}
+
+const HAS_HOST_SETTINGS = new Set([
+  EXTERNAL_HISTORY_PLUGIN_ID,
+  MODEL_EVALUATIONS_PLUGIN_ID,
+  SKILLS_LIBRARY_PLUGIN_ID,
+]);
+
 function InstalledPluginOptions(
   props: ScopedProps & {
     readonly catalog: PluginCatalog;
@@ -562,7 +589,11 @@ function InstalledPluginOptions(
     supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
   const withModelRoles = pluginWithModelRoles(serverConfig, plugin.pluginId);
   const { screens, settingsPages } = pluginHostSurface(serverConfig, plugin.pluginId);
+  const places = usePluginPlaces(plugin.pluginId);
+  // Each hides itself while the plugin does not run.
+  const hostSettings = isRunning(plugin) && HAS_HOST_SETTINGS.has(plugin.pluginId);
   const hasOptions =
+    hostSettings ||
     pages.length > 0 ||
     screens.length > 0 ||
     settingsPages.length > 0 ||
@@ -600,7 +631,8 @@ function InstalledPluginOptions(
           </AlertAction>
         </Alert>
       ) : null}
-      {enabled ? <PluginPlaces pluginId={plugin.pluginId} /> : null}
+      {enabled ? <PluginPlaces {...places} /> : null}
+      {hostSettings ? <HostSettings pluginId={plugin.pluginId} /> : null}
       {intelligence.length > 0 ? (
         <SettingsSection
           id="plugin-intelligence"
@@ -741,7 +773,7 @@ function InstalledPluginOptions(
             <T>Enable this plugin to change its options. Your saved options are kept.</T>
           )}
         </p>
-      ) : !hasOptions && plugin.kind === "feature" ? (
+      ) : !hasOptions && !hasPlaces(places) && plugin.kind === "feature" ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           <T>This plugin has no options.</T>
         </p>
@@ -751,15 +783,24 @@ function InstalledPluginOptions(
 }
 
 /** Where a running plugin shows up outside Settings, for the places nothing else points to. */
-function PluginPlaces({ pluginId }: { readonly pluginId: string }) {
-  const gt = useGT();
+function usePluginPlaces(pluginId: string) {
   const panels = useUiCompositionValue((snapshot) => snapshot.workspacePanels).filter(
     (panel) => panel.pluginId === pluginId,
   );
   const inComposer = useUiCompositionValue((snapshot) =>
     [...snapshot.toolbar, ...snapshot.decorators].some((entry) => entry.pluginId === pluginId),
   );
-  if (panels.length === 0 && !inComposer) return null;
+  return { panels, inComposer };
+}
+
+type Places = ReturnType<typeof usePluginPlaces>;
+
+const hasPlaces = ({ panels, inComposer }: Places) => panels.length > 0 || inComposer;
+
+function PluginPlaces(places: Places) {
+  const gt = useGT();
+  const { panels, inComposer } = places;
+  if (!hasPlaces(places)) return null;
   return (
     <SettingsSection id="plugin-places" title={gt`Where to find it`}>
       {panels.map((panel) => (

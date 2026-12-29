@@ -14,6 +14,13 @@ export const MAX_REGISTRY_BYTES = 1024 * 1024;
 const text = (maximum: number) =>
   Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(maximum));
 
+const MAX_ICON_LENGTH = 32 * 1024;
+const PluginIcon = Schema.String.check(
+  Schema.isMaxLength(MAX_ICON_LENGTH),
+  Schema.isPattern(/^data:image\/(?:svg\+xml|png);base64,[A-Za-z0-9+/]+={0,2}$/),
+);
+const isPluginIcon = Schema.is(PluginIcon);
+
 export const PluginRegistryEntry = Schema.Struct({
   pluginId: PluginId,
   kind: Schema.Literals(["provider", "feature"]),
@@ -21,6 +28,8 @@ export const PluginRegistryEntry = Schema.Struct({
   description: text(280),
   publisher: text(80),
   homepage: Schema.optionalKey(text(2048).check(Schema.isPattern(/^https:\/\//))),
+  /** A square SVG or PNG as a base64 data URL of at most 32 KB. Clients round its corners. */
+  icon: Schema.optionalKey(PluginIcon),
   releaseId: Identifier,
   hostApiVersion: Identifier,
   effectVersion: Identifier,
@@ -65,6 +74,11 @@ export interface PluginRegistry {
 const decodeRegistry = Schema.decodeUnknownSync(Registry);
 const decodeEntry = Schema.decodeUnknownSync(PluginRegistryEntry);
 const hasKnownKind = Schema.is(Schema.Struct({ kind: PluginRegistryEntry.fields.kind }));
+/** A bad icon must not hide its plugin. */
+const withoutBadIcon = (input: unknown) => {
+  const { icon, ...entry } = input as Record<string, unknown>;
+  return isPluginIcon(icon) ? { ...entry, icon } : entry;
+};
 const isLoopback = (url: URL) => url.protocol === "http:";
 
 export const isCompanionRelease = (entry: Pick<PluginRegistryEntry, "url">) =>
@@ -97,7 +111,7 @@ export function parsePluginRegistry(bytes: Uint8Array, source: string): PluginRe
   const known = registry.plugins.filter(hasKnownKind);
   const plugins = known.flatMap((input) => {
     try {
-      const decoded = decodeEntry(input);
+      const decoded = decodeEntry(withoutBadIcon(input));
       const url = resolve(decoded.url);
       const file = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
       if (

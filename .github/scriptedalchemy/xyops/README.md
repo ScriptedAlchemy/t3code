@@ -2,7 +2,9 @@
 
 `t3forklinux` runs the Linux checks of Fork CI on ubuntu-main. Configure it as
 a manual Shell Script event with [event.sh](event.sh) as its locked script, a
-one-hour timeout, and the ubuntu-main server as its sole target. Declare
+75-minute time limit that aborts the job, and the ubuntu-main server as its sole
+target. The checks and each shard have 45 minutes of their own, so a hung test
+fails with its log before the event's limit. Declare
 `ref` as a full commit SHA and `merge` as the PR's base branch. The shared
 TraceDecay bridge supplies those parameters for the owner's own, same-repository
 PRs and cancels obsolete runs.
