@@ -4,13 +4,31 @@ import { rspack, type Compiler } from "@rspack/core";
 import { isExternalCliDependency } from "../../scripts/lib/cli-external-packages.ts";
 import { serverDefines, buildVersion, serverManifestPath } from "./scripts/bundleConfig.ts";
 
+const cliBuildMode = process.env.T3CODE_CLI_BUILD?.trim();
+const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR?.trim() ?? "";
+const cliModules = cliBuildMode === "modules";
+const cliBootstrap = cliBuildMode === "bootstrap";
+const packExecutable = cliModules || cliBootstrap;
+if (cliBuildMode !== undefined && !packExecutable) {
+  throw new Error(`T3CODE_CLI_BUILD must be "modules" or "bootstrap", got "${cliBuildMode}".`);
+}
+if (cliModules && !cliAssetDir) {
+  throw new Error("T3CODE_CLI_ASSET_DIR is required when T3CODE_CLI_BUILD=modules.");
+}
+
+const entry = cliModules
+  ? { binMain: "./src/binMain.ts" }
+  : cliBootstrap
+    ? { bin: "./src/bin.ts" }
+    : {
+        bin: "./src/bin.ts",
+        "claude-history-worker": "./src/claude-history-worker.ts",
+        server: "./src/server.ts",
+      };
+
 export default defineConfig({
   source: {
-    entry: {
-      bin: "./src/bin.ts",
-      "claude-history-worker": "./src/claude-history-worker.ts",
-      server: "./src/server.ts",
-    },
+    entry,
     define: serverDefines,
   },
   lib: [{ format: "esm", syntax: "es2023", dts: false }],
@@ -18,7 +36,13 @@ export default defineConfig({
   output: {
     target: "node",
     autoExternal: false,
-    sourceMap: { js: "source-map" },
+    ...(packExecutable
+      ? {
+          distPath: { root: cliModules ? cliAssetDir : "dist-exe" },
+          cleanDistPath: true,
+        }
+      : {}),
+    sourceMap: packExecutable ? false : { js: "source-map" },
     minify: {
       js: true,
       jsOptions: {
@@ -30,7 +54,10 @@ export default defineConfig({
     },
     externals: [
       ({ request }, callback) =>
-        request && isExternalCliDependency(request) ? callback(null, request) : callback(),
+        request &&
+        (isExternalCliDependency(request) || (cliBootstrap && request === "./binMain.ts"))
+          ? callback(null, request)
+          : callback(),
     ],
   },
   tools: {
@@ -40,28 +67,34 @@ export default defineConfig({
       chain.module.rules.delete("rslib:new-url");
     },
     rspack: {
-      // Keep shared plugin namespaces with their re-exports. Rspack otherwise
-      // emits namespace getters that reference bindings in other chunks without importing them.
-      optimization: {
-        splitChunks: {
-          cacheGroups: {
-            pluginShares: {
-              test: /[\\/](?:packages[\\/](?:contracts|plugin-api)[\\/]src|node_modules[\\/]effect)[\\/]/,
-              name: "plugin-shares",
-              chunks: "all",
-              enforce: true,
+      optimization: cliBootstrap
+        ? { splitChunks: false, runtimeChunk: false }
+        : {
+            // Keep shared plugin namespaces with their re-exports. Rspack otherwise
+            // emits namespace getters that reference bindings in other chunks without importing them.
+            splitChunks: {
+              cacheGroups: {
+                pluginShares: {
+                  test: /[\\/](?:packages[\\/](?:contracts|plugin-api)[\\/]src|node_modules[\\/]effect)[\\/]/,
+                  name: "plugin-shares",
+                  chunks: "all",
+                  enforce: true,
+                },
+              },
             },
           },
-        },
-      },
       output: {
         filename: "[name].mjs",
         chunkFilename: "[name]-[contenthash:8].mjs",
-        asyncChunks: true,
+        asyncChunks: !cliBootstrap,
       },
       module: {
         parser: {
-          javascript: { importMeta: false, url: false },
+          javascript: {
+            importMeta: false,
+            url: false,
+            ...(cliBootstrap ? { dynamicImportMode: "eager" } : {}),
+          },
           "javascript/esm": { importMeta: false, url: false },
         },
         rules: [
@@ -88,6 +121,7 @@ export default defineConfig({
           apply(compiler: Compiler) {
             compiler.hooks.compilation.tap("t3code:office-engines", (compilation) => {
               compilation.hooks.finishModules.tap("t3code:office-engines", (modules) => {
+                if (cliBootstrap) return;
                 const engines = new Set(
                   Array.from(modules, (module) => module.buildInfo?.officeEngine).filter(Boolean),
                 );
