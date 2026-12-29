@@ -1476,6 +1476,9 @@ importers:
       '@t3tools/web':
         specifier: workspace:*
         version: link:../web
+      '@tsdown/exe':
+        specifier: 0.23.11
+        version: 0.23.11(tsdown@0.23.11)
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
@@ -1502,7 +1505,7 @@ importers:
         version: 0.81.0(@astrojs/compiler-rs@0.5.1)(vite-plus@1.12.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(vite@8.4.6(@types/node@24.12.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(yaml@2.9.0))(vitest@5.1.2)(yaml@2.9.0))
       tsdown:
         specifier: 0.23.11
-        version: 0.23.11(@volar/typescript@2.4.28(typescript@6.0.3))(tsrs@7.1.0)(typescript@6.0.3)
+        version: 0.23.11(@tsdown/exe@0.23.11)(@volar/typescript@2.4.28(typescript@6.0.3))(tsrs@7.1.0)(typescript@6.0.3)
 
   apps/web:
     dependencies:
@@ -10708,6 +10711,12 @@ packages:
 
   '@ts-morph/common@0.29.0':
     resolution: {integrity: sha512-35oUmphHbJvQ/+UTwFNme/t2p3FoKiGJ5auTjjpNTop2dyREspirjMy82PLSC1pnDJ8ah1GU98hwpVt64YXQsg==}
+
+  '@tsdown/exe@0.23.11':
+    resolution: {integrity: sha512-Co3qp28T/g62o7iNGps/zq2pRuOwnCQicnol+A9/T3Gq6HjQh2rl9qnki+o10AeTfBgw5plC33bjV74cQHNsuw==}
+    engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
+    peerDependencies:
+      tsdown: 0.23.11
 
   '@tsrs/darwin-arm64@7.1.0':
     resolution: {integrity: sha512-n+Wyajwi6dKXjlyUS7Qh3LVUbJTgUEi1y6C+/s0hMt+zzq/E5F0gtqC8WhUHbxhJeYFR7XFD3TzZVO/hC6n3Qg==}
@@ -24727,6 +24736,13 @@ snapshots:
       path-browserify: 1.0.1
       tinyglobby: 0.2.17
 
+  '@tsdown/exe@0.23.11(tsdown@0.23.11)':
+    dependencies:
+      obug: 3.0.0
+      tinyexec: 1.6.0
+      tsdown: 0.23.11(@tsdown/exe@0.23.11)(@volar/typescript@2.4.28(typescript@6.0.3))(tsrs@7.1.0)(typescript@6.0.3)
+      verkit: 0.5.0
+
   '@tsrs/darwin-arm64@7.1.0':
     optional: true
 
@@ -33173,7 +33189,7 @@ snapshots:
       minimist: 1.2.8
       strip-bom: 3.0.0
 
-  tsdown@0.23.11(@volar/typescript@2.4.28(typescript@6.0.3))(tsrs@7.1.0)(typescript@6.0.3):
+  tsdown@0.23.11(@tsdown/exe@0.23.11)(@volar/typescript@2.4.28(typescript@6.0.3))(tsrs@7.1.0)(typescript@6.0.3):
     dependencies:
       cac: 7.1.1
       defu: 6.1.7
@@ -33190,6 +33206,7 @@ snapshots:
       unconfig-core: 7.5.0
       verkit: 0.5.0
     optionalDependencies:
+      '@tsdown/exe': 0.23.11(tsdown@0.23.11)
       typescript: 6.0.3
     transitivePeerDependencies:
       - '@volar/typescript'
