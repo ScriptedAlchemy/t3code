@@ -218,6 +218,39 @@ const withFixture = <Failure>(run: (built: Fixture) => Effect.Effect<void, Failu
 const complete = { truncated: false, partial: false };
 const ownFiles = ["notes.md", "docs/deep/plan.txt"];
 
+it.live("searches an explicit checkout shared with another project up to nested boundaries", () =>
+  withFixture(({ root, repositories, write, path }) =>
+    Effect.gen(function* () {
+      const beta = path.join(root, "beta");
+      yield* write("beta/apps/mobile/Caller.tsx");
+      yield* write("beta/packages/runtime/actions.ts");
+      yield* write("beta/private/src/file.ts");
+      yield* write("beta/vendor/src/file.ts");
+      yield* write("t3.json", '{"ignoreRepositories":["beta/vendor"]}');
+      yield* makeProject(beta, ProjectId.make("project:beta"));
+      yield* makeProject(path.join(beta, "private"), ProjectId.make("project:private"));
+      const added = yield* makeProject(root, primaryProjectId, [beta]);
+      const policy = repositories.checkoutExclusions(added.projectId, beta, beta);
+      expect(
+        yield* policy.read({
+          paths: ["apps/mobile", "packages/runtime", "private/src", "vendor/src"],
+        }),
+      ).toEqual({
+        state: "ready",
+        decisions: ["included", "included", "excluded", "excluded"],
+      });
+      yield* policy.verify;
+      const discovered = yield* makeProject(root, ProjectId.make("project:found"), [found(beta)]);
+      const other = repositories.checkoutExclusions(discovered.projectId, beta, beta);
+      expect(yield* other.read({ paths: ["apps/mobile"] })).toMatchObject({
+        decisions: ["excluded"],
+      });
+      yield* makeProject(path.join(beta, "apps"), ProjectId.make("project:apps"));
+      expect(yield* Effect.isFailure(policy.verify)).toBe(true);
+    }),
+  ),
+);
+
 it.live("checks nested candidates against aliases, explicit registrations and current owners", () =>
   withFixture(({ root, repositories, write, path, inside, fs }) =>
     Effect.gen(function* () {
