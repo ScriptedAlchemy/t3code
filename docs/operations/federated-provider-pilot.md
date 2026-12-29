@@ -96,6 +96,8 @@ JSON
 python3 -m http.server 3103 --bind 127.0.0.1 --directory /tmp/registry
 ```
 
+An entry can have an `icon`: a square SVG or PNG as a base64 data URL of at most 32 KB. T3 Code refuses a registry over 1 MB as a whole, icons included, so keep them small. T3 Code rounds its corners. It ignores web addresses, so that opening the list never tells a publisher who is looking.
+
 In another terminal, add the registry and install the plugin. Restart T3 Code to load it.
 
 ```sh

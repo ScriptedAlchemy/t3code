@@ -8,6 +8,10 @@ import type {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
+import {
+  resolveReportedProviderEnabled,
+  textGeneratorForSelection,
+} from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
@@ -119,6 +123,28 @@ export function createModelEvaluationAtoms<R, E>(
       onSuccess: (target, registry) => Effect.sync(() => registry.refresh(list(target))),
     }),
   };
+}
+
+/** Whether the judge that scoring would use can run, so that turning scoring on does something. */
+export function modelEvaluationJudgeReady({
+  settings,
+  providers,
+}: Pick<ServerConfig, "settings" | "providers">): boolean {
+  const judge = settings.modelEvaluationModelSelection ?? settings.textGenerationModelSelection;
+  const api = textGeneratorForSelection(settings, judge.instanceId);
+  if (api !== undefined) return api.enabled;
+  return providers.some(
+    (provider) =>
+      provider.instanceId === judge.instanceId &&
+      isModelEvaluationJudge(provider) &&
+      // Settings change before the server reports the provider again.
+      resolveReportedProviderEnabled(settings, null, provider) &&
+      provider.installed &&
+      provider.status !== "error" &&
+      provider.auth.status !== "unauthenticated" &&
+      provider.availability !== "unavailable" &&
+      provider.models.some((model) => model.slug === judge.model),
+  );
 }
 
 export function isModelEvaluationJudge(provider: ServerProvider): boolean {

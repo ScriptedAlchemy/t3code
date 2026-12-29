@@ -41,6 +41,18 @@ export function ContextSettings() {
   );
 }
 
+/** The same permission on the plugin's own page. */
+export function ExternalHistorySettings() {
+  const gt = useGT();
+  // The row hides itself before the restart that starts the plugin, and its card must go with it.
+  if (useExternalHistoryEnvironments().length === 0) return null;
+  return (
+    <SettingsSection title={gt`Options`}>
+      <ExternalHistoryRow />
+    </SettingsSection>
+  );
+}
+
 function ContextRestartRow() {
   const gt = useGT();
   const setting = useSearchableSetting();
@@ -94,19 +106,23 @@ function ContextRestartRow() {
   );
 }
 
-function ExternalHistoryRow() {
-  const gt = useGT();
-  const m = useMessages();
-  const setting = useSearchableSetting();
+/** Where the permission does something, or says that it needs the plugin. No project has its own. */
+function useExternalHistoryEnvironments() {
   const { connectedEnvironments, scope } = useSettingsScope();
-  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
-
-  const shown = connectedEnvironments.filter(
+  if (scope.kind === "project" || scope.kind === "checkout") return [];
+  return connectedEnvironments.filter(
     ({ serverConfig }) =>
       serverConfig?.environment.capabilities.externalHistory === 1 ||
       externalHistoryNeedsPlugin(serverConfig),
   );
-  if (isProjectScope || shown.length === 0) return null;
+}
+
+function ExternalHistoryRow() {
+  const gt = useGT();
+  const m = useMessages();
+  const setting = useSearchableSetting();
+  const shown = useExternalHistoryEnvironments();
+  if (shown.length === 0) return null;
   return (
     <SettingsRow
       {...setting("external-history")}

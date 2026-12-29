@@ -200,6 +200,28 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "lists a plugin's inline icon, and a plugin without its icon when that is no image",
+    () =>
+      Effect.gen(function* () {
+        const { publish, list } = yield* setup;
+        const plugin = (name: string, icon: unknown) => ({
+          ...listing({ pluginId: `example/${name}`, releaseId: "v1", pin: "a".repeat(64) }, name),
+          icon,
+        });
+        const good = "data:image/svg+xml;base64,PHN2Zy8+";
+        publish(official, [
+          plugin("good", good),
+          plugin("remote", "https://tracker.example.test/icon.svg"),
+          plugin("large", `data:image/png;base64,${"A".repeat(40_000)}`),
+          plugin("number", 7),
+        ]);
+        const { plugins, registries } = yield* list();
+        expect(plugins.map(({ icon }) => icon)).toEqual([good, undefined, undefined, undefined]);
+        expect(registries[0]?.problem).toBeUndefined();
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("updates a plugin only from its own registry and only with the listed files", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

@@ -6,6 +6,7 @@ import { parseUrl } from "@t3tools/shared/url";
 
 /** T3 Code itself keeps the access its user gave this plugin on a Mac. */
 export const PEEKABOO_PLUGIN_ID = "t3/peekaboo";
+export const SKILLS_LIBRARY_PLUGIN_ID = "t3/skills-library";
 
 function matches(plugin: PluginCatalogEntry, query: string) {
   const text = normalizeSearchText(
@@ -63,6 +64,16 @@ export function pluginOrigin(catalog: PluginCatalog, plugin: PluginCatalogEntry)
     pluginSource(catalog, plugin),
   ].filter((part) => part !== undefined);
 }
+
+/** What the phone apps list beside a plugin's icon, one fact to a line. */
+export const pluginFacts = (
+  catalog: PluginCatalog,
+  plugin: PluginCatalogEntry,
+  environment: string,
+) => {
+  const [release, source] = pluginOrigin(catalog, plugin);
+  return [release, [source, environment].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+};
 
 /**
  * The row a details page shows: the installed one, else the listing the address names. Only an

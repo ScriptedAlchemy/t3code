@@ -44,6 +44,8 @@ export function SidebarList(props: { readonly children: ReactNode }) {
 /** An inset grouped card, like the RN app's ListSection: a footnote title over plain rows. */
 export function GroupedSection(props: {
   readonly title?: string;
+  /** A control at the end of the title's line. */
+  readonly trailing?: ReactNode;
   /** Explains the section, or why its rows are locked. */
   readonly footer?: string;
   /** What is wrong with the section's values, above the footer. */
@@ -86,14 +88,17 @@ export function GroupedSection(props: {
   return (
     <View layout={{ gap: rem(0.5) }}>
       {props.title === undefined ? null : (
-        <Text
-          fontSize={size("footnote")}
-          fontWeight="medium"
-          color={theme.muted}
-          layout={{ paddingLeft: Platform.OS === "android" ? 16 : rem(0.5) }}
-        >
-          {props.title}
-        </Text>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: rem(0.75) }}>
+          <Text
+            fontSize={size("footnote")}
+            fontWeight="medium"
+            color={theme.muted}
+            layout={{ flex: 1, paddingLeft: Platform.OS === "android" ? 16 : rem(0.5) }}
+          >
+            {props.title}
+          </Text>
+          {props.trailing}
+        </View>
       )}
       <View
         layout={{ overflow: "hidden" }}
@@ -144,8 +149,13 @@ export function GroupedSection(props: {
 export const GroupedRow = memo(function GroupedRow(props: {
   readonly icon?: string;
   readonly iconColor?: ColorValue;
+  /** Drawn in place of `icon`, such as a plugin's own icon. */
+  readonly leading?: ReactNode;
   readonly title: string;
+  /** Lines the title may take above a subtitle, 1 by default; 0 shows all of it. */
+  readonly titleLines?: number;
   readonly subtitle?: string;
+  readonly subtitleColor?: ColorValue;
   /** Lines the subtitle may take, 2 by default; 0 shows all of it. */
   readonly subtitleLines?: number;
   readonly detail?: string;
@@ -174,6 +184,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
   const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
   const children = (
     <>
+      {props.leading}
       {props.icon === undefined ? null : (
         <Icon
           name={props.icon}
@@ -196,14 +207,16 @@ export const GroupedRow = memo(function GroupedRow(props: {
           <Text
             fontSize={size("body")}
             color={tint ?? theme.foreground}
-            numberOfLines={1}
-            iosRenderer="core-text"
+            // Core Text draws a single line only.
+            {...(props.titleLines === undefined
+              ? { numberOfLines: 1, iosRenderer: "core-text" }
+              : { numberOfLines: props.titleLines })}
           >
             {props.title}
           </Text>
           <Text
             fontSize={size("footnote")}
-            color={theme.muted}
+            color={props.subtitleColor ?? theme.muted}
             numberOfLines={props.subtitleLines ?? 2}
           >
             {props.subtitle}

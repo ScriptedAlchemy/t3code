@@ -453,12 +453,13 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
 });
 
 export const presentation = (
-  entry: Pick<ListedPlugin, "title" | "description" | "publisher" | "homepage">,
+  entry: Pick<ListedPlugin, "title" | "description" | "publisher" | "homepage" | "icon">,
 ) => ({
   title: entry.title,
   description: entry.description,
   ...(entry.publisher === undefined ? {} : { publisher: entry.publisher }),
   ...(entry.homepage === undefined ? {} : { homepage: entry.homepage }),
+  ...(entry.icon === undefined ? {} : { icon: entry.icon }),
 });
 
 export const availableRelease = ({ releaseId, sha256, problem }: ListedPlugin) => ({

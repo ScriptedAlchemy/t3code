@@ -1,6 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { displayPluginCatalog } from "@t3tools/client-runtime/pluginCatalog";
 import {
+  pendingPluginChangeAtom,
   type PluginAction,
   pluginActionInput,
   pluginCommandProblem,
@@ -16,7 +17,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -36,10 +36,8 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
     (config) => config?.providers,
   );
   const canChange = useAtomValue(serverEnvironment.changePlugins.permissionAtom(environmentId));
-  /** What is in flight: a plugin and its action, or the check for updates. */
-  const [pending, setPending] = useState<string | null>(null);
-  // A confirmation can be answered after another change began, before this render sees it.
-  const inFlight = useRef(false);
+  const pendingAtom = pendingPluginChangeAtom(environmentId);
+  const pending = useAtomValue(pendingAtom);
   const data = AsyncResult.getOrElse(result, () => null);
 
   const run = async <A, E>(
@@ -47,14 +45,13 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
     failed: string,
     work: () => Promise<AtomCommandResult<A, E>>,
   ) => {
-    if (inFlight.current) return false;
-    inFlight.current = true;
-    setPending(key);
+    // A confirmation can be answered after another change began, before this render sees it.
+    if (appAtomRegistry.get(pendingAtom) !== null) return false;
+    appAtomRegistry.set(pendingAtom, key);
     const outcome = await work();
     // Another client may already have changed the plugin that this action targeted.
     if (outcome._tag === "Failure" && !isAtomCommandOutcomeUnknown(outcome)) refresh();
-    inFlight.current = false;
-    setPending(null);
+    appAtomRegistry.set(pendingAtom, null);
     const problem = pluginCommandProblem(outcome, mNow);
     if (problem !== null) void showAlert(failed, [environment, problem].join(" · "));
     return problem === null;

@@ -1,22 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
-import { findCatalogPlugin, pluginOrigin } from "@t3tools/client-runtime/pluginCatalog";
+import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
 import {
   type PluginAction,
   pluginActions,
   pluginNotes,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
+import { pluginHasModelRoles } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { PluginIcon } from "./PluginIcon.tsx";
 import { pluginActionKey, usePlugins } from "./plugins.ts";
 import { PluginOptions } from "./PluginOptions.tsx";
 import { RestartingSection, RestartSection } from "./PluginsScreen.tsx";
@@ -33,6 +37,10 @@ export function PluginScreen() {
     ) ?? m(msg("Environment"));
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
+  const theme = useTheme();
+  const hasModelRoles = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    pluginHasModelRoles(config, pluginId),
+  );
   const plugin = catalog && findCatalogPlugin(catalog, pluginId, source);
   // Keeps the title while the page slides away after Uninstall.
   const [title, setTitle] = useState(plugin?.title);
@@ -63,14 +71,23 @@ export function PluginScreen() {
           </Note>
         ) : (
           <>
-            <Note key="description">{plugin.description}</Note>
-            <Note key="facts">
-              {[
-                ...(plugin.publisher ? [m(msg`By ${{ publisher: plugin.publisher }}`)] : []),
-                ...pluginOrigin(catalog, plugin),
-                label,
-              ].join(" · ")}
-            </Note>
+            <View
+              key="summary"
+              layout={{ flexDirection: "row", alignItems: "flex-start", gap: 16 }}
+            >
+              <PluginIcon plugin={plugin} size={64} />
+              <View layout={{ flex: 1, gap: 6 }}>
+                <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
+                  {plugin.description}
+                </Text>
+                <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+                  {[
+                    ...(plugin.publisher ? [m(msg`By ${{ publisher: plugin.publisher }}`)] : []),
+                    pluginFacts(catalog, plugin, label),
+                  ].join("\n")}
+                </Text>
+              </View>
+            </View>
             {pluginNotes(catalog, plugin, label).map((note) => {
               const text = m(note.text);
               return (
@@ -97,17 +114,21 @@ export function PluginScreen() {
               <GroupedSection
                 key="actions"
                 separated
-                footer={
-                  plugin.installed
-                    ? m(
-                        msg(
-                          "Change a plugin's models and sources in Settings → Plugins on web or desktop.",
-                        ),
-                      )
-                    : m(
+                {...(!plugin.installed
+                  ? {
+                      footer: m(
                         msg`The plugin starts after you restart T3 Code on ${{ environment: label }}.`,
-                      )
-                }
+                      ),
+                    }
+                  : hasModelRoles
+                    ? {
+                        footer: m(
+                          msg(
+                            "Change a plugin's models and sources in Settings → Plugins on web or desktop.",
+                          ),
+                        ),
+                      }
+                    : {})}
               >
                 {plugin.installed ? (
                   <ToggleRow
@@ -142,22 +163,24 @@ export function PluginScreen() {
                     onPress={() => perform("install")}
                   />
                 ) : null}
-                {actions.includes("uninstall") ? (
-                  <ActionRow
-                    key="uninstall"
-                    icon="trash"
-                    destructive
-                    title={m(msg("Uninstall"))}
-                    busy={isPending("uninstall")}
-                    spinner
-                    disabled={pending !== null}
-                    onPress={() => perform("uninstall")}
-                  />
-                ) : null}
               </GroupedSection>
             )}
             {plugin.installed ? (
               <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
+            ) : null}
+            {actions.includes("uninstall") ? (
+              <GroupedSection key="remove">
+                <ActionRow
+                  key="uninstall"
+                  icon="trash"
+                  destructive
+                  title={m(msg("Uninstall"))}
+                  busy={isPending("uninstall")}
+                  spinner
+                  disabled={pending !== null}
+                  onPress={() => perform("uninstall")}
+                />
+              </GroupedSection>
             ) : null}
           </>
         )}

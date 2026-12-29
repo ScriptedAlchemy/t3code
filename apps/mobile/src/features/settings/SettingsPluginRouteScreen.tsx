@@ -1,10 +1,17 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import { findCatalogPlugin, pluginOrigin } from "@t3tools/client-runtime/pluginCatalog";
+import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
+import { MODEL_EVALUATIONS_PLUGIN_ID } from "@t3tools/client-runtime/modelEvaluations";
+import {
+  findCatalogPlugin,
+  pluginFacts,
+  SKILLS_LIBRARY_PLUGIN_ID,
+} from "@t3tools/client-runtime/pluginCatalog";
 import {
   type PluginAction,
   pluginActions,
   pluginNotes,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
+import { pluginHasModelRoles } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -16,11 +23,15 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../state/environments";
+import { ExternalHistoryPermission } from "../external-history/ExternalHistoryRouteScreen";
+import { PluginIcon } from "./components/PluginIcon";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
+import { EnvironmentEvaluationSettings } from "./ModelEvaluationSettings";
 import { PluginOptions } from "./PluginOptions";
+import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { pluginActionKey, usePlugins } from "./plugins";
 
 /** One plugin on one environment. */
@@ -37,9 +48,14 @@ export function SettingsPluginRouteScreen({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const environmentId = EnvironmentId.make(route.params.environmentId);
-  const label =
-    useEnvironments().environments.find((entry) => entry.environmentId === environmentId)?.label ??
-    gt`Environment`;
+  const environment = useEnvironments().environments.find(
+    (entry) => entry.environmentId === environmentId,
+  );
+  const label = environment?.label ?? gt`Environment`;
+  const hasModelRoles = pluginHasModelRoles(
+    environment?.serverConfig ?? null,
+    route.params.pluginId,
+  );
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
   const plugin = catalog && findCatalogPlugin(catalog, route.params.pluginId, route.params.source);
@@ -76,15 +92,17 @@ export function SettingsPluginRouteScreen({
           </Text>
         ) : (
           <>
-            <View className="gap-1.5 px-2">
-              <Text className="text-base text-foreground">{plugin.description}</Text>
-              <Text selectable className="text-sm text-foreground-muted">
-                {[
-                  ...(plugin.publisher ? [gt`By ${{ publisher: plugin.publisher }}`] : []),
-                  ...pluginOrigin(catalog, plugin),
-                  label,
-                ].join(" · ")}
-              </Text>
+            <View className="flex-row items-start gap-4 px-2">
+              <PluginIcon plugin={plugin} size={64} />
+              <View className="min-w-0 flex-1 gap-1.5">
+                <Text className="text-base text-foreground">{plugin.description}</Text>
+                <Text selectable className="text-sm text-foreground-muted">
+                  {[
+                    ...(plugin.publisher ? [gt`By ${{ publisher: plugin.publisher }}`] : []),
+                    pluginFacts(catalog, plugin, label),
+                  ].join("\n")}
+                </Text>
+              </View>
             </View>
             {pluginNotes(catalog, plugin, label).map((note) => {
               const text = m(note.text);
@@ -111,11 +129,15 @@ export function SettingsPluginRouteScreen({
             ) : actions.length === 0 ? null : (
               <SettingsSection
                 separated
-                footer={
-                  plugin.installed
-                    ? gt`Change a plugin's models and sources in Settings → Plugins on web or desktop.`
-                    : gt`The plugin starts after you restart T3 Code on ${{ environment: label }}.`
-                }
+                {...(!plugin.installed
+                  ? {
+                      footer: gt`The plugin starts after you restart T3 Code on ${{ environment: label }}.`,
+                    }
+                  : hasModelRoles
+                    ? {
+                        footer: gt`Change a plugin's models and sources in Settings → Plugins on web or desktop.`,
+                      }
+                    : {})}
               >
                 {plugin.installed ? (
                   <SettingsSwitchRow
@@ -152,24 +174,60 @@ export function SettingsPluginRouteScreen({
                     onPress={() => perform("install")}
                   />
                 ) : null}
-                {actions.includes("uninstall") ? (
-                  <ListActionRow
-                    icon="trash"
-                    tone="danger"
-                    label={gt`Uninstall`}
-                    loading={isPending("uninstall")}
-                    disabled={pending !== null}
-                    onPress={() => perform("uninstall")}
-                  />
-                ) : null}
               </SettingsSection>
             )}
             {plugin.installed ? (
-              <PluginOptions environmentId={environmentId} plugin={plugin} />
+              <>
+                <HostPluginSettings environmentId={environmentId} pluginId={plugin.pluginId} />
+                <PluginOptions environmentId={environmentId} plugin={plugin} />
+              </>
+            ) : null}
+            {actions.includes("uninstall") ? (
+              <SettingsSection>
+                <ListActionRow
+                  icon="trash"
+                  tone="danger"
+                  label={gt`Uninstall`}
+                  loading={isPending("uninstall")}
+                  disabled={pending !== null}
+                  onPress={() => perform("uninstall")}
+                />
+              </SettingsSection>
             ) : null}
           </>
         )}
       </ScrollView>
     </SettingsScreen>
   );
+}
+
+/** What T3 Code itself keeps for a running plugin, beside the description that mentions it. */
+function HostPluginSettings(props: {
+  readonly environmentId: EnvironmentId;
+  readonly pluginId: string;
+}) {
+  const environment = useEnvironments().environments.find(
+    (entry) => entry.environmentId === props.environmentId,
+  );
+  const serverConfig = environment?.serverConfig;
+  if (!environment || !serverConfig) return null;
+  const { capabilities } = serverConfig.environment;
+  if (props.pluginId === EXTERNAL_HISTORY_PLUGIN_ID && capabilities.externalHistory === 1)
+    return <ExternalHistoryPermission environmentId={props.environmentId} />;
+  if (props.pluginId === SKILLS_LIBRARY_PLUGIN_ID && capabilities.skillsLibrary === true)
+    return (
+      <SettingsSection>
+        <SkillsLibrarySettings environment={{ ...environment, serverConfig }} />
+      </SettingsSection>
+    );
+  if (props.pluginId === MODEL_EVALUATIONS_PLUGIN_ID && capabilities.modelEvaluations === true)
+    return (
+      <EnvironmentEvaluationSettings
+        environmentId={props.environmentId}
+        label={environment.label}
+        scopedProjectId={null}
+        projectSelected={false}
+      />
+    );
+  return null;
 }

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T } from "gt-react";
 import type { ReactNode } from "react";
@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 
-/** From a plugin's control on another page to where its options are. */
+/** From a plugin's control on another page to where its options are; nothing on that page itself. */
 export function PluginDetailsLink({
   environmentId,
   pluginId,
@@ -17,6 +17,10 @@ export function PluginDetailsLink({
   readonly pluginId: string;
   readonly children: ReactNode;
 }) {
+  const here = useLocation({
+    select: ({ pathname }) => pathname === `/settings/plugins/${pluginId}`,
+  });
+  if (here) return null;
   return (
     <Link
       to="/settings/plugins/$"

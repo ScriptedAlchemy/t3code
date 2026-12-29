@@ -9,6 +9,8 @@ export interface ListRowContentProps {
   readonly icon?: AppSymbolName;
   /** Drawn in the icon column for marks a single symbol can't express. */
   readonly leading?: ReactNode;
+  /** A picture larger than the icon column, such as a plugin's icon. */
+  readonly image?: ReactNode;
   /** Right before the label, such as a status dot. */
   readonly mark?: ReactNode;
   readonly label: string;
@@ -21,11 +23,14 @@ export interface ListRowContentProps {
   readonly disabled?: boolean;
   /** Keeps what is under the label to one line, for a row that shows all of it when tapped. */
   readonly oneLine?: boolean;
+  /** Lines the text under the label may take; all of it by default. */
+  readonly lines?: number;
 }
 
 export function ListRowLayout({
   icon,
   leading,
+  image,
   mark,
   label,
   description,
@@ -34,6 +39,7 @@ export function ListRowLayout({
   meta,
   disabled,
   oneLine,
+  lines = oneLine ? 1 : undefined,
   accessory,
   tone = "default",
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
@@ -47,6 +53,7 @@ export function ListRowLayout({
         disabled && "opacity-45",
       )}
     >
+      {image}
       {icon ? (
         <View className="size-6 items-center justify-center">
           <SymbolView
@@ -74,20 +81,12 @@ export function ListRowLayout({
           </AppText>
         </View>
         {description ? (
-          <AppText
-            textRole="footnote"
-            className="text-foreground-muted"
-            numberOfLines={oneLine ? 1 : undefined}
-          >
+          <AppText textRole="footnote" className="text-foreground-muted" numberOfLines={lines}>
             {description}
           </AppText>
         ) : null}
         {problem ? (
-          <AppText
-            textRole="footnote"
-            className="text-danger-foreground"
-            numberOfLines={oneLine ? 1 : undefined}
-          >
+          <AppText textRole="footnote" className="text-danger-foreground" numberOfLines={lines}>
             {problem}
           </AppText>
         ) : null}

@@ -117,6 +117,15 @@ export function pluginHostSurface(
   };
 }
 
+/** Whether the user picks the models of this plugin's agents, which only web and desktop offer. */
+export const pluginHasModelRoles = (
+  config: Pick<ServerConfig, "featurePlugins"> | null,
+  pluginId: string,
+): boolean =>
+  config?.featurePlugins?.some(
+    (plugin) => plugin.pluginId === pluginId && (plugin.modelRoles?.length ?? 0) > 0,
+  ) === true;
+
 /** The server searches history for agents, but its release gives this app no screen to search from. */
 export const externalHistoryNeedsUpdate = (
   config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,

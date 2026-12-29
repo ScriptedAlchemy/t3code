@@ -7072,6 +7072,7 @@
   "54c9b9f5ec745de1": "Blind model evaluations",
   "66fe7a119078c55f": "Environment-wide setting. Select all projects to change it.",
   "c449d5de2b93f4b5": "Each evaluation uses an additional model call.",
+  "1d2db47b71612867": "Choose an available judge in Settings → Plugins on web or desktop before you turn this on.",
   "07bef364460f3a61": "Judge model",
   "710a01716c7626d7": "Loading API models…",
   "9a533bd404034eb0": "Refresh API models",
