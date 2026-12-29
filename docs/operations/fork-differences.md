@@ -1,6 +1,6 @@
 # What this fork changes
 
-`main` follows [upstream T3 Code](https://github.com/pingdotgg/t3code) and has to stay easy to merge. New features are plugins from the [plugin repository](https://github.com/ScriptedAlchemy/t3-plugins). The core may differ from upstream only for the plugin system, for bug fixes and for our build and release setup.
+`main` follows [upstream T3 Code](https://github.com/pingdotgg/t3code) and has to stay easy to merge. New features are plugins from the [plugin repository](https://github.com/ScriptedAlchemy/t3-plugins). Keep core changes limited to plugin support, bug fixes, the fork’s build and release setup, and native discovery of paired machines.
 
 - Never remove a feature that upstream ships, even when a plugin does the same. Upstream's version stays the default, and an enabled plugin takes over.
 - When upstream fixes a bug that is listed here, take upstream's fix and remove ours.
@@ -11,6 +11,20 @@
 - Loading, installing, updating and rolling back plugins and vaults, with their permissions, workers and storage: `apps/server/src/plugins`, `packages/plugin-api`, `packages/provider-core`
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
+
+[pstack](../user/plugins.md#restore-pstack-after-an-update) owns its skills, roles and project note migration.
+The host applies a saved opt-out before loading any plugin. Keep that check on desktop launch,
+backend restart and rollback until upgrades from bundled pstack end. When the selection lock
+is busy, the host keeps pstack off in memory and retries the write on the next start. An
+unreadable selection still prevents loading any of its plugins.
+
+## Reconnecting a paired machine
+
+Keep local network discovery for [address changes](../user/remote-access.md).
+Phones use Bonjour or Android network service discovery. Electron runs a bounded scan through
+its desktop bridge. These clients need to find the paired server before they can load a plugin
+from it. Both verify the server through the shared client runtime. Ordinary browsers have no
+native scanner.
 
 ## Build and release
 
@@ -50,7 +64,6 @@ These are neither fixes nor plugin support, and they make merges harder. Move ea
 
 | Feature                                                                    | Notes                                                            |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Discovery of servers on the local network                                  | Used by the phone apps. Needs native code.                       |
 | Side questions on phones that survive a restart                            |                                                                  |
 | Approval for each use of a secret, and filling approved browser fields     | Replaces upstream's behaviour of storing the value for 24 hours. |
 | Native Codex Computer Use and separate Codex homes                         |                                                                  |
