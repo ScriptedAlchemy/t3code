@@ -59,7 +59,7 @@ class IncomingDecisionShadow extends Context.Service<
       result: unknown,
     ) => Effect.Effect<{ readonly result: unknown; readonly receipt: ShadowReceipt }>;
   }
->()("t3/mcp/IncomingDecisionShadow") {}
+>()("@t3tools/evals/incoming-decisions/IncomingDecisionShadow") {}
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
