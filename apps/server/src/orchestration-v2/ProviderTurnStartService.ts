@@ -12,6 +12,7 @@ import {
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   isBuiltinChatPolicy,
@@ -112,6 +113,7 @@ import {
   handoffBudget,
   historyCost,
   handoffWindow,
+  compactionSinceUsage,
   contextUsageForHandoff,
   historicalMessage,
   limitCommandOutput,
@@ -2588,13 +2590,18 @@ export const layer: Layer.Layer<
           run.modelSelection,
           resolvedRuntimePolicy.cwd,
         );
-        const handoffUsage = contextUsageForHandoff({
+        const reportedUsage = contextUsageForHandoff({
           sameNativeThread,
           sameSelection,
           reuseTelemetry,
           previousUsage,
           knownModelWindow,
         });
+        const compactedBy =
+          reportedUsage === null || measuredContext === undefined
+            ? undefined
+            : compactionSinceUsage(projection, providerThread.id, measuredContext.reportedAt);
+        const handoffUsage = compactedBy === undefined ? reportedUsage : null;
         const {
           deliveredItemIds,
           summarizedItemIds,
@@ -2609,8 +2616,33 @@ export const layer: Layer.Layer<
         );
         const nativeContextEstimate = Effect.gen(function* () {
           if (!sameNativeThread) return 0;
+          // Compaction frees native space but does not undo delivery of earlier messages.
+          if (
+            compactedBy &&
+            !projection.runs.some(
+              (source) => source.id !== run.id && runRanAfter(source, compactedBy),
+            )
+          )
+            return 0;
+          const records = yield* fullTurnRecords;
+          const compactedRunIds =
+            compactedBy &&
+            new Set(
+              records.runs
+                .filter((source) => !runRanAfter(source, compactedBy))
+                .map((source) => source.id),
+            );
           const { estimate } = nativeContextHistory(
-            { ...projection, ...(yield* fullTurnRecords) },
+            {
+              ...projection,
+              ...records,
+              ...(compactedRunIds && {
+                attempts: records.attempts.filter((attempt) => !compactedRunIds.has(attempt.runId)),
+                contextHandoffs: projection.contextHandoffs.filter(
+                  (handoff) => !compactedRunIds.has(handoff.delivery?.runId ?? handoff.targetRunId),
+                ),
+              }),
+            },
             {
               ...loadedProviderThread,
               id: providerThread.id,
@@ -2628,7 +2660,7 @@ export const layer: Layer.Layer<
         });
         const modelContextWindow =
           knownModelWindow ??
-          (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
+          (reportedUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
         const budgetProviderThread = {
           ...loadedProviderThread,
           contextUsage: handoffUsage,
@@ -2722,6 +2754,8 @@ export const layer: Layer.Layer<
           settings.contextRestartAboveTokens === null || !summariesAvailable
             ? undefined
             : latestNativeContextUsage(yield* fullTurnRecords, providerThread);
+        if (measured && compactionSinceUsage(projection, providerThread.id, measured.reportedAt))
+          return undefined;
         const due = contextRestartDue({
           aboveTokens: settings.contextRestartAboveTokens,
           summariesAvailable,

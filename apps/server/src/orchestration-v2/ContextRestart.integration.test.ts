@@ -82,6 +82,7 @@ describe("orchestration v2 context restart", () => {
     "plugin-missing",
     "claude",
     "setting-empty",
+    "manual-compaction",
     "no-plugin",
     "background-work",
     "gap",
@@ -122,7 +123,7 @@ describe("orchestration v2 context restart", () => {
               4: usage(190_000),
               5: usage(250_000),
               // Above the mark, but the fresh conversation has not grown since it started.
-              6: usage(210_000),
+              ...(scenario === "manual-compaction" ? {} : { 6: usage(210_000) }),
               7: usage(215_000),
             },
           }),
@@ -190,7 +191,12 @@ describe("orchestration v2 context restart", () => {
           });
           for (const ordinal of [1, 2, 3, 4, 5]) yield* run(ordinal, words(`Request ${ordinal}`));
           if (scenario === "background-work") yield* Ref.set(pendingBackgroundWork, true);
-          yield* run(6, "Continue work");
+          if (scenario === "manual-compaction") {
+            yield* run(6, "/compact");
+            yield* run(7, "Continue work");
+          } else {
+            yield* run(6, "Continue work");
+          }
           const projection = yield* orchestrator.getThreadProjection(restartThreadId);
           assert.equal(projection.runs.at(-1)?.status, "completed");
           const turns = yield* Ref.get(capturedTurns);
@@ -220,7 +226,7 @@ describe("orchestration v2 context restart", () => {
           }
           if (!restarts) {
             assert.equal(yield* Ref.get(generation), 1);
-            assert.equal(turns[5]!.nativeThreadId, turns[4]!.nativeThreadId);
+            assert.equal(turns.at(-1)!.nativeThreadId, turns[4]!.nativeThreadId);
             assert.lengthOf(receipts, 0);
             return;
           }
