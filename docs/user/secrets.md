@@ -29,7 +29,7 @@ A vault plugin runs with full access to that machine and reads the secrets you p
 3. Wait for running agents to finish, then restart that server.
 4. Open **Settings → Secrets → Add provider** for that environment and select the vault.
 
-To update, run `install` again with the new package. Every change applies at the next restart. A restart also ends approvals that an agent has not used yet, so it has to ask again.
+To update, run `install` again with the new package. Every change applies at the next restart. A restart also ends browser fill approvals that an agent has not used yet, so it has to ask again.
 
 ```bash
 t3 plugins vault status
@@ -76,35 +76,13 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 
 - Enter a value (or pick an external secret reference if configured and permitted) and click **Save securely**, or **Decline**.
 - The card never adds the value to conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
-- T3 Code keeps your answer for one use, for up to 24 hours. It reads an external reference when you answer.
+- For tool and file requests, T3 Code reads an external reference when you answer and keeps the value for one use for up to 24 hours. A tool can save that value in its settings.
 
-### Approve each use
+### Approve a browser fill
 
-To approve every use of a vault secret instead, install **Approve each secret use** in
-**Settings → Plugins** on that environment and restart it. The plugin can only make access stricter,
-and it never sees a secret. After you disable it and restart, new requests are kept for one use again.
-A card that was already open keeps its rule.
-
-The plugin can stop running, for example when an update of T3 Code needs a newer version of it. New
-requests are then kept for one use as well. Each new card says that approval is off, and so do
-**Settings → Plugins** and **Settings → Secrets**. Update the plugin and restart to turn it back on.
-
-If you used T3 Code before this became a plugin, it goes on asking for each use after the update. It
-does so until the plugin has run once. To stop it, install the plugin, restart, then disable the
-plugin and restart again.
-
-When you answer a card with an external reference, the agent's current run has two minutes to use
-the approval. For tool delivery, the consuming tool selects the destination when it claims the
-reference. File delivery is tied to the request card. T3 Code reads the vault once and uses the
-value only at that destination. Unlock the vault on the T3 Code server before
-approving. A locked vault, **Stop**, archiving the thread, or changing the provider's settings
-cancels the approval, and the agent has to ask again.
-
-A tool that receives the secret can still save it in its own settings, and file delivery still
-creates the private temporary file the card describes.
-
-With the plugin, an agent can also ask to fill one field in its browser. That card shows the website and the field,
-and **Approve fill** fills it once without submitting the form. The website's own scripts see the
+An agent can ask to fill one field in its browser. The card shows the website and the field.
+**Approve fill** fills it once without submitting the form. T3 Code reads a vault reference only
+when it fills that field. The website's own scripts see the
 value as soon as it is filled and may act on it. The agent can read it back from the page too, and a
 filled text or email field can then appear in the conversation through the agent's page snapshots.
 

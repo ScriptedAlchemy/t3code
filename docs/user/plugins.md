@@ -63,12 +63,6 @@ you had them on, T3 Code offers each one once on web and desktop. You can also i
 
 Uninstall a plugin to turn its feature off.
 
-## Keep approving each secret after an update
-
-T3 Code used to ask for approval of every use of a vault secret. The **Approve each secret use**
-plugin now does that. After an update nothing changes until you install the plugin and it has run
-once. See [Approve each use](secrets.md#approve-each-use).
-
 ## Attach context from a plugin
 
 Some plugins add a search button to the composer on web and desktop. In an empty draft, your pick

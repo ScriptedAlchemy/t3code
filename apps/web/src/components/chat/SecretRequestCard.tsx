@@ -1,7 +1,6 @@
 import * as Function from "effect/Function";
 import {
   secretRequestAnswerInput,
-  secretRequestApprovalNotice,
   secretRequestBrowserTarget,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -171,7 +170,6 @@ function PendingSecretRequestForm(props: {
   const formId = useId();
   const errorId = useId();
   const privacyId = useId();
-  const approvalId = useId();
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
     // The failure cause holds the request; keep it out of the console.
@@ -192,12 +190,7 @@ function PendingSecretRequestForm(props: {
   const inFlight = useRef(false);
   const inputs = secretRequestInputs(item, messages);
   const inputId = (index: number) => `${formId}-${index}`;
-  const approvalNotice = secretRequestApprovalNotice(item, messages);
-  const describedBy = [
-    privacyId,
-    ...(approvalNotice === null ? [] : [approvalId]),
-    ...(error === null ? [] : [errorId]),
-  ].join(" ");
+  const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
   const canSave =
     sourceId === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
@@ -384,11 +377,6 @@ function PendingSecretRequestForm(props: {
         {/* Shown outright, because the person should know this before typing. */}
         {browserTarget.length > 0 ? (
           <p className="px-1 text-sm text-muted-foreground">{privacyNote}</p>
-        ) : null}
-        {approvalNotice !== null ? (
-          <p id={approvalId} className="px-1 text-sm text-warning-foreground">
-            {approvalNotice}
-          </p>
         ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">

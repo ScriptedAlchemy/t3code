@@ -60,7 +60,6 @@ import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
 import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
 import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
-import * as SecretUsePolicy from "../secrets/SecretUsePolicy.ts";
 import type { ToolDispatch } from "../plugins/FeatureToolDispatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
@@ -126,7 +125,6 @@ import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
 import {
   PreviewSnapshotTool,
   PreviewSnapshotToolkit,
-  PreviewCredentialToolkit,
   PreviewStandardToolkit,
 } from "./toolkits/preview/tools.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
@@ -1965,38 +1963,19 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
-/** Registers a plugin's host tools now, or once a plugin that starts later offers them. */
-const registerOnceOffered = Effect.fn("McpHttpServer.registerOnceOffered")(function* <A, E, R>(
-  registration: Layer.Layer<A, E, R>,
-  offered: (runtime: FeatureRuntime.FeatureRuntime["Service"]) => boolean,
-) {
-  const runtime = yield* FeatureRuntime.FeatureRuntime;
-  if (offered(runtime)) return Layer.effectDiscard(Layer.build(registration));
-  return Layer.effectDiscard(
-    runtime.catalogChanges.pipe(
-      Stream.filter(() => offered(runtime)),
-      Stream.take(1),
-      Stream.runForEach(() => Layer.build(registration).pipe(Effect.asVoid)),
-      Effect.forkScoped,
-    ),
-  );
-});
-
 const layerHistoryPlugin = Layer.unwrap(
-  registerOnceOffered(
-    layerExternalHistoryRegistration,
-    (runtime) => runtime.historySearch?.() !== undefined,
-  ),
-);
-
-/** The browser fill tools, once a plugin or an updated install needs approval of each use. */
-const layerSecretUsePlugin = Layer.unwrap(
-  Effect.flatMap(SecretUsePolicy.SecretUsePolicy, ({ confirmed }) =>
-    registerOnceOffered(
-      servedToolkitRegistration(PreviewCredentialToolkit, PreviewHandlers.layerCredential),
-      confirmed,
-    ),
-  ),
+  Effect.gen(function* () {
+    const runtime = yield* FeatureRuntime.FeatureRuntime;
+    if (runtime.historySearch?.()) return layerExternalHistoryRegistration;
+    return Layer.effectDiscard(
+      runtime.catalogChanges.pipe(
+        Stream.filter(() => runtime.historySearch?.() !== undefined),
+        Stream.take(1),
+        Stream.runForEach(() => Layer.build(layerExternalHistoryRegistration).pipe(Effect.asVoid)),
+        Effect.forkScoped,
+      ),
+    );
+  }),
 );
 
 const layerBuiltinTools = Layer.mergeAll(
@@ -2324,7 +2303,6 @@ export const layer = layerMcpTransport(
     layerBuiltinTools,
     layerInstalledFeatures,
     layerHistoryPlugin,
-    layerSecretUsePlugin,
     layerToolSearch,
     layerMilestoneEvents,
   ).pipe(Layer.provide(ToolFailures.layer), Layer.provide(AgentRequests.layer)),
