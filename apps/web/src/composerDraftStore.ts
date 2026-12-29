@@ -144,8 +144,8 @@ import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./li
 import {
   type DraftVersionStorage,
   isDraftVersionStorageKey,
-  newId,
-} from "@t3tools/plugin-saved-drafts/src/versions.ts";
+  newDraftVersionId,
+} from "@t3tools/client-runtime/state/saved-drafts";
 import { draftHistory } from "./composerDraftHistory";
 import { createDraftSync, type SavedDraftVersion, useDraftVersionStore } from "./composerDraftSync";
 import { isSentMessage, type SendDelivery, SentMessage } from "./composerDraftVersions";
@@ -5450,7 +5450,13 @@ function saveSend(
 ): SavedSend | undefined {
   const draft = { ...current, ...settings, ...content, modelSelectionExplicit: true };
   if (!composerDraftHasUserContent(draft)) return undefined;
-  const send: SavedSend = { kind, deliveries, attempt: newId(), draft, status: "sending" };
+  const send: SavedSend = {
+    kind,
+    deliveries,
+    attempt: newDraftVersionId(),
+    draft,
+    status: "sending",
+  };
   const saved = sentContent(key, send);
   draftSync.send(key, saved);
   return { ...send, draft: { ...draft, persistedAttachments: [...saved.attachments] } };

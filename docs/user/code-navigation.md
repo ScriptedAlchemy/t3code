@@ -4,9 +4,8 @@ Open a file from a thread's file browser and expand **Code relationships** below
 see how it connects to the rest of the project. Results come from the thread's own checkout, its
 worktree when it has one.
 
-Code navigation needs the TraceDecay plugin. Install it on the server that holds the project, turn on
-**Code search in drafts and threads** for it in **Settings → Plugins**, then restart the server. Until
-then, these views and your agents' code queries ask you to install it. **Prior work** works without it.
+[Set up code search](plugins.md#set-up-code-search) on the server that holds the project to
+see symbols and let agents query code. **Prior work** is available without a code search plugin.
 
 - **Symbols** lists the file's declarations. Select one to see its callers, callees, references,
   impact (files that depend on it), and **Tests**: test files that reach it within a few calls.
@@ -20,11 +19,14 @@ values or dynamic dispatch and can mistake one same-named symbol for another. Ea
 **compiler indexed**, **static candidate**, or **heuristic**, and an empty list does not prove
 that nothing calls the code or that it is untested.
 
-The badge next to **Code relationships**, and **Code index** in a thread's details, shows how the
-plugin's last read compares with the checkout: **Partial** (it covers part of the code), **Stale**
-(files changed since; **Stale @abc1234** when the checkout has moved past the commit it was read at),
-**Not indexed**, or **Not installed** when the server has no code plugin selected. The next code query
-reads the changed files.
+Check the badge next to **Code relationships** or **Code index** in the thread's details.
+**Partial** means some files or references are missing. **Stale** means the checkout has changed.
+If the commit changed, the badge shows the indexed commit, for example **Stale @abc1234**.
+The next code query refreshes a stale index or builds one if the badge says **Not indexed**.
+
+**Not installed** means the server has no code search plugin selected or the selected plugin
+is missing. Check **Settings → Plugins** on that server. If the source or publisher changed,
+select the plugin for code search again and restart.
 
 On mobile, the file screen has a compact **Code relationships** section with symbols, callers,
 and impact.

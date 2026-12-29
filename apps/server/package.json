@@ -116,7 +116,6 @@
     "@t3tools/ssh": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
     "@t3tools/web": "workspace:*",
-    "@tsdown/exe": "0.23.11",
     "@types/node": "catalog:",
     "@types/proper-lockfile": "^4.1.4",
     "@types/yauzl": "^3.4.0",
@@ -124,8 +123,7 @@
     "effect-codex-app-server": "workspace:*",
     "effect-rstest": "catalog:",
     "graphql": "16.14.1",
-    "oxfmt": "catalog:",
-    "tsdown": "0.23.11"
+    "oxfmt": "catalog:"
   },
   "engines": {
     "node": "^22.16 || ^23.11 || >=24.10"

@@ -23,6 +23,22 @@ const expandSkillPackComposer = Effect.fn("SkillPackComposerTest.expand")(functi
 });
 
 it.layer(NodeServices.layer)("pstack composer", (it) => {
+  it.effect("only locates a pack named in prose beside paths, URLs and hyphenated names", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const input = {
+        projectId: ProjectId.make("composer-test"),
+        text: "Compare /tmp/pstack/notes and pstack-kit with https://example.org/?q=pstack",
+        records: [],
+      };
+      yield* Effect.gen(function* () {
+        const message = { createdBy: "user" } as const;
+        assert.strictEqual(yield* expandSkillPackComposer(input, message), input);
+        const named = { ...input, text: `Use (PStack), please. ${input.text}` };
+        assert.include((yield* expandSkillPackComposer(named, message)).text, "<t3_pstack>");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
   it.effect(
     "consumes pstack records before native projection while leaving native skills intact",
     () =>

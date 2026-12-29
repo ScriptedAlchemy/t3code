@@ -1,43 +1,64 @@
 # Plugins
 
-Plugins add providers, connections and features to T3 Code. Manage them in **Settings → Plugins**.
-They are installed on the machine that runs T3 Code, so pick the environment at the top of the page
-first.
+Plugins add providers, connections, and features to T3 Code. In **Settings → Plugins**, select
+the environment that runs your agents. Each environment has its own plugins and sources.
 
-On your phone, the same page lists the plugins of each connected environment. You can install, update,
-turn off and uninstall them there, change their options, open the screens they offer, and restart
-T3 Code. Sources, rollback, models and **Needs confirmation** need web or desktop.
+On your phone, you can install, update, disable, and uninstall plugins. You can also change
+their options, open their screens, and restart T3 Code. Use web or desktop to manage sources,
+roll back changes, choose models, or approve account access.
 
-A plugin runs with full access to that machine. Install plugins only from publishers you trust.
+A plugin runs with full access to the machine that hosts the environment. Install plugins only
+from publishers you trust.
 
 ## Install a plugin
 
-1. Find the plugin under **Available** and select **Install**. The confirmation names its publisher
-   and source. A plugin that can't run on this environment says why.
-2. Select **Restart** in the reminder at the top of the page. This stops running agents, so wait for
-   them to finish. The page reconnects when T3 Code is back. If the desktop app runs T3 Code on that
-   machine, the whole app closes and opens again, with your drafts and windows. If you started T3 Code from a terminal,
-   nothing starts it again, so the reminder tells you what to do on that machine instead. If the
-   plugin's page then asks you to reload, select **Reload**.
-3. Open the plugin and add any options it needs, such as a server and its key. These apply without
-   another restart. Choosing a plugin's message editor or composer footer
-   does need one.
+1. Find the plugin under **Available**. This list comes from the sources enabled on that
+   environment. If the plugin is missing, check **Sources** or [add a source](#add-another-source).
+2. Select **Install**. Check the publisher, source, and environment before you confirm.
+   If a provider plugin shows **Needs confirmation**, [review its account access](#review-account-access).
+3. Restarting stops active agents. Wait for them to finish, then select **Restart**.
+   The desktop app reopens with your drafts and windows. If you started T3 Code in a terminal,
+   follow the reminder to restart it on that machine. Select **Reload** if the plugin asks.
+4. Open the plugin and set any options it needs, such as a server and its key. Choosing a
+   message editor, composer footer, or code search plugin requires a restart.
 
 If the plugin connects provider accounts, select **Connect an account** on its page. T3 Code opens
 that account in **Settings → Providers**, at the setting to change.
 
-## Set up code search after an update
+## Review account access
 
-[Code navigation](code-navigation.md) and agent code queries require TraceDecay. In **Settings → Plugins**,
-choose the environment that holds your project. Install and enable **TraceDecay**, open its page,
-and turn on **Code search in drafts and threads** under **Project intelligence**. Wait for running
-agents to finish before restarting that server. Repeat for each linked environment that hosts projects.
+**Needs confirmation** means a provider plugin comes from a new source. T3 Code blocks the
+plugin from running or using your existing accounts until you approve it.
 
-Updating TraceDecay from the same source keeps your code search choice, and so does rolling back that
-update. Uninstalling it or changing its source turns code search off. Changing its source includes
-replacing the official source's copy with one installed from its own address, and rolling back from
-that copy to the official one. To use code search again, make sure TraceDecay is installed and
-enabled, turn on **Code search in drafts and threads**, then restart.
+On web or desktop, open the plugin. Check the publisher and source address against the previous
+copy. A source can choose its own name. Review the accounts listed there. The list excludes
+sign-ins stored outside T3 Code, such as those of a provider's command line tool.
+
+If you trust the new source, select **Allow accounts** and restart the environment. Otherwise,
+leave the plugin inactive or uninstall it.
+
+## Set up code search
+
+For [code navigation](code-navigation.md) and agent code queries, open **Settings → Plugins**
+on the environment that holds the project. Install and enable a plugin that supports code search.
+On its page, turn on **Code search in drafts and threads** under **Project intelligence**.
+Restart the server.
+
+Your choice applies to all projects on that server. Repeat the setup on each linked server
+where you need code search. To stop using the plugin for code search, turn off the switch
+and restart.
+
+## Use a plugin's skills
+
+If a plugin supplies skills, type `$` in the [composer](composer.md#commands-and-skills) and
+choose a skill by its full name. The part before the colon identifies the skill pack.
+For example, if a pack named `example` provides `review`, send
+`$example:review Check the latest changes`. At the start of a message, `example:review`
+and `/example:review` also work.
+
+T3 Code tells the selected agent where to read the skill. You can switch providers without
+installing the pack again. Include the skill in each new task. If the skill is missing, check
+that the plugin is enabled on the thread's environment and restart that environment.
 
 ## Restore pstack after an update
 
@@ -48,20 +69,6 @@ Enable the plugin to turn it back on, then restart that environment.
 
 To bring over older model choices and project notes, follow
 [the plugin's guide](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pstack#move-from-the-built-in-pstack).
-
-## Bring back the context meter and plan actions
-
-The context window indicator in the composer and the actions for a proposed plan are now plugins. If
-you had them on, T3 Code offers each one once on web and desktop. You can also install them in
-**Settings → Plugins**, then restart.
-
-- **Context meter** shows how full the agent's context is. Point at the ring for details, or to
-  compact the context.
-- **Plan follow-ups** needs plan mode, in **Settings → Labs**. When a plan is ready and the composer is
-  empty, select **Implement**, or **Implement in a new thread** to do it in the same checkout. To
-  change the plan, type your feedback and send it.
-
-Uninstall a plugin to turn its feature off.
 
 ## Attach context from a plugin
 
@@ -100,8 +107,14 @@ is never saved twice. A connection that may only read shows these buttons turned
 
 ## Change a plugin
 
-Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also
-ones you haven't installed, and the options of installed ones.
+Open a plugin to see its options and what uses it. Settings search finds installed and
+available plugins, plus the options of installed plugins.
+
+An app plugin keeps its permissions when you update or roll back with the same source and
+publisher. Switching either one clears those permissions, even if the files are identical or
+you roll back to the original publisher. Review the new copy before you grant access again.
+For example, you may need to allow external history search or model evaluations again.
+For [code search](#set-up-code-search), turn the switch back on and restart.
 
 - **Disable** turns a plugin off and keeps its options and its permission to use your accounts. If provider accounts depend on it, T3 Code
   names them first. Disabling Peekaboo also turns off the access you gave it, so turn that
@@ -123,11 +136,7 @@ ones you haven't installed, and the options of installed ones.
 - **Update** switches to the version the source offers. Check the version shown beside yours
   first, because a source can offer an older release. Updates never install by themselves, and a
   disabled plugin stays disabled.
-- **Needs confirmation** means a provider plugin comes from another source than before, and could use
-  accounts you already have. It doesn't run. Open it and check the address of its source first,
-  because a source chooses its own name. **Allow accounts** lets it use those accounts and run with
-  full access after a restart. You can also uninstall it. Nothing is deleted while it waits. T3 Code
-  can't count sign-ins kept outside it, such as those of a provider's own command line tool.
+- If a provider plugin shows **Needs confirmation**, [review its account access](#review-account-access).
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
   not affected. Find out why before you accept the new files.
 - **Roll back**, in the menu beside **Check for updates**, undoes the last change, such as

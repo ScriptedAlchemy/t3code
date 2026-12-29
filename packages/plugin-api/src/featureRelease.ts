@@ -453,6 +453,12 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     throw new Error("Only the model evaluations plugin can use the saved evaluation consent.");
   if (release.agentCommands && release.format !== 29)
     throw new Error("Agent commands require manifest format 29.");
+  const { skillPack } = release;
+  if (skillPack !== undefined) {
+    const operation = release.operations.find((entry) => entry.localId === skillPack.operationId);
+    if (operation?.scope !== "project")
+      throw new Error("A plugin skill pack requires a declared project read operation.");
+  }
   validateFeatureUiContributions(release.pluginId, release.contributions);
   if (
     release.historySearch &&

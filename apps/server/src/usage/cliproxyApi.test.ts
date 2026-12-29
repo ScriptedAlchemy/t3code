@@ -1,4 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -57,6 +60,7 @@ function fixture(
       provider: string;
       email?: string;
       disabled?: boolean;
+      modtime?: string;
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
@@ -319,6 +323,108 @@ describe("CLIProxyAPI built-in management API", () => {
         ["seven_day", 50],
         ["seven_day_fable", 80],
       ]);
+    }),
+  );
+
+  it.effect("keeps separate Claude organizations for the same email", () =>
+    Effect.gen(function* () {
+      const listed = ["a", "b"].map((id) => ({
+        id: `${id}.json`,
+        auth_index: id,
+        provider: "claude",
+        email: "same@example.com",
+        modtime: "1",
+      }));
+      let organization = "org-a";
+      const test = fixture({
+        accounts: listed,
+        upstream: ({ auth_index, url }) => {
+          if (url === "https://api.anthropic.com/api/oauth/profile") {
+            const uuid = auth_index === "a" ? organization : " org-b ";
+            return { status: 200, body: { organization: { uuid, name: "private" } } };
+          }
+          return {
+            status: 200,
+            body: { five_hour: { utilization: auth_index === "a" ? 20 : 80, resets_at: null } },
+          };
+        },
+      });
+      const api = yield* test.api;
+      const reading = yield* api.readAccounts(config);
+      const source = {
+        id: UsageLimitSourceId.make("hub"),
+        label: "Hub",
+        kind: config.kind,
+        checkedAt: "2026-09-06T16:00:00.000Z",
+        ...reading,
+      };
+      const rows = collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("local"),
+            {
+              entry: { target: { label: "Local" } },
+              serverConfig: { providers: [], usageLimitSources: [source] },
+            },
+          ],
+        ]),
+      );
+      expect(rows.map((row) => row.limits.windows[0]?.usedPercent)).toEqual([20, 80]);
+      expect(reading.accounts.map((account) => account.workspaceId)).toEqual(["org-a", "org-b"]);
+      expect(encodeJson(reading)).not.toMatch(/private|management-secret/);
+
+      listed[0]!.modtime = "2";
+      organization = "org-c";
+      test.requests.length = 0;
+      const next = yield* api.readAccounts(config);
+      expect(next.accounts.map((account) => account.workspaceId)).toEqual(["org-c", "org-b"]);
+      expect(test.requests.filter(({ body }) => body?.url?.endsWith("/profile"))).toHaveLength(1);
+    }),
+  );
+
+  it.effect("falls back to email for the whole group when a Claude profile times out", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [
+          ...["a", "b", "slow"].map((id) => ({
+            id: `${id}.json`,
+            auth_index: id,
+            provider: "claude",
+            email: id === "slow" ? "Same@example.com" : "same@example.com",
+          })),
+          { id: "other.json", auth_index: "other", provider: "claude", email: "other@example.com" },
+          { ...accounts[0]!, email: "same@example.com" },
+        ],
+        upstream: ({ auth_index, url }) => {
+          if (url?.endsWith("/profile")) {
+            return {
+              status: 200,
+              delayMs: auth_index === "slow" ? 5000 : 0,
+              body: { organization: { uuid: `org-${auth_index}` } },
+            };
+          }
+          if (auth_index === "other") return { status: 429, body: {} };
+          return {
+            status: 200,
+            delayMs: 500,
+            body: { five_hour: { utilization: 40, resets_at: null } },
+          };
+        },
+      });
+      const api = yield* test.api;
+      const read = yield* Effect.forkChild(api.readAccounts(config));
+      yield* TestClock.adjust(2000);
+      expect(read.pollUnsafe()).toBeDefined();
+      const { accounts: result } = yield* Fiber.join(read);
+      expect(result.map((account) => account.workspaceId)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        "org-other",
+        "account-a",
+      ]);
+      expect(result[2]?.usageLimits.windows[0]?.usedPercent).toBe(40);
+      expect(result[3]?.usageLimits.unavailable?.reason).toBe("probeFailed");
     }),
   );
 

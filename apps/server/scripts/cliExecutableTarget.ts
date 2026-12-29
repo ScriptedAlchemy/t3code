@@ -1,4 +1,3 @@
-// TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
 // No linux-arm64: --build-sea output cannot load on 16/64 KiB page kernels, so it builds natively.
 const SEA_TARGETS = {
   "darwin-arm64": { platform: "darwin", arch: "arm64" },
@@ -8,37 +7,105 @@ const SEA_TARGETS = {
   "win-x64": { platform: "win", arch: "x64" },
 } as const;
 
-/** Select the Node executable embedded by tsdown, retaining the release's exact version pin. */
+export type CliExecutablePlatform = "darwin" | "linux" | "win";
+export type CliExecutableArch = "arm64" | "x64";
+
+export interface ResolvedCliExecutableTarget {
+  readonly platform: CliExecutablePlatform;
+  readonly arch: CliExecutableArch;
+  readonly fileName: string;
+  readonly native: boolean;
+}
+
+export function normalizeCliPlatform(platform: NodeJS.Platform): CliExecutablePlatform {
+  if (platform === "win32") return "win";
+  if (platform === "darwin" || platform === "linux") return platform;
+  throw new Error(`Unsupported CLI executable platform: ${platform}.`);
+}
+
+export function normalizeCliArch(arch: NodeJS.Architecture): CliExecutableArch {
+  if (arch === "arm64" || arch === "x64") return arch;
+  throw new Error(`Unsupported CLI executable architecture: ${arch}.`);
+}
+
+/**
+ * Resolve the executable target while retaining the release's exact Node version pin.
+ * Explicit targets get an architecture-specific filename; native builds use the running
+ * Node binary, while cross-target builds need a target Node binary of the same version.
+ */
 export function resolveCliExecutableTarget(input: {
-  readonly enabled: boolean;
   readonly target: string | undefined;
   readonly nodeVersion: string;
   readonly hostNodeVersion: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly hostArch: NodeJS.Architecture;
-}) {
+}): ResolvedCliExecutableTarget {
   const target = input.target?.trim();
-  if (target && !Object.hasOwn(SEA_TARGETS, target)) {
-    throw new Error(
-      `T3CODE_PACK_EXE_TARGET must be one of ${Object.keys(SEA_TARGETS).join(", ")}, got "${target}".`,
-    );
+  const hostPlatform = normalizeCliPlatform(input.hostPlatform);
+  const hostArch = normalizeCliArch(input.hostArch);
+
+  if (target !== undefined) {
+    if (!Object.hasOwn(SEA_TARGETS, target)) {
+      throw new Error(
+        `CLI executable target must be one of ${Object.keys(SEA_TARGETS).join(", ")}, got "${target}".`,
+      );
+    }
+    const selected = SEA_TARGETS[target as keyof typeof SEA_TARGETS];
+    const native = selected.platform === hostPlatform && selected.arch === hostArch;
+    if (native && input.hostNodeVersion !== input.nodeVersion) {
+      throw new Error(
+        `Native CLI executables must be built with Node ${input.nodeVersion}; running ${input.hostNodeVersion}.`,
+      );
+    }
+    return {
+      ...selected,
+      native,
+      fileName: `t3-${target}${selected.platform === "win" ? ".exe" : ""}`,
+    };
   }
-  const selected = target ? SEA_TARGETS[target as keyof typeof SEA_TARGETS] : undefined;
-  const hostPlatform = input.hostPlatform === "win32" ? "win" : input.hostPlatform;
-  const native =
-    selected === undefined ||
-    (selected.platform === hostPlatform && selected.arch === input.hostArch);
-  if (input.enabled && native && input.hostNodeVersion !== input.nodeVersion) {
+
+  if (input.hostNodeVersion !== input.nodeVersion) {
     throw new Error(
       `Native CLI executables must be built with Node ${input.nodeVersion}; running ${input.hostNodeVersion}.`,
     );
   }
-  // tsdown downloads every explicit target, including the host. Native builds can embed the
-  // pinned running Node directly, avoiding redundant downloads and Windows PATH tar selection.
-  // Preserve the explicit target's output name because archive assembly already recognizes it.
-  if (native) return { fileName: target ? `t3-${target}` : "t3" };
   return {
-    fileName: "t3",
-    targets: [{ ...selected!, nodeVersion: input.nodeVersion }],
+    platform: hostPlatform,
+    arch: hostArch,
+    native: true,
+    fileName: hostPlatform === "win" ? "t3.exe" : "t3",
   };
+}
+
+export interface NodeReleaseArchive {
+  readonly archiveName: string;
+  readonly url: string;
+  readonly binaryPathInArchive: string;
+}
+
+/** Node's official archive names, used for both verified release downloads and developer builds. */
+export function resolveNodeReleaseArchive(input: {
+  readonly platform: CliExecutablePlatform;
+  readonly arch: CliExecutableArch;
+  readonly nodeVersion: string;
+}): NodeReleaseArchive {
+  const version = input.nodeVersion.replace(/^v/, "");
+  const extension =
+    input.platform === "win" ? "zip" : input.platform === "linux" ? "tar.xz" : "tar.gz";
+  const archiveName = `node-v${version}-${input.platform}-${input.arch}.${extension}`;
+  const baseName = `node-v${version}-${input.platform}-${input.arch}`;
+  return {
+    archiveName,
+    url: `https://nodejs.org/dist/v${version}/${archiveName}`,
+    binaryPathInArchive: input.platform === "win" ? `${baseName}/node.exe` : `${baseName}/bin/node`,
+  };
+}
+
+/** Parse one archive's checksum from Node's SHASUMS256.txt manifest. */
+export function parseNodeReleaseChecksum(manifest: string, archiveName: string): string {
+  for (const line of manifest.split(/\r?\n/)) {
+    const match = /^([a-f0-9]{64})\s+\*?(.+)$/i.exec(line);
+    if (match?.[2] === archiveName) return match[1]!.toLowerCase();
+  }
+  throw new Error(`Node.js SHASUMS256.txt does not contain ${archiveName}.`);
 }

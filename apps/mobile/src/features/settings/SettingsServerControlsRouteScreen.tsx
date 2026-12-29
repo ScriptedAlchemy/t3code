@@ -4,7 +4,6 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import {
-  EXTERNAL_HISTORY_PLUGIN_ID,
   externalHistoryNeedsPlugin,
   externalHistoryPluginNotice,
 } from "@t3tools/client-runtime/externalHistory";
@@ -44,6 +43,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -676,18 +676,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     {selectedTargets
                       .filter((target) => externalHistoryNeedsPlugin(target.serverConfig))
                       .map((target) => (
-                        <SettingsRow
+                        <ListRowLayout
                           key={target.environmentId}
                           icon="exclamationmark.triangle"
                           label={target.label}
-                          value={m(externalHistoryPluginNotice)}
-                          valuePosition="below"
-                          onPress={() =>
-                            navigation.navigate("SettingsPlugin", {
-                              environmentId: target.environmentId,
-                              pluginId: EXTERNAL_HISTORY_PLUGIN_ID,
-                            })
-                          }
+                          description={m(externalHistoryPluginNotice)}
                         />
                       ))}
                     {selectedTargets

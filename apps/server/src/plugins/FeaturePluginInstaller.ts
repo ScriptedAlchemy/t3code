@@ -55,6 +55,7 @@ import {
 import { validateRemoteProviderUrl } from "@t3tools/plugin-api/release";
 import {
   findInstallRecord,
+  isCertainRecord,
   readSavedRegistries,
   releaseSource,
 } from "@t3tools/plugin-api/provider-sources";
@@ -444,6 +445,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     current: Verified | undefined,
     next: Verified | undefined,
     changesSource: boolean | undefined,
+    isRollback: boolean,
   ) {
     const releases = (selection: Verified | undefined) =>
       (selection?.requestedSelection.plugins ?? []).map(({ release }, index) => ({
@@ -465,23 +467,44 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       Effect.orElseSucceed(() => undefined),
     );
     return new Set(
-      updated.flatMap(({ old, release }) =>
-        records &&
-        releaseSource(findInstallRecord(records, old)) ===
-          releaseSource(records.find(({ artifact }) => artifact === release.artifact))
-          ? []
-          : [release.pluginId],
-      ),
+      updated.flatMap(({ old, release }) => {
+        const { pluginId } = release;
+        if (!records) return [pluginId];
+        const from = findInstallRecord(records, old);
+        const to = findInstallRecord(records, release);
+        if (!isRollback && !from && !to) return [];
+        if (
+          !from?.publisher ||
+          !to ||
+          from.publisher !== to.publisher ||
+          !isCertainRecord(from) ||
+          !isCertainRecord(to)
+        ) {
+          return [pluginId];
+        }
+        return releaseSource(from) === releaseSource(to) ? [] : [pluginId];
+      }),
     );
   });
   // Read both selections before changing either. A missing approval disables a companion.
-  const forgetSelections = Effect.fn("FeaturePluginInstaller.forgetSelections")(function* (
+  const forgetPermissions = Effect.fn("FeaturePluginInstaller.forgetPermissions")(function* (
     pluginIds: ReadonlySet<string>,
+    revokePeekaboo: Effect.Effect<void, ProviderInstallationError> = forgetPeekabooAccess,
   ) {
     const pins = yield* readFeatureCompanionPins(root);
     const kept = new Map([...pins].filter(([pluginId]) => !pluginIds.has(pluginId)));
     yield* IntelligencePlugins.forget(root, pluginIds);
     if (kept.size < pins.size) yield* writeFeatureCompanionPins(root, kept);
+    yield* (yield* PluginSettingsLock)(forgetPluginPermissions(settingsPath, pluginIds)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderInstallationError({
+            problem: "Could not remove plugin permissions. Your plugins are unchanged.",
+            cause,
+          }),
+      ),
+    );
+    if (pluginIds.has(PEEKABOO_PLUGIN_ID)) yield* revokePeekaboo;
   });
   // Permissions go first. A crash or failed write may leave a plugin without them, never the
   // reverse. An arriving plugin loses them too: after an uninstall it runs until the restart, and
@@ -494,9 +517,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     {
       revokePeekaboo = forgetPeekabooAccess,
       changesSource,
+      isRollback = false,
     }: {
       readonly revokePeekaboo?: Effect.Effect<void, ProviderInstallationError> | undefined;
       readonly changesSource?: boolean | undefined;
+      readonly isRollback?: boolean;
     } = {},
   ) {
     // Others keep theirs, also outside this selection, such as a packaged default. When the old
@@ -504,29 +529,16 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     // its permissions until it arrives again.
     const changed = pluginIds(current)
       .symmetricDifference(pluginIds(next))
-      .union(yield* replacedBySource(current, next, changesSource));
-    if (changed.size > 0) {
-      yield* forgetSelections(changed);
-      yield* (yield* PluginSettingsLock)(
-        forgetPluginPermissions(path.join(stateDir, "settings.json"), changed),
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderInstallationError({
-              problem: "Could not remove plugin permissions. Your plugins are unchanged.",
-              cause,
-            }),
-        ),
-      );
-    }
+      .union(yield* replacedBySource(current, next, changesSource, isRollback));
+    if (changed.size > 0) yield* forgetPermissions(changed, revokePeekaboo);
     const before = peekabooState(current);
     const after = peekabooState(next);
     if (
-      changed.has(PEEKABOO_PLUGIN_ID) ||
+      !changed.has(PEEKABOO_PLUGIN_ID) &&
       // The old host runs until the restart and may have saved access again since the disable.
-      before === "disabled" ||
-      after === "disabled" ||
-      (before === "ready" && after === "unavailable")
+      (before === "disabled" ||
+        after === "disabled" ||
+        (before === "ready" && after === "unavailable"))
     )
       yield* revokePeekaboo;
     yield* pointer ? activate(pointer, previous) : deactivate;
@@ -836,6 +848,9 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     if (!unchanged) {
       const selected = selectionPointer(installed.entries, savedComposer(installed));
       yield* select(installed, selected, previous, before, { changesSource });
+    } else if (changesSource && changed) {
+      // Reattributing the same files makes the next release an update from the new publisher.
+      yield* forgetPermissions(new Set([changed]));
     }
     // An update or repair does not say that the user wants pstack back.
     if (firstInstall && changed === PSTACK_PLUGIN_ID) yield* finishOptOut();
@@ -1245,7 +1260,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           previous.pointer,
           activation.active,
           Result.getOrUndefined(active),
-          { revokePeekaboo },
+          { revokePeekaboo, isRollback: true },
         );
         return yield* report(previous, true);
       }),

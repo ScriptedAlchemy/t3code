@@ -7,7 +7,6 @@ import type { ReactNode } from "react";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 
-/** From a plugin's control on another page to where its options are; nothing on that page itself. */
 export function PluginDetailsLink({
   environmentId,
   pluginId,
@@ -17,18 +16,32 @@ export function PluginDetailsLink({
   readonly pluginId: string;
   readonly children: ReactNode;
 }) {
-  const here = useLocation({
-    select: ({ pathname }) => pathname === `/settings/plugins/${pluginId}`,
+  const target = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) => {
+    if (
+      config?.providerPlugins?.some((plugin) => plugin.pluginId === pluginId) ||
+      config?.featurePlugins?.some((plugin) => plugin.pluginId === pluginId)
+    ) {
+      return "details";
+    }
+    return config?.environment.capabilities.pluginCatalog ? "catalog" : null;
   });
-  if (here) return null;
+  const pathname = useLocation({ select: (location) => location.pathname });
+  if (
+    !target ||
+    pathname === `/settings/plugins/${pluginId}` ||
+    (target === "catalog" && pathname === "/settings/plugins")
+  ) {
+    return null;
+  }
   return (
     <Link
-      to="/settings/plugins/$"
-      params={{ _splat: pluginId }}
+      {...(target === "details"
+        ? { to: "/settings/plugins/$", params: { _splat: pluginId } }
+        : { to: "/settings/plugins" })}
       search={{ machine: environmentId, project: undefined, checkout: undefined }}
       className="block w-fit rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      {children}
+      {target === "details" ? children : <T>Open Plugins</T>}
     </Link>
   );
 }

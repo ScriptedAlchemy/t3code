@@ -623,7 +623,7 @@ describe("code queries through a plugin", () => {
       "not-installed",
       "any",
       { configured: "example/typo" },
-      "need the 'example/typo' plugin. Install it",
+      "'example/typo' is not installed. Check Settings → Plugins",
     ],
     ["not-running", "any", { enabled: false }, `'${pluginId}' is installed but not running`],
     [
@@ -650,16 +650,16 @@ describe("code queries through a plugin", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("asks for TraceDecay when no plugin is selected", () =>
+  it.effect("points to plugin settings when no code search plugin is selected", () =>
     Effect.gen(function* () {
       const code = yield* setup({ configured: null });
       const filesOnly = [AuthFilesystemReadScope];
       expect(yield* code.mcp("any")).toContain(
-        "need the 'tracedecay/workspace' plugin. Install it on this server",
+        "No code search plugin is selected. Choose one in Settings → Plugins",
       );
       expect(yield* Effect.flip(code.ws("any", filesOnly))).toMatchObject({
         _tag: "analysis-failed",
-        plugin: { id: "tracedecay/workspace", failure: "not-installed" },
+        plugin: { id: "", failure: "not-installed" },
       });
       expect(code.warnings).toEqual([]);
     }).pipe(Effect.scoped),

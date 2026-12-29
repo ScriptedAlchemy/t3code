@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
+import { externalHistoryNeedsPlugin } from "@t3tools/client-runtime/externalHistory";
 import {
   modelEvaluationOptOutsAtom,
   modelEvaluationsShown,
@@ -16,9 +17,9 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
-import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
@@ -39,8 +40,13 @@ export function useToolsSettingsEnvironments() {
   return getToolsSettingsEnvironments(environments, writable);
 }
 
-export function useAvailableSettingsSearchItems() {
+export function useAvailableSettingsSearchItems(hasPluginSettings: boolean, machine?: string) {
   const { environments } = useEnvironments();
+  const scope = useOptionalSettingsScope();
+  const pluginEnvironments =
+    machine !== undefined
+      ? environments.filter((environment) => environment.environmentId === machine)
+      : (scope?.connectedEnvironments ?? environments);
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
   const hasEnvironment =
     environments.some((environment) => environment.serverConfig !== null) === true;
@@ -78,10 +84,9 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
-  const hasPluginSettings = useSettingsPages().length > 0;
   const hasPlugins =
     hasPluginSettings ||
-    environments.some(
+    pluginEnvironments.some(
       (environment) => environment.serverConfig?.environment.capabilities.pluginCatalog === true,
     ) === true;
   const tools = useToolsSettingsEnvironments();
@@ -131,6 +136,17 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
     hasPlugins,
+    hasExternalHistoryEnvironment: pluginEnvironments.some(
+      ({ connection, serverConfig }) =>
+        connection.phase === "connected" &&
+        (serverConfig?.environment.capabilities.externalHistory === 1 ||
+          externalHistoryNeedsPlugin(serverConfig)),
+    ),
+    hasSkillsLibraryEnvironment: pluginEnvironments.some(
+      ({ connection, serverConfig }) =>
+        connection.phase === "connected" &&
+        serverConfig?.environment.capabilities.skillsLibrary === true,
+    ),
     tools,
   });
 }

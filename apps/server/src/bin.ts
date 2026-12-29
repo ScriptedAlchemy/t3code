@@ -25,7 +25,9 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
     resolve(specifier, context, next) {
       const { parentURL } = context;
       const url =
-        parentURL !== undefined && assets.has(parentURL) && specifier.startsWith("./")
+        parentURL !== undefined &&
+        assets.has(parentURL) &&
+        (specifier.startsWith("./") || specifier.startsWith("../"))
           ? new URL(specifier, parentURL).href
           : undefined;
       if (url === undefined || !assets.has(url)) return next(specifier, context);

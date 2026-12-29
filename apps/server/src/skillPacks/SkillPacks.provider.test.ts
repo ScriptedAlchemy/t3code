@@ -2,11 +2,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "effect-rstest";
 import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PluginOperationInput, ServerFeaturePlugin } from "@t3tools/contracts/plugins";
-import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import type {
+  PluginOperationInput,
+  PluginOperationResult,
+  ServerFeaturePlugin,
+} from "@t3tools/contracts/plugins";
 import { decodeFeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
-import { implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import {
+  defineFeatureSkillPack,
+  skillPackHash,
+  SkillPackProviderResponse,
+} from "@t3tools/plugin-api/feature-skill-pack";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -29,21 +36,24 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SkillPackHost from "./SkillPackHost.ts";
 import * as SkillPacks from "./SkillPacks.ts";
-import { SkillPackProviderResponse, skillPackHash } from "./providerContract.ts";
-import { claudeProvider, dependencies, packOperation } from "./SkillPacks.testkit.ts";
+import { claudeProvider, dependencies } from "./SkillPacks.testkit.ts";
 
 const environmentId = EnvironmentId.make("environment:pstack-provider");
 const projectId = ProjectId.make("project:pstack-provider");
 const generation = "gen-pstack";
 
-// A minimal provider for the contract; the distributable one lives in t3-plugins.
-const readPack = defineFeatureOperation({
-  ...packOperation,
-  input: Schema.Struct({
-    offset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  }),
-  output: SkillPackProviderResponse,
-  error: Schema.Literal("out-of-range"),
+const pstack = defineFeatureSkillPack({ prefix: "pstack" });
+const markdown = "---\nname: architect\n---\nDesign.\n";
+const script = {
+  path: "skills/statechart/scripts/statechart",
+  content: `#!/bin/sh\n${"# padding\n".repeat(8_000)}exit 0\n`,
+  executable: true,
+};
+const decodePack = Schema.decodeUnknownSync(SkillPackProviderResponse);
+const readPack = pstack.implement({
+  version: "test",
+  skills: { architect: markdown },
+  files: [script],
 });
 const release = decodeFeaturePluginSelection({
   format: 1,
@@ -55,7 +65,8 @@ const release = decodeFeaturePluginSelection({
         ...featureHostCompatibility,
         pluginId: "t3/pstack",
         releaseId: "pstack-test",
-        operations: [packOperation],
+        skillPack: pstack.skillPack,
+        operations: [pstack.operation],
         contributions: [],
         artifacts: {
           node: { entry: "https://example.test/mf-manifest.json", expose: "./feature" },
@@ -64,35 +75,6 @@ const release = decodeFeaturePluginSelection({
     },
   ],
 }).plugins[0]!.release;
-const entries = Object.entries({
-  "skills/architect/SKILL.md": "---\nname: architect\n---\nDesign.\n",
-  // Larger than one reply, so the pack arrives in several chunks.
-  "skills/statechart/scripts/statechart": `#!/bin/sh\n${"# padding\n".repeat(8_000)}`,
-}).map(([packPath, text]) => ({
-  packPath,
-  executable: packPath.endsWith("/statechart"),
-  bytes: new TextEncoder().encode(text),
-}));
-const content = { hash: skillPackHash(entries) };
-const packBytes = Buffer.concat(entries.map((entry) => entry.bytes));
-const servePack = (hash: string, chunkBytes = 36 * 1024) =>
-  implementFeatureOperation(readPack, ({ offset }) =>
-    offset === null
-      ? Effect.succeed({
-          version: "test",
-          hash,
-          files: entries.map((entry) => ({
-            path: entry.packPath,
-            executable: entry.executable,
-            size: entry.bytes.length,
-          })),
-        })
-      : offset >= packBytes.length
-        ? Effect.fail("out-of-range" as const)
-        : Effect.succeed({
-            data: packBytes.subarray(offset, offset + chunkBytes).toString("base64"),
-          }),
-  );
 
 const layerRecords = Layer.mergeAll(
   ProjectStore.layer,
@@ -133,8 +115,8 @@ const layerRecords = Layer.mergeAll(
 
 /** The real plugin operation behind the host's dispatcher, as an installed release runs it. */
 const makeProvider = Effect.fn("makeProvider")(function* (
-  operation = servePack(content.hash),
-  beforeRead = (_input: PluginOperationInput) => Effect.void,
+  fault?: "hash" | "tiny-chunk",
+  beforeRead: (input: PluginOperationInput) => Effect.Effect<void> = () => Effect.void,
 ) {
   const context = yield* Layer.build(layerRecords);
   const scope = yield* Scope.fork(yield* Effect.scope);
@@ -147,7 +129,7 @@ const makeProvider = Effect.fn("makeProvider")(function* (
           generation,
           scope,
           queryWorker: undefined,
-          operations: compileFeatureOperations([operation], release),
+          operations: compileFeatureOperations([readPack], release),
         },
       ],
     ]),
@@ -161,7 +143,7 @@ const makeProvider = Effect.fn("makeProvider")(function* (
     available: true,
     generation,
     operations: [...release.operations],
-    skillPack: { prefix: "pstack", operationId: packOperation.localId },
+    ...(release.skillPack && { skillPack: release.skillPack }),
     modelRoles: [
       {
         localId: "architect-runners",
@@ -188,6 +170,15 @@ const makeProvider = Effect.fn("makeProvider")(function* (
       return beforeRead(input).pipe(
         Effect.andThen(invoke(input, principal)),
         Effect.provide(context),
+        Effect.map((result): PluginOperationResult => {
+          if (!fault) return result;
+          const value = decodePack(result.value);
+          if (fault === "hash" && "hash" in value)
+            return { ...result, value: { ...value, hash: "0".repeat(16) } };
+          if (fault === "tiny-chunk" && "data" in value)
+            return { ...result, value: { data: "AA==" } };
+          return result;
+        }),
       );
     },
   };
@@ -248,25 +239,33 @@ it.layer(NodeServices.layer)("SkillPacks with an installed provider", (it) => {
       assert.notInclude(first, "providerInstanceId");
       // One index read, then chunks; every read is project-scoped and names no path.
       const calls = provider.calls.length;
-      assert.isAbove(calls, 1);
+      assert.isAbove(calls, 2);
       const offsets = provider.calls.map(
         (call) => (call.input as { offset: number | null }).offset,
       );
-      assert.equal(offsets[0], null);
+      assert.deepEqual(offsets.slice(0, 2), [null, 0]);
+      assert.isAbove(offsets[2]!, 0);
       assert.deepEqual(
         offsets.slice(1),
         offsets.slice(1).sort((a, b) => a! - b!),
       );
       for (const call of provider.calls)
         assert.deepEqual(call.scope, { type: "project", environmentId, projectId });
+      const markdownPath = "skills/architect/SKILL.md";
+      assert.equal(yield* fs.readFileString(path.join(packDir, markdownPath)), markdown);
+      assert.equal(yield* fs.readFileString(path.join(packDir, script.path)), script.content);
       assert.equal(
         yield* fs.readFileString(path.join(packDir, ".t3-skill-pack-hash")),
-        content.hash,
+        skillPackHash([
+          { packPath: markdownPath, executable: false, bytes: new TextEncoder().encode(markdown) },
+          {
+            packPath: script.path,
+            executable: true,
+            bytes: new TextEncoder().encode(script.content),
+          },
+        ]),
       );
-      assert.equal(
-        (yield* fs.stat(path.join(packDir, "skills/statechart/scripts/statechart"))).mode & 0o111,
-        0o111,
-      );
+      assert.equal((yield* fs.stat(path.join(packDir, script.path))).mode & 0o111, 0o111);
 
       // A restarted server finds the same release's pack on disk and makes no call.
       const restarted = yield* Effect.gen(function* () {
@@ -298,9 +297,8 @@ it.layer(NodeServices.layer)("SkillPacks with an installed provider", (it) => {
 
       const fs = yield* FileSystem.FileSystem;
       const packDir = path.join(layers.stateDir, "plugin-skill-packs", "pstack", "pack-v4");
-      const tinyChunks = servePack(content.hash, 1);
-      for (const operation of [servePack("0".repeat(16)), tinyChunks]) {
-        const rejected = yield* makeProvider(operation);
+      for (const fault of ["hash", "tiny-chunk"] as const) {
+        const rejected = yield* makeProvider(fault);
         const expanded = yield* Effect.gen(function* () {
           yield* rejected.bind;
           return yield* (yield* SkillPacks.SkillPacks).expandComposer(architect, {
@@ -312,12 +310,12 @@ it.layer(NodeServices.layer)("SkillPacks with an installed provider", (it) => {
           "pstack is unavailable: The pstack plugin supplied an invalid pack.",
         );
         assert.isFalse(yield* fs.exists(packDir));
-        if (operation === tinyChunks) assert.lengthOf(rejected.calls, 2);
+        if (fault === "tiny-chunk") assert.lengthOf(rejected.calls, 2);
       }
 
       const firstChunk = yield* Deferred.make<void>();
       const nextChunk = yield* Deferred.make<void>();
-      const slow = yield* makeProvider(servePack(content.hash), (input: PluginOperationInput) => {
+      const slow = yield* makeProvider(undefined, (input: PluginOperationInput) => {
         const { offset } = input.input as { offset: number | null };
         return offset === null
           ? Effect.void

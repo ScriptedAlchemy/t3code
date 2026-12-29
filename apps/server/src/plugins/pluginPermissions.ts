@@ -13,9 +13,22 @@ export const PluginSettingsLock = Context.Reference<
   <E, R>(edit: Effect.Effect<void, E, R>) => Effect.Effect<void, E | ServerSettingsError, R>
 >("t3/plugins/PluginSettingsLock", { defaultValue: () => (edit) => edit });
 
+function revokedFeatureConsents(settings: SettingsFile, pluginIds: ReadonlySet<string>) {
+  const { externalHistory, enableModelEvaluations } = settings;
+  const history =
+    pluginIds.has("t3/external-history") &&
+    Predicate.hasProperty(externalHistory, "enabled") &&
+    externalHistory.enabled === true;
+  const evaluations = pluginIds.has("t3/model-evaluations") && enableModelEvaluations === true;
+  if (!history && !evaluations) return undefined;
+  return {
+    ...(history && { externalHistory: { ...externalHistory, enabled: false } }),
+    ...(evaluations && { enableModelEvaluations: false }),
+  };
+}
+
 /**
- * Drops what the user allowed these plugins: model use, and Codex tools allowed for a whole
- * project. Both name the plugin, not its installation, so a reinstall would inherit them.
+ * These grants name the plugin or its capability, so another installation could inherit them.
  * A plugin's own saved settings are its data and stay.
  */
 function withoutPluginPermissions(
@@ -32,6 +45,7 @@ function withoutPluginPermissions(
   };
   return {
     ...settings,
+    ...revokedFeatureConsents(settings, pluginIds),
     ...(Predicate.isObject(pluginGeneration) && {
       pluginGeneration: Object.fromEntries(
         Object.entries(pluginGeneration).filter(([pluginId]) => !pluginIds.has(pluginId.trim())),
@@ -48,7 +62,11 @@ export const forgetPluginPermissions = Effect.fn("PluginPermissions.forget")(fun
   pluginIds: ReadonlySet<string>,
 ) {
   const { settings } = yield* readSettingsObject(settingsPath);
-  if (settings.pluginGeneration === undefined && settings.codexMcpToolApprovals === undefined)
+  if (
+    settings.pluginGeneration === undefined &&
+    settings.codexMcpToolApprovals === undefined &&
+    !revokedFeatureConsents(settings, pluginIds)
+  )
     return;
   yield* updateSettingsFile(settingsPath, (current) =>
     withoutPluginPermissions(current, pluginIds),

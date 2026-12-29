@@ -7,7 +7,6 @@ import {
   textGeneratorForSelection,
 } from "@t3tools/contracts/settings";
 import {
-  MODEL_EVALUATIONS_PLUGIN_ID,
   modelEvaluationGuidanceKey,
   modelEvaluationOptOutsAtom,
   modelEvaluationScoreRows,
@@ -41,7 +40,6 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
-import { PluginDetailsLink } from "./PluginsLink";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -200,17 +198,6 @@ export function ModelEvaluationSettings() {
                   .join(", ")}: ${m(notice)}`}
               </span>
             ))}
-            {inactive
-              .filter((target) => target.serverConfig?.environment.capabilities.pluginCatalog)
-              .map((target) => (
-                <PluginDetailsLink
-                  key={target.environmentId}
-                  environmentId={target.environmentId}
-                  pluginId={MODEL_EVALUATIONS_PLUGIN_ID}
-                >
-                  {gt`Open the plugin on ${{ environment: target.label }}`}
-                </PluginDetailsLink>
-              ))}
             {!supported && inactive.length === 0 ? (
               <span className="mt-1 block">
                 <T>Connect or update the selected environments.</T>

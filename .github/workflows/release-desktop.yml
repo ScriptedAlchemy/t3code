@@ -513,10 +513,10 @@ jobs:
           path: ${{ runner.temp }}/node-download
           key: node-download-v${{ steps.target_node.outputs.version }}-win-${{ inputs.arch }}
 
-      # tsdown downloads the target Node with one fetch and no retry, and
-      # nodejs.org drops that download often enough to fail releases. Seed
-      # tsdown's cache with a retried, checksum-verified copy instead. A transfer
-      # under 100 KB/s for 30s counts as failed, so a stall retries.
+      # Cross-target builds need the exact target Node from engines.node.
+      # Download it once here with retries and checksum verification, then pass
+      # the extracted binary to the CLI build. A transfer under 100 KB/s for 30s
+      # counts as failed, so a stall retries.
       - name: Download target Node.js for the CLI executable
         if: inputs.cli_archive && inputs.platform == 'win' && steps.target_node_cache.outputs.cache-hit != 'true'
         shell: bash
@@ -549,14 +549,14 @@ jobs:
           set -euo pipefail
           name="node-v$VERSION-win-${{ inputs.arch }}"
           dir="$RUNNER_TEMP/node-download"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            dest="$(cygpath -u "$LOCALAPPDATA")/tsdown/Caches/node/v$VERSION/win-${{ inputs.arch }}"
-          else
-            dest="${XDG_CACHE_HOME:-$HOME/.cache}/tsdown/node/v$VERSION/win-${{ inputs.arch }}"
-          fi
-          mkdir -p "$dest"
+          mkdir -p "$dir"
           (cd "$dir" && grep " $name.zip\$" SHASUMS256.txt | sha256sum -c -)
-          unzip -p "$dir/$name.zip" "$name/node.exe" > "$dest/node.exe"
+          unzip -p "$dir/$name.zip" "$name/node.exe" > "$dir/node.exe"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            echo "T3CODE_CLI_TARGET_NODE_BINARY=$(cygpath -w "$dir/node.exe")" >> "$GITHUB_ENV"
+          else
+            echo "T3CODE_CLI_TARGET_NODE_BINARY=$dir/node.exe" >> "$GITHUB_ENV"
+          fi
 
       - name: Wait for background setup
         wait: [build_resource_monitor, js_bundle]
@@ -611,8 +611,8 @@ jobs:
           node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
 
       # Setup pnpm selects the exact engines.node version from package.json.
-      # Native builds embed that executable; cross-target builds download the
-      # same version for their target.
+      # Native builds embed that executable; cross-target builds reuse the
+      # checksum-verified target Node downloaded above.
       - name: Build CLI single-executable
         if: inputs.cli_archive
         shell: bash

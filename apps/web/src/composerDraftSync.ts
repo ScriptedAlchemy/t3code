@@ -1,7 +1,7 @@
+import type { DraftVersionStorage } from "@t3tools/client-runtime/state/saved-drafts";
 import { EnvironmentId, type MessageId } from "@t3tools/contracts/baseSchemas";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { DraftVersion, ShownDraft } from "@t3tools/plugin-api/ui";
-import type { DraftVersionStorage } from "@t3tools/plugin-saved-drafts/src/versions.ts";
 import * as Arr from "effect/Array";
 import * as Hash from "effect/Hash";
 import { create } from "zustand";

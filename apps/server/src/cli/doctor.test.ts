@@ -19,7 +19,12 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
 import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
-import { installer, onCompanionHost, writeCompanion } from "../plugins/featureCompanionFixture.ts";
+import {
+  companionPlatform,
+  installer,
+  onCompanionHost,
+  writeCompanion,
+} from "../plugins/featureCompanionFixture.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
@@ -205,7 +210,7 @@ it.effect("doctor explains why opted-in model evaluations stopped, without chang
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.realPath(
-      yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-evaluations-" }),
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3 doctor evaluations-" }),
     );
     const stateDir = path.join(baseDir, "userdata");
     const settingsPath = path.join(stateDir, "settings.json");
@@ -249,9 +254,15 @@ it.effect("doctor explains why opted-in model evaluations stopped, without chang
 
     yield* optIn(true);
     const absent = yield* doctor;
-    assert.include(absent, "plugin is not installed");
-    assert.include(absent, "t3 plugins get t3/model-evaluations --base-dir ");
+    const quotedDir = companionPlatform === "win32" ? `"${baseDir}"` : `'${baseDir}'`;
+    const list = `t3 plugins list --base-dir ${quotedDir}`;
+    assert.include(absent, "no installed plugin supports them");
+    assert.include(absent, list);
+    assert.notInclude(absent, "t3 plugins get");
+    assert.notInclude(absent, "t3/model-evaluations");
+    assert.include(absent, "plugins you trust");
     assert.include(absent, "Judge model calls can start right after the restart");
+    assert.include(absent, "provider may charge");
     assert.isFalse(yield* fs.exists(path.join(stateDir, "feature-artifacts")));
 
     yield* optIn(true, true);
@@ -261,11 +272,22 @@ it.effect("doctor explains why opted-in model evaluations stopped, without chang
     yield* optIn(true);
 
     const site = yield* fs.makeTempDirectoryScoped();
-    const { pluginId, pin } = yield* writeCompanion(site, {
+    const previous = yield* writeCompanion(site, {
       pluginId: "t3/model-evaluations",
       nodeOnly: true,
     });
     const plugins = yield* installer(stateDir);
+    yield* plugins.enable(site, previous.pin);
+    assert.notInclude(yield* doctor, "Model evaluations");
+    yield* optIn(true);
+    assert.include(yield* doctor, "no installed plugin supports them");
+
+    const { pluginId, pin } = yield* writeCompanion(site, {
+      pluginId: previous.pluginId,
+      releaseId: "evaluation-v2",
+      nodeOnly: true,
+      modelEvaluation: "1",
+    });
     yield* plugins.enable(site, pin);
     assert.notInclude(yield* doctor, "Model evaluations");
 
@@ -289,7 +311,7 @@ it.effect("doctor explains why opted-in model evaluations stopped, without chang
     );
     const unavailable = yield* doctor;
     assert.include(unavailable, "plugin is installed but cannot run");
-    assert.include(unavailable, "t3 plugins list --base-dir ");
+    assert.include(unavailable, list);
     assert.notInclude(unavailable, "Enable it");
 
     yield* optIn(false);
