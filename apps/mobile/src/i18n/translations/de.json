@@ -3097,8 +3097,6 @@
   "49b211568dc2cce6": "Füllt dieses Feld einmal aus und sendet das Formular nicht ab. Danach können die Website und der Agent den Wert lesen.",
   "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
-  "1434101384d3a74d": "Die Freigabe jeder Verwendung eines Geheimnisses ist aus, weil das Plugin dafür nicht läuft. Bei neuen Geheimnisanfragen wird deine Antwort stattdessen bis zu 24 Stunden aufbewahrt. Aktualisiere das Plugin oder T3 Code und starte dann neu.",
-  "5d2450ce0a73807a": "Die Freigabe jeder Verwendung ist aus, weil das Plugin dafür nicht läuft. Diese Antwort wird für eine Verwendung aufbewahrt, bis zu 24 Stunden lang.",
   "72c6b7436463f88a": "Website",
   "c5b4a12203e1c253": "Feld",
   "a5d0450a81e31cfa": "Geheimnis einfügen",

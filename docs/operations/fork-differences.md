@@ -13,7 +13,6 @@
 - `agentCommands`: a plugin answers a program, such as `gh`, for the agents T3 Code starts on this machine. The [Managed GitHub CLI plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/managed-gh) uses it.
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
 - Hooks in delegation: model roles that plugins declare, the full model list that role setup reads, model comparison notes, and the thread policy that can refuse a task before it starts
-- The host side of approving each use of a secret and filling approved browser fields: `ApprovedSecretUse.ts`, `SecretUsePolicy.ts` and the `BrowserCredential` files. Upstream's one-use value, kept for up to 24 hours, is the default. The **Approve each secret use** plugin only declares the stricter rule. The host enforces it, so a plugin can neither loosen access nor see a value.
 - Codex session calls (`CodexSessionPlugins.ts`). A plugin can prepare a home before the first thread, list skills and add context to each turn. The Codex Computer Use plugin needs them. The host does not make them while Peekaboo is installed.
 
 Delegation itself is upstream's code. The fork's changes to it are these hooks and the fixes for
@@ -33,11 +32,6 @@ bundled pstack, but the old `pstackEnabled` switch still turned the plugin off t
 bring that setting. Remove the check only once T3 Code refuses direct updates from Nightlies
 older than .587, the first that keeps the opt-out through a failed migration. No such limit
 exists yet.
-
-Installs from before the secret approval plugin always asked for each use. The host goes on asking
-there until the plugin has run once, so an update leaves no gap. `tla/secret-use-handover.tla.ts`
-checks the order. Updates can skip versions, so remove the hold in `SecretUsePolicy.ts` only once
-T3 Code refuses direct updates from Nightlies that predate it.
 
 ## Reconnecting a paired machine
 
@@ -98,7 +92,7 @@ Both iOS clients already match [upstream’s socket fix](https://github.com/ping
 ## Nitro client
 
 `apps/mobile-nitro` follows upstream. It differs only for the plugin screens, thread policies and
-provider connections, the fixes above, one-time secret approval and the Rstest setup. Neither
+provider connections, the fixes above, approved browser fills and the Rstest setup. Neither
 upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `T3UIKit` has
 `setAccessibility` for that. Remove it once the renderer supports names and roles. Do not commit the
 `Package.resolved` that Xcode writes into the project.
@@ -107,6 +101,7 @@ upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `
 
 Keep these host responsibilities when taking upstream changes.
 
+- Agents can [fill one approved browser field](../user/secrets.md#approve-a-browser-fill). The host binds the approval to the captured field and the requesting run.
 - Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.
 - Mobile can forget a linked environment. Upstream offers this on web only.
 - The web, desktop and React Native thread lists honor the saved offline filter. On mobile, selecting a machine shows its threads even when it is offline. A delegated task remains visible when its parent is outside the list.

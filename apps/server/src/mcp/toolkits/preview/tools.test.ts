@@ -1,7 +1,7 @@
 import { expect, it } from "effect-rstest";
 import * as Tool from "effect/ai/Tool";
 
-import { PreviewCredentialToolkit, PreviewToolkit } from "./tools.ts";
+import { PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 const schemaHasMultipleAllOfDescriptions = (schema: unknown): boolean => {
   if (!schema || typeof schema !== "object") return false;
@@ -16,11 +16,14 @@ const schemaHasMultipleAllOfDescriptions = (schema: unknown): boolean => {
   return descriptionCount > 1 || Object.values(record).some(schemaHasMultipleAllOfDescriptions);
 };
 
+it("offers both credential tools with standard preview access", () => {
+  const tools = Object.keys(PreviewStandardToolkit.tools);
+  expect(tools).toContain("preview_prepare_credential");
+  expect(tools).toContain("preview_fill_credential");
+});
+
 it("exports provider-compatible object schemas", () => {
-  for (const tool of [
-    ...Object.values(PreviewToolkit.tools),
-    ...Object.values(PreviewCredentialToolkit.tools),
-  ]) {
+  for (const tool of Object.values(PreviewToolkit.tools)) {
     const schema = Tool.getJsonSchema(tool) as {
       readonly type?: unknown;
       readonly properties?: Readonly<Record<string, unknown>>;
