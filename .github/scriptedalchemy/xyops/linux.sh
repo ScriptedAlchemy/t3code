@@ -28,6 +28,9 @@ export RUNNER_TEMP="$work/temp" TMPDIR="$work/temp/tmp" GITHUB_WORKSPACE="$work/
 export GITHUB_STEP_SUMMARY="$work/temp/summary" GITHUB_ENV="$work/temp/env"
 mkdir -p "$TMPDIR"
 
+# A page in an endless loop never reaches its test's own time limit. Passing
+# Server shards have taken 29 minutes on a busy machine.
+part_limit=45m
 step() {
   local label=$1 began=$SECONDS status=0
   shift
@@ -37,6 +40,7 @@ step() {
   set -e
   if (( status != 0 )); then
     tail -n 100 "$RUNNER_TEMP/$label.log" | sed 's/^/  /'
+    (( status != 124 )) || echo "$label ran longer than $part_limit and was stopped"
     echo "FAIL $label ($((SECONDS - began))s, exit $status)"
   else
     echo "PASS $label ($((SECONDS - began))s)"
@@ -209,10 +213,15 @@ rust() {
   done
 }
 
+export base trusted
+export -f gate checks clients rust
 pids=()
 start() {
-  # Preserve errexit in functions by running step independently of the wait.
-  (step "$@") &
+  local label=$1
+  shift
+  # A new shell lets the limit cover functions, and keeps their errexit apart from the wait.
+  # shellcheck disable=SC2016
+  (step "$label" timeout --kill-after=30 "$part_limit" bash -euo pipefail -c '"$@"' bash "$@") &
   pids+=("$!")
 }
 start checks checks
