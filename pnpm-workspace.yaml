@@ -112,6 +112,7 @@ catalog:
   "@rspack/core": 2.3.7
   # Oxfmt 0.84 reformats every Astro page. Upgrade separately.
   oxfmt: 0.81.0
+  vite-plus: 1.12.0
   ws: 8.22.0
   yaml: ^2.9.0
   # Markdown pipeline: the server counts find matches with the same parser the
