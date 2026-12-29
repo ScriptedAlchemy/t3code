@@ -693,7 +693,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       : yield* inspect(selectionPointer(entries, savedComposer(current)));
   });
 
-  // Delete this one-time migration once upgrades from bundled pstack are unsupported.
+  // Nightlies through .531 still honored `pstackEnabled`, and an update can skip every later one.
+  // docs/operations/fork-differences.md says when this one-time migration can go.
   const settingsPath = path.join(stateDir, "settings.json");
   const readSetting = readPstackSetting(stateDir);
   const readOptOut = readPstackOptOut(root);
