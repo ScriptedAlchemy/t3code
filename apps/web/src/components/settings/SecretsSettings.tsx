@@ -19,7 +19,6 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { SecretApprovalNotice } from "./PluginNotices";
 import { SecretProviderDialog } from "./SecretProviderDialog";
 import { draftFromSecretProvider } from "./SecretProviderDialog.logic";
 import { secretProviderUses } from "./SecretsSettings.logic";
@@ -43,7 +42,6 @@ export function SecretsSettingsPanel() {
   const connected = environment?.connection.phase === "connected";
   return (
     <SettingsPageContainer>
-      {connected ? <SecretApprovalNotice environmentId={environment.environmentId} /> : null}
       {connected &&
       environment.serverConfig !== null &&
       environment.serverConfig.secretProviderSettings !== true ? (

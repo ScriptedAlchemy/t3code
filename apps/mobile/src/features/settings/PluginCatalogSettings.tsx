@@ -2,14 +2,12 @@ import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { pluginLists } from "@t3tools/client-runtime/pluginCatalog";
 import { pluginStatus } from "@t3tools/client-runtime/pluginCatalog/actions";
-import { secretApprovalPluginDownNotice } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { useGT, useMessages } from "gt-react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
-import { Notice } from "../../components/ui/Notice";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { SettingsRow } from "./components/SettingsRow";
@@ -102,10 +100,6 @@ function EnvironmentPlugins(props: {
   const navigation = useNavigation();
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
-  const approvalPluginDown = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.secretApprovalPluginDown === true,
-  );
   const installedTitle = named ? gt`Installed on ${{ environment: label }}` : gt`Installed`;
   if (!catalog) {
     return (
@@ -144,9 +138,6 @@ function EnvironmentPlugins(props: {
     <>
       {catalog.restartRequired ? (
         <RestartSection environmentId={environmentId} label={label} disabled={pending !== null} />
-      ) : null}
-      {approvalPluginDown ? (
-        <Notice tone="warning" message={m(secretApprovalPluginDownNotice)} />
       ) : null}
       <SettingsSection separated title={installedTitle}>
         {installed.length === 0 ? (

@@ -159,22 +159,6 @@ describe("format 29 feature declarations", () => {
     ).toThrow();
   });
 
-  it("lets a plugin ask for approval of each secret use, and nothing looser", () => {
-    const approval = {
-      ...release,
-      format: 29,
-      pluginId: "example/secret-approval",
-      operations: [],
-      contributions: [],
-      artifacts: { node: release.artifacts.node },
-      secretUse: "each-use",
-    } satisfies FeaturePluginRelease;
-    expect(decode(approval)).toEqual(selection(approval));
-    for (const secretUse of ["allow", "never", "24h", true, null])
-      expect(() => decode({ ...approval, secretUse })).toThrow();
-    expect(() => decode({ ...approval, format: 28 })).toThrow(/format 29/);
-  });
-
   it("reserves history access for the declared reader and requires both implementations", () => {
     const history = {
       ...release,

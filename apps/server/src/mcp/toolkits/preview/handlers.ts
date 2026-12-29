@@ -40,12 +40,7 @@ import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as BrowserCredentialTargets from "../../../preview/BrowserCredentialTargets.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
-import {
-  PreviewCredentialToolkit,
-  PreviewSnapshotToolkit,
-  PreviewStandardToolkit,
-  PreviewToolkit,
-} from "./tools.ts";
+import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
  * said nothing about surfaces is the user's `browserAutoShowFloatingPreview`
@@ -213,9 +208,7 @@ const handlers = {
       const targets = yield* Effect.serviceOption(
         BrowserCredentialTargets.BrowserCredentialTargets,
       );
-      const secrets = yield* Effect.serviceOption(SecretRequests.SecretRequests);
-      // A field captured earlier can still be filled: its card already needs an approval.
-      if (Option.isNone(targets) || Option.isNone(secrets) || !(yield* secrets.value.eachUse))
+      if (Option.isNone(targets))
         return yield* new BrowserCredentialError({ reason: "unsupported" });
       return yield* targets.value.prepare(scope, input);
     }),
@@ -251,19 +244,17 @@ const handlers = {
         return yield* new BrowserCredentialError({ reason: "active_run_required" });
       return yield* targets.value.fill(scope, input, (binding, sink, outcome) =>
         secrets.value
-          .withConsumed(
-            [
-              {
-                ref: input.secretRef,
-                projectId: records.thread.projectId,
-                caller: scope.thread,
-                destination: { kind: "browser-field", binding },
-                outcome,
-              },
-            ],
-            (values, validate) =>
+          .fillBrowserField(
+            {
+              ref: input.secretRef,
+              projectId: records.thread.projectId,
+              caller: scope.thread,
+              binding,
+              outcome,
+            },
+            (value, validate) =>
               sink(
-                values[0]!,
+                value,
                 validate.pipe(
                   Effect.tapError((error) =>
                     Effect.logDebug("Browser credential approval ended", { reason: error.reason }),
@@ -381,24 +372,12 @@ const handlers = {
       return { ...artifact, ...presentation };
     }),
   ),
-} satisfies McpToolAccess.Handlers<
-  typeof PreviewToolkit.tools & typeof PreviewCredentialToolkit.tools
->;
+} satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
 
-const {
-  preview_snapshot,
-  preview_prepare_credential,
-  preview_fill_credential,
-  ...standardHandlers
-} = handlers;
+const { preview_snapshot, ...standardHandlers } = handlers;
 
 export const layerStandard = McpToolAccess.toLayer(PreviewStandardToolkit, standardHandlers);
 
 export const layerSnapshot = McpToolAccess.toLayer(PreviewSnapshotToolkit, {
   preview_snapshot,
-});
-
-export const layerCredential = McpToolAccess.toLayer(PreviewCredentialToolkit, {
-  preview_prepare_credential,
-  preview_fill_credential,
 });
