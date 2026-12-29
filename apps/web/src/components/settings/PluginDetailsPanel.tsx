@@ -19,7 +19,7 @@ import type {
 } from "@t3tools/contracts/pluginCatalog";
 import { readProviderPreparationSelection } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ChevronRightIcon,
   ExternalLinkIcon,
@@ -74,6 +74,8 @@ import {
 } from "./pluginCatalog";
 import {
   findCatalogPlugin,
+  agentToolAccess,
+  declaredAgentTools,
   getsNoUpdates,
   isOfficialPlugin,
   PEEKABOO_PLUGIN_ID,
@@ -581,6 +583,8 @@ function InstalledPluginOptions(
     getProviderPluginClients(),
   );
   const { enabled } = plugin.installed;
+  const m = useMessages();
+  const tools = plugin.agentTools ?? [];
   const editors = plugin.composerEditors ?? [];
   const footers = plugin.composerFooters ?? [];
   const intelligence = plugin.intelligence ?? [];
@@ -602,6 +606,7 @@ function InstalledPluginOptions(
     plugin.hasSettings ||
     editors.length > 0 ||
     footers.length > 0 ||
+    tools.length > 0 ||
     intelligence.length > 0 ||
     plugin.pluginId === PEEKABOO_PLUGIN_ID;
   return (
@@ -633,6 +638,27 @@ function InstalledPluginOptions(
       ) : null}
       {enabled ? <PluginPlaces {...places} /> : null}
       {hostSettings ? <HostSettings pluginId={plugin.pluginId} /> : null}
+      {tools.length > 0 ? (
+        <details className="px-3 text-sm sm:px-4">
+          <summary className="cursor-pointer font-medium">
+            {m(declaredAgentTools)} <span className="text-muted-foreground">({tools.length})</span>
+          </summary>
+          <ul className="mt-2 divide-y divide-border">
+            {tools.map((tool) => (
+              <li
+                key={tool.name}
+                className="flex flex-wrap items-baseline justify-between gap-x-3 py-2"
+              >
+                <div className="min-w-0 wrap-anywhere">
+                  <div>{tool.title}</div>
+                  <code className="select-text text-xs text-muted-foreground">{tool.name}</code>
+                </div>
+                <span className="text-xs text-muted-foreground">{agentToolAccess(tool, m)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       {intelligence.length > 0 ? (
         <SettingsSection
           id="plugin-intelligence"

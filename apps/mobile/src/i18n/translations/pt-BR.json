@@ -3600,6 +3600,8 @@
   "1c41c22617f25cf8": "O T3 Code também esquece o que você permitiu que ele fizesse. Os dados que ele salvou são mantidos.",
   "40a88370dc955bd5": "A conexão foi interrompida. Após reconectar, confira o plugin antes de tentar novamente.",
   "447348d01794390d": ["Digite um número para ", ["setting"], "."],
+  "a8a200962225965c": "Ferramentas de agente declaradas",
+  "dbe5da992adadfa8": "Estende uma ferramenta nativa",
   "7f0b22facfcc1416": "Este plugin não está em execução agora. Tente novamente.",
   "cdf620ec6913ba5c": "Esta conexão não pode ler dados deste plugin.",
   "9385f3c43272e00d": "Esta tela não está disponível aqui.",

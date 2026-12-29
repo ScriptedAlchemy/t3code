@@ -326,6 +326,7 @@ it.effect("recovers only replay-safe plugin tasks that still have attempts", () 
         effectId: ids[0],
         commandId: claim.commandId,
         workerId: "lost-worker",
+        claimId: "lost-claim",
         attemptCount: 1,
       }),
     );

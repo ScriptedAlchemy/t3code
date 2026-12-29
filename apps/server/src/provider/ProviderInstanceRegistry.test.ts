@@ -565,6 +565,53 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerBaseDeps)),
   );
 
+  it.effect("releases all unpublished accounts when preparation is interrupted", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const closed: Array<ProviderInstanceId> = [];
+      const sibling = ProviderInstanceId.make("sibling");
+      const ready = ProviderInstanceId.make("ready");
+      const pending = ProviderInstanceId.make("pending");
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: (input) =>
+          Effect.gen(function* () {
+            yield* Effect.addFinalizer(() => Effect.sync(() => closed.push(input.instanceId)));
+            if (input.instanceId === pending) {
+              yield* Deferred.succeed(entered, undefined);
+              return yield* Effect.never;
+            }
+            return yield* CodexDriver.create(input);
+          }),
+      };
+      const entry = {
+        driver: driver.driverKind,
+        enabled: false,
+        config: makeCodexConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [sibling]: entry },
+      });
+      const original = yield* registry.getInstance(sibling);
+      const build = yield* Effect.forkChild(
+        mutator.reconcile({
+          [sibling]: entry,
+          [ready]: entry,
+          [pending]: { ...entry, enabled: true },
+        }),
+      );
+      yield* Deferred.await(entered);
+      yield* Fiber.interrupt(build);
+      expect(closed.toSorted()).toEqual([pending, ready]);
+      expect(yield* registry.getInstance(ready)).toBeUndefined();
+      expect(yield* registry.getInstance(pending)).toBeUndefined();
+      expect(yield* registry.getInstance(sibling)).toBe(original);
+      yield* mutator.reconcile({});
+      expect(closed.toSorted()).toEqual([pending, ready, sibling]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["replacement", "removal", "creation failure"] as const)(
     "detaches retired provider scopes after repeated %s",
     (scenario) =>

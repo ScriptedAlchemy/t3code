@@ -7,7 +7,12 @@ import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { contributions, type EvidenceRuntime } from "../plugins/NativeEvidence.ts";
+import type * as SqlClient from "effect/sql/SqlClient";
+import {
+  contributions,
+  currentContributors,
+  type EvidenceRuntime,
+} from "../plugins/NativeEvidence.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
@@ -26,6 +31,7 @@ export const pageSummaries = Effect.fn("ThreadRead.summaries")(function* (
   threadId: ThreadId,
   items: OrchestratorMcpThreadReadResult["items"],
   crypto: Digest.Digest["Service"],
+  sql: SqlClient.SqlClient,
 ) {
   const principal = caller(scope);
   if (!principal || !runtime) return [];
@@ -69,7 +75,9 @@ export const pageSummaries = Effect.fn("ThreadRead.summaries")(function* (
       if (itemIds.length === sources.length) summaries.push({ pluginId, runId, text, itemIds });
     }
   }
-  return summaries;
+  if (!summaries.length) return [];
+  const allowed = yield* currentContributors(runtime, replies, sql, scope.isSessionCurrent);
+  return summaries.filter(({ pluginId }) => allowed.has(pluginId));
 });
 
 /** Only after the native read has established a visible link on the caller's own thread. */

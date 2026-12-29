@@ -109,6 +109,7 @@ export interface EffectClaimFence {
   readonly effectId: string;
   readonly commandId: string;
   readonly workerId: string;
+  readonly claimId: string;
   readonly attemptCount: number;
 }
 
@@ -116,6 +117,7 @@ export const claimFence = (effect: OrchestrationEffectV2, workerId: string): Eff
   effectId: effect.id,
   commandId: effect.commandId,
   workerId,
+  claimId: effect.claimId,
   attemptCount: effect.attemptCount,
 });
 
@@ -123,6 +125,7 @@ export const taskClaimFence = (claim: FeatureTaskClaim): EffectClaimFence => ({
   effectId: claim.taskId,
   commandId: claim.commandId,
   workerId: claim.workerId,
+  claimId: claim.claimId,
   attemptCount: claim.attempt,
 });
 
@@ -448,6 +451,7 @@ export interface OrchestrationEffectV2 {
   readonly attemptCount: number;
   readonly availableAt: string;
   readonly leaseOwner: string | null;
+  readonly claimId: string;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly completedAt: string | null;
@@ -570,11 +574,9 @@ export interface EffectOutboxV2Shape {
   readonly nextClaimableAt: (
     input?: ClaimOptions,
   ) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
-  readonly setResendWaiting: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-    readonly waiting: boolean;
-  }) => Effect.Effect<void, EffectOutboxError>;
+  readonly setResendWaiting: (
+    input: EffectClaimFence & { readonly waiting: boolean },
+  ) => Effect.Effect<void, EffectOutboxError>;
   readonly isClaimCurrent: (fence: EffectClaimFence) => Effect.Effect<boolean, EffectOutboxError>;
   /** Persist settlement in the caller's transaction; notify only after its commit. */
   readonly succeedFenced: (fence: EffectClaimFence) => Effect.Effect<boolean, EffectOutboxError>;
@@ -608,6 +610,7 @@ type EffectRow = {
   readonly attempt_count: number;
   readonly available_at: string;
   readonly lease_owner: string | null;
+  readonly claim_id: string;
   readonly created_at: string;
   readonly updated_at: string;
   readonly completed_at: string | null;
@@ -630,6 +633,7 @@ const rowToEffect = (row: EffectRow) =>
       attemptCount: row.attempt_count,
       availableAt: row.available_at,
       leaseOwner: row.lease_owner,
+      claimId: row.claim_id,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       completedAt: row.completed_at,
@@ -715,14 +719,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         alias === "candidate" ? sql`candidate.payload_json` : sql`active.payload_json`;
       return sql`CASE WHEN json_valid(${payload}) THEN ${payload} ELSE '{}' END`;
     };
-    // A pruned task key can be claimed again by the same worker at the same attempt.
+    // Deferral refunds the attempt, so the same worker can reclaim it at the same count.
     // A running row is at attempt 0 only while its own claim waits in setResendWaiting.
     const runningClaim = (fence: EffectSettlement) => sql`
       effect_id = ${fence.effectId} AND status = 'running' AND lease_owner = ${fence.workerId}
       AND ${
         fence.attemptCount === undefined
           ? sql`effect_type != 'plugin.task'`
-          : sql`command_id = ${fence.commandId} AND attempt_count IN (0, ${fence.attemptCount})`
+          : sql`command_id = ${fence.commandId} AND claim_id = ${fence.claimId}
+              AND attempt_count IN (0, ${fence.attemptCount})`
       }
     `;
     const eligibleTaskPredicate = (
@@ -1482,6 +1487,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               status = 'running',
               attempt_count = attempt_count + 1,
               lease_owner = ${workerId},
+              claim_id = hex(randomblob(16)),
               updated_at = ${nowIso},
               last_error = NULL
             -- Other threads' work goes ahead of deletion cleanup. Two indexed lookups, because
@@ -1519,6 +1525,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               effectId: row.effect_id,
               commandId: row.command_id,
               workerId,
+              claimId: row.claim_id,
               attemptCount: row.attempt_count,
               error: `This server build cannot decode the ${row.effect_type} effect.`,
             });
@@ -1655,13 +1662,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Effect.mapError((cause) => new EffectOutboxError({ operation: "defer-fenced", cause })),
       ),
       setResendWaiting: Effect.fn("EffectOutbox.setResendWaiting")(
-        function* ({ effectId, workerId, waiting }) {
+        function* (fence) {
+          const { waiting } = fence;
           // Recovery counts resends that reached startup. Keep the lease while
           // waiting for admission, without spending a crash retry on the wait.
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET attempt_count = ${waiting ? 0 : 1}
-            WHERE effect_id = ${effectId} AND status = 'running' AND lease_owner = ${workerId}
+            WHERE ${runningClaim(fence)}
               AND attempt_count = ${waiting ? 1 : 0}
             RETURNING effect_id
           `;

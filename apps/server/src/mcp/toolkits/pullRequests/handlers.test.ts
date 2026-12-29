@@ -32,6 +32,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -59,6 +60,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
+import { workspaceReviewPaths } from "./reviewPaths.ts";
 import { PullRequestsToolkit } from "./tools.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
@@ -860,6 +862,43 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
   });
 
   describe("agent reads", () => {
+    it.effect("prioritizes a reviewed file only in its unique thread checkout", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const target = makeLink(1);
+        const root = "/workspace";
+        const api = "/workspace/packages/api";
+        const other = "/workspace/packages/web";
+        const folders = [api, other].map((path) => ({ name: path, path, isGitRepository: true }));
+        const paths = ["src/auth.ts", "../web/src/auth.ts", "/src/auth.ts"];
+        const mapped = (sources: string[], worktree: string | null = null) =>
+          workspaceReviewPaths(
+            path,
+            target,
+            [
+              { ...target, folders: sources },
+              { ...target, host: "another.example", folders: [other] },
+            ],
+            root,
+            worktree,
+            worktree
+              ? folders.map((folder) => ({
+                  ...folder,
+                  repositoryPath: folder.path,
+                  path: folder.path.replace(root, worktree),
+                }))
+              : folders,
+            paths,
+          );
+        expect(mapped([root])).toEqual(["src/auth.ts"]);
+        expect(mapped([api])).toEqual(["packages/api/src/auth.ts"]);
+        expect(mapped([api], "/task")).toEqual(["packages/api/src/auth.ts"]);
+        expect(mapped([api, other])).toEqual([]);
+        expect(mapped([root, api])).toEqual([]);
+        expect(mapped([])).toEqual([]);
+      }).pipe(Effect.provide(Path.layer)),
+    );
+
     it.effect("refuses a credential without the pull-requests capability before reading", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness();

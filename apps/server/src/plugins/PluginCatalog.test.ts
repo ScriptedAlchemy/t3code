@@ -121,8 +121,21 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         const options = (selected: boolean) => [
           { capability: "code", selected, overridden: false },
         ];
-        expect((yield* list()).plugins[0]?.intelligence).toEqual(options(false));
-        expect((yield* change(select)).plugins[0]?.intelligence).toEqual(options(true));
+        const initial = (yield* list()).plugins[0];
+        expect(initial?.intelligence).toEqual(options(false));
+        expect(initial?.agentTools).toEqual([
+          { name: featureToolName(pluginId, "code-query"), title: "Query code", access: "read" },
+        ]);
+        const selected = (yield* change(select)).plugins[0];
+        expect(selected?.intelligence).toEqual(options(true));
+        expect(selected?.agentTools).toEqual([
+          {
+            name: "t3_project_code_query",
+            title: "Query the code graph",
+            access: "read",
+            native: true,
+          },
+        ]);
         yield* change({ ...select, pluginId: "another/plugin", selected: false }).pipe(Effect.flip);
         yield* service.disable(pluginId);
         expect((yield* list()).plugins[0]?.intelligence).toEqual(options(true));

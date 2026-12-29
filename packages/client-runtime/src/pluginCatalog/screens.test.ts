@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import { PluginScreenView } from "@t3tools/contracts/pluginScreens";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -25,6 +25,7 @@ import {
   pluginScreenBesideError,
   pluginScreenChangeOf,
   pluginScreenReading,
+  pluginScreenRecordKey,
   pluginSurfaceUsesProjects,
   submittedScreenParameters,
 } from "./screens.ts";
@@ -261,6 +262,7 @@ it("runs only a command that fits the screen", () => {
       ProjectId.make("project"),
       { kind: "command", label: "Run", domainId: "notes", commandId },
       { id: "one" },
+      pluginScreenRecordKey(EnvironmentId.make("env"), screens[0]!, null, { id: "one" }),
     );
   expect(changeOf("everywhere")).toMatchObject({
     command: { localId: "everywhere", confirm: command.confirm },

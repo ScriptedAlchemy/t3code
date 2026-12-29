@@ -10,7 +10,14 @@ import * as McpToolExposure from "../../McpToolExposure.ts";
 const ToolSearchTool = Tool.make(McpToolExposure.TOOL_SEARCH, {
   description:
     "Find T3 Code tools you do not have yet. If tool_call is available, pass it the returned tool's name and your arguments. Otherwise search loads the tools so you can call them by name. Search by name or purpose: threads (t3_thread_*), projects (t3_project_*), worktrees, preview_* browser, device_*, html_preview/html_render, schedule_task, pull requests and guides, attachments, request_secret, environment links. Exact names work too.",
-  parameters: Schema.Struct({ query: Schema.String.check(Schema.isMaxLength(500)) }),
+  parameters: Schema.Struct({
+    query: Schema.String.check(Schema.isMaxLength(500)),
+    cursor: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(100)).annotate({
+        description: "For the next page, repeat the same query with the returned nextCursor.",
+      }),
+    ),
+  }),
   success: Schema.Struct({
     tools: Schema.Array(
       Schema.Struct({
@@ -19,6 +26,8 @@ const ToolSearchTool = Tool.make(McpToolExposure.TOOL_SEARCH, {
         inputSchema: Schema.optional(Schema.Unknown),
       }),
     ),
+    nextCursor: Schema.optional(Schema.String),
+    restartRequired: Schema.optional(Schema.Boolean),
     notice: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,

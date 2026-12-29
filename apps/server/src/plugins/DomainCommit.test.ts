@@ -604,6 +604,7 @@ const claimTask = (workerId = "domain-worker") =>
       taskId: task.id,
       commandId: task.commandId,
       workerId,
+      claimId: task.claimId,
       attempt: task.attemptCount,
       pluginId: task.request.pluginId,
       domainId: task.request.domainId,

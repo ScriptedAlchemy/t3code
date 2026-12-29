@@ -198,21 +198,8 @@ it("revokes a removed composer contribution without revoking the host or active 
   ]);
 });
 
-it("gives the host ActionButton the host controller and plugin children their own lease", async () => {
-  const release: UiPluginRelease = {
-    ...composerLayoutRelease,
-    contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
-  };
-  const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };
-  const registry = createComposerUiRegistry({
-    format: 1,
-    plugins: [
-      { enabled: true, release },
-      { enabled: true, release: sibling },
-    ],
-  });
-  const submit = rs.fn(() => true);
-  const owner = createComposerController(
+function createToolbarOwner(submit: () => boolean) {
+  return createComposerController(
     {
       environmentId: "button-environment",
       projectId: null,
@@ -237,6 +224,96 @@ it("gives the host ActionButton the host controller and plugin children their ow
       requestModelSelection: () => true,
     },
   );
+}
+
+it("only lets a committed toolbar submit through its current controller", async () => {
+  const release: UiPluginRelease = {
+    ...composerLayoutRelease,
+    contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
+  };
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release }],
+  });
+  const submit = rs.fn(() => true);
+  const nextSubmit = rs.fn(() => true);
+  const owner = createToolbarOwner(submit);
+  const next = createToolbarOwner(nextSubmit);
+  using _resources = {
+    [Symbol.dispose]: () => {
+      owner.dispose();
+      next.dispose();
+      registry.dispose();
+    },
+  };
+  const pending = Promise.withResolvers<void>();
+  let ready = false;
+  const suspended = new Set<ComposerActions>();
+  const committed: ComposerActions[] = [];
+  function Toolbar() {
+    const { actions } = useComposerController();
+    useLayoutEffect(() => {
+      committed.push(actions);
+    }, [actions]);
+    if (!ready) {
+      suspended.add(actions);
+      throw pending.promise;
+    }
+    return null;
+  }
+  registry.register(release, {
+    uiPlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "web",
+      contributions: [{ kind: "toolbar", localId: "action", Component: Toolbar }],
+    },
+  });
+  const view = (host: typeof owner) => (
+    <ComposerExtensionSurface
+      registry={registry}
+      controller={host.controller}
+      ActionButton={ComposerControl}
+    />
+  );
+  await using screen = await render(view(owner), { router: false, locale: false });
+  await screen.rerender(null);
+  expect(suspended.size).toBeGreaterThan(0);
+  for (const actions of suspended) expect(actions.requestSubmit()).toBe(false);
+
+  suspended.clear();
+  await screen.rerender(view(owner));
+  expect(suspended.size).toBeGreaterThan(0);
+  await act(() => {
+    ready = true;
+    pending.resolve();
+  });
+  const first = committed.at(-1)!;
+  expect(first.requestSubmit()).toBe(true);
+  await screen.rerender(view(next));
+  for (const actions of suspended) expect(actions.requestSubmit()).toBe(false);
+  expect(first.requestSubmit()).toBe(false);
+  expect(committed.at(-1)!.requestSubmit()).toBe(true);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(nextSubmit).toHaveBeenCalledTimes(1);
+});
+
+it("gives the host ActionButton the host controller and plugin children their own lease", async () => {
+  const release: UiPluginRelease = {
+    ...composerLayoutRelease,
+    contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
+  };
+  const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [
+      { enabled: true, release },
+      { enabled: true, release: sibling },
+    ],
+  });
+  const submit = rs.fn(() => true);
+  const owner = createToolbarOwner(submit);
   using _resources = {
     [Symbol.dispose]: () => {
       owner.dispose();

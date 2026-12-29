@@ -36,7 +36,10 @@ import {
   type ProviderPluginRelease,
 } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
-import { uiContributionId } from "@t3tools/plugin-api/feature-release";
+import {
+  type InstalledFeatureRelease,
+  uiContributionId,
+} from "@t3tools/plugin-api/feature-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -49,6 +52,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
+import { declaredAgentTools } from "./FeatureAgentTools.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { holdPluginChangeLock } from "./pluginChangeLock.ts";
@@ -89,6 +93,7 @@ interface Installed {
   readonly artifact: string | undefined;
   readonly url: string | undefined;
   readonly provider: ProviderPluginRelease | undefined;
+  readonly feature?: InstalledFeatureRelease;
   /** The plugin API and Effect versions the release was built for. */
   readonly builtFor: BuiltFor;
   readonly capabilities?: ReadonlyArray<PluginIntelligenceCapability>;
@@ -343,6 +348,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           artifact: lockSha256,
           url: undefined,
           provider: undefined,
+          feature: release,
           builtFor: release,
           capabilities: PluginIntelligenceCapability.literals.filter((capability) =>
             IntelligencePlugins.supports(release, capability),
@@ -435,7 +441,16 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ? [{ capability, selected, overridden }]
           : [];
       });
-      return options.length ? { intelligence: options } : {};
+      const agentTools = plugin.feature
+        ? declaredAgentTools(
+            plugin.feature,
+            options.some(({ capability, selected }) => capability === "code" && selected),
+          )
+        : [];
+      return {
+        ...(options.length ? { intelligence: options } : {}),
+        ...(agentTools.length ? { agentTools } : {}),
+      };
     };
     const joined = installed.plugins.map((plugin) => {
       const record = recordOf(records, plugin);

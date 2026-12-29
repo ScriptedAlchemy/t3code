@@ -254,8 +254,17 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 const allow = Object.freeze({ decision: "allow" } as const);
 const emptyContributions = Object.freeze([]);
 
-const unavailableValidatorMessage = (id: string) =>
-  `Required composer validation '${id}' is unavailable.`;
+const unavailableValidator = (id: string) =>
+  Object.freeze({
+    decision: "reject" as const,
+    contributionId: id,
+    message: `Required composer validation '${id}' is unavailable.`,
+  });
+
+const disposedValidation = Object.freeze({
+  decision: "reject" as const,
+  message: "Composer validation is unavailable because its registry is disposed.",
+});
 
 export function createComposerUiRegistry(
   input: BrowserUiPluginSelection,
@@ -298,15 +307,9 @@ export function createComposerUiRegistry(
   const validators = planned.filter(
     ({ declaration }) => declaration.kind === "composer.intent.validate",
   );
-  const missingValidators = (entries: ReadonlyArray<PlannedContribution>) =>
-    entries
-      .filter(
-        (entry) =>
-          entry.declaration.kind === "composer.intent.validate" &&
-          entry.declaration.required === true &&
-          !implementation(entry),
-      )
-      .map((entry) => entry.id);
+  const isRequiredValidator = ({ declaration }: PlannedContribution) =>
+    declaration.kind === "composer.intent.validate" && declaration.required === true;
+  const requiredValidators = validators.filter(isRequiredValidator);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
     const toolbar: RegisteredUiComponent[] = [];
     const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
@@ -545,7 +548,9 @@ export function createComposerUiRegistry(
       decorators: Object.freeze(decorators),
       replacement,
       editor,
-      missingRequiredValidators: Object.freeze(missingValidators(validators)),
+      missingRequiredValidators: Object.freeze(
+        requiredValidators.filter((entry) => !implementation(entry)).map((entry) => entry.id),
+      ),
       diagnostics: Object.freeze([...diagnostics.values()]),
       disposed,
     });
@@ -553,7 +558,14 @@ export function createComposerUiRegistry(
   let snapshot = buildSnapshot();
   const publish = () => {
     snapshot = buildSnapshot();
-    for (const listener of listeners) listener();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        // Observers cannot undo a published registration or interrupt its cleanup.
+        globalThis.reportError?.(error);
+      }
+    }
   };
   // A cleanup failure belongs to the registration being cleaned up. Once a newer
   // registration of the same plugin exists, the failure must not mark it unhealthy.
@@ -634,6 +646,7 @@ export function createComposerUiRegistry(
           ),
           cleanup,
         };
+        if (disposed) throw new Error("The composer UI registry is disposed.");
         owned = registration;
         registrations.set(release.pluginId, registration);
         for (const [key, diagnostic] of diagnostics)
@@ -712,21 +725,14 @@ export function createComposerUiRegistry(
       admit?: (owner: ComposerReleaseOwner) => boolean,
     ): ComposerValidationResult => {
       if (intent.submissionTarget === "pending-user-input") return allow;
-      if (disposed)
-        return Object.freeze({
-          decision: "reject",
-          message: "Composer validation is unavailable because its registry is disposed.",
-        });
+      if (disposed) return disposedValidation;
       const admitted = admit ? validators.filter(({ release }) => admit(release)) : validators;
+      const required = admit ? admitted.filter(isRequiredValidator) : requiredValidators;
       const missing = admit
-        ? missingValidators(admitted)[0]
+        ? required.find((entry) => !implementation(entry))?.id
         : snapshot.missingRequiredValidators[0];
-      if (missing !== undefined)
-        return Object.freeze({
-          decision: "reject",
-          contributionId: missing,
-          message: unavailableValidatorMessage(missing),
-        });
+      if (missing !== undefined) return unavailableValidator(missing);
+      const owners = required.map(({ release }) => registrations.get(release.pluginId));
       const captured: ComposerIntent = Object.freeze({
         ...intent,
         snapshot: Object.freeze({ ...intent.snapshot }),
@@ -738,12 +744,7 @@ export function createComposerUiRegistry(
           entry.release.requiredServices?.length &&
           !hasRequiredServices?.(captured.snapshot, entry.release.pluginId)
         ) {
-          if (entry.declaration.kind === contribution.kind && entry.declaration.required)
-            return Object.freeze({
-              decision: "reject",
-              contributionId: entry.id,
-              message: unavailableValidatorMessage(entry.id),
-            });
+          if (isRequiredValidator(entry)) return unavailableValidator(entry.id);
           continue;
         }
         try {
@@ -780,7 +781,11 @@ export function createComposerUiRegistry(
           });
         }
       }
-      return allow;
+      const changed = required.find(
+        ({ release }, index) => registrations.get(release.pluginId) !== owners[index],
+      );
+      if (changed) return unavailableValidator(changed.id);
+      return disposed ? disposedValidation : allow;
     },
     dispose: () => {
       if (disposed) return;

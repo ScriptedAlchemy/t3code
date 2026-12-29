@@ -14,6 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -33,7 +34,9 @@ import {
   applyPluginScreenChange,
   type PluginScreenChange,
   type PluginScreenOutcome,
-  type UnansweredPluginScreenChange,
+  pluginScreenRecordKey,
+  settlePluginScreenNavigation,
+  unansweredAtom,
 } from "../pluginCatalog/screens.ts";
 
 const identity = { pluginId: "test/context", releaseId: "v1", hostApiVersion: "1" };
@@ -486,7 +489,19 @@ describe("feature command client", () => {
 
 describe("a change made from a plugin's screen", () => {
   const confirm = { title: "Delete it?", button: "Delete" };
+  const record = (id: string) =>
+    pluginScreenRecordKey(
+      EnvironmentId.make(scope.environmentId),
+      {
+        localId: "note",
+        scope: "environment",
+        source: { ...identity, generation: "generation-a", operationVersion: "1" },
+      },
+      null,
+      { id },
+    );
   const change: PluginScreenChange = {
+    recordKey: record("one"),
     title: "Delete",
     screen: {
       localId: "note",
@@ -546,20 +561,62 @@ describe("a change made from a plugin's screen", () => {
       ),
     );
     let next = 0;
-    let unanswered: UnansweredPluginScreenChange | null = null;
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
     const press = Effect.fnUntraced(function* (pressed = change) {
       const outcome: PluginScreenOutcome = yield* applyPluginScreenChange(
         pressed,
-        unanswered,
+        registry,
         () => `id-${++next}`,
       ).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
       );
-      unanswered = (outcome.status === "failed" && outcome.unanswered) || null;
       return outcome;
     });
-    return { sent, press, serve: (config: ServerConfig) => void (current = config) };
+    return {
+      sent,
+      press,
+      retry: (key: string) => registry.get(unansweredAtom(key)),
+      serve: (config: ServerConfig) => void (current = config),
+    };
+  });
+
+  it.effect("keeps the original retry after saving a different record on the same screen", () =>
+    Effect.gen(function* () {
+      const { sent, press, retry } = yield* screen(
+        Effect.fail({ code: "deadline", retryable: true }),
+        Effect.succeed({}),
+        Effect.succeed({ replayed: true }),
+      );
+      yield* press();
+      const other = { ...change, recordKey: record("two"), parameters: { id: "two" } };
+      expect(retry(other.recordKey)).toBeNull();
+      yield* press(other);
+      yield* press(retry(record("one"))!.change);
+      expect(sent[2]!.commandId).toBe(sent[0]!.commandId);
+      expect(sent[1]!.commandId).not.toBe(sent[0]!.commandId);
+      expect(retry(change.recordKey)).toBeNull();
+    }),
+  );
+
+  it("only suppresses refresh errors when the changed record actually navigates back", () => {
+    let backs = 0;
+    const complete = (key: string | null, focused = true, canGoBack = true) =>
+      settlePluginScreenNavigation(change, { status: "done", close: true, message: "Saved" }, key, {
+        isFocused: () => focused,
+        canGoBack: () => canGoBack,
+        goBack: () => {
+          backs++;
+        },
+      });
+    expect(complete(record("two"))).toBeNull();
+    expect(complete(null)).toBeNull();
+    expect(complete(change.recordKey, false)).toEqual({ status: "done", message: "Saved" });
+    expect(complete(change.recordKey, true, false)).toEqual({ status: "done", message: "Saved" });
+    expect(backs).toBe(0);
+    expect(complete(change.recordKey)).toMatchObject({ close: true });
+    expect(backs).toBe(1);
   });
 
   it.effect("keeps its ID until the plugin answers, and takes a new one afterwards", () =>

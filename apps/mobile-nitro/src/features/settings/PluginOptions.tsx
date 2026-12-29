@@ -8,7 +8,11 @@ import {
   MODEL_EVALUATIONS_PLUGIN_ID,
   modelEvaluationJudgeReady,
 } from "@t3tools/client-runtime/modelEvaluations";
-import { SKILLS_LIBRARY_PLUGIN_ID } from "@t3tools/client-runtime/pluginCatalog";
+import {
+  agentToolAccess,
+  declaredAgentTools,
+  SKILLS_LIBRARY_PLUGIN_ID,
+} from "@t3tools/client-runtime/pluginCatalog";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -78,6 +82,8 @@ export function PluginOptions(props: {
     (project) =>
       project.environmentId === environmentId && !project.isScratch && project.archivedAt == null,
   );
+  const tools = plugin.agentTools ?? [];
+  const [expanded, setExpanded] = useState(false);
   const [picked, setPicked] = useState<ProjectId | null>(null);
   const project = projects.find(({ id }) => id === picked);
   const projectId = project?.id ?? null;
@@ -104,6 +110,7 @@ export function PluginOptions(props: {
     plugin.hasSettings && !plugin.accountRequest && !plugin.startsAfterRestart;
   // An empty child would still take the page's gap.
   if (
+    tools.length === 0 &&
     !hostSwitch &&
     shown.length === 0 &&
     pages.length === 0 &&
@@ -114,6 +121,27 @@ export function PluginOptions(props: {
   return (
     // One child of the page, so it spaces its own sections.
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
+      {tools.length > 0 ? (
+        <GroupedSection separated>
+          <GroupedRow
+            icon={expanded ? "chevron.up" : "chevron.down"}
+            title={m(declaredAgentTools)}
+            detail={String(tools.length)}
+            onPress={() => setExpanded(!expanded)}
+          />
+          {expanded
+            ? tools.map((tool) => (
+                <GroupedRow
+                  key={tool.name}
+                  title={tool.title}
+                  subtitle={`${tool.name}\n${agentToolAccess(tool, m)}`}
+                  titleLines={0}
+                  subtitleLines={0}
+                />
+              ))
+            : null}
+        </GroupedSection>
+      ) : null}
       {byProject && projects.length > 0 ? (
         <GroupedSection footer={m(msg("Choose a project to see what this plugin keeps for it."))}>
           <SelectRow

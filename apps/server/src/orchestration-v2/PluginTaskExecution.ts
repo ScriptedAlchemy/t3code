@@ -159,6 +159,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               taskId: effect.id,
               commandId: effect.commandId,
               workerId,
+              claimId: effect.claimId,
               attempt: effect.attemptCount,
               pluginId: request.pluginId,
               domainId: request.domainId,

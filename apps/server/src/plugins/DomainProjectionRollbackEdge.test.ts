@@ -264,6 +264,7 @@ const claimTask = Effect.gen(function* () {
     taskId: claimed.id,
     commandId: claimed.commandId,
     workerId,
+    claimId: claimed.claimId,
     attempt: claimed.attemptCount,
     pluginId: claimed.request.pluginId,
     domainId: claimed.request.domainId,
@@ -300,13 +301,18 @@ it.effect("preserves a claimed task on projection failure and completes that cla
       yield* tasks.register(yield* domains.register({ pluginId, releaseId, generation, domain }));
       yield* seedThreads;
       expect(yield* commits.execute(command, principal)).toMatchObject({ revision: 1 });
+      const retired = yield* claimTask;
+      const preparation = yield* commits.prepareTask(retired);
+      expect(yield* outbox.deferFenced(EffectOutbox.taskClaimFence(retired))).toBe(true);
       const claim = yield* claimTask;
-      const preparation = yield* commits.prepareTask(claim);
+      expect(claim.attempt).toBe(retired.attempt);
+      expect(claim.claimId).not.toBe(retired.claimId);
       const completion = {
         ...preparation,
         claim,
         plan: completionPlan(preparation.snapshot, notice),
       };
+      expect(yield* commits.completeTask({ ...completion, claim: retired })).toBe(false);
       const readRows = Effect.gen(function* () {
         return {
           events: yield* sql`SELECT * FROM orchestration_events ORDER BY sequence`,
@@ -409,7 +415,11 @@ it.effect(
       expect(Option.getOrThrow(yield* outbox.get(child.taskId)).status).toBe("succeeded");
 
       const second = yield* prepare("second");
-      expect(second.claim).toEqual({ ...first.claim, commandId: "second" });
+      expect(second.claim).toEqual({
+        ...first.claim,
+        commandId: "second",
+        claimId: second.claim.claimId,
+      });
       const stale = EffectOutbox.taskClaimFence(first.claim);
       const running = yield* outbox.get(second.claim.taskId);
       expect(yield* commits.completeTask(first)).toBe(false);

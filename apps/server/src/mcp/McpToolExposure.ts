@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Proxy byte checks synchronously fork the same digest for each candidate page length.
+import * as NodeCrypto from "node:crypto";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -34,7 +36,8 @@ export interface ListedTool {
 
 export interface ToolSearchResult {
   readonly tools: ReadonlyArray<ListedTool>;
-  /** Present when more tools matched than the caps let through. */
+  readonly nextCursor?: string;
+  readonly restartRequired?: true;
   readonly notice?: string;
 }
 
@@ -42,6 +45,7 @@ export interface SearchableTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: unknown;
+  readonly searchTerms?: readonly string[] | undefined;
   readonly isEnabled?: () => boolean;
 }
 
@@ -52,7 +56,10 @@ export class McpToolExposure extends Context.Service<
     readonly search: (
       providerSessionId: string,
       query: string,
-      options?: { readonly mode?: McpToolExposureMode | undefined },
+      options?: {
+        readonly mode?: McpToolExposureMode | undefined;
+        readonly cursor?: string | undefined;
+      },
     ) => Effect.Effect<ToolSearchResult>;
     readonly isListed: (
       providerSessionId: string,
@@ -62,31 +69,32 @@ export class McpToolExposure extends Context.Service<
   }
 >()("t3/mcp/McpToolExposure") {}
 
-const score = (
-  tool: Pick<SearchableTool, "name" | "description">,
-  terms: ReadonlyArray<string>,
-) => {
-  const name = tool.name.toLowerCase();
+const normalizeName = (name: string) => name.toLowerCase().replaceAll("-", "_");
+
+const rank = (tool: SearchableTool, query: string, terms: readonly string[]) => {
+  const name = normalizeName(tool.name);
+  const aliases = tool.searchTerms?.map(normalizeName) ?? [];
   const description = tool.description.toLowerCase();
-  let total = 0;
+  let score = 0;
   for (const term of terms) {
-    if (term === name) total += 100;
-    else if (name.includes(term)) total += 3;
-    else if (description.includes(term)) total += 1;
+    if (term === name) score += 100;
+    else if (name.includes(term) || aliases.some((alias) => alias.includes(term))) score += 3;
+    else if (description.includes(term)) score += 1;
   }
-  return total;
+  return {
+    tool,
+    exact: query === name ? 2 : aliases.includes(query) ? 1 : 0,
+    score,
+    prefixed: terms.some((term) => name.startsWith(term)),
+    suffix: name.endsWith(`_${query}`),
+  };
 };
 
-const startsWithTerm = (tool: Pick<SearchableTool, "name">, terms: ReadonlyArray<string>) =>
-  terms.some((term) => tool.name.toLowerCase().startsWith(term));
-
-const searchResult = (tools: ReadonlyArray<ListedTool>, matched: number): ToolSearchResult => {
-  const omitted = matched - tools.length;
-  if (omitted === 0) return { tools };
-  return {
-    tools,
-    notice: `More tools matched than shown (${omitted} omitted). Search a more specific name.`,
-  };
+// Only the ordered matches affect page positions. Unrelated registrations can change freely.
+const pageCursor = (mode: McpToolExposureMode, query: string, names: readonly string[]) => {
+  const catalog = NodeCrypto.createHash("sha256").update(JSON.stringify([mode, query, names]));
+  return (position: number) =>
+    `${position}.${catalog.copy().update(String(position)).digest("base64url")}`;
 };
 
 const utf8Bytes = (value: unknown): number => {
@@ -114,12 +122,15 @@ export const make = (
   };
   return McpToolExposure.of({
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
-      const terms = query
+      const { mode = "deferred", cursor } = options ?? {};
+      const unqualified = query
+        .trim()
         .toLowerCase()
-        .split(/[^a-z0-9_]+/u)
-        .filter(Boolean);
+        .replace(/^mcp__t3[-_]code__/u, "");
+      const normalized = normalizeName(unqualified);
+      const terms = unqualified.split(/[^a-z0-9_]+/u).filter(Boolean);
       if (
-        options?.mode === "deferred-proxy" &&
+        mode === "deferred-proxy" &&
         terms.some((term) => term === "remind" || term === "reminder" || term === "reminders")
       ) {
         terms.push("schedule_task");
@@ -131,28 +142,59 @@ export const make = (
             tool.name !== TOOL_CALL &&
             (tool.isEnabled === undefined || tool.isEnabled()),
         )
-        .map((tool) => ({
-          tool,
-          score: score(tool, terms),
-          prefixed: startsWithTerm(tool, terms),
-        }))
-        .filter((match) => match.score > 0)
-        .sort((a, b) => b.score - a.score || Number(b.prefixed) - Number(a.prefixed));
-      const found = matches.slice(0, MAX_RESULTS).map((match) => match.tool);
-      if (options?.mode === "deferred-proxy") {
+        .map((tool) => rank(tool, normalized, terms))
+        .filter((match) => match.score > 0 || (normalized.length > 0 && match.exact > 0))
+        .sort(
+          (a, b) =>
+            b.exact - a.exact ||
+            b.score - a.score ||
+            Number(b.prefixed) - Number(a.prefixed) ||
+            Number(b.suffix) - Number(a.suffix),
+        );
+      const cursorAt = pageCursor(
+        mode,
+        unqualified,
+        matches.map(({ tool }) => tool.name),
+      );
+      const offset = cursor === undefined ? 0 : Number.parseInt(cursor, 10);
+      if (
+        cursor !== undefined &&
+        (!(offset > 0 && offset < matches.length) || cursor !== cursorAt(offset))
+      ) {
+        return {
+          tools: [],
+          restartRequired: true as const,
+          notice:
+            "The tool list or query changed, or the cursor is invalid. Restart without a cursor.",
+        };
+      }
+      const searchResult = (page: ReadonlyArray<ListedTool>): ToolSearchResult => {
+        const next = offset + page.length;
+        const omitted = matches.length - next;
+        if (omitted <= 0) return { tools: page };
+        return {
+          tools: page,
+          nextCursor: cursorAt(next),
+          notice: `${omitted} omitted. Repeat the query with nextCursor as cursor.`,
+        };
+      };
+      const found = matches.slice(offset, offset + MAX_RESULTS).map((match) => match.tool);
+      if (mode === "deferred-proxy") {
         const results: Array<ListedTool> = [];
+        const fits = (tool: ListedTool) =>
+          utf8Bytes(searchResult([...results, tool])) <= MAX_PROXY_SCHEMA_BYTES;
         for (const tool of found) {
           const withSchema: ListedTool = {
             name: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema,
           };
-          if (utf8Bytes({ tools: [...results, withSchema] }) <= MAX_PROXY_SCHEMA_BYTES) {
+          if (fits(withSchema)) {
             results.push(withSchema);
             continue;
           }
           const compact: ListedTool = { name: tool.name, description: tool.description };
-          if (utf8Bytes({ tools: [...results, compact] }) <= MAX_PROXY_SCHEMA_BYTES) {
+          if (fits(compact)) {
             results.push(compact);
             continue;
           }
@@ -164,7 +206,7 @@ export const make = (
           }
           break;
         }
-        return searchResult(results, matches.length);
+        return searchResult(results);
       }
       if (found.length > 0) {
         load(
@@ -173,10 +215,7 @@ export const make = (
         );
         yield* announceListChanged();
       }
-      return searchResult(
-        found.map(({ name, description }) => ({ name, description })),
-        matches.length,
-      );
+      return searchResult(found.map(({ name, description }) => ({ name, description })));
     }),
     isListed: (providerSessionId, tool, mode = "deferred") =>
       mode === "deferred-proxy"

@@ -51,6 +51,7 @@ export const claim: FeatureTaskClaim = {
   taskId: "generation-task",
   commandId: "generation-command",
   workerId: "generation-worker",
+  claimId: "generation-claim",
   attempt: 1,
   pluginId: "generation-plugin",
   domainId: "generation-domain",

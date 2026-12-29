@@ -1,5 +1,6 @@
 import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { describe, expect, it } from "@rstest/core";
+import { mSource } from "gt-i18n";
 
 import {
   pluginActionInput,
@@ -7,6 +8,7 @@ import {
   pluginCodeSearch,
   pluginConfirmation,
 } from "./actions.ts";
+import { agentToolAccess } from "./index.ts";
 
 const digest = "a".repeat(64);
 const catalog: PluginCatalog = {
@@ -29,6 +31,16 @@ const plugin: PluginCatalogEntry = {
   hasSettings: false,
 };
 const { installed: _installed, ...listed } = plugin;
+
+it("keeps command access visible when an agent tool extends a native tool", () => {
+  const tool = { name: "set_limit", title: "Change limit", access: "command" } as const;
+  expect(agentToolAccess({ ...tool, native: true }, mSource)).toBe(
+    "Command · Extends a native tool",
+  );
+  expect(agentToolAccess({ name: "get_limit", title: "Get limit", access: "read" }, mSource)).toBe(
+    "Read only",
+  );
+});
 
 describe("pluginActions", () => {
   it.each([

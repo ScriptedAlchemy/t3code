@@ -2,7 +2,8 @@ import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ThreadSearchEvidence } from "@t3tools/plugin-api/feature-evidence";
 import * as Effect from "effect/Effect";
-import { contributions, type EvidenceRuntime } from "./NativeEvidence.ts";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { contributions, currentContributors, type EvidenceRuntime } from "./NativeEvidence.ts";
 
 export const bindThreadSearch = (
   runtime: EvidenceRuntime,
@@ -23,9 +24,12 @@ export const bindThreadSearch = (
       { sessionId, scopes: [AuthOrchestrationReadScope] },
       current,
     );
-    return replies.flatMap(({ pluginId, value }) =>
-      value.matches.slice(0, limit).map((match) => ({ ...match, relatedBy: pluginId })),
-    );
+    return {
+      hits: replies.flatMap(({ pluginId, value }) =>
+        value.matches.slice(0, limit).map((match) => ({ ...match, relatedBy: pluginId })),
+      ),
+      current: (sql: SqlClient.SqlClient) => currentContributors(runtime, replies, sql, current),
+    };
   });
 
 export type EvidenceSearch = ReturnType<typeof bindThreadSearch>;

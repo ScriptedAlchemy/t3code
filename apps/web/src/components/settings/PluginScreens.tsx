@@ -12,6 +12,7 @@ import {
   type PluginScreenAnswer,
   pluginScreenBesideError,
   pluginScreenReading,
+  pluginScreenRecordKey,
   type PluginScreen,
   type PluginScreenChange,
   type PluginScreenOutcome,
@@ -235,6 +236,7 @@ function ScreenPanel({
     else if (!stopped) query.refresh();
     setStopped(false);
   };
+  const recordKey = pluginScreenRecordKey(environmentId, screen, projectId, parameters);
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(environmentId));
   const runChange = useAtomCommand(pluginScreenChange, { reportFailure: false });
   const [running, setRunning] = useState(false);
@@ -265,6 +267,7 @@ function ScreenPanel({
       projectId,
       item,
       submittedScreenParameters(shown, inputs, item.parameters),
+      recordKey,
     );
     if (!change) return undefined;
     const { confirm: question } = change.command;
@@ -287,7 +290,7 @@ function ScreenPanel({
     stopped,
     failed: query.error !== null,
   });
-  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
+  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(recordKey));
   return (
     <>
       <DialogHeader>

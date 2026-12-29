@@ -8,6 +8,7 @@ import {
   pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenReading,
+  pluginScreenRecordKey,
   type PluginScreen,
   type PluginScreenChange,
   pluginScreenChangeOf,
@@ -15,6 +16,7 @@ import {
   pluginScreenHasCommands,
   type PluginScreenOutcome,
   unansweredChangeText,
+  settlePluginScreenNavigation,
   submittedScreenParameters,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -24,7 +26,7 @@ import type {
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -149,22 +151,38 @@ function ScreenBody(props: {
     else if (!stopped) query.refresh();
     setStopped(false);
   };
+  const recordKey = pluginScreenRecordKey(environmentId, screen, projectId, parameters);
+  const currentRecord = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Native confirmations and replies can arrive after the route changes.
+  useLayoutEffect(() => {
+    currentRecord.current = recordKey;
+    return () => {
+      currentRecord.current = null;
+    };
+  }, [currentRecord, recordKey]);
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(environmentId));
   const runChange = useAtomCommand(pluginScreenChange, { reportFailure: false });
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<PluginScreenOutcome | null>(null);
   const run = async (change: PluginScreenChange) => {
+    if (change.recordKey !== currentRecord.current) return;
     Keyboard.dismiss();
     setRunning(true);
     const result = await runChange({ environmentId, input: change });
     setRunning(false);
     if (result._tag === "Failure") return;
-    setOutcome(result.value);
-    if (result.value.status === "failed") return;
+    const completed = settlePluginScreenNavigation(
+      change,
+      result.value,
+      currentRecord.current,
+      navigation,
+    );
+    if (!completed) return;
+    setOutcome(completed);
+    if (completed.status === "failed") return;
     setInputs({});
-    if (result.value.close && navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
   };
-  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(environmentId, screen));
+  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(recordKey));
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
   const problem = outcome?.status === "done" && outcome.close ? null : query.error;
   const last = answer?.view ?? null;
@@ -267,6 +285,7 @@ function ScreenBody(props: {
           projectId,
           entry,
           submittedScreenParameters(shown, inputs, entry.parameters),
+          recordKey,
         );
         const confirm = change?.command.confirm;
         return (

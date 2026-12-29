@@ -80,6 +80,30 @@ const core = (id: string) =>
     },
   }) satisfies EffectOutbox.PendingOrchestrationEffectV2;
 
+it.effect("retires a deferred claim even when the same worker reclaims the same attempt", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const workerId = "worker";
+    const claim = outbox
+      .claimNext({ workerId, pluginTasks: [eligible()] })
+      .pipe(Effect.map((row) => EffectOutbox.claimFence(Option.getOrThrow(row), workerId)));
+    yield* outbox.enqueue([task("deferred")]);
+    const old = yield* claim;
+    expect(yield* outbox.deferFenced(old)).toBe(true);
+    const current = yield* claim;
+    expect(current.attemptCount).toBe(1);
+    expect(yield* outbox.isClaimCurrent(old)).toBe(false);
+    expect(yield* outbox.deferFenced(old)).toBe(false);
+    expect(yield* outbox.cancelFenced(old)).toBe(false);
+    expect(yield* outbox.retry({ ...old, error: "late", delayMs: 0 })).toBe(false);
+    expect(yield* outbox.fail({ ...old, error: "late" })).toBe(false);
+    expect(yield* outbox.succeed(old)).toBe(false);
+    expect(yield* outbox.succeedFenced(old)).toBe(false);
+    expect(yield* outbox.isClaimCurrent(current)).toBe(true);
+    expect(yield* outbox.succeedFenced(current)).toBe(true);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "coalesces only newly committed tasks in the same owner group and fences a superseded running attempt",
   () =>

@@ -3628,6 +3628,8 @@
   "1c41c22617f25cf8": "T3 Code vergisst auch, was du ihm erlaubt hast. Seine gespeicherten Daten bleiben erhalten.",
   "40a88370dc955bd5": "Die Verbindung wurde unterbrochen. Prüfe nach dem Wiederverbinden das Plugin, bevor du es erneut versuchst.",
   "447348d01794390d": ["Gib für ", ["setting"], " eine Zahl ein."],
+  "a8a200962225965c": "Deklarierte Agentenwerkzeuge",
+  "dbe5da992adadfa8": "Erweitert ein natives Werkzeug",
   "7f0b22facfcc1416": "Dieses Plugin läuft gerade nicht. Versuche es erneut.",
   "cdf620ec6913ba5c": "Diese Verbindung darf nicht aus diesem Plugin lesen.",
   "9385f3c43272e00d": "Diese Ansicht ist hier nicht verfügbar.",

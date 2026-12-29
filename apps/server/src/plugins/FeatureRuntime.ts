@@ -148,6 +148,7 @@ import {
 } from "./FeatureServiceBindings.ts";
 import {
   FeatureProjectStorageStore,
+  ProjectStorageObservation,
   unavailableProjectStorage,
   type ProjectStorageBinding,
 } from "./FeatureProjectStorageStore.ts";
@@ -1670,6 +1671,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       projectId: caller.projectId,
       maxDepth: MAX_DESCENDANT_DEPTH,
     });
+  // Carry only the host's read observer across the remote boundary with the tracing context.
+  const readContext = (context: Context.Context<never>) =>
+    Context.merge(hostTracingContext(context), Context.pick(ProjectStorageObservation)(context));
   const invoke = Effect.fn("FeatureRuntime.invoke")(function* (
     input: PluginOperationInput,
     principal: FeaturePrincipal,
@@ -1965,7 +1969,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         Effect.scoped,
         // The erased registry also holds thread handlers. Drop ambient services so a project
         // handler cannot reach a FeatureInvocation or any other host capability.
-        Effect.updateContext<never, never>(hostTracingContext),
+        Effect.updateContext<never, never>(readContext),
         Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
       );
       const encoded = yield* encodeResult(value);
@@ -2018,7 +2022,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         Effect.provideService(FeatureProjectStorage, storageReader),
         Effect.scoped,
         // As for a project handler: no ambient thread, project or host capability.
-        Effect.updateContext<never, never>(hostTracingContext),
+        Effect.updateContext<never, never>(readContext),
         Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
       );
       const encoded = yield* encodeResult(value);
@@ -2445,7 +2449,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               : {}),
           }),
           Effect.scoped,
-          Effect.updateContext<never, never>(hostTracingContext),
+          Effect.updateContext<never, never>(readContext),
           Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyCheckout) }),
         );
         const encoded = yield* encodeResult(value);

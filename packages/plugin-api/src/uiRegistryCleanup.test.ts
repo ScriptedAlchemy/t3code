@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import type { UiPlugin } from "./ui.ts";
 import { createComposerUiRegistry, type ComposerUiRegistry } from "./uiRegistry.ts";
@@ -40,6 +40,10 @@ describe("registry removal during plugin cleanup", () => {
     ["dispose", (registry: ComposerUiRegistry) => registry.dispose()],
   ] as const)("publishes the removal before cleanup runs on %s", (_name, remove) => {
     const registry = create();
+    const observer = rs.fn(() => {
+      throw new Error("listener failed");
+    });
+    registry.subscribe(observer);
     const seenDuringCleanup: string[][] = [];
     const notifiedBeforeCleanup: string[][] = [];
     registry.subscribe(() => notifiedBeforeCleanup.push(listed(registry)));
@@ -48,13 +52,34 @@ describe("registry removal during plugin cleanup", () => {
       pluginModule((onCleanup) => onCleanup(() => seenDuringCleanup.push(listed(registry)))),
     );
     expect(listed(registry)).toEqual(["example/panel/panel"]);
+    expect(seenDuringCleanup).toEqual([]);
+    expect(notifiedBeforeCleanup).toEqual([["example/panel/panel"]]);
     notifiedBeforeCleanup.length = 0;
 
     remove(registry, unregister);
 
+    unregister();
+    expect(observer).toHaveBeenCalledTimes(2);
     expect(seenDuringCleanup).toEqual([[]]);
     expect(notifiedBeforeCleanup[0]).toEqual([]);
     expect(listed(registry)).toEqual([]);
+  });
+
+  it("cleans up an activation that disposes the registry before returning", () => {
+    const registry = create();
+    const cleanup = rs.fn();
+    expect(() =>
+      registry.register(
+        release,
+        pluginModule((onCleanup) => {
+          onCleanup(cleanup);
+          registry.dispose();
+        }),
+      ),
+    ).toThrow(/disposed/);
+
+    expect(registry.getSnapshot()).toMatchObject({ disposed: true, toolbar: [] });
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
   it("records a cleanup failure for the removed registration and publishes it", () => {

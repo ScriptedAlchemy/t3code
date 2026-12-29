@@ -6,7 +6,7 @@ import * as McpToolExposure from "../../McpToolExposure.ts";
 import { ToolSearchToolkit } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
-  tool_search: McpToolAccess.readsAsCaller(({ query }) =>
+  tool_search: McpToolAccess.readsAsCaller(({ query, cursor }) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
         Effect.flatMap((current) =>
@@ -16,6 +16,7 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
       const exposure = yield* McpToolExposure.McpToolExposure;
       return yield* exposure.search(scope.thread.providerSessionId, query, {
         mode: scope.toolExposure,
+        cursor,
       });
     }),
   ),

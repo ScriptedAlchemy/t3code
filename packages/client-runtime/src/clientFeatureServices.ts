@@ -101,7 +101,7 @@ export interface ClientServiceContainer<Owner extends ClientServiceOwner = Clien
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves a consumer's declared services. A resolution waits only for the provider it names. */
   readonly bind: (owner: Owner, pluginId: string) => BoundClientServices;
-  /** Ends the unfinished starts of plugins whose host has withdrawn them. */
+  /** Withdraws inactive providers and their required consumers, including unfinished starts. */
   readonly stopWithdrawn: () => void;
   /** Closes every owner, and settles once they are closed. Unloading the composition calls this. */
   readonly dispose: () => Promise<void>;
@@ -236,16 +236,31 @@ export function createClientServiceContainer(
   const isRetained = (scoped: ScopedClientServices) =>
     live.get(ownerKey(scoped.owner))?.scoped === scoped;
   const isActive = (pluginId: string) => planned.get(pluginId)?.isActive?.() !== false;
-  /** Ends unfinished starts of withdrawn plugins, and answers those who wait for them. */
-  const settleWithdrawn = ({ starts }: ScopedClientServices) => {
-    for (const [pluginId, { settled, withdrawn }] of starts)
-      if (!isActive(pluginId))
-        Effect.runSync(
-          Effect.andThen(
-            Deferred.succeed(withdrawn, undefined),
-            Deferred.succeed(settled, undefined),
-          ),
-        );
+  const settleWithdrawn = (scoped: ScopedClientServices) => {
+    const missing = new Set<string>();
+    // Activation order puts each provider before its consumers, so one pass reaches the whole chain.
+    for (const { pluginId, services } of plugins) {
+      const own = scoped.starts.get(pluginId)!;
+      if (Deferred.isDoneUnsafe(own.withdrawn)) continue;
+      const lostRequirement = services.some(({ required, provider }) => {
+        const start = required && provider ? scoped.starts.get(provider.pluginId) : undefined;
+        return start !== undefined && Deferred.isDoneUnsafe(start.withdrawn);
+      });
+      if (!lostRequirement && isActive(pluginId)) continue;
+      if (lostRequirement) missing.add(pluginId);
+      scoped.activations.delete(pluginId);
+      Effect.runSync(
+        Effect.andThen(
+          Deferred.succeed(own.withdrawn, undefined),
+          Deferred.succeed(own.settled, undefined),
+        ),
+      );
+    }
+    if (missing.size > 0) {
+      scoped.blocked = new Set([...scoped.blocked, ...missing]);
+      scoped.withheld = new Set([...scoped.withheld, ...missing]);
+      if (isRetained(scoped)) publish();
+    }
   };
   const awaitProvider = (scoped: ScopedClientServices, pluginId: string) => {
     const provider = scoped.starts.get(pluginId);
@@ -259,7 +274,12 @@ export function createClientServiceContainer(
     const serves = (localId: string) => {
       const provider = bindingOf(pluginId, localId)?.provider;
       return (
-        !disposed && isRetained(current) && provider !== undefined && isActive(provider.pluginId)
+        !disposed &&
+        isRetained(current) &&
+        !current.withheld.has(pluginId) &&
+        provider !== undefined &&
+        isActive(provider.pluginId) &&
+        current.activations.get(provider.pluginId)?.has(provider.localId) === true
       );
     };
     return {
@@ -272,6 +292,7 @@ export function createClientServiceContainer(
           return yield* new FeatureServiceError({ reason: "incompatible" });
         const identity = binding.provider;
         if (identity !== undefined) yield* awaitProvider(current, identity.pluginId);
+        if (current.withheld.has(pluginId)) return yield* unavailable();
         const service =
           identity === undefined
             ? undefined
@@ -363,7 +384,8 @@ export function createClientServiceContainer(
         { discard: true },
       );
     // Closing an owner settles its providers too. Nothing may start or publish after that.
-    const isWanted = () => isRetained(scoped) && isActive(pluginId);
+    const isWanted = () =>
+      isRetained(scoped) && isActive(pluginId) && !Deferred.isDoneUnsafe(own.withdrawn);
     // Missing a required provider is transitive. One that was withdrawn after it started is missing
     // too. Optional bindings stay absent.
     const isMissingProvider = () =>
@@ -463,7 +485,7 @@ export function createClientServiceContainer(
         }
         const exit = Option.getOrElse(ended, () => failed);
         // Publish a plugin's handlers together. A failed factory rolls back just that plugin.
-        if (Exit.isSuccess(exit) && isWanted()) {
+        if (Exit.isSuccess(exit) && isWanted() && !isMissingProvider()) {
           scoped.activations.set(pluginId, services);
           own.cleanup = Scope.close(resources, Exit.void).pipe(reportCrash(pluginId));
           return;
