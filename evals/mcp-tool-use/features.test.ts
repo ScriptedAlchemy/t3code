@@ -69,7 +69,7 @@ it.effect("discovers the selected feature and validates both MCP envelopes on bo
     const absent = fixtures.get("FEATURE-ABSENT")!;
     expect(base.t3.filter((item) => item.name !== name)).toEqual(baseFor(absent).t3);
     expect(base.deferred.find((item) => item.name === name)).toMatchObject({
-      description: tlaRelease.tools[0].description,
+      description: `[${tlaRelease.pluginId}] ${tlaRelease.tools[0].description}`,
       input_schema: {
         type: "object",
         required: ["input"],
@@ -95,12 +95,16 @@ it.effect("discovers the selected feature and validates both MCP envelopes on bo
       const sample = sampleFor(read);
       if (!codex) {
         assert.isTrue((yield* call(sample, { input: {} })).is_error);
-        yield* answerToolCall(sample, config, {
-          type: "tool_use",
-          id: "search",
-          name: "ToolSearch",
-          input: { query: "inconclusive models" },
-        });
+        for (const query of [tlaRelease.pluginId, "inconclusive models"]) {
+          const search = query === tlaRelease.pluginId ? sampleFor(read) : sample;
+          yield* answerToolCall(search, config, {
+            type: "tool_use",
+            id: "search",
+            name: "ToolSearch",
+            input: { query },
+          });
+          assert.isTrue(search.tools.some((item) => item.name === name));
+        }
       }
       const answer = yield* call(sample, { input: {} });
       assert.isNotTrue(answer.is_error);
