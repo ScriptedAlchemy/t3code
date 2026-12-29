@@ -11,20 +11,41 @@
 
 ## Ship a skill pack to T3 providers
 
-Use the Node Federation module `t3_api/feature-skill-pack` to deliver one skill or a pack. Pick a distinctive prefix matching `^[a-z][a-z0-9-]{0,31}$`. The first available plugin owns it. For example, a TraceDecay skill can teach [T3 code queries](../../../../apps/server/src/mcp/toolkits/projectCode/tools.ts) and use the current thread’s checkout.
+Pick a distinctive prefix matching `^[a-z][a-z0-9-]{0,31}$`. The first available plugin owns it. Use the same prefix and operation ID in the release and the Node remote. The default ID for `example` is `example-pack`.
+
+In `t3-plugins`, [target an API release](verify-features.md#build-an-official-plugin) that exposes `feature-skill-pack`. Keep `src/release.ts` as plain data. Node runs `rslib.config.ts` before bundling, so use [the build loader](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/rslib.shared.ts) there. Pass the resulting [format 29 release](../../../../packages/plugin-api/src/featureRelease.ts) to each platform variant.
+
+```ts
+import { featureVersions, loadApi } from "../../rslib.shared.ts";
+import { release as base } from "./src/release.ts";
+
+const { defineFeatureSkillPack } = await loadApi("feature-skill-pack");
+const pack = defineFeatureSkillPack({ prefix: "example" });
+const release = {
+  ...base,
+  ...featureVersions,
+  skillPack: pack.skillPack,
+  operations: [...base.operations, pack.operation],
+};
+```
+
+In the bundled Node remote, import the helper through Module Federation. Return `reader` alongside the other handlers in `featurePlugin.activate`.
 
 ```ts
 import { defineFeatureSkillPack } from "t3_api/feature-skill-pack";
 
-const pack = defineFeatureSkillPack({ prefix: "tracedecay" });
-const releaseFields = { skillPack: pack.skillPack, operations: [pack.operation] };
-const reader = pack.implement({
-  version: "1",
-  skills: { "exploring-code": markdown },
-});
+const pack = defineFeatureSkillPack({ prefix: "example" });
+const review = `---
+name: review
+description: Check a diff for changes that break callers.
+---
+Find callers of each changed function and report incompatible calls.`;
+const reader = pack.implement({ version: "1", skills: { review } });
 ```
 
-In the [format 29 release](../../../../packages/plugin-api/src/featureRelease.ts), add `releaseFields.skillPack` and append its operation to existing operations. Return `reader` alongside other handlers in `featurePlugin.activate`. Bundle the Markdown, including YAML `name` and `description`, with the Node remote. The key becomes `$tracedecay:exploring-code`. Use `files` for references or a complete pack tree. Each file takes a relative `path`, string or byte `content`, and optional `executable` flag. The SDK handles hashing and chunking.
+If you build against a pinned feature SDK, import `defineFeatureSkillPack` from `@t3tools/plugin-api/feature-skill-pack` in a module shared by the release and Node remote. Use `featureHostCompatibility` from `@t3tools/plugin-api/feature-sharing` for the release versions.
+
+The key `review` becomes `$example:review`. Use `files` for references or a complete pack tree. Each file takes a relative `path`, string or byte `content`, and optional `executable` flag. The SDK handles hashing and chunking.
 
 [T3 loads the pack](../../../../apps/server/src/skillPacks/SkillPacks.ts) through an active project with `orchestration:read`. Serve only trusted, project-independent build files. Keep secrets out. Change `releaseId` when contents change. The host caches by plugin ID and release ID across restarts.
 
