@@ -27,6 +27,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { addSavedCheckout } from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   withCheckpointRestoreReservation,
@@ -301,6 +302,15 @@ export const layer: Layer.Layer<
         });
 
       let rollbackCommitted = false;
+      let replacingLeftover = false;
+      const restoredHeads: Array<Parameters<typeof gitWorkflow.forgetWorktreeHead>[0]> = [];
+      yield* Effect.addFinalizer((exit) => {
+        // When the original folder goes back, a retry still needs the saved branch or commit.
+        if (replacingLeftover && Exit.isFailure(exit) && !rollbackCommitted) return Effect.void;
+        return Effect.forEach(restoredHeads, gitWorkflow.forgetWorktreeHead, {
+          discard: true,
+        }).pipe(Effect.ignore({ log: true }));
+      });
       const expectedDriver = providerThread.nativeThreadRef?.driver ?? providerThread.driver;
       // Recreating a checkout renames and removes files, so a provider that cannot open
       // this thread (a retired adapter, or its instance id now another driver's) stops first.
@@ -310,6 +320,20 @@ export const layer: Layer.Layer<
         expectedDriver,
       });
 
+      const recreateCheckout = Effect.fnUntraced(function* (checkout: {
+        readonly cwd: string;
+        readonly worktreePath: string;
+        readonly branch: string;
+      }) {
+        const { cwd, worktreePath: checkoutPath, branch: refName } = checkout;
+        // The restore that follows needs index.lock.
+        const options = { refreshIndexBeforeReturning: true };
+        yield* gitWorkflow.pruneWorktrees({ cwd, path: checkoutPath, branch: refName });
+        const saved = yield* addSavedCheckout(gitWorkflow, checkout, options);
+        if (saved !== null) restoredHeads.push({ cwd, saved });
+        else yield* gitWorkflow.createWorktree({ cwd, refName, path: checkoutPath }, options);
+      });
+
       if (taskFolder !== null && branch != null) {
         yield* ensureProviderCanOpen;
         // Cleanup can remove any of the folder's checkouts; the linked project folder has none.
@@ -317,22 +341,8 @@ export const layer: Layer.Layer<
           taskFolder,
           branch,
           projectCommands: TaskFolders.projectCommandsForLink(context.thread.linkOrigin),
-          recreate: (checkout) =>
-            gitWorkflow
-              .pruneWorktrees({
-                cwd: checkout.repositoryPath,
-                path: checkout.worktreePath,
-                branch,
-              })
-              .pipe(
-                Effect.andThen(
-                  gitWorkflow.createWorktree(
-                    { cwd: checkout.repositoryPath, refName: branch, path: checkout.worktreePath },
-                    // The restore that follows needs index.lock.
-                    { refreshIndexBeforeReturning: true },
-                  ),
-                ),
-              ),
+          recreate: ({ repositoryPath, worktreePath: checkoutPath }) =>
+            recreateCheckout({ cwd: repositoryPath, worktreePath: checkoutPath, branch }),
         });
       } else if (worktreePath != null && branch != null) {
         // Recreated only where the server would have made it, as turn start does.
@@ -348,18 +358,14 @@ export const layer: Layer.Layer<
           yield* ensureProviderCanOpen;
           const project = yield* projects.get(context.thread.projectId);
           if (Option.isSome(project)) {
-            const recreate = gitWorkflow
-              .pruneWorktrees({ cwd: project.value.workspaceRoot, path: worktreePath, branch })
-              .pipe(
-                Effect.andThen(
-                  gitWorkflow.createWorktree(
-                    { cwd: project.value.workspaceRoot, refName: branch, path: worktreePath },
-                    { refreshIndexBeforeReturning: true },
-                  ),
-                ),
-              );
+            const recreate = recreateCheckout({
+              cwd: project.value.workspaceRoot,
+              worktreePath,
+              branch,
+            });
             if (leftover) {
               if (!(yield* isolated)) return yield* sharedWorkspace();
+              replacingLeftover = true;
               // Keep the original folder until the completed rollback is recorded.
               yield* Effect.acquireRelease(
                 Effect.gen(function* () {
