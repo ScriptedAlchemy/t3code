@@ -80,6 +80,7 @@ export function PluginOptions(props: {
       {byProject && projects.length > 0 ? (
         <SettingsSection footer={gt`Choose a project to see what this plugin keeps for it.`}>
           <SettingsSelectRow
+            wrap
             label={gt`Applies to`}
             value={project?.title ?? gt`All projects`}
             actions={[
@@ -436,6 +437,7 @@ function PluginForm(props: {
           <Fragment key={key}>
             {available.length > 0 ? (
               <SettingsSelectRow
+                wrap
                 label={gt`${{ setting: label }} source`}
                 value={source?.label ?? (field.referenceOnly ? gt`Not set` : gt`Typed here`)}
                 actions={

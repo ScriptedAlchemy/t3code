@@ -2351,7 +2351,6 @@ const make = Effect.gen(function* () {
                 .refreshInstance(instanceId)
                 .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
           ).pipe(
-            Effect.andThen(loadProviders),
             Effect.flatMap((providers) =>
               resolveTarget({ ...input, providers: withWorkspaceModels(providers, input.cwd) }),
             ),
@@ -2387,7 +2386,7 @@ const make = Effect.gen(function* () {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
-    /** Receipt replays bypass current cooldowns and project settings because they start no work. Dispatch must reuse the checked command ID. */
+    /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
@@ -3991,14 +3990,12 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.flatMap((provider) => {
-          // Snapshots list instances any project enables; hide those the caller's project disables.
-          if (!enabledForCaller(provider)) return [];
+        providers: providers.map((provider) => {
+          // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const constraints = providerConstraints(
-            provider,
+            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
-          if (constraints.length > 0) return [];
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
@@ -4035,9 +4032,9 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: true,
-            canRunCrossProviderChildTask: true,
-            constraints: [],
+            canRunChildTask: constraints.length === 0,
+            canRunCrossProviderChildTask: constraints.length === 0,
+            constraints: [...constraints],
           };
         }),
         features: {
@@ -4052,12 +4049,14 @@ const make = Effect.gen(function* () {
         },
       };
       if (!settings.enableModelEvaluations || parent === undefined) return result;
-      const guidanceTargets = result.providers.flatMap((provider) =>
-        provider.models.map((model) => ({
-          instanceId: provider.providerInstanceId,
-          model: model.id,
-        })),
-      );
+      const guidanceTargets = result.providers
+        .filter((provider) => provider.canRunChildTask)
+        .flatMap((provider) =>
+          provider.models.map((model) => ({
+            instanceId: provider.providerInstanceId,
+            model: model.id,
+          })),
+        );
       const guidance = yield* modelEvaluations
         .guidance({
           projectId: parent.thread.projectId,

@@ -1,3 +1,4 @@
+import type { SecureTextFieldView } from "app-t3uikit";
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
@@ -16,7 +17,7 @@ import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
+import { alert, labelInput, useButtonLabel } from "../../ui/uikit.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
 
@@ -344,6 +345,8 @@ export function ActionRow(props: {
   const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
   const line = props.problem ?? props.line;
+  const text = props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title;
+  const button = useButtonLabel(line === undefined ? text : `${text}, ${line}`, inert);
   const title = (
     <Text
       fontSize={17}
@@ -351,11 +354,12 @@ export function ActionRow(props: {
       numberOfLines={0}
       {...(line === undefined ? { layout: { flex: 1 } } : {})}
     >
-      {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
+      {text}
     </Text>
   );
   const content = (
     <View
+      {...(inert ? { ref: button } : {})}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -384,7 +388,13 @@ export function ActionRow(props: {
       {props.spinner === true && props.busy === true ? <ActivityIndicator /> : null}
     </View>
   );
-  return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
+  return inert ? (
+    content
+  ) : (
+    <Pressable ref={button} onPress={props.onPress}>
+      {content}
+    </Pressable>
+  );
 }
 
 /**
@@ -430,14 +440,16 @@ export function FieldRow(props: {
         placeholder={placeholder}
         disabled={disabled}
         onChange={props.onChange}
-        onMount={(next) => {
-          focus.current = next;
+        onMount={(view) => {
+          focus.current = view === null ? null : () => view.focusField();
+          if (view !== null && label !== undefined) labelInput(view, label);
         }}
       />
     ) : (
       <TextInput
         ref={(view) => {
           focus.current = view === null ? null : () => void view.focus();
+          if (view !== null && label !== undefined) labelInput(view, label);
         }}
         defaultValue={props.defaultValue}
         placeholder={placeholder}
@@ -517,7 +529,7 @@ function SecretInput(props: {
   readonly placeholder: string;
   readonly disabled: boolean;
   readonly onChange: (text: string) => void;
-  readonly onMount: (focus: (() => void) | null) => void;
+  readonly onMount: (view: SecureTextFieldView | null) => void;
 }) {
   const theme = useTheme();
   const [typed, setTyped] = useState(false);
@@ -527,7 +539,7 @@ function SecretInput(props: {
         <SecureTextField
           placeholder={props.value === "" ? props.placeholder : HIDDEN_VALUE}
           editable={!props.disabled}
-          onMount={(view) => props.onMount(view === null ? null : () => view.focusField())}
+          onMount={props.onMount}
           onChangeText={(text) => {
             setTyped(true);
             props.onChange(text);
@@ -647,6 +659,8 @@ export function TextBlock(props: {
 export function ValueRow(props: {
   readonly label: string;
   readonly value: string;
+  /** Shows all of a long value instead of cutting it off after one line. */
+  readonly wrap?: boolean;
   readonly chevron: "down" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
@@ -663,6 +677,7 @@ export function ValueRow(props: {
         minHeight: 52,
         paddingLeft: 18,
         paddingRight: 18,
+        ...(props.wrap === true ? { paddingTop: 10, paddingBottom: 10 } : {}),
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
     >
@@ -672,7 +687,7 @@ export function ValueRow(props: {
       <Text
         fontSize={15}
         color={theme.secondary}
-        numberOfLines={1}
+        numberOfLines={props.wrap === true ? 0 : 1}
         iosRenderer="label"
         textAlign="end"
         layout={{ flex: 1 }}

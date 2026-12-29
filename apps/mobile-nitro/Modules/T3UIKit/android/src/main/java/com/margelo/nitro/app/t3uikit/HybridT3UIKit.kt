@@ -34,6 +34,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -48,8 +49,10 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -74,7 +77,9 @@ import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
+import com.margelo.nitro.renderer.HybridViewSpec
 import com.margelo.nitro.renderer.ListScrollActivity
+import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.TextInputColors
 import com.margelo.nitro.renderer.TextInputTheme
 import java.io.File
@@ -1442,6 +1447,53 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val len = edit.text?.length ?: 0
       edit.setSelection(start.toInt().coerceIn(0, len), end.toInt().coerceIn(0, len))
     }
+  }
+
+  override fun revealFocusedInput() {
+    // The list lays out the new content first.
+    mainHandler.post {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      val edit = activity.currentFocus as? EditText ?: return@post
+      val margin = (12 * edit.resources.displayMetrics.density).toInt()
+      edit.requestRectangleOnScreen(Rect(0, -margin, edit.width, edit.height + margin), false)
+    }
+  }
+
+  override fun setAccessibility(
+    view: HybridViewSpec,
+    label: String,
+    button: Boolean,
+    disabled: Boolean,
+  ) {
+    val host = (view as? NativeView)?.nativeState?.view ?: return
+    val target = if (button) host else textInput(host) ?: host
+    if (button) ViewCompat.setScreenReaderFocusable(target, true)
+    ViewCompat.setAccessibilityDelegate(
+      target,
+      object : AccessibilityDelegateCompat() {
+        override fun onInitializeAccessibilityNodeInfo(
+          host: View,
+          info: AccessibilityNodeInfoCompat,
+        ) {
+          super.onInitializeAccessibilityNodeInfo(host, info)
+          if (button) {
+            info.className = Button::class.java.name
+            info.contentDescription = label
+            info.isEnabled = !disabled
+          } else {
+            // A content description would be read in place of the typed text.
+            val placeholder = (host as? EditText)?.hint
+            info.hintText = if (placeholder.isNullOrEmpty()) label else "$label, $placeholder"
+          }
+        }
+      },
+    )
+  }
+
+  private fun textInput(view: View): EditText? {
+    if (view is EditText) return view
+    if (view !is ViewGroup) return null
+    return (0 until view.childCount).firstNotNullOfOrNull { textInput(view.getChildAt(it)) }
   }
 
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling

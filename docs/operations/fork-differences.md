@@ -11,17 +11,30 @@
 - Loading, installing, updating and rolling back plugins and vaults, with their permissions, workers and storage: `apps/server/src/plugins`, `packages/plugin-api`, `packages/provider-core`
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
+- Hooks in delegation: model roles that plugins declare, the full model list that role setup reads, model comparison notes, and the thread policy that can refuse a task before it starts
+
+Delegation itself is upstream's code. The fork's changes to it are these hooks and the fixes for
+agent tool calls, steering, Stop and restart below. They sit inside upstream's functions, so
+reconcile each function instead of taking one side's file.
 
 [pstack](../user/plugins.md#restore-pstack-after-an-update) owns its skills, roles and project note migration.
-The host applies a saved opt-out before loading any plugin. Keep that check on desktop launch,
-backend restart and rollback until upgrades from bundled pstack end. When the selection lock
-is busy, the host keeps pstack off in memory and retries the write on the next start. An
-unreadable selection still prevents loading any of its plugins.
+The host applies a saved opt-out before loading any plugin, on desktop launch, backend restart
+and rollback. When the selection lock is busy, the host keeps pstack off in memory and retries
+the write on the next start. An unreadable selection still prevents loading any of its plugins.
+
+The opt-out cannot move into the plugin. A plugin cannot read host settings, and an update can
+start with a pstack release that predates any such rule. Nightly .452 was the first without
+bundled pstack, but the old `pstackEnabled` switch still turned the plugin off through Nightly
+.531. Updates go straight to the newest Nightly, so an install that skips versions can still
+bring that setting. Remove the check only once T3 Code refuses direct updates from Nightlies
+older than .587, the first that keeps the opt-out through a failed migration. No such limit
+exists yet.
 
 ## Reconnecting a paired machine
 
 Keep local network discovery for [address changes](../user/remote-access.md).
-Phones use Bonjour or Android network service discovery. Electron runs a bounded scan through
+The React Native app uses Bonjour or Android network service discovery. The Nitro app has no
+scanner yet, like upstream. Electron runs a bounded scan through
 its desktop bridge. These clients need to find the paired server before they can load a plugin
 from it. Both verify the server through the shared client runtime. Ordinary browsers have no
 native scanner.
@@ -40,11 +53,14 @@ native scanner.
 | Steering                     | A steer is delivered once or reported as uncertain.                                                                                               |
 | Stop                         | Stop names the attempt it stops, so a late Stop cannot end a retried setup or newer work. This also holds on linked machines and after a restart. |
 | Restart                      | A prompt that may have been delivered is not sent again.                                                                                          |
+| Scheduled tasks              | An error after a run's launch was accepted no longer marks the task failed, loses its thread or leaves its prompt unsent.                         |
 | Deleted projects and threads | Late writes cannot bring them back.                                                                                                               |
 | Rewind                       | A rewind changes the conversation that holds the target and keeps thread order.                                                                   |
 | Worktree cleanup             | A worktree stays while its reflog has commits that no branch or tag holds.                                                                        |
 | Shared worktrees             | A branch switch no longer reorders threads.                                                                                                       |
-| Browser preview              | One session cannot remove or inherit the binding of another.                                                                                      |
+| Browser preview              | One session cannot remove or inherit the binding of another. A `tabId` in a script result does not change the agent’s tab.                        |
+| Browser history              | An address typed in a preview is saved only if its page was shown.                                                                                |
+| Preview servers              | On macOS, stopping a server that an agent started in a pipeline still finds the agent’s command.                                                  |
 | Desktop start                | Another app on the same port cannot receive the desktop token.                                                                                    |
 | SQLite                       | Short commands no longer exit with code 13 while the database closes.                                                                             |
 | Device discovery             | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                       |
@@ -53,10 +69,24 @@ native scanner.
 | Settings                     | Saving a project no longer undoes a change made at the same moment.                                                                               |
 | OpenCode                     | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                              |
 | Failed checks                | `ci_logs` shows the error instead of the end of a long log.                                                                                       |
+| Access changes               | Merge back and Disconnect are no longer offered after access is revoked.                                                                          |
+| Nitro settings               | VoiceOver and TalkBack read rows as buttons and name text fields. After an error, the field you were typing in stays above the keyboard.          |
 
 TLA-ts models cover the steering, Stop and restart rules.
 
+Keep the device discovery fix until `expo-device-hub` lists simulators that were never used. Version 0.26.1
+hides them. Upstream’s `incompletePlatforms` cannot replace `iosDiscoveryIncomplete`: it drops the
+simulators that the hub did list.
+
 Both iOS clients already match [upstream’s socket fix](https://github.com/pingdotgg/t3code/pull/58868). Keep the Rstest import when merging that change.
+
+## Nitro client
+
+`apps/mobile-nitro` follows upstream. It differs only for the plugin screens, thread policies and
+provider connections, the fixes above, one-time secret approval and the Rstest setup. Neither
+upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `T3UIKit` has
+`setAccessibility` for that. Remove it once the renderer supports names and roles. Do not commit the
+`Package.resolved` that Xcode writes into the project.
 
 ## Other exceptions
 
@@ -66,7 +96,13 @@ Keep these host responsibilities when taking upstream changes.
 - Secret approval covers one use, including a browser field fill. Do not cache the grant for 24 hours.
 - Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
 - Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
-- Linked environments can use an SSH address.
+- Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.
+- Mobile can forget a linked environment. Upstream offers this on web only.
+
+Linked environments otherwise use upstream's tools, access levels, address choice and thread moves.
+Keep three additions when updating them. A plugin read checks the pairing again just before it is
+sent. A linked write whose answer was lost is never sent again. A moved thread tells the agent there
+only about prompts that were really delivered.
 
 The composer and linked items panel use upstream controls. Keep the plugin slots, draft handling
 and operator activity markers when updating those controls. The old tool output index is only

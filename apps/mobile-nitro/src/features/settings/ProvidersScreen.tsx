@@ -40,26 +40,26 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  providerInstallStep,
+  providerNeedsInstall,
+} from "@t3tools/client-runtime/provider-install";
 import {
   readProviderPreparationSelection,
   withProviderPreparationSelection,
 } from "@t3tools/contracts/providerInstance";
 import type {
-  ProviderAuthResponse,
   ProviderAuthMethod,
+  ProviderAuthResponse,
   ProviderInstallState,
 } from "@t3tools/contracts/providerSetup";
-import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
-import {
-  providerInstallStep,
-  providerNeedsInstall,
-} from "@t3tools/client-runtime/provider-install";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -75,7 +75,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, showAlert, confirm } from "../../ui/uikit.ts";
+import { chooseOption, confirm, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";

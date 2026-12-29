@@ -11,7 +11,6 @@ import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import {
   ANOTHER_ADDRESS,
   linkableMachines,
-  linkableMachineUrls,
   linkedEnvironmentName,
   linkedEnvironmentNames,
   linkPairing,
@@ -177,33 +176,6 @@ describe("linkedEnvironmentName", () => {
 });
 
 describe("linkableMachines", () => {
-  it("keeps secure machine addresses when merging an agent's LAN address hint", () => {
-    expect(
-      linkableMachineUrls([
-        "ssh://user@box.local",
-        "https://box.example.com",
-        "http://box.ts.net:3773",
-        "http://192.168.0.10:3773",
-        "http://127.0.0.1:3773",
-        "https://localhost:3773",
-        "ssh://user@box.local",
-      ]),
-    ).toEqual(["ssh://user@box.local", "https://box.example.com", "http://box.ts.net:3773"]);
-  });
-  it("asks for a secure address when a saved machine only has plaintext LAN routes", () => {
-    const lan = presentation("environment-lan", "LAN", {
-      saved: ["http://192.168.0.10:3773"],
-      reported: ["http://192.168.0.10:3773", "http://127.0.0.1:3773"],
-    });
-    const [machine] = linkableMachines({
-      environments: [lan],
-      threadEnvironmentId: EnvironmentId.make("here"),
-      links: [],
-      connect: new Map(),
-    });
-    expect(machine?.urls).toEqual([]);
-  });
-
   it("lists the other machines with reported addresses before saved ones, once each", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     // A loopback address would name the linking server itself, so it is no address of the VPS.
@@ -264,7 +236,7 @@ describe("linkableMachines", () => {
     ).toEqual([]);
   });
 
-  it("also offers the Connect address of a machine saved by direct address, last", () => {
+  it("offers a saved LAN address too, before the Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const vps = presentation("environment-vps", "VPS", {
       saved: ["http://192.168.1.20:3773"],
@@ -276,7 +248,11 @@ describe("linkableMachines", () => {
       links: [],
       connect: new Map([[vps.environmentId, discovered(vps.environmentId, "VPS")]]),
     });
-    expect(listed?.urls).toEqual(["https://vps.ts.net", "https://environment-vps.t3.example"]);
+    expect(listed?.urls).toEqual([
+      "https://vps.ts.net",
+      "http://192.168.1.20:3773",
+      "https://environment-vps.t3.example",
+    ]);
   });
 
   it("offers machines only on T3 Connect after the saved ones, at their Connect address", () => {

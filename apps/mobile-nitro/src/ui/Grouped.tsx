@@ -14,6 +14,7 @@ import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
 import { rem, useTextRoles } from "./typography.ts";
+import { useButtonLabel } from "./uikit.ts";
 
 const SidebarListContext = createContext(false);
 
@@ -162,6 +163,13 @@ export const GroupedRow = memo(function GroupedRow(props: {
   const sidebar = useContext(SidebarListContext);
   const disabled = props.disabled === true;
   const tint = disabled ? theme.tertiary : props.tint;
+  const button = useButtonLabel(
+    [props.title, props.subtitle, props.detail].filter(Boolean).join(", "),
+    disabled,
+  );
+  // An accessory can be a control of its own, which a row read as one button would hide.
+  const labelled =
+    props.onPress === undefined || props.accessory !== undefined ? {} : { ref: button };
   if (sidebar) return <SidebarRow {...props} />;
   const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
   const children = (
@@ -220,11 +228,11 @@ export const GroupedRow = memo(function GroupedRow(props: {
     </>
   );
   return props.onPress === undefined || disabled ? (
-    <View layout={GROUPED_ROW_LAYOUT} style={rowStyle}>
+    <View {...labelled} layout={GROUPED_ROW_LAYOUT} style={rowStyle}>
       {children}
     </View>
   ) : (
-    <Pressable onPress={props.onPress} layout={GROUPED_ROW_LAYOUT} style={rowStyle}>
+    <Pressable {...labelled} onPress={props.onPress} layout={GROUPED_ROW_LAYOUT} style={rowStyle}>
       {children}
     </Pressable>
   );

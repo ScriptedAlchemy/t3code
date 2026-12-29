@@ -1,5 +1,6 @@
 {
   "1f02c6099b718001": "Recherchez dans la copie de travail actuelle du projet.",
+  "3a467d9d088f83f8": "La liste des appareils Android est peut-être incomplète. Vérifiez l’hôte d’appareils et réessayez.",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",
@@ -12821,7 +12822,6 @@
   "ea77097dfb4735fe": "Explorateur de code",
   "1d636c9e8d8b6823": "Fonctions appelantes et appelées statiques autour d’un symbole, issues de l’index du code de cette copie de travail.",
   "5bff7662be1c7a67": "Ouverture de l’explorateur de code…",
-  "91dfbd10157dd3cd": ["La liste des appareils ", ["platform"], " est peut-être incomplète. Vérifiez l’hôte d’appareils et réessayez."],
   "a34b2e00ca43cc15": "Historique externe",
   "3c8194df76d830f4": "Autoriser la recherche dans l’historique externe",
   "60bb1bd23ab6a2a2": "Rend ces sources accessibles aux clients connectés de cet environnement et aux agents ayant accès aux fils. Les fichiers sources restent à leur emplacement actuel.",

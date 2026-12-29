@@ -497,6 +497,34 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func revealFocusedInput() throws {
+    // The list lays out the new content first.
+    DispatchQueue.main.async {
+      guard let input = focusedTextInput() else { return }
+      var ancestor = input.superview
+      while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+      guard let scrollView = ancestor as? UIScrollView else { return }
+      scrollView.layoutIfNeeded()
+      scrollView.scrollRectToVisible(
+        input.convert(input.bounds.insetBy(dx: 0, dy: -12), to: scrollView), animated: true)
+    }
+  }
+
+  func setAccessibility(
+    view: any HybridViewSpec, label: String, button: Bool, disabled: Bool
+  ) throws {
+    MainActor.assumeIsolated {
+      let host = view.view as UIView
+      guard button else {
+        (textInput(in: host) ?? host).accessibilityLabel = label
+        return
+      }
+      host.isAccessibilityElement = true
+      host.accessibilityLabel = label
+      host.accessibilityTraits = disabled ? [.button, .notEnabled] : .button
+    }
+  }
+
   func bottomBarLine() throws -> Double? {
     MainActor.assumeIsolated {
       guard let root = ComposeTab.rootView() else { return nil }
@@ -593,6 +621,11 @@ enum SearchFieldTint {
     fields.add(searchBar.searchTextField)
     if let color { searchBar.searchTextField.tintColor = color }
   }
+}
+
+private func textInput(in view: UIView) -> UIView? {
+  if view is UITextInput { return view }
+  return view.subviews.lazy.compactMap { textInput(in: $0) }.first
 }
 
 private func focusedTextInput() -> (UIView & UITextInput)? {

@@ -46,10 +46,8 @@ Open **Settings → Plugins** in each environment where you want pstack skills. 
 that choice over to an existing plugin installation, including its rollback selection.
 Enable the plugin to turn it back on, then restart that environment.
 
-Check your model choices on the plugin page. Choices saved in Settings carry over. If you
-kept choices only in `pstack/models.md`, enter any missing ones on the plugin page.
-To bring older project notes across, ask `$pstack:setup-pstack` to copy them in the
-environment that has them. [The originals stay in place](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pstack#move-from-the-built-in-pstack).
+To bring over older model choices and project notes, follow
+[the plugin's guide](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pstack#move-from-the-built-in-pstack).
 
 ## Attach context from a plugin
 
