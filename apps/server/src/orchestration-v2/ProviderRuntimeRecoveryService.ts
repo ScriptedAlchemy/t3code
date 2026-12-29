@@ -35,6 +35,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { adoptStepTurn } from "../workflows/WorkflowStore.ts";
 import {
@@ -67,6 +68,7 @@ import {
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
 } from "./RestartBackgroundNote.ts";
+import { isPendingSteer, recordedAsRead } from "./unconfirmedSteer.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
   "ProviderRuntimeRecoveryError",
@@ -246,6 +248,7 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const launches = yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const adapters = yield* ProviderAdapterRegistryV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -1522,6 +1525,29 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  /** Completes steers the provider read before the server could store that it did. */
+  const settleReadSteers = Effect.fn("ProviderRuntimeRecoveryService.settleReadSteers")(function* (
+    threadId: ThreadId,
+  ) {
+    const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["user_message"],
+      turnItemStatuses: ["pending"],
+    });
+    for (const item of turnItems) {
+      if (
+        isPendingSteer(item) &&
+        item.steerUnsent !== true &&
+        (yield* recordedAsRead({ adapters, projections }, threadId, item, item.messageId))
+      )
+        yield* eventSink.updateSteer({
+          threadId,
+          messageId: item.messageId,
+          providerTurnId: item.providerTurnId,
+          signal: "read",
+        });
+    }
+  });
+
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
@@ -1572,17 +1598,19 @@ export const make = Effect.gen(function* () {
     );
     const failedSettlements = new Set<ThreadId>();
     for (const threadId of new Set([...unsettled, ...open])) {
-      retiredEffects += yield* eventSink
-        .settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) })
-        .pipe(
-          Effect.catch((cause) => {
-            failedSettlements.add(threadId);
-            return Effect.logWarning("Failed to settle steers during recovery", {
-              threadId,
-              cause,
-            }).pipe(Effect.as(0));
-          }),
-        );
+      // A steer the provider read must not be reported as unconfirmed.
+      retiredEffects += yield* settleReadSteers(threadId).pipe(
+        Effect.andThen(
+          eventSink.settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) }),
+        ),
+        Effect.catch((cause) => {
+          failedSettlements.add(threadId);
+          return Effect.logWarning("Failed to settle steers during recovery", {
+            threadId,
+            cause,
+          }).pipe(Effect.as(0));
+        }),
+      );
     }
     const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
     const stoppedThisPass = new Map<string, RecoverySession>();

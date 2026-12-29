@@ -5,7 +5,10 @@ import { describe, expect, it, rs } from "@rstest/core";
 const state = rs.hoisted(() => ({ openIssue: rs.fn() }));
 const environmentId = EnvironmentId.make("env");
 
-rs.mock("@tanstack/react-router", () => ({ useNavigate: () => rs.fn() }));
+rs.mock("@tanstack/react-router", () => ({
+  useNavigate: () => rs.fn(),
+  useRouter: () => ({ state: { location: { pathname: "/" } } }),
+}));
 rs.mock("../components/issue/issueListPreferences", () => ({
   readIssueListPreferences: () => ({}),
 }));

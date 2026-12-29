@@ -167,6 +167,7 @@ overrides:
   dbus-next: 0.10.2
   node-pty: 1.2.0-beta.15
   prosemirror-view: 1.42.3
+  "@e2e-dev/core": 0.24.0
   react-native-gesture-handler: 3.5.0
   react-native-reanimated: 4.8.0
   react-native-worklets: 0.14.0
@@ -350,6 +351,10 @@ patchedDependencies:
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
   effect@4.2.0: patches/effect@4.2.0.patch
+  # Windows: stopping the app command killed only its first process, so every scenario run left the
+  # server and Vite running and the next one failed on their locked T3 home. Drop this once e2e ships
+  # https://github.com/e2e-inc/e2e/pull/4445
+  "@e2e-dev/core@0.24.0": patches/@e2e-dev__core@0.24.0.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of

@@ -497,13 +497,17 @@ const scopedProgram = Effect.scoped(
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+    const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
 
     yield* Effect.addFinalizer(() =>
       // Quit can outrun layer finalizers; stop pooled backends here so they receive SIGTERM before OS teardown.
-      Effect.all([stopAllPoolInstances(), sshEnvironment.closeAllTunnels], {
-        concurrency: "unbounded",
-        discard: true,
-      }).pipe(
+      Effect.all(
+        [
+          stopAllPoolInstances().pipe(Effect.andThen(serverExposure.disableRetiredTailscaleServe)),
+          sshEnvironment.closeAllTunnels,
+        ],
+        { concurrency: "unbounded", discard: true },
+      ).pipe(
         Effect.ensuring(rendererHistory.shutdown),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),
