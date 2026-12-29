@@ -14,6 +14,8 @@ import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
+import { FeatureRuntime } from "../../../plugins/FeatureRuntime.ts";
+import { linkedWork } from "../../ReadEvidence.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -57,6 +59,7 @@ function listThreadIssues(
 }
 
 const make = Effect.gen(function* () {
+  const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime));
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -225,7 +228,21 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         const detail = yield* readIssue(target);
+        const thread = runtime ? yield* callerThread() : undefined;
+        const evidence =
+          thread &&
+          thread.projectId === target.projectId &&
+          thread.issues?.some((link) => threadIssueKeysEqual(link, target))
+            ? yield* linkedWork(runtime, yield* McpInvocationContext.McpInvocationContext, thread, {
+                kind: "issue",
+                tracker: target.tracker,
+                host: target.host,
+                scope: target.scope,
+                key: target.key,
+              })
+            : {};
         return {
+          ...evidence,
           ...identityOf(target),
           url: target.url ?? detail.url,
           displayKey: detail.displayKey,

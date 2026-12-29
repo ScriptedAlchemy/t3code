@@ -457,6 +457,7 @@ function SymbolsTab(props: {
  * workspace, including other people's, so rows say "present at checkpoint", never "authored".
  */
 function PriorWorkTab(props: {
+  readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly relativePath: string;
@@ -466,7 +467,12 @@ function PriorWorkTab(props: {
   const history = useEnvironmentQuery(
     projectCode.fileHistory({
       environmentId: props.environmentId,
-      input: { projectId: props.projectId, path: props.relativePath, limit: 20 },
+      input: {
+        projectId: props.projectId,
+        threadId: props.threadId,
+        path: props.relativePath,
+        limit: 20,
+      },
     }),
     m,
   );
@@ -483,6 +489,32 @@ function PriorWorkTab(props: {
   }
   return (
     <div className="flex flex-col gap-1">
+      {data.lineage && data.lineage.threadId === props.threadId && data.lineage.edits.length > 0 ? (
+        <div className="mb-1 space-y-1 border-b border-border/60 px-2 pb-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1 font-medium">
+            <T>Current thread</T> · <T>Lineage</T>
+            {data.lineage.gaps.length ||
+            data.lineage.truncated ||
+            data.lineage.coverage !== "complete" ? (
+              <span className="text-muted-foreground">
+                <T>Partial</T>
+              </span>
+            ) : null}
+          </div>
+          <div className="flex justify-between gap-2 text-muted-foreground">
+            <T>Changes</T>
+            <span className="tabular-nums">
+              {data.lineage.edits.length}
+              {data.lineage.truncated ? "+" : null}
+            </span>
+          </div>
+          {[...new Set(data.lineage.edits.flatMap((edit) => edit.matchedSymbols))].map((name) => (
+            <div key={name} className="wrap-anywhere font-mono">
+              {name}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <p className="px-2 text-2xs text-muted-foreground">
         <T>
           Present at checkpoint: the file changed in that thread's workspace during a turn, by the
@@ -640,6 +672,7 @@ export function FileCodeRelationships(props: {
               <EmptyNote>{m(msg("Update the server to use prior work."))}</EmptyNote>
             ) : (
               <PriorWorkTab
+                threadId={thread.id}
                 environmentId={props.environmentId}
                 projectId={thread.projectId}
                 relativePath={props.relativePath}

@@ -1445,22 +1445,21 @@ export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.Authenticate
     Effect.gen(function* () {
       const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
       const reader = yield* selectedThreadCodeReader;
-      const codeReader = reader.bind(
-        yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId,
-        currentSession,
-      );
+      const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+      const codeReader = reader.bind(environmentId, currentSession);
       const fileHistory = yield* FileHistory.FileHistory;
       return {
         [WS_METHODS.projectCodeFileHistory]: (input) =>
-          fileHistory
-            .read(input)
-            .pipe(
-              Effect.mapError((error): ProjectFileHistoryError =>
-                error._tag === "FileHistoryProjectNotFound"
-                  ? { _tag: "project-not-found", projectId: ProjectIdSchema.make(error.projectId) }
-                  : { _tag: "history-unavailable" },
-              ),
+          fileHistory.read(input).pipe(
+            Effect.flatMap((history) =>
+              reader.withLineage(history, input, environmentId, currentSession),
             ),
+            Effect.mapError((error): ProjectFileHistoryError =>
+              error._tag === "FileHistoryProjectNotFound"
+                ? { _tag: "project-not-found", projectId: ProjectIdSchema.make(error.projectId) }
+                : { _tag: "history-unavailable" },
+            ),
+          ),
         [WS_METHODS.projectCodeQuery]: (input) =>
           codeIntelligence.query(input, codeReader).pipe(Effect.mapError(toProjectCodeError)),
       };

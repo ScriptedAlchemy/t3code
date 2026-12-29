@@ -135,9 +135,9 @@ const handlers = (
   ),
   t3_project_file_history: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      yield* readCaller();
+      const { scope, caller } = yield* readCaller();
       const history = yield* FileHistory.FileHistory;
-      return yield* history.read(input).pipe(
+      const result = yield* history.read(input).pipe(
         Effect.mapError((error) =>
           error._tag === "FileHistoryProjectNotFound"
             ? new OrchestratorMcpFailure({
@@ -146,6 +146,26 @@ const handlers = (
               })
             : unavailable(),
         ),
+      );
+      const sessionId = scope.thread?.providerSessionId ?? scope.client?.sessionId;
+      if (
+        !sessionId ||
+        scope.client?.linked ||
+        !scope.capabilities.has("project-code") ||
+        !scope.capabilities.has("orchestration") ||
+        (scope.thread &&
+          (!caller ||
+            caller.projectId !== input.projectId ||
+            caller.archivedAt !== null ||
+            (input.threadId && input.threadId !== caller.id)))
+      )
+        return result;
+      return yield* reader.withLineage(
+        result,
+        { ...input, threadId: input.threadId ?? caller?.id },
+        scope.environmentId,
+        { sessionId, scopes: [AuthFilesystemReadScope, AuthOrchestrationReadScope] },
+        scope.isSessionCurrent,
       );
     }),
   ),

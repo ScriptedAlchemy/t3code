@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { needsCodePlugin, projectCodeIndexBadge } from "@t3tools/client-runtime/projectCode";
+import {
+  needsCodePlugin,
+  projectCodeIndexBadge,
+  type ProjectCodeIndexBadge,
+} from "@t3tools/client-runtime/projectCode";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg, useMessages } from "gt-react";
 
@@ -14,12 +18,14 @@ const VARIANT = { ok: "success", warn: "warning", muted: "secondary" } as const;
  * Plain-text freshness of a checkout's code index. It shows nothing until the server answers
  * rather than guessing a state.
  */
-export function CodeIndexBadge(props: {
+interface IndexTarget {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   /** A draft has no server thread; the project's own checkout is read instead. */
   readonly threadId?: ThreadId | undefined;
-}) {
+}
+
+export function useCodeIndex(props: IndexTarget) {
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canQuery = useAtomValue(projectCode.freshness.permissionAtom(props.environmentId));
@@ -41,17 +47,29 @@ export function CodeIndexBadge(props: {
     m,
   );
   if (!supported) return null;
-  if (freshness.data === null && freshness.error === null) return null;
+  const data = freshness.error === null ? freshness.data : null;
   const badge =
-    freshness.data === null
-      ? {
-          label: needsCodePlugin(freshness.failure)
-            ? m(msg("Not installed"))
-            : m(msg("Unavailable")),
-          tone: "muted" as const,
-          detail: freshness.error ?? "",
-        }
-      : projectCodeIndexBadge(freshness.data.index, m);
+    data === null && freshness.error === null
+      ? null
+      : data === null
+        ? {
+            label: needsCodePlugin(freshness.failure)
+              ? m(msg("Not installed"))
+              : m(msg("Unavailable")),
+            tone: "muted" as const,
+            detail: freshness.error ?? "",
+          }
+        : projectCodeIndexBadge(data.index, m);
+  return { badge, data, refresh: freshness.refresh, pending: freshness.isPending };
+}
+
+export function CodeIndexBadge(props: IndexTarget) {
+  const index = useCodeIndex(props);
+  return index?.badge ? <IndexLabel badge={index.badge} /> : null;
+}
+
+export function IndexLabel({ badge }: { readonly badge: ProjectCodeIndexBadge }) {
+  const m = useMessages();
   return (
     <Badge
       variant={VARIANT[badge.tone]}

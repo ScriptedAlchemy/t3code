@@ -14,13 +14,17 @@ import {
   ProjectCodeFailureDetail,
   ProjectCodePluginFailure,
   type ProjectCodeQuery,
+  type ProjectFileHistoryInput,
+  type ProjectFileHistoryResult,
 } from "@t3tools/contracts/projectCode";
+import { CodeLineageEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { contributions } from "../../plugins/NativeEvidence.ts";
 import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 
@@ -375,5 +379,74 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       },
     };
   };
-  return { pluginId, bind };
+  const withLineage = Effect.fn("FileHistory.withLineage")(function* (
+    history: ProjectFileHistoryResult,
+    input: ProjectFileHistoryInput,
+    environmentId: EnvironmentId,
+    principal: FeatureRuntime.FeaturePrincipal,
+    current?: Effect.Effect<boolean>,
+  ) {
+    const { projectId, threadId, repositoryId } = input;
+    if (!pluginId || !threadId || !features || !findCodeQuery(pluginId, features).runtime)
+      return history;
+    const [reply] = yield* contributions(
+      features,
+      CodeLineageEvidence,
+      { environmentId, projectId, threadId },
+      { filePath: history.path, ...(repositoryId && { repository: repositoryId }) },
+      principal,
+      current,
+      pluginId,
+    );
+    const result = reply?.value;
+    if (
+      !result ||
+      result.filePath !== history.path ||
+      result.repository !== repositoryId ||
+      result.edits.some(
+        (edit) => edit.owner.threadId !== threadId || edit.filePath !== history.path,
+      )
+    )
+      return history;
+    const symbols = new Map(result.symbols.map((symbol) => [symbol.id, symbol.qualifiedName]));
+    const verified =
+      result.coverage.checkout === "verified" &&
+      result.sourceDigest !== null &&
+      symbols.size === result.symbols.length;
+    let truncated = result.edits.length > 10;
+    const edits = result.edits.slice(0, 10).map((edit) => {
+      const names = new Set<string>();
+      for (const hunk of edit.hunks) {
+        if (!verified || hunk.state !== "matched") continue;
+        for (const change of hunk.symbolChanges) {
+          for (const id of change.symbolIds) {
+            const name = symbols.get(id);
+            if (!name || names.has(name)) continue;
+            if (names.size === 8) truncated = true;
+            else names.add(name);
+          }
+        }
+      }
+      return {
+        itemId: edit.itemId,
+        runId: edit.run?.id ?? null,
+        action: edit.action,
+        matchedSymbols: [...names],
+      };
+    });
+    const lineage = {
+      pluginId,
+      threadId,
+      revision: result.revision,
+      sourceDigest: result.sourceDigest,
+      edits,
+      coverage: result.coverage.history,
+      checkout: result.coverage.checkout,
+      truncated,
+      gaps: result.coverage.gaps,
+    };
+    // Many edits can reference one long name. Bound the expanded projection too.
+    return fitsPluginOperation(lineage) ? { ...history, lineage } : history;
+  });
+  return { pluginId, bind, withLineage };
 });

@@ -276,14 +276,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               />
             ) : null,
           projectContext:
-            density === "full" && props.isServerThread && !props.draftId ? (
-              <>
-                <ThreadCodeIndexRow
-                  environmentId={props.environmentId}
-                  projectId={props.projectId}
-                  threadId={props.threadId}
-                />
-              </>
+            visible.projectContext && props.isServerThread && !props.draftId ? (
+              <ThreadCodeIndexRow
+                environmentId={props.environmentId}
+                projectId={props.projectId}
+                threadId={props.threadId}
+              />
             ) : null,
           branch:
             show.branch || show.pullRequests ? (

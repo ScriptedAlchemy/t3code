@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { IsoDateTime, ProjectId, RunId, ThreadId, TurnItemId } from "./baseSchemas.ts";
 
 const limit = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })));
 const depth = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 })));
@@ -330,7 +330,43 @@ export const ProjectCodeQueryResult = Schema.Struct({
 });
 export type ProjectCodeQueryResult = typeof ProjectCodeQueryResult.Type;
 
+/** Observations in the linked thread. These are independent of forge diffs and checks. */
+export const LinkedWorkObservation = Schema.Struct({
+  itemId: TurnItemId,
+  runId: Schema.NullOr(RunId),
+  path: NonEmptyText.check(
+    Schema.isMaxLength(512),
+    Schema.isPattern(/^(?!\/|[a-zA-Z]:|(?:.*\/)?\.\.(?:\/|$))[^\\\p{Cc}]+$/u),
+  ),
+});
+export const LinkedWorkEvidence = Schema.Struct({
+  pluginId: BoundedName,
+  threadId: ThreadId,
+  recordedChanges: Schema.Array(LinkedWorkObservation).check(Schema.isBetweenLength(1, 5)),
+});
+
+/** File edits from one checkout, kept separate from project-wide checkpoint observations. */
+const FileLineage = Schema.Struct({
+  pluginId: BoundedName,
+  threadId: ThreadId,
+  revision: BoundedName,
+  coverage: Schema.Literals(["complete", "partial", "unavailable"]),
+  checkout: Schema.Literals(["verified", "missing", "unavailable"]),
+  truncated: Schema.Boolean,
+  sourceDigest: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+  edits: Schema.Array(
+    Schema.Struct({
+      itemId: TurnItemId,
+      runId: Schema.NullOr(RunId),
+      action: Schema.Literals(["add", "update", "delete", "rename", "unknown"]),
+      matchedSymbols: Schema.Array(BoundedIdentifier).check(Schema.isMaxLength(8)),
+    }),
+  ).check(Schema.isMaxLength(10)),
+  gaps: Schema.Array(BoundedName).check(Schema.isMaxLength(32)),
+});
 export const ProjectFileHistoryInput = Schema.Struct({
+  threadId: Schema.optional(ThreadId),
+  repositoryId: Schema.optional(NonEmptyText.check(Schema.isMaxLength(256))),
   projectId: ProjectId,
   path: NonEmptyText.check(Schema.isMaxLength(2048)),
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
@@ -350,6 +386,7 @@ export const ProjectFileHistoryEntry = Schema.Struct({
 export type ProjectFileHistoryEntry = typeof ProjectFileHistoryEntry.Type;
 
 export const ProjectFileHistoryResult = Schema.Struct({
+  lineage: Schema.optionalKey(FileLineage),
   path: BoundedPath,
   // A checkpoint lists files that changed in its workspace since the previous one, whoever
   // changed them; shared workspaces make "authored" a claim this index cannot back.

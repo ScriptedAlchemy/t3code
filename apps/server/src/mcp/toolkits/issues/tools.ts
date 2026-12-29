@@ -10,6 +10,7 @@ import {
   ThreadIssueLinkSource,
 } from "@t3tools/contracts/issue";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { LinkedWorkEvidence } from "@t3tools/contracts/projectCode";
 import { McpCapabilityUnavailableError } from "@t3tools/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
@@ -163,6 +164,7 @@ export const ListIssuesResult = Schema.Struct({
 export type ListIssuesResult = typeof ListIssuesResult.Type;
 
 export const ReadIssueResult = Schema.Struct({
+  threadEvidence: Schema.optionalKey(LinkedWorkEvidence),
   ...IssueIdentity,
   displayKey: Schema.String,
   title: Schema.String,

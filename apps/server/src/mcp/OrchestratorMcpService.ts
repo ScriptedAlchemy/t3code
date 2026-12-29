@@ -234,6 +234,7 @@ import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.t
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { pageSummaries } from "./ReadEvidence.ts";
 import * as SkillPackHost from "../skillPacks/SkillPackHost.ts";
 import {
   modelRoleView,
@@ -5366,7 +5367,7 @@ const make = Effect.gen(function* () {
       const earlierPosition =
         timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
       if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
-      return pageFor({
+      const result = pageFor({
         thread,
         recentRuns,
         items,
@@ -5375,6 +5376,25 @@ const make = Effect.gen(function* () {
         ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       });
+      // Never displace original text, acknowledge an extra item or change a continuation.
+      if (
+        !firstPage ||
+        view !== "messages" ||
+        shell.archivedAt !== null ||
+        (parent && parent.thread.projectId !== shell.projectId)
+      )
+        return result;
+      const summaries = yield* pageSummaries(
+        featureHost?.current()?.runtime,
+        scope,
+        shell.projectId,
+        shell.id,
+        items,
+        digest,
+      );
+      if (!summaries.length) return result;
+      const extended = { ...result, summaries };
+      return jsonBytes(extended) <= THREAD_RESULT_MAX_BYTES ? extended : result;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
       if (input.environmentId !== undefined && input.environmentId !== scope.environmentId) {

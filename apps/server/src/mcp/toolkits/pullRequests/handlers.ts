@@ -74,6 +74,8 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
+import { FeatureRuntime } from "../../../plugins/FeatureRuntime.ts";
+import { linkedWork } from "../../ReadEvidence.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { threadNotFound } from "../../threadAccess.ts";
@@ -503,6 +505,7 @@ const pushHooksQuestion = (
 };
 
 const make = Effect.gen(function* () {
+  const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime));
   const engine = yield* Orchestrator.OrchestratorV2;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
@@ -1536,17 +1539,45 @@ const make = Effect.gen(function* () {
           cursor !== undefined && "includeResolved" in cursor
             ? cursor.includeResolved
             : input.includeResolved === true;
-        return {
-          ...identityOf(target),
-          ...(yield* readSections(
-            ref,
-            thread.worktreePath ?? project.workspaceRoot,
-            sections,
-            includeResolved,
-            cursor,
-            cursor === undefined ? input.artifact : undefined,
-          )),
-        };
+        const read = yield* readSections(
+          ref,
+          thread.worktreePath ?? project.workspaceRoot,
+          sections,
+          includeResolved,
+          cursor,
+          cursor === undefined ? input.artifact : undefined,
+        );
+        const linked =
+          runtime &&
+          !cursor &&
+          project.id === thread.projectId &&
+          visibleThreadPullRequests(threadPullRequestsOf(thread)).some((link) =>
+            threadPullRequestKeysEqual(link, target),
+          );
+        const evidence = linked
+          ? yield* linkedWork(
+              runtime,
+              yield* McpInvocationContext.McpInvocationContext,
+              thread,
+              {
+                kind: "pull-request",
+                host: target.host,
+                repository: target.repository,
+                number: target.number,
+                headSha: read.headSha,
+                checks: {
+                  passed: read.checks.passed,
+                  pending: read.checks.pending,
+                  failed: read.checks.failed.length,
+                  incomplete: read.checks.incomplete === true,
+                },
+              },
+              read.conversation?.reviewThreads
+                ?.filter((review) => !review.isResolved && !review.isOutdated)
+                .map((review) => review.path),
+            )
+          : {};
+        return { ...identityOf(target), ...read, ...evidence };
       }).pipe(pullRequests.withSharedProjectReads),
     ),
     pull_request_list: McpToolAccess.reads((input) =>

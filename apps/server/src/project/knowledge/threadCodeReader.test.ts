@@ -71,6 +71,7 @@ import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { layerProjectCodeRpc } from "../../ws.ts";
 import * as CodeIntelligence from "./CodeIntelligence.ts";
 import * as FileHistory from "./FileHistory.ts";
+import { selectedThreadCodeReader } from "./threadCodeReader.ts";
 
 const environmentId = EnvironmentId.make("environment:code");
 const projectId = ProjectId.make("project:code");
@@ -453,6 +454,92 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
 });
 
 describe("code queries through a plugin", () => {
+  it.effect(
+    "only adds matching edit evidence from the selected thread and a live checkout grant",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, context } = yield* setup();
+        const history = {
+          path: "src/a.ts",
+          relation: "present-at-checkpoint",
+          entries: [],
+          limitReached: false,
+          index: { state: "complete", pendingCheckpoints: 0 },
+        } as const;
+        const input = { projectId, threadId, path: history.path };
+        const principal = { sessionId: "session", scopes: bothScopes };
+        let owner = threadId;
+        let calls = 0;
+        const reader = yield* selectedThreadCodeReader.pipe(
+          Effect.provideService(FeatureRuntime.FeatureRuntime, {
+            ...runtime,
+            catalog: runtime.catalog.map((plugin) => ({
+              ...plugin,
+              operations: [
+                ...plugin.operations,
+                { localId: "code-lineage", version: "1", scope: "thread", access: "read" } as const,
+              ],
+            })),
+            invoke: (request) => {
+              calls++;
+              expect(request.scope).toEqual({ environmentId, projectId, threadId });
+              expect(request.input).toEqual({ filePath: history.path });
+              return Effect.succeed({
+                requestId: request.requestId,
+                value: {
+                  revision: "core:2:3",
+                  filePath: history.path,
+                  sourceDigest: "0".repeat(64),
+                  symbols: [
+                    { id: "x", qualifiedName: "live" },
+                    { id: "y", qualifiedName: "past" },
+                  ],
+                  coverage: { checkout: "verified", history: "partial", gaps: ["history-limit"] },
+                  edits: [
+                    {
+                      itemId: "change",
+                      owner: { threadId: owner },
+                      filePath: history.path,
+                      run: { id: "run" },
+                      action: "update",
+                      hunks: [
+                        { state: "matched", symbolChanges: [{ symbolIds: ["x"] }] },
+                        { state: "historical", symbolChanges: [{ symbolIds: ["y"] }] },
+                      ],
+                    },
+                  ],
+                },
+              });
+            },
+          }),
+          Effect.provide(context),
+        );
+        const read = () => reader.withLineage(history, input, environmentId, principal);
+        const result = yield* read();
+        expect(result.lineage?.edits[0]?.matchedSymbols).toEqual(["live"]);
+        expect(result.lineage?.coverage).toBe("partial");
+        expect(result.entries).toEqual([]);
+        owner = ThreadId.make("foreign");
+        expect(yield* read()).toEqual(history);
+        expect(
+          yield* reader.withLineage(history, input, environmentId, {
+            ...principal,
+            scopes: [AuthOrchestrationReadScope],
+          }),
+        ).toEqual(history);
+        expect(
+          yield* reader.withLineage(
+            history,
+            input,
+            environmentId,
+            principal,
+            Effect.succeed(false),
+          ),
+        ).toEqual(history);
+        expect(calls).toBe(2);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["mcp", "ws"] as const)("accepts an answer after 12 seconds on %s", (transport) =>
     Effect.gen(function* () {
       const code = yield* setup();
