@@ -165,6 +165,16 @@ interface QuotaHold {
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
+  /** The model whose refusal set this hold. Absent once a usage report confirms the limit. */
+  readonly refused?: string | undefined;
+}
+
+/**
+ * Whether a run that started after the refusal shows that the model works again. A gateway names one
+ * login's reset and never reports usage, so nothing else would lift the hold before that reset.
+ */
+function disproved(hold: QuotaHold, run: { readonly model: string; readonly startedAt: number }) {
+  return hold.refused === run.model && hold.at < run.startedAt;
 }
 
 function quotaDeadline(hold: QuotaHold | undefined) {
@@ -385,7 +395,16 @@ export class DelegateLaunches extends Context.Service<
           | undefined;
       },
     ) => Effect.Effect<void>;
-    readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
+    /** Pass `run` for every run, delegated or not: a success can lift a hold. */
+    readonly finish: (
+      attemptId: RunAttemptId,
+      succeeded: boolean,
+      run?: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly startedAt: number;
+      },
+    ) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegateLaunches") {}
 
@@ -929,13 +948,20 @@ const make = Effect.gen(function* () {
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
+        ...(!restoring && { refused: context?.model }),
       };
       if (modelCooldown?.resetAt) {
         const { model, resetAt, windowId } = modelCooldown;
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+          account.modelResets.set(id, {
+            model: windowId ? { id } : model,
+            reset: end,
+            at,
+            auth,
+            refused: model,
+          });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;
@@ -958,7 +984,22 @@ const make = Effect.gen(function* () {
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
-    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded) {
+    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, run) {
+      if (succeeded && run && accounts.size > 0) {
+        const account = accounts.get(launchKey((yield* accountKey(run.instanceId)).key, run.model));
+        const now = yield* Clock.currentTimeMillis;
+        if (account?.quota && disproved(account.quota, run)) {
+          delete account.quota;
+          account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+          yield* signal;
+        }
+        for (const [key, hold] of account?.modelResets ?? []) {
+          if (!disproved(hold, run)) continue;
+          account!.modelResets.delete(key);
+          limit(account!, now);
+          yield* signal;
+        }
+      }
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;

@@ -2186,6 +2186,7 @@ export const layer: Layer.Layer<
           return { event, accepted };
         });
         const timedRetries = new Map<string, number>();
+        const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
         // Once the provider has reported the root turn ended (or the run has finalized), a transient
         // storage outage holds the stream in order instead of failing a completed turn or
         // stranding children it still tracks; after finalization, permanent write errors are skipped.
@@ -2573,7 +2574,11 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* launches.finish(input.attempt.id, event.status === "completed", {
+              instanceId: input.run.providerInstanceId,
+              model: input.modelSelection.model,
+              startedAt,
+            });
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
