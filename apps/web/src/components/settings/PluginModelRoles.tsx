@@ -379,7 +379,7 @@ function ModelRoleSeat({
             SETTINGS_PICKER_TRIGGER_CLASSNAME,
             "flex-1 shrink text-start sm:max-w-none",
           )}
-          triggerAriaLabel={`${name}: ${triggerLabel ?? (selection ? modelName(selection.instanceId, selection.model) : "")}`}
+          settingLabel={name}
           {...(triggerLabel !== undefined && { triggerLabel })}
           getModelDisabledReason={(instanceId, slug) => {
             const model = providers

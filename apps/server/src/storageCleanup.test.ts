@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { GitCommandError } from "@t3tools/contracts/git";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import type * as Digest from "effect/crypto/Digest";
@@ -13,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -47,7 +48,7 @@ import * as WorktreeBranches from "./orchestration-v2/WorktreeBranches.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import { withTurnStartLease } from "./workspace/workspaceLease.ts";
-import { describe, expect, it } from "effect-rstest";
+import { afterAll, beforeAll, describe, expect, it } from "effect-rstest";
 import {
   CheckpointScopeId,
   EventId,
@@ -351,6 +352,51 @@ const allocatedBytes = (fs: FileSystem.FileSystem, file: string) =>
     ),
   );
 
+const cleanupTestLayer = GitVcsDriver.layer.pipe(
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "storage-cleanup-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+// GitCommandError keeps stderr out of its message; a setup step that fails names Git's reason.
+const cleanupCommand =
+  (git: GitVcsDriver.GitVcsDriver["Service"]) => (cwd: string, args: string[]) =>
+    git.execute({ operation: "cleanup-test", cwd, args, allowNonZeroExit: true }).pipe(
+      Effect.filterOrFail(
+        (result) => result.exitCode === 0,
+        (result) =>
+          new GitCommandError({
+            operation: "cleanup-test",
+            command: `git ${args.join(" ")}`,
+            cwd,
+            detail: `exit ${result.exitCode}: ${result.stderr}`,
+          }),
+      ),
+    );
+
+// Each test copies only the initial commit. Worktrees and changes stay in its own repository.
+let cleanupRepo: string;
+const cleanupRepoScope = Scope.makeUnsafe();
+// oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- effect-rstest has no Effect hooks outside a layer.
+afterAll(() => Effect.runPromise(Scope.close(cleanupRepoScope, Exit.void)));
+beforeAll(() =>
+  // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- effect-rstest has no Effect hooks outside a layer.
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const command = cleanupCommand(yield* GitVcsDriver.GitVcsDriver);
+      cleanupRepo = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-template-" });
+      yield* command(cleanupRepo, ["init", "-b", "main", "--template="]);
+      yield* command(cleanupRepo, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(cleanupRepo, ["config", "user.name", "Cleanup test"]);
+      yield* command(cleanupRepo, ["config", "maintenance.auto", "false"]);
+      yield* fs.writeFileString(`${cleanupRepo}/tracked.txt`, "original\n");
+      yield* fs.writeFileString(`${cleanupRepo}/.gitignore`, ".env\ndist/\nnode_modules/\n");
+      yield* command(cleanupRepo, ["add", "."]);
+      yield* command(cleanupRepo, ["commit", "-m", "initial"]);
+    }).pipe(Effect.provide(cleanupTestLayer), Scope.provide(cleanupRepoScope)),
+  ),
+);
+
 const cleanupFixture = (
   storageCleanup: StorageCleanupSettings = {
     ...DEFAULT_SERVER_SETTINGS.storageCleanup,
@@ -365,27 +411,8 @@ const cleanupFixture = (
     const config = yield* ServerConfig.ServerConfig;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-" }));
-    // GitCommandError keeps stderr out of its message; a setup step that fails names Git's reason.
-    const command = (cwd: string, args: string[]) =>
-      git.execute({ operation: "cleanup-test", cwd, args, allowNonZeroExit: true }).pipe(
-        Effect.filterOrFail(
-          (result) => result.exitCode === 0,
-          (result) =>
-            new GitCommandError({
-              operation: "cleanup-test",
-              command: `git ${args.join(" ")}`,
-              cwd,
-              detail: `exit ${result.exitCode}: ${result.stderr}`,
-            }),
-        ),
-      );
-    yield* command(repo, ["init", "-b", "main"]);
-    yield* command(repo, ["config", "user.email", "cleanup@example.test"]);
-    yield* command(repo, ["config", "user.name", "Cleanup test"]);
-    yield* fs.writeFileString(`${repo}/tracked.txt`, "original\n");
-    yield* fs.writeFileString(`${repo}/.gitignore`, ".env\ndist/\nnode_modules/\n");
-    yield* command(repo, ["add", "."]);
-    yield* command(repo, ["commit", "-m", "initial"]);
+    const command = cleanupCommand(git);
+    yield* fs.copy(cleanupRepo, repo);
     yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
     const worktree = path.join(config.worktreesDir, "feature");
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
@@ -787,10 +814,6 @@ const withBigFiles = (onWalk: () => Effect.Effect<unknown> = () => Effect.void) 
       }),
     );
   });
-const cleanupTestLayer = GitVcsDriver.layer.pipe(
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "storage-cleanup-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
 const annexWorktree = Effect.fnUntraced(function* (
   fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
   worktree: string,

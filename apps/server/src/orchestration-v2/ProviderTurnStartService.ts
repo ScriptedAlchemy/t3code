@@ -2971,6 +2971,11 @@ export const layer: Layer.Layer<
         if (recovery === undefined)
           return { handoff: undefined, turnItem: undefined, transfer: undefined, events: [] };
         const { handoff, transferId, createdAt, historyRevision } = recovery;
+        // A session no prompt reached has nothing to recover; its stopped messages still go along.
+        const hadConversation =
+          providerThread.forkedFrom !== null ||
+          projection.thread.historyOrigin === "v1_import" ||
+          (yield* fullTurnRecords).providerTurns.some(deliveredHere);
         const previousRun = projection.runs.findLast(
           (candidate) =>
             candidate.providerThreadId === providerThread.id &&
@@ -3108,7 +3113,12 @@ export const layer: Layer.Layer<
                 },
               ]),
         ];
-        return { handoff, turnItem: handoffTurnItem, transfer, events };
+        return {
+          handoff,
+          turnItem: hadConversation ? handoffTurnItem : undefined,
+          transfer,
+          events,
+        };
       });
       // Both replacement paths commit these events with the native ID. The transfer closes
       // at that point, but the surviving handoff stays owed until its delivery settles.

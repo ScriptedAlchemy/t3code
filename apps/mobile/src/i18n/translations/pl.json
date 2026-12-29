@@ -8511,7 +8511,6 @@
   "4dbdc71612e3ca08": "Dostawca",
   "f96e428a9455fea1": "Resetuj",
   "414fa5c5df73621c": "Brak skonfigurowanych dostawców.",
-  "09455633d6d8eb3a": "Kolor akcentu",
   "f817505ada9990ba": "Poniższe ustawienia dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "c2beebce85252a36": "Nazwa wyświetlana",
   "502e1de56ce98af5": "Etykieta instancji",
@@ -8580,8 +8579,6 @@
   "1cc8fef50064a1d3": ["Wpisz kolor jako sześć cyfr szesnastkowych, na przykład ", ["example"], "."],
   "92dc35c84197a455": "Kolor akcentu",
   "96e93f6b3214eaaf": "Źródło",
-  "340fc68974240080": "Niestandardowy kolor akcentu (hex)",
-  "0c2070457f10893f": "Wyczyść kolor",
   "69e76525c4ea77a0": ["Usuń argument ", ["number"]],
   "efb19324bb4104ae": ["Odwołanie ", ["label"]],
   "caa8ec64b0e6c62c": "Sprawdź, czy sekret się rozwiązuje",
@@ -9287,5 +9284,7 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "1d2712edba0b66f1": "Domyślny",
+  "49bebc42afdc9546": "Nazwa tego folderu kończy się białym znakiem, którego nie można zachować w ścieżce projektu. Zmień nazwę folderu i wybierz go ponownie."
 }

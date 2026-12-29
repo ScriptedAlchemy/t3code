@@ -46,6 +46,7 @@ import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ContextHandoffService from "../../orchestration-v2/ContextHandoffService.ts";
+import { importableContext } from "../../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import { unattendedPromptNotice } from "../../orchestration-v2/UnattendedPrompt.ts";
@@ -150,6 +151,9 @@ const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
 const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 
+const CONTEXT_LEFT_NOTICE =
+  " Context attached to earlier messages, such as review comments and terminal excerpts, did not arrive because T3 Code on this machine is older. Ask the user for it if you need it.";
+
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
   const slug = (from ?? "")
@@ -159,7 +163,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group or pin, but must not silently lose the branches.
+// An older peer can omit the group, pin or message context, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -533,54 +537,63 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /** Picks the messages a move carries. Without context, its room goes to older messages. */
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
     ContextHandoffService.readThreadHistoryMessages(projections, threadId).pipe(
-      Effect.flatMap((history) =>
-        DateTime.now.pipe(
-          Effect.map((now) => {
-            const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-              role: "assistant",
-              text,
-              createdAt: DateTime.formatIso(now),
-            }));
-            const messages: Array<OrchestratorMcpImportedMessage> = [];
-            let bytes = chunks.reduce(
-              (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-              0,
-            );
-            for (const message of history.toReversed()) {
-              if (messages.length + chunks.length === 2_000) break;
-              if (
-                (message.type === "assistant_message" && message.streaming) ||
-                message.text.trim() === ""
-              )
-                continue;
-              // An import has no marker, so a cut prompt moves as the reason it was not sent again.
-              const cut = message.type === "user_message" && !canReplayPrompt(message);
-              const imported = {
-                role:
-                  message.type === "user_message" && !cut
-                    ? ("user" as const)
-                    : ("assistant" as const),
-                text: cut
-                  ? unattendedPromptNotice(message.text, "startup")
-                  : message.text.slice(0, 200_000),
-                createdAt: DateTime.formatIso(message.startedAt ?? message.updatedAt),
-              };
-              bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-              if (bytes > 4 * 1024 * 1024) break;
-              messages.push(imported);
-            }
-            if (chunks.length > 0) {
-              // Both import budgets favor recent messages. Keep the last exchange after the reports.
-              const user = messages.findIndex((message) => message.role === "user");
-              const assistant = messages.findIndex((message) => message.role === "assistant");
-              messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
-            }
-            return messages.reverse();
-          }),
-        ),
-      ),
+      Effect.zipWith(DateTime.now, (history, now) => (withContext: boolean) => {
+        const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+          role: "assistant",
+          text,
+          createdAt: DateTime.formatIso(now),
+        }));
+        const sizeOf = (message: OrchestratorMcpImportedMessage) =>
+          Buffer.byteLength(JSON.stringify(message)) + 1;
+        let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+        // Newest first, so recent context outlasts old messages. The cap keeps it from
+        // taking the whole conversation's place.
+        let contextRoom = 2 * 1024 * 1024;
+        const messages: Array<OrchestratorMcpImportedMessage> = [];
+        for (const message of history.toReversed()) {
+          if (messages.length + chunks.length === 2_000) break;
+          if (
+            (message.type === "assistant_message" && message.streaming) ||
+            message.text.trim() === ""
+          )
+            continue;
+          // An import has no marker, so a cut prompt moves as the reason it was not sent again.
+          const cut = message.type === "user_message" && !canReplayPrompt(message);
+          const textOnly: OrchestratorMcpImportedMessage = {
+            role: message.type === "user_message" && !cut ? "user" : "assistant",
+            text: cut
+              ? unattendedPromptNotice(message.text, "startup")
+              : message.text.slice(0, 200_000),
+            createdAt: DateTime.formatIso(message.startedAt ?? message.updatedAt),
+          };
+          const textBytes = sizeOf(textOnly);
+          if (textBytes > room) break;
+          room -= textBytes;
+          const context =
+            withContext && message.type === "user_message" && !cut
+              ? importableContext(message.context)
+              : undefined;
+          const item = context === undefined ? textOnly : { ...textOnly, context };
+          const contextBytes = sizeOf(item) - textBytes;
+          if (contextBytes > Math.min(room, contextRoom)) {
+            messages.push(textOnly);
+            continue;
+          }
+          room -= contextBytes;
+          contextRoom -= contextBytes;
+          messages.push(item);
+        }
+        if (chunks.length > 0) {
+          // Both import budgets favor recent messages. Keep the last exchange after the reports.
+          const user = messages.findIndex((message) => message.role === "user");
+          const assistant = messages.findIndex((message) => message.role === "assistant");
+          messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+        }
+        return messages.reverse();
+      }),
       Effect.mapError(
         (cause) =>
           new ThreadHandoffError({
@@ -861,6 +874,9 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const promptWith = (notice: string) =>
+        continuation.slice(0, 120_000 - notice.length) + notice;
+      const messagesToMove = yield* conversation(threadId, subagentReports(subagents, extras));
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -872,18 +888,19 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
-        continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+        messages: messagesToMove(true),
+        continuationPrompt: promptWith(lfsNotice),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "pin"> = {
+      const optional: Pick<OrchestratorMcpThreadImportInput, "group" | "pin" | "messageContext"> = {
         ...(thread.group ? { group: thread.group } : {}),
         ...(thread.pinnedAt
           ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
           : {}),
+        ...(importArgs.messages.some((message) => message.context) ? { messageContext: true } : {}),
       };
-      const importWith = (args: typeof importArgs & typeof placement) =>
+      const importWith = (args: typeof importArgs & typeof optional) =>
         Effect.suspend(() =>
           forwarding.call(
             scope,
@@ -892,17 +909,27 @@ const make = Effect.gen(function* () {
             scratch === undefined ? args : { ...args, scratch },
           ),
         );
-      const sendImport = importWith({ ...importArgs, ...placement }).pipe(
+      const sendImport = importWith({ ...importArgs, ...optional }).pipe(
         Effect.catchIf(
           (error) =>
-            (refusesArgument(error, "group") || refusesArgument(error, "pin")) &&
+            (refusesArgument(error, "group") ||
+              refusesArgument(error, "pin") ||
+              refusesArgument(error, "messageContext")) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin } = placement;
+            const { group, pin, messageContext } = optional;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
+              ...(refusesArgument(error, "messageContext")
+                ? {
+                    messages: messagesToMove(false),
+                    continuationPrompt: promptWith(lfsNotice + CONTEXT_LEFT_NOTICE),
+                  }
+                : messageContext
+                  ? { messageContext }
+                  : {}),
             });
           },
         ),

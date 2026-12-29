@@ -116,6 +116,8 @@ export const PullRequestCheck = Schema.Struct({
   summary: Schema.optional(Schema.String),
   handle: Schema.optional(TrimmedNonEmptyString),
   status: PullRequestCheckStatus,
+  /** Stable across reads of the same failed attempt, distinct on retry. */
+  attemptId: Schema.optional(TrimmedNonEmptyString),
   description: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   required: Schema.optional(Schema.Boolean),

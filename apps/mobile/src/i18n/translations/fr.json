@@ -7913,7 +7913,6 @@
   "4dbdc71612e3ca08": "Fournisseur",
   "f96e428a9455fea1": "Réinitialiser",
   "414fa5c5df73621c": "Aucun fournisseur configuré.",
-  "09455633d6d8eb3a": "Couleur d’accent",
   "f817505ada9990ba": "Les paramètres ci-dessous s’appliquent à tout l’environnement. Sélectionnez Tous les projets pour les modifier.",
   "c2beebce85252a36": "Nom affiché",
   "502e1de56ce98af5": "Libellé de l’instance",
@@ -7982,8 +7981,6 @@
   "1cc8fef50064a1d3": ["Saisissez une couleur à six chiffres hexadécimaux, par exemple ", ["example"], "."],
   "92dc35c84197a455": "Couleur d’accent",
   "96e93f6b3214eaaf": "Source",
-  "340fc68974240080": "Couleur d’accent hexadécimale personnalisée",
-  "0c2070457f10893f": "Effacer la couleur",
   "69e76525c4ea77a0": ["Supprimer l’argument ", ["number"]],
   "efb19324bb4104ae": ["Référence de ", ["label"]],
   "caa8ec64b0e6c62c": "Vérifier que le secret se résout",
@@ -8667,5 +8664,7 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "1d2712edba0b66f1": "Par défaut",
+  "49bebc42afdc9546": "Le nom de ce dossier se termine par un caractère d’espacement, que les chemins de projet ne peuvent pas conserver. Renommez le dossier, puis sélectionnez-le de nouveau."
 }

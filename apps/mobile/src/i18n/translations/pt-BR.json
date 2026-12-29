@@ -7857,7 +7857,6 @@
   "4dbdc71612e3ca08": "Provedor",
   "f96e428a9455fea1": "Redefinir",
   "414fa5c5df73621c": "Nenhum provedor configurado.",
-  "09455633d6d8eb3a": "Cor de destaque",
   "f817505ada9990ba": "As configurações abaixo se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-las.",
   "c2beebce85252a36": "Nome de exibição",
   "502e1de56ce98af5": "Rótulo da instância",
@@ -7926,8 +7925,6 @@
   "1cc8fef50064a1d3": ["Insira uma cor com seis dígitos hexadecimais, como ", ["example"], "."],
   "92dc35c84197a455": "Cor de destaque",
   "96e93f6b3214eaaf": "Origem",
-  "340fc68974240080": "Cor de destaque hexadecimal personalizada",
-  "0c2070457f10893f": "Limpar cor",
   "69e76525c4ea77a0": ["Remover argumento ", ["number"]],
   "efb19324bb4104ae": ["Referência de ", ["label"]],
   "caa8ec64b0e6c62c": "Verificar se o segredo é resolvido",
@@ -8611,5 +8608,7 @@
   "bb1270b2126e33f3": ["Em ", ["count"], " ambientes"],
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
-  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
+  "1d2712edba0b66f1": "Padrão",
+  "49bebc42afdc9546": "O nome desta pasta termina com um caractere em branco que os caminhos de projeto não podem manter. Renomeie a pasta e selecione-a novamente."
 }

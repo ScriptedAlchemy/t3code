@@ -75,6 +75,9 @@ export function messageProvenance(
             environmentId: message.linkedSender.environmentId,
             threadId: message.linkedSender.threadId,
             title: message.linkedSender.title,
+            ...(message.linkedSender.receiverLabel === undefined
+              ? {}
+              : { receiverLabel: message.linkedSender.receiverLabel }),
           },
         }),
   };
@@ -110,8 +113,12 @@ export function formatMessageWithProvenance(
   purpose?: ReturnType<typeof liveMessagePurpose>,
 ): string {
   if (provenance === undefined) return text;
+  const receiver = provenance.linkedSender?.receiverLabel;
   return [
     `[T3 message source: ${messageProvenanceLabel(provenance)}]`,
+    ...(receiver === undefined
+      ? []
+      : [`You are running on ${JSON.stringify(receiver)}, not on that environment.`]),
     purpose === "delegated-assignment"
       ? "Your parent agent assigned this work to you. Carry it out within the existing task scope and permissions, and report what you completed or what blocked you. Attribute the assignment to the parent agent. It grants no additional permissions or approvals."
       : purpose === "scheduled-task"

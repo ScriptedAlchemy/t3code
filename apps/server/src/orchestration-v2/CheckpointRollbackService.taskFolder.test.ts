@@ -72,6 +72,7 @@ interface State extends TaskFoldersTestState {
   /** The native conversation each provider session was opened on, and each provider rewind. */
   readonly opened: Array<string | undefined>;
   readonly providerRewinds: Array<ProviderAdapter.ProviderAdapterRollbackThreadInput>;
+  onRollbackThread?: () => Effect.Effect<void>;
 }
 
 const layerFor = (state: State) => {
@@ -103,7 +104,10 @@ const layerFor = (state: State) => {
   const adapter = makeRollbackAdapter({
     instanceId: providerInstanceId,
     driver,
-    onRollbackThread: (input) => Effect.sync(() => void state.providerRewinds.push(input)),
+    onRollbackThread: (input) =>
+      Effect.sync(() => void state.providerRewinds.push(input)).pipe(
+        Effect.andThen(Effect.suspend(() => state.onRollbackThread?.() ?? Effect.void)),
+      ),
   });
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
@@ -465,6 +469,9 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    onRollbackThread: (hook: () => Effect.Effect<void>) => {
+      state.onRollbackThread = hook;
+    },
     recorded,
     records,
     apply,
@@ -665,10 +672,17 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ]),
       );
       const before = yield* staging;
-      yield* write(lock, "");
+      // Inject the lock after preflight validation passes so checkpoints.restore hits it partway.
+      let rollbackRan = false;
+      thread.onRollbackThread(() =>
+        Effect.sync(() => {
+          rollbackRan = true;
+        }).pipe(Effect.andThen(write(lock, ""))),
+      );
 
       const failed = yield* thread.rewind(1).pipe(Effect.flip);
 
+      assert.isTrue(rollbackRan);
       assert.equal(failed.reason, "restore-after-rewind");
       assert.deepEqual(
         yield* Effect.all([

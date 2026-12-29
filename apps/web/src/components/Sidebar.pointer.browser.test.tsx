@@ -1,3 +1,4 @@
+import { pressKeys } from "../../test/browserActions";
 import type { SensorProps } from "@dnd-kit/core";
 import { describe, expect, it, rs } from "@rstest/core";
 import { fakeTimers } from "../../test/render";
@@ -109,6 +110,23 @@ describe("sidebar pointer lifecycle", () => {
     document.body.removeEventListener("click", onClick);
 
     expect(press.onCancel).not.toHaveBeenCalled();
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("suppresses the cancelled pointer's click but not a keyboard one", async () => {
+    using _environment = setup();
+    const button = document.body.appendChild(document.createElement("button"));
+    using _button = { [Symbol.dispose]: () => button.remove() };
+    const onClick = rs.fn();
+    button.addEventListener("click", onClick);
+    gesture();
+    document.dispatchEvent(pointer("pointercancel", { buttons: 0 }));
+
+    button.focus();
+    await pressKeys("{Enter}");
+    expect(onClick).toHaveBeenCalledOnce();
+
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     expect(onClick).toHaveBeenCalledOnce();
   });
 });

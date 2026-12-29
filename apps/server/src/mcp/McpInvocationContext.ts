@@ -164,12 +164,13 @@ export function linkedMessageSender(
   origin: { readonly sessionId: string } | undefined,
 ): { readonly linkedSender?: OrchestrationV2LinkedSender } {
   if (client?.linked !== true || client.senderThread === undefined) return {};
-  const { environmentId, threadId, title } = client.senderThread;
+  const { environmentId, threadId, title, receiverLabel } = client.senderThread;
   return {
     linkedSender: {
       environmentId,
       threadId,
       title,
+      ...(receiverLabel === undefined ? {} : { receiverLabel }),
       ...(client.sessionId === origin?.sessionId ? { fromOriginatingLink: true } : {}),
     },
   };

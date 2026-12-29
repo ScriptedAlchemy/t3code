@@ -19,6 +19,8 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
+  /** This environment's name when the message arrived, so its agent knows which machine it is on. */
+  receiverLabel: Schema.optional(Schema.String),
   /** The receiving server matched the sending MCP link to the thread's originating link. */
   fromOriginatingLink: Schema.optional(Schema.Literal(true)),
 });
