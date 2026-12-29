@@ -1,13 +1,5 @@
 // Relay JSON-RPC verbatim; schema decoding would reject foreign payloads.
 // oxlint-disable effecttsgo/global-json-in-effect
-
-import {
-  makeIncomingDecisionShadow,
-  type IncomingDecisionShadow,
-  type ShadowReceipt,
-} from "./IncomingDecisionShadow.ts";
-
-import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -17,7 +9,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   MCP_TOOL_EXPOSURE_HEADER,
@@ -66,7 +57,6 @@ const MCP_PROTOCOL_VERSION = "2025-06-18";
 export interface AcpMcpStdioBridgeOptions {
   readonly endpoint: string;
   readonly authorization: string;
-  readonly incomingDecision?: IncomingDecisionShadow["Service"];
   readonly toolExposure?: McpToolExposureMode | undefined;
   readonly input: NodeJS.ReadableStream;
   readonly output: { write(chunk: string): unknown };
@@ -279,39 +269,13 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
 
     const handleServerPayload = Effect.fn("AcpMcpStdioBridge.handleServerPayload")(function* (
       payload: unknown,
-      request: JsonRpcEnvelope,
       requestGeneration: number,
     ): Effect.fn.Return<void> {
       for (const entry of Array.isArray(payload) ? payload : [payload]) {
-        const started = yield* Clock.currentTimeNanos;
-        let receipt: ShadowReceipt | undefined;
         if (requestGeneration === sessionGeneration) {
           protocolVersion = protocolVersionOf(entry) ?? protocolVersion;
         }
-        const envelope = asEnvelope(entry);
-        let output = entry;
-        if (
-          options.incomingDecision !== undefined &&
-          request.method === "tools/call" &&
-          request.id !== undefined &&
-          envelope?.id === request.id &&
-          envelope.error === undefined
-        ) {
-          const observed = yield* options.incomingDecision.observe(envelope.result);
-          receipt = observed.receipt;
-          output = { ...(entry as Record<string, unknown>), result: observed.result };
-        }
-        const serialized = `${JSON.stringify(output)}\n`;
-        const ready = yield* Clock.currentTimeNanos;
-        if (receipt !== undefined && receipt.status !== "disabled") {
-          const completed = { ...receipt, elapsedMs: Number(ready - started) / 1e6 };
-          yield* Effect.sync(() => {
-            process.stderr.write(`${JSON.stringify({ incomingDecision: completed })}\n`);
-          }).pipe(Effect.ignoreCause);
-        }
-        yield* Effect.sync(() => {
-          options.output.write(serialized);
-        });
+        yield* writeMessage(entry);
       }
     });
 
@@ -373,7 +337,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
           return yield* discardResponseBody(response);
         }
         yield* Stream.runForEach(responsePayloads(response, bridgeError), (payload) =>
-          handleServerPayload(payload, envelope, requestGeneration),
+          handleServerPayload(payload, requestGeneration),
         );
       },
       (effect, _line, envelope) =>
@@ -500,19 +464,12 @@ export async function runAcpMcpCliFastPath(
   if (command === "acp-mcp-bridge") {
     const toolExposure = parseMcpToolExposureMode(process.env.T3_ACP_MCP_TOOL_EXPOSURE);
     await Effect.runPromise(
-      Effect.gen(function* () {
-        const environment = yield* HostProcess.Environment;
-        const incomingDecision = yield* makeIncomingDecisionShadow(
-          environment.T3_INCOMING_DECISION,
-        );
-        yield* runAcpMcpStdioBridge({
-          incomingDecision,
-          endpoint,
-          authorization,
-          ...(toolExposure === undefined ? {} : { toolExposure }),
-          input: process.stdin,
-          output: process.stdout,
-        });
+      runAcpMcpStdioBridge({
+        endpoint,
+        authorization,
+        ...(toolExposure === undefined ? {} : { toolExposure }),
+        input: process.stdin,
+        output: process.stdout,
       }),
     );
     return;

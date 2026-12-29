@@ -60,7 +60,6 @@ These are neither fixes nor plugin support, and they make merges harder. Move ea
 | Managed `gh` for agents, and pull requests by URL without a project remote |                                                                  |
 | Agent links over `ssh://`                                                  |                                                                  |
 | Search in tool output                                                      |                                                                  |
-| Decision model experiment                                                  | Off unless `T3_INCOMING_DECISION` is set.                        |
 
 Migration IDs differ from 68 onwards. See [Merging upstream](./upstream-merges.md#migrations).
 To [archive facts from a closed backup](./fork-adoption.md), use the exporter from Nightly .606.

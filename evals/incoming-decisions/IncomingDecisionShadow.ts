@@ -35,7 +35,7 @@ interface Block {
   readonly start: number;
   readonly end: number;
 }
-export interface ShadowReceipt {
+interface ShadowReceipt {
   readonly status:
     | "disabled"
     | "invalid-config"
@@ -52,7 +52,7 @@ export interface ShadowReceipt {
   readonly elapsedMs: number;
   readonly applied: boolean;
 }
-export class IncomingDecisionShadow extends Context.Service<
+class IncomingDecisionShadow extends Context.Service<
   IncomingDecisionShadow,
   {
     readonly observe: (
