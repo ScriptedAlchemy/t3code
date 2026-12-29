@@ -2421,9 +2421,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const byId = new Map(
             capabilities.providers.map((provider) => [provider.providerInstanceId, provider]),
           );
-          for (const provider of providers.filter(
-            (provider) => provider.enabled && provider.instanceId !== projectDisabledInstanceId,
-          )) {
+          for (const provider of providers) {
             assert.deepEqual(
               byId.get(provider.instanceId)?.models.map((model) => model.id),
               provider.models.map((model) => model.slug),
@@ -2443,9 +2441,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ],
           }));
           const refreshed = yield* service.capabilities(scope);
-          for (const provider of providers.filter(
-            (provider) => provider.enabled && provider.instanceId !== projectDisabledInstanceId,
-          )) {
+          for (const provider of providers) {
             assert.deepEqual(
               refreshed.providers
                 .find((entry) => entry.providerInstanceId === provider.instanceId)
@@ -2471,10 +2467,35 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.deepEqual(entry!.constraints, []);
           }
 
-          assert.isUndefined(byId.get(disabledAntigravityInstanceId));
-          assert.isUndefined(byId.get(disabledWithoutAdapterInstanceId));
-          assert.isUndefined(byId.get(forkOnlyInstanceId));
-          assert.isUndefined(byId.get(projectDisabledInstanceId));
+          const disabled = byId.get(disabledAntigravityInstanceId);
+          assert.isDefined(disabled);
+          assert.isFalse(disabled!.canRunChildTask);
+          assert.isFalse(disabled!.canRunCrossProviderChildTask);
+          assert.deepEqual(disabled!.constraints, ["Provider instance is disabled."]);
+
+          const projectDisabled = byId.get(projectDisabledInstanceId);
+          assert.isDefined(projectDisabled);
+          assert.isFalse(projectDisabled!.canRunChildTask);
+          assert.deepEqual(projectDisabled!.constraints, ["Provider instance is disabled."]);
+
+          const disabledWithoutAdapter = byId.get(disabledWithoutAdapterInstanceId);
+          assert.isDefined(disabledWithoutAdapter);
+          assert.isFalse(disabledWithoutAdapter!.canRunChildTask);
+          assert.isFalse(disabledWithoutAdapter!.canRunCrossProviderChildTask);
+          assert.deepEqual(disabledWithoutAdapter!.constraints, [
+            "No V2 provider adapter is registered.",
+            "Provider instance is disabled.",
+          ]);
+
+          const fork = byId.get(forkOnlyInstanceId);
+          assert.isDefined(fork);
+          assert.isFalse(fork!.canRunChildTask);
+          assert.isFalse(fork!.canRunCrossProviderChildTask);
+          assert.deepEqual(fork!.constraints, [
+            "No V2 provider adapter is registered.",
+            "Driver 'forkOnly' is not registered in this build.",
+            "Provider instance is disabled.",
+          ]);
         }).pipe(
           Effect.provide(
             layerOrchestratorMcp({
@@ -2742,6 +2763,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             requests,
           });
           assert.isUndefined(otherModel.modelGuidance);
+          const signedOut = yield* capabilitiesWith(
+            undefined,
+            false,
+            { enabled: true, entries, requests },
+            catalog.map((provider) =>
+              provider.instanceId === opencodeInstanceId
+                ? { ...provider, auth: { status: "unauthenticated" } }
+                : provider,
+            ),
+          );
+          assert.isFalse(signedOut.providers[1]!.canRunChildTask);
+          assert.isUndefined(signedOut.modelGuidance);
         }),
     );
 
@@ -2876,7 +2909,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     );
   });
 
-  it.effect("hides standalone providers disabled for the caller's project until reenabled", () =>
+  it.effect("says why a provider disabled for the project cannot run a task", () =>
     Effect.gen(function* () {
       const workInstanceId = ProviderInstanceId.make("codex_work");
       const driver = ProviderDriverKind.make("codex");
@@ -2907,10 +2940,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const settings = yield* ServerSettings.ServerSettingsService;
         assert.deepEqual(
-          (yield* service.capabilities(scope)).providers.map(
-            (provider) => provider.providerInstanceId,
-          ),
-          [workInstanceId],
+          (yield* service.capabilities(scope)).providers.map((provider) => [
+            provider.providerInstanceId,
+            provider.canRunChildTask,
+            provider.constraints,
+          ]),
+          [
+            [codexInstanceId, false, ["Provider instance is disabled."]],
+            [workInstanceId, true, []],
+          ],
         );
         yield* settings.updateSettings({
           projectSettingsOverrides: {
@@ -2918,10 +2956,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           },
         });
         assert.deepEqual(
-          (yield* service.capabilities(scope)).providers.map(
-            (provider) => provider.providerInstanceId,
-          ),
-          [codexInstanceId, workInstanceId],
+          (yield* service.capabilities(scope)).providers.map((provider) => [
+            provider.providerInstanceId,
+            provider.canRunChildTask,
+          ]),
+          [
+            [codexInstanceId, true],
+            [workInstanceId, true],
+          ],
         );
       }).pipe(Effect.provide(dependencies));
     }),
