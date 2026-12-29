@@ -76,15 +76,15 @@ import {
   ProviderEnvironmentSection,
   providerSignInKeyRow,
 } from "./ProviderFields.tsx";
+import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
+import { showReason } from "./ProblemRow.tsx";
+import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
+import { ProviderStatusDot } from "./ProviderStatusDot.tsx";
 import {
   ProviderAccount,
   ProviderPreparationRow,
   ProviderSignInKeySection,
 } from "./ProvidersScreen.tsx";
-import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
-import { showReason } from "./ProblemRow.tsx";
-import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
-import { ProviderStatusDot } from "./ProviderStatusDot.tsx";
 import { ProviderUsageAccess } from "./ProviderUsageAccess.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 

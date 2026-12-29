@@ -33,7 +33,8 @@ exists yet.
 ## Reconnecting a paired machine
 
 Keep local network discovery for [address changes](../user/remote-access.md).
-Phones use Bonjour or Android network service discovery. Electron runs a bounded scan through
+The React Native app uses Bonjour or Android network service discovery. The Nitro app has no
+scanner yet, like upstream. Electron runs a bounded scan through
 its desktop bridge. These clients need to find the paired server before they can load a plugin
 from it. Both verify the server through the shared client runtime. Ordinary browsers have no
 native scanner.
@@ -68,6 +69,8 @@ native scanner.
 | Settings                     | Saving a project no longer undoes a change made at the same moment.                                                                               |
 | OpenCode                     | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                              |
 | Failed checks                | `ci_logs` shows the error instead of the end of a long log.                                                                                       |
+| Access changes               | Merge back and Disconnect are no longer offered after access is revoked.                                                                          |
+| Nitro settings               | VoiceOver and TalkBack read rows as buttons and name text fields. After an error, the field you were typing in stays above the keyboard.          |
 
 TLA-ts models cover the steering, Stop and restart rules.
 
@@ -76,6 +79,14 @@ hides them. Upstream’s `incompletePlatforms` cannot replace `iosDiscoveryIncom
 simulators that the hub did list.
 
 Both iOS clients already match [upstream’s socket fix](https://github.com/pingdotgg/t3code/pull/58868). Keep the Rstest import when merging that change.
+
+## Nitro client
+
+`apps/mobile-nitro` follows upstream. It differs only for the plugin screens, thread policies and
+provider connections, the fixes above, one-time secret approval and the Rstest setup. Neither
+upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `T3UIKit` has
+`setAccessibility` for that. Remove it once the renderer supports names and roles. Do not commit the
+`Package.resolved` that Xcode writes into the project.
 
 ## Other exceptions
 

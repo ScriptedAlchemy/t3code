@@ -35,7 +35,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
@@ -45,7 +45,7 @@ import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens.
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { confirmAlert } from "../../ui/uikit.ts";
+import { confirmAlert, revealFocusedInput } from "../../ui/uikit.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
 
@@ -112,25 +112,31 @@ function ScreenBody(props: {
   const data = AsyncResult.getOrElse(result, () => null);
   // The last answer stays up while the next one loads. Its inputs are uncontrolled, so each answer
   // gets new ones, unless it asks to correct the text they already show.
-  const [answered, setAnswered] = useState<PluginScreenAnswer & { readonly answer: number }>();
+  const [answered, setAnswered] = useState<
+    PluginScreenAnswer & { readonly answer: number; readonly correction: boolean }
+  >();
   if (data && data !== answered?.view) {
     // While it reads on, the user can already type the next search.
     const typing = answered?.view.continues !== undefined;
-    const keepsInputs =
-      typing ||
-      (answered !== undefined && pluginScreenAsksForCorrection(answered.view, inputs, data));
+    const correction =
+      !typing &&
+      answered !== undefined &&
+      pluginScreenAsksForCorrection(answered.view, inputs, data);
     setAnswered({
       view: data,
       parameters,
       locale,
-      answer: (answered?.answer ?? 0) + (keepsInputs ? 0 : 1),
+      answer: (answered?.answer ?? 0) + (typing || correction ? 0 : 1),
+      correction,
     });
     if (!typing) setInputs({});
   }
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(params.environmentId));
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<PluginScreenOutcome | null>(null);
-  const run = async (change: PluginScreenChange) => {
+  /** The section whose button ran the last command. */
+  const [ranIn, setRanIn] = useState<number | null>(null);
+  const run = async (change: PluginScreenChange, section: number | null = null) => {
     setRunning(true);
     const settled = await runAtomCommand(
       appAtomRegistry,
@@ -141,6 +147,7 @@ function ScreenBody(props: {
     setRunning(false);
     if (settled._tag === "Failure") return;
     setOutcome(settled.value);
+    setRanIn(section);
     if (settled.value.status === "failed") return;
     // New inputs even when the plugin answers as before, since these keep what was typed.
     setAnswered((current) => current && { ...current, answer: current.answer + 1 });
@@ -148,6 +155,12 @@ function ScreenBody(props: {
     if (settled.value.close && navigation.isFocused() && navigation.canGoBack())
       navigation.goBack();
   };
+  const failure = outcome?.status === "failed" ? outcome : null;
+  const correction = answered?.correction === true ? answered : null;
+  // What went wrong is shown above the field to correct, and pushes it down.
+  useEffect(() => {
+    if (failure !== null || correction !== null) revealFocusedInput();
+  }, [failure, correction]);
   const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(params.environmentId, screen));
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
   const closing = outcome?.status === "done" && outcome.close === true;
@@ -175,7 +188,23 @@ function ScreenBody(props: {
   };
   const change = (id: string, value: string | boolean) =>
     setInputs((current) => ({ ...current, [id]: value }));
-  const item = (view: PluginScreenView, entry: PluginScreenItem, index: number) => {
+  const failureNote =
+    failure === null ? null : (
+      <Note key="failure" tone="danger">
+        {errorDisplayMessage(failure, m) ?? failure.message}
+      </Note>
+    );
+  // Beside the fields it is about, so both fit above the keyboard.
+  const failedSection =
+    failure !== null && unanswered === null && ranIn !== null && shown?.view.sections[ranIn]
+      ? ranIn
+      : null;
+  const item = (
+    view: PluginScreenView,
+    entry: PluginScreenItem,
+    index: number,
+    section: number,
+  ) => {
     switch (entry.kind) {
       case "text":
         return (
@@ -210,7 +239,8 @@ function ScreenBody(props: {
             key={entry.id}
             label={entry.label}
             {...(entry.placeholder === undefined ? {} : { placeholder: entry.placeholder })}
-            defaultValue={entry.value}
+            // The list draws the field again after it was scrolled away.
+            defaultValue={String(inputs[entry.id] ?? entry.value)}
             onChange={(text) => change(entry.id, text)}
           />
         );
@@ -266,7 +296,7 @@ function ScreenBody(props: {
               destructive: confirm.destructive === true,
             }))
           )
-            await run(change);
+            await run(change, section);
         };
         return (
           <ActionRow
@@ -287,7 +317,7 @@ function ScreenBody(props: {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar itemStyle="standard" title={{ text: shown?.view.title ?? screen.title }} />
-      <SettingsPage>
+      <SettingsPage lazy>
         {unanswered !== null ? (
           <GroupedSection
             key="unanswered"
@@ -303,11 +333,9 @@ function ScreenBody(props: {
           </GroupedSection>
         ) : outcome === null ? null : outcome.status === "done" ? (
           <Note key="outcome">{outcome.message ?? m(msg("Saved."))}</Note>
-        ) : (
-          <Note key="outcome" tone="danger">
-            {errorDisplayMessage(outcome, m) ?? outcome.message}
-          </Note>
-        )}
+        ) : failedSection === null ? (
+          failureNote
+        ) : null}
         {problem === null ? null : (
           <GroupedSection key="problem" problem={problem}>
             <ActionRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
@@ -318,7 +346,8 @@ function ScreenBody(props: {
             <Note key="loading">{m(msg("Loading…"))}</Note>
           ) : null
         ) : (
-          shown.view.sections.map((section, index) => (
+          shown.view.sections.flatMap((section, index) => [
+            index === failedSection ? failureNote : null,
             <GroupedSection
               // oxlint-disable-next-line react/no-array-index-key -- A new answer replaces every section; none moves.
               key={`${shown.answer}:${index}`}
@@ -326,9 +355,9 @@ function ScreenBody(props: {
               {...(section.title === undefined ? {} : { title: section.title })}
               {...(section.footer === undefined ? {} : { footer: section.footer })}
             >
-              {section.items.map((entry, position) => item(shown.view, entry, position))}
-            </GroupedSection>
-          ))
+              {section.items.map((entry, position) => item(shown.view, entry, position, index))}
+            </GroupedSection>,
+          ])
         )}
         {reading ? (
           <GroupedSection key="reading">
