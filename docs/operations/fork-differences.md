@@ -66,6 +66,7 @@ native scanner.
 | SQLite                       | Short commands no longer exit with code 13 while the database closes.                                                                             |
 | Device discovery             | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                       |
 | Device sessions              | If the device list still shows the preboot ID, `device_open` returns the device ID from the opened session.                                       |
+| Side questions on phones     | Closing the app while a side question is being sent no longer loses it. It comes back above newer text, so it stays private.                      |
 | iOS menus                    | A removed or reordered row no longer runs its neighbour.                                                                                          |
 | Settings                     | Saving a project no longer undoes a change made at the same moment.                                                                               |
 | OpenCode                     | The T3 tools stay connected when credentials change, and answers stored in `session_part` are found.                                              |
@@ -73,7 +74,7 @@ native scanner.
 | Access changes               | Merge back and Disconnect are no longer offered after access is revoked.                                                                          |
 | Nitro settings               | VoiceOver and TalkBack read rows as buttons and name text fields. After an error, the field you were typing in stays above the keyboard.          |
 
-TLA-ts models cover the steering, Stop and restart rules.
+TLA-ts models cover the steering, Stop, restart and side question rules.
 
 Keep the device discovery fix until `expo-device-hub` lists simulators that were never used. Version 0.26.1
 hides them. Upstream’s `incompletePlatforms` cannot replace `iosDiscoveryIncomplete`: it drops the
@@ -93,7 +94,6 @@ upstream nor `nitro-ui-renderer` 0.8.0 lets a view take an accessible name, so `
 
 Keep these host responsibilities when taking upstream changes.
 
-- Mobile keeps unsent side questions and their attachments across a restart. Restore them only for the same user and thread.
 - Secret approval covers one use, including a browser field fill. Do not cache the grant for 24 hours.
 - Separate Codex homes isolate provider settings and native Computer Use on the execution Mac.
 - Agents can use managed GitHub tooling and open a pull request by URL in a project without a remote.
@@ -112,13 +112,18 @@ The composer and linked items panel use upstream controls. Keep the plugin slots
 and operator activity markers when updating those controls. A provider's interaction mode still
 applies to plugin requests and saved mobile drafts. Keep ordinary thread search and paged reads
 available to plugin skills such as pstack recall. Database maintenance and copying clear the old
-tool output index for compatibility with older releases.
+tool output index for compatibility with older releases. The Tool output search plugin replaces
+that search and keeps its own index.
 
 The context meter and the follow-up actions for a proposed plan are plugins. They read the thread
 and start turns through `useComposerThreadHost.ts`. `PluginOfferNotice.ts` offers them to people who
 had these features on. Remove it, with the retired `contextWindowMeterEnabled` setting, once
 upgrades from builds with the old features end. Plan mode itself is still in the core, although
 upstream removed it.
+
+Phones cannot load a plugin's code, so the side question fix stays in both apps. Upstream clears the
+saved draft before the send has an answer. `legacy-side-questions.ts` converts the questions that
+nightlies before 2026-12-29 saved in their own format. Remove it once no such install is left.
 
 Migration IDs differ from 68 onwards. See [Merging upstream](./upstream-merges.md#migrations).
 To [archive facts from a closed backup](./fork-adoption.md), use the exporter from Nightly .606.

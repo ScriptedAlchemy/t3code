@@ -5749,7 +5749,6 @@
   "d73ffe0a484114e2": ["Un mensaje en cola no puede pasar a un chat lateral. Quita ", ["side"], " o ", ["btw"], " para guardarlo."],
   "bec1ad1f8e0c8823": "Tu edición sigue en el cuadro de mensaje.",
   "13e193600720c760": "Chat lateral no iniciado",
-  "81a6721028d4c921": "Pon /side al principio de una línea para preguntar en privado, o quítalo para enviar esto al hilo principal.",
   "41eefa9664feb838": "Haz una pregunta aparte",
   "a2d531704cf91055": ["Escribe la pregunta después de ", ["command"], " y envíala."],
   "52149553c01146a9": ["Primero inicia un hilo de ", ["provider"]],

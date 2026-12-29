@@ -5519,7 +5519,6 @@
   "d73ffe0a484114e2": ["Ett köat meddelande kan inte flyttas till en sidochatt. Ta bort ", ["side"], " eller ", ["btw"], " för att spara det."],
   "bec1ad1f8e0c8823": "Din redigering finns kvar i inmatningsfältet.",
   "13e193600720c760": "Sidochatten startades inte",
-  "81a6721028d4c921": "Skriv /side i början av en rad för att fråga privat, eller ta bort det för att skicka det här till huvudtråden.",
   "41eefa9664feb838": "Ställ en sidofråga",
   "a2d531704cf91055": ["Skriv frågan efter ", ["command"], " och skicka den sedan."],
   "52149553c01146a9": ["Starta en ", ["provider"], "-tråd först"],

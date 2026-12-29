@@ -5777,7 +5777,6 @@
   "d73ffe0a484114e2": ["Un message en file d’attente ne peut pas passer dans une discussion annexe. Retirez ", ["side"], " ou ", ["btw"], " pour l’enregistrer."],
   "bec1ad1f8e0c8823": "Votre modification est toujours dans la zone de saisie.",
   "13e193600720c760": "Discussion annexe non démarrée",
-  "81a6721028d4c921": "Placez /side au début d’une ligne pour poser une question en privé, ou retirez-le pour envoyer ce message au fil principal.",
   "41eefa9664feb838": "Poser une question annexe",
   "a2d531704cf91055": ["Tapez la question après ", ["command"], ", puis envoyez-la."],
   "52149553c01146a9": ["Démarrez d’abord un fil ", ["provider"]],
