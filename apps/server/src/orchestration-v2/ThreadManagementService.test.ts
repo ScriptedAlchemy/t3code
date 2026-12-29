@@ -772,6 +772,7 @@ const promotedMessage = Effect.gen(function* () {
     sink,
     now,
     active,
+    steer,
     wait,
     retry,
     requeue,
@@ -841,6 +842,66 @@ it.effect(
       expect(waited.run?.id).toBe(retry.id);
       expect(waited.resultRun?.id).toBe(retry.id);
     }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([{ read: true }, { read: false }])(
+  "a restart reports a steer as unconfirmed only when its provider has no record of it ($read)",
+  ({ read }) =>
+    Effect.gen(function* () {
+      const { sink, now, active, steer } = yield* promotedMessage;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const providerThread = makeProviderThread(
+        active.threadId,
+        ProviderThreadId.make("provider-thread:cut"),
+        now,
+      );
+      yield* sink.write({
+        commandId: CommandId.make("command:runtime-reconcile:cut"),
+        events: [
+          providerThreadUpdatedEvent("cut-provider-thread", providerThread),
+          turnItemUpdatedEvent("cut-steer", {
+            ...steer,
+            providerThreadId: providerThread.id,
+            providerTurnId: ProviderTurnId.make("turn:cut"),
+          }),
+          runEvent("cut", "run.updated", {
+            ...active,
+            providerThreadId: providerThread.id,
+            status: "cancelled",
+            completedAt: now,
+          }),
+        ],
+      });
+
+      yield* orchestrator.recoverDelegatedTasks;
+
+      const { runs, turnItems } = yield* orchestrator.getThreadProjection(active.threadId);
+      // This fork never sends an unconfirmed steer again.
+      expect(runs.filter((run) => run.queueHeld === true)).toHaveLength(0);
+      expect(turnItems.find((item) => item.id === steer.id)).toMatchObject({
+        runId: active.id,
+        status: read ? "completed" : "cancelled",
+      });
+      expect(turnItems.filter((item) => item.type === "system_notice")).toHaveLength(read ? 0 : 1);
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          adapters: [
+            {
+              ...makeStubAdapter(codexInstanceId),
+              readSteers: ({ steers }) =>
+                Effect.succeed(
+                  read
+                    ? steers.flatMap((steer) =>
+                        steer.providerTurnId === "turn:cut" ? [steer.messageId] : [],
+                      )
+                    : [],
+                ),
+            },
+          ],
+        }),
+      ),
+    ),
 );
 
 it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>

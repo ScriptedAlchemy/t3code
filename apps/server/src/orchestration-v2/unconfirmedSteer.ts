@@ -1,7 +1,11 @@
 import { UNCONFIRMED_DELIVERY_TITLES } from "@t3tools/shared/orchestrationV2Timeline";
-import { type MessageId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { type MessageId, type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import type { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 
 type Steer = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 
@@ -109,3 +113,34 @@ const unconfirmedSteerNotice = (
   completedAt: input.now,
   updatedAt: input.now,
 });
+
+/** Whether the provider's own record shows it read the steer. False when it cannot tell. */
+export const recordedAsRead = Effect.fn("unconfirmedSteer.recordedAsRead")(
+  function* (
+    services: {
+      readonly adapters: ProviderAdapterRegistryV2["Service"];
+      readonly projections: ProjectionStoreV2["Service"];
+    },
+    threadId: ThreadId,
+    item: OrchestrationV2TurnItem,
+    messageId: MessageId,
+  ) {
+    // The item names the turn of the latest steer; the outbox lookup returns the first one.
+    const { providerTurnId } = item;
+    if (providerTurnId === null) return false;
+    const { thread, providerThreads } = yield* services.projections.getThreadRecords(threadId, [
+      "providerThreads",
+    ]);
+    const providerThread = providerThreads.find(({ id }) => id === item.providerThreadId);
+    if (providerThread === undefined) return false;
+    const adapter = yield* services.adapters.get(providerThread.providerInstanceId);
+    if (adapter.readSteers === undefined) return false;
+    const read = yield* adapter.readSteers({
+      cwd: thread.worktreePath,
+      providerThread,
+      steers: [{ providerTurnId, messageId }],
+    });
+    return read.includes(messageId);
+  },
+  Effect.orElseSucceed(() => false),
+);
