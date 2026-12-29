@@ -56,7 +56,9 @@ native scanner.
 | Rewind                       | A rewind changes the conversation that holds the target and keeps thread order.                                                                   |
 | Worktree cleanup             | A worktree stays while its reflog has commits that no branch or tag holds.                                                                        |
 | Shared worktrees             | A branch switch no longer reorders threads.                                                                                                       |
-| Browser preview              | One session cannot remove or inherit the binding of another.                                                                                      |
+| Browser preview              | One session cannot remove or inherit the binding of another. A `tabId` in a script result does not change the agent’s tab.                        |
+| Browser history              | An address typed in a preview is saved only if its page was shown.                                                                                |
+| Preview servers              | On macOS, stopping a server that an agent started in a pipeline still finds the agent’s command.                                                  |
 | Desktop start                | Another app on the same port cannot receive the desktop token.                                                                                    |
 | SQLite                       | Short commands no longer exit with code 13 while the database closes.                                                                             |
 | Device discovery             | Local and SSH Macs list new iOS simulators even before first use. A failed simulator lookup leaves other devices available.                       |
@@ -67,6 +69,10 @@ native scanner.
 | Failed checks                | `ci_logs` shows the error instead of the end of a long log.                                                                                       |
 
 TLA-ts models cover the steering, Stop and restart rules.
+
+Keep the device discovery fix until `expo-device-hub` lists simulators that were never used. Version 0.26.1
+hides them. Upstream’s `incompletePlatforms` cannot replace `iosDiscoveryIncomplete`: it drops the
+simulators that the hub did list.
 
 Both iOS clients already match [upstream’s socket fix](https://github.com/pingdotgg/t3code/pull/58868). Keep the Rstest import when merging that change.
 

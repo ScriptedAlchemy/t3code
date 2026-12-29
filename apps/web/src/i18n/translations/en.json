@@ -1,5 +1,6 @@
 {
   "1f02c6099b718001": "Search the project's current checkout.",
+  "3a467d9d088f83f8": "The Android device list may be incomplete. Check the device host and try again.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",
@@ -12223,7 +12224,6 @@
   "ea77097dfb4735fe": "Code explorer",
   "1d636c9e8d8b6823": "Static callers and callees around a symbol, read from this checkout's code index.",
   "5bff7662be1c7a67": "Opening code explorer…",
-  "91dfbd10157dd3cd": ["The ", ["platform"], " device list may be incomplete. Check the device host and try again."],
   "a34b2e00ca43cc15": "External history",
   "3c8194df76d830f4": "Allow external history search",
   "60bb1bd23ab6a2a2": "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",

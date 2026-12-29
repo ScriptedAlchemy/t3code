@@ -1,5 +1,6 @@
 {
   "1f02c6099b718001": "Pesquise na cópia de trabalho atual do projeto.",
+  "3a467d9d088f83f8": "A lista de dispositivos Android pode estar incompleta. Verifique o host de dispositivos e tente novamente.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",
@@ -12722,7 +12723,6 @@
   "ea77097dfb4735fe": "Explorador de código",
   "1d636c9e8d8b6823": "Funções chamadoras e chamadas estáticas ao redor de um símbolo, lidas do índice de código desta cópia de trabalho.",
   "5bff7662be1c7a67": "Abrindo o explorador de código…",
-  "91dfbd10157dd3cd": ["A lista de dispositivos ", ["platform"], " pode estar incompleta. Verifique o host de dispositivos e tente novamente."],
   "a34b2e00ca43cc15": "Histórico externo",
   "3c8194df76d830f4": "Permitir a busca no histórico externo",
   "60bb1bd23ab6a2a2": "Disponibiliza estas fontes aos clientes conectados a este ambiente e aos agentes com acesso às threads. Os arquivos de origem permanecem nos locais atuais.",

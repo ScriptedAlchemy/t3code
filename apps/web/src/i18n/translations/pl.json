@@ -1,5 +1,6 @@
 {
   "1f02c6099b718001": "Przeszukaj aktualną kopię roboczą projektu.",
+  "3a467d9d088f83f8": "Lista urządzeń Android może być niekompletna. Sprawdź hosta urządzeń i spróbuj ponownie.",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
   "86e2b95d33827ca8": "Ustawienia głosu",
   "fb3692e31c480e22": "Nagraj dźwięk",
@@ -13586,7 +13587,6 @@
   "ea77097dfb4735fe": "Eksplorator kodu",
   "1d636c9e8d8b6823": "Statyczni wywołujący i wywoływane wokół symbolu, odczytane z indeksu kodu tego checkoutu.",
   "5bff7662be1c7a67": "Otwieranie eksploratora kodu…",
-  "91dfbd10157dd3cd": ["Lista urządzeń ", ["platform"], " może być niekompletna. Sprawdź hosta urządzeń i spróbuj ponownie."],
   "a34b2e00ca43cc15": "Historia zewnętrzna",
   "3c8194df76d830f4": "Zezwalaj na wyszukiwanie w historii zewnętrznej",
   "60bb1bd23ab6a2a2": "Udostępnia te źródła klientom połączonym z tym środowiskiem oraz agentom z dostępem do wątków. Pliki źródłowe pozostają na swoich miejscach.",

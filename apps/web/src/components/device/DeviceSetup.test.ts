@@ -1,7 +1,7 @@
 import type { DeviceServiceState } from "@t3tools/contracts/device";
 import { describe, expect, it } from "@rstest/core";
 
-import { deviceHubReadiness, platformSetupStatus } from "./DeviceSetup";
+import { deviceHubReadiness, incompleteListings, platformSetupStatus } from "./DeviceSetup";
 
 const deviceState = (overrides: Partial<DeviceServiceState> = {}): DeviceServiceState => ({
   hosts: [
@@ -73,11 +73,19 @@ describe("device setup guidance", () => {
     expect(platformSetupStatus(state, "android").ready).toBe(false);
   });
 
+  it("offers a retry for each platform whose list is incomplete", () => {
+    expect(incompleteListings({ status: "ready", iosDiscoveryIncomplete: true })).toEqual(["ios"]);
+    const state = deviceState({
+      hostStatuses: { local: { status: "ready", incompletePlatforms: ["android"] } },
+    });
+    expect(platformSetupStatus(state, "android").message).toContain("may be incomplete");
+  });
+
   it("waits for complete iOS discovery before advising installation of a runtime", () => {
     const state = deviceState({
       hostStatuses: { local: { status: "ready", iosDiscoveryIncomplete: true } },
     });
-    expect(platformSetupStatus(state, "ios").message).toContain("may be incomplete");
+    expect(platformSetupStatus(state, "ios").message).toContain("discovery reported a problem");
     expect(platformSetupStatus(state, "android").message).toContain("Device Manager");
     expect(platformSetupStatus({ ...state, hostStatuses: {} }, "ios").message).toContain(
       "Xcode Settings",

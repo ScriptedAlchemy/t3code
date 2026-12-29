@@ -36,7 +36,8 @@ export const incompleteListings = (
     (platform) =>
       status?.status === "ready" &&
       (status.incompletePlatforms?.includes(platform) ||
-        (platform === "android" && status.androidDiscoveryIncomplete === true)),
+        (platform === "ios" ? status.iosDiscoveryIncomplete : status.androidDiscoveryIncomplete) ===
+          true),
   );
 
 export const isAndroidDiscoveryUncertain = (state: DeviceServiceState) =>
@@ -99,18 +100,11 @@ export function platformSetupStatus(
   resolve: MessageResolver = mSource,
 ) {
   const hasDevices = state.devices.some((device) => device.platform === platform);
-  const discoveryIncomplete = Object.values(state.hostStatuses).some(
-    (status) =>
-      status.status === "ready" &&
-      (platform === "ios" ? status.iosDiscoveryIncomplete : status.androidDiscoveryIncomplete),
-  );
-  if (!hasDevices && discoveryIncomplete) {
+  if (platform === "android" && !hasDevices && isAndroidDiscoveryUncertain(state)) {
     return {
       ready: false,
       message: resolve(
-        msg`The ${{
-          platform: platformName(platform),
-        }} device list may be incomplete. Check the device host and try again.`,
+        msg("The Android device list may be incomplete. Check the device host and try again."),
       ),
     };
   }
@@ -137,9 +131,7 @@ export function platformSetupStatus(
   );
   if (readyHosts.length > 0 && !hasDevices) {
     if (
-      readyHosts.some((host) =>
-        state.hostStatuses[host.id]?.incompletePlatforms?.includes(platform),
-      )
+      readyHosts.some((host) => incompleteListings(state.hostStatuses[host.id]).includes(platform))
     ) {
       return {
         ready: false,
