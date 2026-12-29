@@ -181,8 +181,7 @@ jobs:
         run: vp exec rslib build --config rslib.node.config.ts
       - name: Expose the installed pnpm
         run: |
-          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
-          vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
+          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
           echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
           "$vp_pnpm_bin/pnpm" --version
       - name: Restore prepared iOS dev clients
@@ -303,8 +302,7 @@ jobs:
         run: vp exec rslib build --config rslib.node.config.ts
       - name: Expose the installed pnpm
         run: |
-          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
-          vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
+          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
           echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
           "$vp_pnpm_bin/pnpm" --version
       - name: Setup Java
