@@ -261,11 +261,11 @@ const stores = Layer.mergeAll(
 const check = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v3/c6467f2b4ddd/";
-  const pin = "c6467f2b4ddd873739f402d65275c016d41f498dc74530a62b81b5e4c102e37a";
+  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v4/51bb302f3d37/";
+  const pin = "51bb302f3d37a8938d275debf83e7f93551c0f6362e60ae9460874d198c84dae";
   const priorDist =
-    "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
-  const priorPin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
+    "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v3/c6467f2b4ddd/";
+  const priorPin = "c6467f2b4ddd873739f402d65275c016d41f498dc74530a62b81b5e4c102e37a";
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
     const unsupported = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
@@ -304,7 +304,7 @@ const check = Effect.gen(function* () {
   yield* fs.copyFile(path.join(store, "locks", priorPin + ".json"), manifest);
   yield* installer.enable(previous, priorPin);
   const prior = yield* readFeatureInstallation(root);
-  NodeAssert.equal(prior?.selection.plugins[0]?.release.releaseId, "peekaboo-v2");
+  NodeAssert.equal(prior?.selection.plugins[0]?.release.releaseId, "peekaboo-v3");
   yield* installer.stage(dist, pin);
   NodeAssert.equal((yield* installer.status())?.lockSha256, priorPin);
   NodeAssert.equal((yield* installer.enable(dist, pin)).lockSha256, pin);
@@ -870,7 +870,7 @@ const check = Effect.gen(function* () {
     const accessFile = path.join(root, PEEKABOO_ACCESS_FILE);
     const savedGrant = yield* encodeGrant(granted);
     yield* fs.writeFileString(accessFile, savedGrant);
-    // Roll back with every v2 source gone. Only the copy saved by the upgrade is left.
+    // Roll back with every prior source gone. Only the copy saved by the upgrade is left.
     yield* fs.remove(previous, { recursive: true });
     yield* fs.remove(staging, { recursive: true });
     const saved = ({ companions, canRollback }: FeatureCompanionManagementResult) => ({
@@ -883,7 +883,7 @@ const check = Effect.gen(function* () {
     });
     NodeAssert.deepEqual(
       saved(yield* PeekabooAccess.manageCompanions({ action: "rollback" }, companions)),
-      companion("peekaboo-v2", priorPin),
+      companion("peekaboo-v3", priorPin),
     );
     NodeAssert.equal(access.current(), granted);
     NodeAssert.equal(yield* fs.readFileString(accessFile), savedGrant);
