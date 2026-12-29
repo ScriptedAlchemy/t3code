@@ -191,7 +191,7 @@ describe("IssueDetailPanel", () => {
     );
   });
 
-  it("leaves focus alone when it moved elsewhere while the title saved", async () => {
+  it("leaves focus and a newly opened editor alone when the title finishes saving", async () => {
     setComments([]);
     const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockClear().mockImplementationOnce(() => saved.promise);
@@ -222,6 +222,19 @@ describe("IssueDetailPanel", () => {
     await act(async () => saved.resolve(AsyncResult.success(undefined)));
     await expect.element(input).not.toBeAttached();
     await expect.element(editDescriptionButton).toBeFocused();
+
+    // An editor opened after the save was sent stays open, even for the same field.
+    const savedAgain = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update.mockImplementationOnce(() => savedAgain.promise);
+    await page.getByRole("button", { name: "Edit title" }).click();
+    await typeKeys(input, " again");
+    await pressKeys("{Enter}");
+    await editDescriptionButton.click();
+    await page.getByRole("button", { name: "Edit title" }).click();
+    await expect.element(input).toBeDisabled();
+    await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
+    await expect.element(input).toBeEnabled();
+    await expect.element(input).toHaveValue("Something is broken again");
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
