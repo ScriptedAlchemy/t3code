@@ -283,7 +283,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`plugin updates`,
     msg({ context: "settings search keyword" })`plugin model use`,
     msg({ context: "settings search keyword" })`daily limit`,
-    msg({ context: "settings search keyword" })`pstack`,
     msg({ context: "settings search keyword" })`skills library`,
     msg({ context: "settings search keyword" })`shared skills`,
   ],

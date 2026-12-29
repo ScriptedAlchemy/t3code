@@ -13,10 +13,17 @@
 - The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
 
 [pstack](../user/plugins.md#restore-pstack-after-an-update) owns its skills, roles and project note migration.
-The host applies a saved opt-out before loading any plugin. Keep that check on desktop launch,
-backend restart and rollback until upgrades from bundled pstack end. When the selection lock
-is busy, the host keeps pstack off in memory and retries the write on the next start. An
-unreadable selection still prevents loading any of its plugins.
+The host applies a saved opt-out before loading any plugin, on desktop launch, backend restart
+and rollback. When the selection lock is busy, the host keeps pstack off in memory and retries
+the write on the next start. An unreadable selection still prevents loading any of its plugins.
+
+The opt-out cannot move into the plugin. A plugin cannot read host settings, and an update can
+start with a pstack release that predates any such rule. Nightly .452 was the first without
+bundled pstack, but the old `pstackEnabled` switch still turned the plugin off through Nightly
+.531. Updates go straight to the newest Nightly, so an install that skips versions can still
+bring that setting. Remove the check only once T3 Code refuses direct updates from Nightlies
+older than .587, the first that keeps the opt-out through a failed migration. No such limit
+exists yet.
 
 ## Reconnecting a paired machine
 
