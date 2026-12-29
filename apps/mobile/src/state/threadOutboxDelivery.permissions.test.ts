@@ -73,6 +73,7 @@ const state = rs.hoisted(() => ({
 rs.mock("./atom-registry", () => atomRegistry);
 rs.mock("react-native", () => ({ Alert: { alert: rs.fn() } }));
 rs.mock("../components/ui/Dialog", () => ({ alert: rs.fn(), confirm: state.pendingTaskConfirm }));
+rs.mock("../features/voice-input/VoiceInputProvider", () => ({ voiceInputAtom: {} }));
 rs.mock("./shell", () => ({ environmentShell: {} }));
 rs.mock("./session", () => {
   const { Atom } = effectReactivity;
