@@ -532,7 +532,7 @@ describe("CursorTextGeneration", () => {
         stdout: () => Sink.forEach((frame) => Queue.offer(replies, JSON.parse(String(frame)))),
         stderr: () => Sink.drain,
       });
-      yield* runCursorSdkWorkerWithStdio().pipe(
+      const worker = yield* runCursorSdkWorkerWithStdio().pipe(
         Effect.provideService(Stdio.Stdio, stdio),
         Effect.forkScoped,
       );
@@ -565,11 +565,25 @@ describe("CursorTextGeneration", () => {
       expect(responses).toContainEqual(expect.objectContaining({ id: 1, ok: false }));
       expect(cursorSdkMock.close).toHaveBeenCalledTimes(1);
 
-      cursorSdkMock.prompt.mockResolvedValueOnce(featureResult);
+      const cancel = (id: number, textGenerateId: number) =>
+        encodeWorkerFrame({ id, type: "cancelTextGenerate", textGenerateId }).slice(0, -1);
       yield* start(4);
       expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 4 });
-      yield* Queue.offer(requests, approve(5, 4, "approved") + approve(6, 4, "duplicate"));
-      expect(yield* Queue.takeN(replies, 3)).toContainEqual({
+      yield* start(7);
+      expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 7 });
+
+      // Drain a peer through SDK completion before finishing the cancellation line.
+      cursorSdkMock.prompt.mockResolvedValueOnce(featureResult);
+      yield* Queue.offer(
+        requests,
+        approve(8, 7, "split") +
+          approve(5, 4, "approved") +
+          approve(6, 4, "duplicate") +
+          cancel(9, 7),
+      );
+      const peer = yield* Queue.takeN(replies, 4);
+      expect(peer).toContainEqual(expect.objectContaining({ id: 8, ok: true }));
+      expect(peer).toContainEqual({
         type: "response",
         id: 4,
         ok: true,
@@ -577,6 +591,24 @@ describe("CursorTextGeneration", () => {
       });
       expect(cursorSdkMock.send).toHaveBeenCalledTimes(1);
       expect(cursorSdkMock.send.mock.calls[0]?.[0]).toBe("approved");
+      yield* Queue.offer(requests, "\n");
+      const cancelled = yield* Queue.takeN(replies, 2);
+      expect(cancelled).toContainEqual(expect.objectContaining({ id: 7, ok: false }));
+      expect(cancelled).toContainEqual(expect.objectContaining({ id: 9, ok: true }));
+      expect(cursorSdkMock.send).toHaveBeenCalledTimes(1);
+
+      // A malformed continuation invalidates the tentative cancellation.
+      yield* start(11);
+      expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 11 });
+      yield* Queue.offer(requests, approve(12, 11, "intact") + cancel(13, 11));
+      expect(yield* Queue.take(replies)).toMatchObject({ id: 12, ok: true });
+      yield* Queue.offer(requests, "invalid\n");
+      expect(yield* Queue.take(replies)).toMatchObject({ id: 11, ok: true });
+      expect(cursorSdkMock.send.mock.calls[1]?.[0]).toBe("intact");
+
+      yield* Queue.offer(requests, encodeWorkerFrame({ id: 10, type: "close" }));
+      expect(yield* Queue.take(replies)).toMatchObject({ id: 10, ok: true });
+      yield* Fiber.join(worker);
     }).pipe(Effect.provide(layerTest)),
   );
 

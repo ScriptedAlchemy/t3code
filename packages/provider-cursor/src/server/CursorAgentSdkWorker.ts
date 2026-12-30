@@ -28,6 +28,30 @@ import { runCursorTextGenerationInProcess } from "./textGeneration.ts";
 
 const CLOSE_GRACE = Duration.seconds(3);
 
+// Only the parent encoder's complete cancellation object can hold an approval.
+// The line decoder still decides whether the frame is valid once its delimiter arrives.
+function pendingCancellation(chunk: string): number | undefined {
+  const end = Math.max(chunk.lastIndexOf("\n"), chunk.lastIndexOf("\r"));
+  if (end < 0) return;
+  const tail = chunk.slice(end + 1);
+  if (!tail.endsWith("}") || !tail.includes('"cancelTextGenerate"')) return;
+  try {
+    const frame = decodeWorkerFrame(tail) as CursorWorkerRequest;
+    if (
+      frame.type === "cancelTextGenerate" &&
+      Number.isSafeInteger(frame.id) &&
+      Number.isSafeInteger(frame.textGenerateId) &&
+      Object.keys(frame).length === 3 &&
+      encodeWorkerFrame(frame) === tail + "\n"
+    ) {
+      return frame.textGenerateId;
+    }
+  } catch {
+    // A partial frame cannot gate another request.
+  }
+  return;
+}
+
 function toRunnerFailure(method: string, cause: unknown): SerializedRunnerFailure {
   if (CursorAgentSdk.isCursorAgentSdkRunnerError(cause)) {
     return {
@@ -153,6 +177,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   // Untraced: dispatches one decoded worker request; inner runner operations carry spans.
   const handleRequest = Effect.fnUntraced(function* (
     req: CursorWorkerRequest,
+    waitForLine: Effect.Effect<void>,
   ): Effect.fn.Return<void> {
     if (shuttingDown && req.type !== "close") {
       writeMessage({
@@ -543,7 +568,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       case "approveTextGenerate": {
         const generation = textGenerations.get(req.textGenerateId);
         if (generation && !generation.cancelled) {
-          yield* Deferred.succeed(generation.approval, req.prompt);
+          yield* Deferred.completeWith(generation.approval, Effect.as(waitForLine, req.prompt));
         }
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
         return;
@@ -589,6 +614,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     }
   });
 
+  let pending: { id: number; ready: Deferred.Deferred<void> } | undefined;
   const dispatchLine = (line: string): Effect.Effect<void> => {
     if (line.trim().length === 0) return Effect.void;
     let parsed: CursorWorkerRequest;
@@ -597,7 +623,11 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     } catch (cause) {
       return Effect.logWarning("Invalid Cursor SDK worker frame.", { cause });
     }
-    return handleRequest(parsed).pipe(
+    const waitForLine =
+      parsed.type === "approveTextGenerate" && pending && pending.id === parsed.textGenerateId
+        ? Deferred.await(pending.ready)
+        : Effect.void;
+    return handleRequest(parsed, waitForLine).pipe(
       Effect.catchCause((cause) =>
         Effect.sync(() => {
           writeMessage({
@@ -616,11 +646,28 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     );
   };
 
+  let trailingCancel: number | undefined;
   yield* stdio.stdin.pipe(
     Stream.interruptWhen(Deferred.await(shutdownSignal)),
     Stream.decodeText(),
+    Stream.mapArray((chunks) => {
+      trailingCancel = pendingCancellation(chunks.join(""));
+      return chunks;
+    }),
     Stream.splitLines,
-    Stream.runForEach(dispatchLine),
+    Stream.runForEachArray((lines) =>
+      Effect.gen(function* () {
+        const previous = pending;
+        pending =
+          trailingCancel === undefined
+            ? undefined
+            : { id: trailingCancel, ready: yield* Deferred.make<void>() };
+        trailingCancel = undefined;
+        for (const line of lines) yield* dispatchLine(line);
+        // The first line completed the prior suffix, including malformed continuations.
+        if (previous) yield* Deferred.succeed(previous.ready, undefined);
+      }),
+    ),
     Effect.ignoreCause,
   );
 
