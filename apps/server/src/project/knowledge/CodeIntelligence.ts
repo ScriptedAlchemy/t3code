@@ -75,9 +75,20 @@ export class CodeIntelligenceRepositoriesUnavailable extends Schema.TaggedError<
   }
 }
 
+export class CodeIntelligenceWorktreeUnavailable extends Schema.TaggedError<CodeIntelligenceWorktreeUnavailable>()(
+  "CodeIntelligenceWorktreeUnavailable",
+  {},
+) {
+  override get message(): string {
+    return "This worktree is unavailable. List worktrees again and choose an authorized worktreeId.";
+  }
+}
+
 export interface CodeQueryInput extends ProjectCodeQueryInputType {
   /** A repository registered for this project or thread, instead of its default checkout. */
   readonly repositoryId?: string | undefined;
+  readonly worktreeId?: string | undefined;
+  readonly includeCheckout?: true;
 }
 
 /** Selects the one checkout a query may read, whoever asks, and has the selected plugin about it. */
@@ -88,10 +99,14 @@ export class CodeIntelligence extends Context.Service<
       input: CodeQueryInput,
       reader: CodeReader,
     ) => Effect.Effect<
-      ProjectCodeQueryResultType,
+      ProjectCodeQueryResultType & {
+        readonly checkoutSource?: "project" | "thread" | "repository" | "worktree";
+        readonly threadBranch?: string | null;
+      },
       | CodeIntelligenceProjectNotFound
       | CodeIntelligenceThreadMismatch
       | CodeIntelligenceInvalidResult
+      | CodeIntelligenceWorktreeUnavailable
       | CodeIntelligenceRepositoryRequired
       | CodeIntelligenceRepositoriesUnavailable
       | ThreadCodePluginFailed
@@ -221,6 +236,8 @@ const make = Effect.gen(function* () {
       return yield* new CodeIntelligenceProjectNotFound({ projectId: input.projectId });
     }
     let registeredRoot = projectOption.value.workspaceRoot;
+    let threadBranch: string | null = null;
+    let threadCheckout = false;
     if (input.threadId !== undefined) {
       const thread = yield* threads.getThread(input.threadId);
       if (thread.projectId !== input.projectId) {
@@ -229,17 +246,29 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
         });
       }
+      threadBranch = thread.branch;
+      threadCheckout = thread.worktreePath !== null;
       registeredRoot = thread.worktreePath ?? registeredRoot;
     }
     // Fork-only: upstream has no plugin code queries. Keep this selection in upstream syncs until
     // upstream resolves the same registered repository and thread worktree. Without it, a
     // multi-repository workspace gets a Git error or an answer about the wrong checkout.
     const scope = { projectId: input.projectId, threadId: input.threadId };
+    if (input.worktreeId !== undefined) {
+      const root = yield* repositories.resolveWorktree(scope, input.worktreeId).pipe(readable);
+      if (!root || input.repositoryId !== undefined)
+        return yield* new CodeIntelligenceWorktreeUnavailable({});
+      return { checkoutPath: root, checkoutSource: "worktree" as const, threadBranch };
+    }
     if (input.repositoryId === undefined) {
       const checkoutPath = yield* workspacePaths.normalizeWorkspaceRoot(registeredRoot);
       const choices = yield* repositories.choices(scope).pipe(readable);
       if (choices !== undefined) return yield* repositoryRequired("ambiguous", scope, choices);
-      return checkoutPath;
+      return {
+        checkoutPath,
+        checkoutSource: threadCheckout ? ("thread" as const) : ("project" as const),
+        threadBranch,
+      };
     }
     const [selected] = yield* repositories.list(scope, input.repositoryId).pipe(readable);
     if (selected === undefined)
@@ -248,18 +277,22 @@ const make = Effect.gen(function* () {
         scope,
         yield* repositories.list(scope).pipe(readable),
       );
-    return selected.root;
+    return { checkoutPath: selected.root, checkoutSource: "repository" as const, threadBranch };
   });
 
   const query: CodeIntelligence["Service"]["query"] = Effect.fn("CodeIntelligence.query")(
     function* (input, { read, repositories }) {
       const { projectId, threadId, repositoryId } = input;
-      const checkoutPath = yield* resolveCheckout(input, repositories);
+      const { checkoutPath, checkoutSource, threadBranch } = yield* resolveCheckout(
+        input,
+        repositories,
+      );
       const normalizedQuery = yield* normalizeQueryPaths(input.query, checkoutPath, workspacePaths);
       const value = yield* read({
         projectId,
         threadId,
         repositoryId,
+        worktreeId: input.worktreeId,
         checkoutPath,
         query: normalizedQuery,
       });
@@ -274,7 +307,9 @@ const make = Effect.gen(function* () {
           threadId: input.threadId ?? null,
           path: checkoutPath,
         });
-      return decoded.value;
+      return input.includeCheckout
+        ? { ...decoded.value, checkoutSource, threadBranch }
+        : decoded.value;
     },
   );
 

@@ -174,7 +174,7 @@ export class FeatureServiceInvocation extends Context.Service<
       repositoryId: string,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
     /** Git worktrees linked to the project's registered repositories, checked from both sides. Only
-     * for project operations that declare `projectWorktrees`. Main checkouts and worktrees already
+     * for project and local, non-descendant thread reads that declare `projectWorktrees`. Main checkouts and worktrees already
      * registered as repositories are left to `readProjectRepositories`. */
     readonly readProjectWorktrees?: Effect.Effect<FeatureProjectWorktrees, FeatureServiceError>;
     /** `queryProjectRepository` for a listed worktree. */

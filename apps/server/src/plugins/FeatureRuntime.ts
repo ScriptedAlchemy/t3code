@@ -235,6 +235,8 @@ export interface BoundRepository {
 }
 
 export interface BoundRepositories {
+  readonly worktrees?: ReturnType<typeof makeProjectWorktreeQueries>;
+  readonly resolveWorktree?: (id: string) => Effect.Effect<string | undefined, FeatureServiceError>;
   /** The base for project-relative checkpoint paths in this thread. */
   readonly checkoutPath: string;
   /** All of them, or the one an id still selects. */
@@ -2148,6 +2150,24 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                 repositories: repositories.value,
               })
             : undefined;
+        const worktreeReads =
+          activation.projectWorktrees &&
+          !incoming &&
+          !descendant &&
+          queryProjectWorker &&
+          activation.queryWorker &&
+          Option.isSome(repositories)
+            ? makeProjectWorktreeQueries({
+                query: activation.queryWorker,
+                onWorkerReply,
+                project,
+                repositories: repositories.value,
+                verifyProject: verifyFileRead.pipe(
+                  Effect.mapError(codeReadUnavailable),
+                  Effect.andThen(verifyAdmittedProject(project, projects, Effect.sync(active))),
+                ),
+              })
+            : undefined;
         const decoded = yield* operation
           .decode(request.input)
           .pipe(Effect.mapError(() => failure("invalid-input")));
@@ -2404,6 +2424,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           Effect.provideService(FeatureProjectStorage, storageReader),
           Effect.provideService(FeatureServiceInvocation, {
             scope: Object.freeze({ type: "thread" as const, ...scope }),
+            ...worktreeReads,
             principal: principalIdentity,
             pluginId: request.pluginId,
             consumerPluginId: request.pluginId,
@@ -2544,6 +2565,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       project: project.value,
       verifyProject: verifyAdmittedProject(project.value, projects, current),
       query: activation.queryWorker,
+      projectWorktrees: activation.projectWorktrees === true,
       projectFolder: activation.projectFolder === true,
       checkouts: checkouts.value,
       repositories: repositories.value,
@@ -2584,6 +2606,21 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           thread.archivedAt !== null))
     )
       return yield* codeReadUnavailable();
+    const verifyWorktreeScope = Effect.gen(function* () {
+      if (thread) {
+        const current = yield* threads
+          .findThread(thread.id)
+          .pipe(Effect.mapError(codeReadUnavailable));
+        if (
+          !current ||
+          !sameAdmittedThread(current, thread) ||
+          current.archivedAt !== null ||
+          current.deletedAt !== null
+        )
+          return yield* codeReadUnavailable();
+      }
+      return yield* verifyProject;
+    });
     const worktreePath = thread?.worktreePath ?? null;
     const guarded = <A>(read: Effect.Effect<A, { readonly reason: string }>) =>
       verifyProject.pipe(
@@ -2610,6 +2647,19 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       );
     return {
       checkoutPath: worktreePath ?? project.workspaceRoot,
+      ...(admitted.projectWorktrees && {
+        worktrees: makeProjectWorktreeQueries({
+          ...admitted,
+          verifyProject: verifyWorktreeScope,
+        }),
+        resolveWorktree: (id: string) =>
+          verifyWorktreeScope.pipe(
+            Effect.flatMap((current) => repositories.projectWorktrees(current, id)),
+            Effect.map(({ worktrees }) => worktrees.find((row) => row.id === id)?.root),
+            Effect.tap(() => verifyWorktreeScope),
+            Effect.mapError(codeReadUnavailable),
+          ),
+      }),
       list,
       choices: guarded(repositories.isPlainFolder(worktreePath ?? project.workspaceRoot)).pipe(
         Effect.flatMap((plain) => (plain ? list() : Effect.undefined)),

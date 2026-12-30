@@ -46,6 +46,8 @@ const queryFailure = (
       });
     case "ThreadCodePermissionDenied":
       return new OrchestratorMcpFailure({ code: "capability_denied", message: error.message });
+    case "CodeIntelligenceWorktreeUnavailable":
+      return new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
     case "CodeIntelligenceRepositoryRequired":
       return new OrchestratorMcpFailure({
         code: "invalid_request",
@@ -120,13 +122,49 @@ const handlers = (
           scope.isSessionCurrent,
         );
         const threadId = input.threadId ?? (input.projectId === undefined ? caller?.id : undefined);
+        const { query, worktreeId, repositoryId } = input;
+        if (
+          (worktreeId && repositoryId) ||
+          (query.operation === "worktrees" && (worktreeId || repositoryId))
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "List worktrees without selectors. For graph reads, choose either worktreeId or repositoryId.",
+          });
+        if (query.operation === "worktrees") {
+          const listing = yield* codeReader.repositories.worktrees({ projectId, threadId }).pipe(
+            Effect.mapError((error) =>
+              error._tag === "FeatureServiceError"
+                ? new OrchestratorMcpFailure({
+                    code: "orchestration_error",
+                    message: "The selected plugin or session cannot list this project's worktrees.",
+                  })
+                : queryFailure(error),
+            ),
+          );
+          const offset = query.offset ?? 0;
+          const page = listing.worktrees.slice(offset, offset + 32);
+          const next = offset + page.length;
+          return {
+            ...listing,
+            operation: "worktrees" as const,
+            worktrees: page,
+            nextOffset: next < listing.worktrees.length ? next : null,
+          };
+        }
         const result = yield* code
-          .query({ ...input, projectId, threadId }, codeReader)
+          .query({ ...input, query, projectId, threadId, includeCheckout: true }, codeReader)
           .pipe(Effect.mapError(queryFailure));
         // Digests are most of a large answer and agents never compare them. The empty string keeps
         // the result valid for a linked server that decodes it with the full schema.
         return {
           ...result,
+          ...(worktreeId && { worktreeId }),
+          ...(result.index?.headCommit &&
+            result.index.indexedCommit && {
+              revisionMismatch: result.index.headCommit !== result.index.indexedCommit,
+            }),
           sourceDigests: result.sourceDigests
             .filter(({ verified }) => !verified)
             .map((source) => ({ ...source, digest: "" })),

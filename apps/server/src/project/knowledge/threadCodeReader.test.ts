@@ -20,6 +20,7 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureInvocation, implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -59,6 +60,8 @@ import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import migrateFeatureState from "../../persistence/FederationMigrations/134_FeaturePluginState.ts";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
+import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
+import * as FeatureEvidenceHost from "../../plugins/FeatureEvidenceHost.ts";
 import * as FeatureCheckoutIdentity from "../../plugins/FeatureCheckoutIdentity.ts";
 import * as FeatureProjectRepositories from "../../plugins/FeatureProjectRepositories.ts";
 import * as FeatureProjectWorkers from "../../plugins/FeatureProjectWorkers.ts";
@@ -169,6 +172,23 @@ const fakePlugin = Effect.fnUntraced(function* (
             cause: "stale",
             retryable: true,
           });
+        case "linked": {
+          const { readProjectWorktrees, queryProjectWorktree } = yield* FeatureServiceInvocation;
+          if (!readProjectWorktrees || !queryProjectWorktree)
+            return yield* Effect.fail({ reason: "unavailable" });
+          const { worktrees } = yield* readProjectWorktrees.pipe(
+            Effect.mapError(({ reason }) => ({ reason })),
+          );
+          const selected = worktrees.find((row) => row.branch === "topic");
+          if (!selected) return yield* Effect.fail({ reason: "missing" });
+          const value = yield* queryProjectWorktree(
+            "project",
+            "engine",
+            { projectCode: { operation: "search", text: "linked" } },
+            selected.id,
+          ).pipe(Effect.mapError(({ reason }) => ({ reason })));
+          return value as unknown as ProjectCodeQueryResult;
+        }
         case "checkout": {
           const { queryProjectWorker } = yield* FeatureInvocation;
           const value = yield* queryProjectWorker!("project", "engine", { projectCode: {} }).pipe(
@@ -196,7 +216,10 @@ const fakePlugin = Effect.fnUntraced(function* (
     reactVersion: "19.2.4",
     operations: [{ localId: "code-query", version, scope: "thread", access: "read" }],
     contributions: [],
-    ...(options.worker && { projectWorkers: [workerDeclaration] }),
+    ...(options.worker && {
+      projectWorkers: [workerDeclaration],
+      evidence: { version: "3", projectWorktrees: true },
+    }),
     artifacts: {
       node: { entry: "https://plugins.example.test/mf-manifest.json", expose: "./feature" },
     },
@@ -338,6 +361,7 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
             }),
             FeatureProjectRepositories.layer,
             FeatureCheckoutIdentity.layer,
+            FeatureEvidenceHost.layer.pipe(Layer.provide(OrchestrationEventStore.layer)),
           ),
         ),
       )
@@ -918,9 +942,56 @@ describe("a project folder that only holds repositories", () => {
     }
     const query = (args: Record<string, unknown>, text = "checkout") =>
       code.mcp(text, bothScopes, args);
-    return { checkouts, code, query, reads, root, taskRoot, theirs, theirThread, tmp };
+    return { checkouts, code, query, reads, root, taskRoot, theirs, theirThread, tmp, git };
   });
   const layer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
+
+  it.live("selects only an authorized linked checkout and refuses a withdrawn id", () =>
+    Effect.gen(function* () {
+      const { checkouts, code, query, reads, tmp, git } = yield* folder();
+      const root = checkouts.sibling!;
+      const linked = (yield* Path.Path).join(tmp, "linked");
+      yield* git(root, "commit", "--allow-empty", "-m", "start");
+      yield* git(root, "worktree", "add", "-b", "topic", linked);
+      const list = { query: { operation: "worktrees" } };
+      const page = JSON.parse(yield* query(list));
+      expect(page.worktrees, JSON.stringify(page)).toMatchObject([
+        { branch: "topic", name: "linked" },
+      ]);
+      expect(JSON.stringify(page)).not.toContain(tmp);
+      const worktreeId = page.worktrees[0].id;
+      expect(yield* code.mcp("test", [AuthFilesystemReadScope], list)).toContain(
+        "capability_denied",
+      );
+      expect(yield* query({ worktreeId, repositoryId: "other" })).toContain("invalid_request");
+      for (const id of [undefined, threadId]) {
+        expect(JSON.parse(yield* query({ threadId: id, worktreeId }))).toMatchObject({
+          checkoutPath: linked,
+          checkoutSource: "worktree",
+          worktreeId,
+        });
+      }
+      const { releaseId, generation } = code.runtime.catalog[0]!;
+      const reply = yield* code.runtime.invoke(
+        {
+          pluginId,
+          releaseId,
+          generation: generation!,
+          operationId: "code-query",
+          operationVersion: "1",
+          requestId: "linked-read",
+          scope: { environmentId, projectId, threadId },
+          input: { operation: "search", text: "linked" },
+          deadlineMs: 18000,
+        },
+        { sessionId: "code", scopes: bothScopes },
+      );
+      expect(reply.value).toMatchObject({ checkoutPath: linked });
+      yield* git(root, "worktree", "remove", linked);
+      expect(yield* query({ worktreeId })).toContain("unavailable");
+      expect(reads).toEqual([linked, linked, linked]);
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  );
 
   it.live.each([
     ["project", undefined],

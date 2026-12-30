@@ -1408,6 +1408,7 @@ function toProjectCodeError(
     case "WorkspacePathOutsideRootError":
       return { _tag: "path-outside-checkout", path: error.relativePath } as const;
     // Clients cannot send a repositoryId, so tell the user what to open instead.
+    case "CodeIntelligenceWorktreeUnavailable":
     case "CodeIntelligenceRepositoryRequired":
     case "CodeIntelligenceRepositoriesUnavailable": {
       const names =
