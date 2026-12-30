@@ -22,15 +22,16 @@ const saved = async (...tabs: ReadonlyArray<DraftTab>) => {
     .map(({ content }) => (content as { prompt: string }).prompt)
     .toSorted();
 };
-/** Two tabs with the same text, in an empty browser. */
-const openTwo = async (text = "") => {
+const openFirst = async (text: string) => {
   await closeDraftTabs();
   localStorage.clear();
   const a = await open();
-  if (text !== "") {
-    await a.type(text);
-    await a.save();
-  }
+  if (text !== "") await a.run("store.setPrompt(ref, arg); app.saveComposerDrafts();", text);
+  return a;
+};
+/** Two tabs with the same text, in an empty browser. */
+const openTwo = async (text = "") => {
+  const a = await openFirst(text);
   return { a, b: await open() };
 };
 const soon = (check: () => Promise<void>) => rs.waitFor(check, { timeout: 5_000 });
@@ -314,14 +315,14 @@ describe("a draft erased in one real tab", () => {
     ["its thread", "store.clearDraftThread(ref, { erase: true });"],
     ["its environment", "app.clearComposerDraftsEnvironment(ref.environmentId);"],
   ])("with %s is not written back by a tab that slept", async (_name, erase) => {
-    const { a, b } = await openTwo("Fix the build");
+    const a = await openFirst("Fix the build");
+    const [b, closed] = await Promise.all([open(), open()]);
     await a.run("store.setPrompt(arg, 'Elsewhere'); app.saveComposerDrafts();", otherRef);
     // It could not save any more before it went to sleep.
     await b.run(`app.setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = () => { throw new DOMException("Asleep", "QuotaExceededError"); };
       store.setPrompt(ref, "Typed and not saved yet");`);
     await b.act("freeze");
-    const closed = await open();
     await closed.type("From a closed tab");
     await closed.save();
     await closed.act("close");
@@ -372,25 +373,43 @@ describe("the browser's storage", () => {
   });
   const addImage = `store.addImages(ref, app.hydrateImagesFromPersisted([arg]));
     await store.syncPersistedAttachments(ref, [arg]);`;
+  const expectFill = async (tab: DraftTab, length: number | null) => {
+    const actual = await tab.run<number | null>(
+      `const size = () => localStorage.getItem("fill")?.length ?? null;
+       if (size() !== arg) {
+         await new Promise(resolve => {
+           const onStorage = event => {
+             if (event.key !== "fill" || size() !== arg) return;
+             window.removeEventListener("storage", onStorage);
+             resolve();
+           };
+           window.addEventListener("storage", onStorage);
+         });
+       }
+       return size();`,
+      length,
+    );
+    expect(actual).toBe(length);
+  };
   /** Leaves about this much room, and gives it back at the end of the test. */
   const fill = async (room: number, ...tabs: ReadonlyArray<DraftTab>) => {
-    let size = 6_000_000;
-    for (let step = size / 2; step >= 1_000; step = Math.floor(step / 2)) {
+    // Replacing a multi-megabyte value at every step sends both values to every other tab.
+    const probes: string[] = [];
+    let size = 0;
+    for (let step = 6_000_000; step >= 1_000; step = Math.floor(step / 2)) {
+      const name = `probe-${step}`;
       try {
-        localStorage.setItem("fill", "x".repeat(size));
+        localStorage.setItem(name, "x".repeat(step));
+        probes.push(name);
         size += step;
-      } catch {
-        size -= step;
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
       }
     }
-    localStorage.setItem("fill", "x".repeat(Math.max(0, size - 2_000 - room)));
-    // Another tab hears of it a little later.
-    const { length } = localStorage.getItem("fill")!;
-    for (const one of tabs) {
-      await soon(async () =>
-        expect(await one.run("return localStorage.getItem('fill')?.length;")).toBe(length),
-      );
-    }
+    for (const name of probes) localStorage.removeItem(name);
+    const length = Math.max(0, size - 2_000 - room);
+    localStorage.setItem("fill", "x".repeat(length));
+    await Promise.all(tabs.map((tab) => expectFill(tab, length)));
     return { [Symbol.dispose]: () => localStorage.removeItem("fill") };
   };
   const isUnsaved = (one: DraftTab) =>
@@ -430,7 +449,7 @@ describe("the browser's storage", () => {
     await b.save();
     expect(await isUnsaved(b)).toBe(false);
     full[Symbol.dispose]();
-    await soon(async () => expect(await a.run("return localStorage.getItem('fill');")).toBeNull());
+    await expectFill(a, null);
     await a.maySend();
     expect(await isUnsaved(a)).toBe(false);
     expect(await saved(a, b)).toEqual(["Short", long]);
@@ -454,9 +473,7 @@ describe("the browser's storage", () => {
       expect(await isUnsaved(b)).toBe(true);
       // A hears of B's changes in their order, so of this one last.
       await b.run("localStorage.removeItem('fill');");
-      await soon(async () =>
-        expect(await a.run("return localStorage.getItem('fill');")).toBeNull(),
-      );
+      await expectFill(a, null);
       expect(await a.text()).toBe("Saved before");
       expect(
         await a.run("return [...app.seen].filter((text) => text !== 'Saved before');"),
