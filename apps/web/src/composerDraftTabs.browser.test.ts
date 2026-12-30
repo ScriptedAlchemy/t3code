@@ -82,6 +82,8 @@ describe("two real tabs", () => {
 
   it("keep what a tab saved when it dies, and offer it", async () => {
     const { a, b } = await openTwo("Fix the build");
+    // Keep A on the original version even if B's autosave arrives before A types.
+    await a.openMenu();
     await b.type("From B");
     await a.type("From A");
     await a.save();

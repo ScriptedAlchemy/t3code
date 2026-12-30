@@ -396,8 +396,8 @@ const make = Effect.gen(function* () {
             const refusal = matchesRoute
               ? initialRefusal
               : pinRoute(yield* settingsService.getSettings.pipe(Effect.mapError(internal)));
-            if (refusal) return yield* refusal;
             yield* assertCurrent();
+            if (refusal) return yield* refusal;
             if (Deferred.isDoneUnsafe(withdrawn)) return yield* Deferred.await(withdrawn);
             const received = yield* generate((matches, check) => {
               matchesRoute = matches;
