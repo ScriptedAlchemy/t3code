@@ -328,7 +328,12 @@ function PluginMiniPlayer({
           className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
           style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
         >
-          <PluginPreviewView threadRef={ownerRef} target={source.target} visible />
+          <PluginPreviewView
+            threadRef={ownerRef}
+            target={source.target}
+            visible
+            compact={session?.agentView !== undefined}
+          />
         </div>
       )}
     </MiniPlayerShell>

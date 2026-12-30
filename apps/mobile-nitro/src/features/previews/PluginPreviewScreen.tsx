@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { pluginPreviewInput } from "@t3tools/client-runtime/state/pluginPreviews";
 import type { PluginPreviewSession } from "@t3tools/contracts/pluginPreview";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
-import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
@@ -17,6 +18,7 @@ import {
   usePluginPreviewSessions,
 } from "../../state/pluginPreviews.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { PluginObservation } from "./PluginObservation.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -59,15 +61,12 @@ function PluginPreviewCard({
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const { environmentId, threadId } = session.scope;
-  const input = {
-    environmentId,
-    threadId,
-    sessionId: session.sessionId,
-    incarnation: session.incarnation,
-  };
+  const { environmentId } = session.scope;
+  const input = pluginPreviewInput(session);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
-  const { frame, status } = usePluginPreviewImage(visible ? input : null);
+  const { frame, status } = usePluginPreviewImage(
+    visible && (!session.agentView || session.observation) ? input : null,
+  );
   const canStop = useAtomValue(pluginPreviewEnvironment.stop.permissionAtom(environmentId));
   const [stopping, setStopping] = useState(false);
   const stop = async () => {
@@ -106,13 +105,7 @@ function PluginPreviewCard({
           onPress={() => void stop()}
         />
       </View>
-      {frame === null ? null : (
-        <Image
-          image={frame.image}
-          resizeMode="contain"
-          layout={{ alignSelf: "stretch", height: 240 }}
-        />
-      )}
+      {frame === null ? null : <PluginObservation frame={frame} session={session} />}
     </View>
   );
 }

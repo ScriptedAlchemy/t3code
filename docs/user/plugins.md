@@ -85,6 +85,15 @@ Restoring a complete backup on the same Mac under the same user can also restore
 After restoring a backup, check **Manage access** before starting an agent. To end access for
 all threads, select **Turn off Peekaboo access**.
 
+When you select Peekaboo for Computer Use, T3 keeps that choice even if the Mac denies
+access. It won’t switch to Codex Computer Use on its own.
+
+When the agent observes a window, the thread preview shows the same image. A marker
+shows where the agent asked to click. Peekaboo works in the background without moving
+your mouse. The image updates when the agent looks again. Open the preview to see it
+full size. Closing it hides the preview. **Stop** ends Peekaboo access for the current
+request in that thread. Send a new message to start again.
+
 ## Open a plugin's screens
 
 Some plugins have screens of their own, such as a search over everything on a machine. Open the plugin

@@ -321,7 +321,9 @@ export function applyPluginPreviewSnapshot(
   options: { readonly sheetLayout: boolean; readonly autoShowFloatingPreview: boolean },
 ): void {
   const sessions = state.sessions.filter(
-    (session) => session.scope.environmentId === environmentId,
+    (session) =>
+      session.scope.environmentId === environmentId &&
+      (!session.agentView || (session.status === "active" && session.observation !== null)),
   );
   const keys = new Set(sessions.map(pluginSessionKey));
   const miniPlayer = usePreviewMiniPlayerStore.getState();
@@ -342,13 +344,16 @@ export function applyPluginPreviewSnapshot(
   }
   const previous = pluginSessionBaselines.get(environmentId);
   pluginSessionBaselines.set(environmentId, keys);
-  if (previous === undefined || options.sheetLayout) return;
+
   for (const session of sessions) {
-    if (session.status !== "active" || previous.has(pluginSessionKey(session))) continue;
+    if (session.status !== "active" || previous?.has(pluginSessionKey(session))) continue;
+    if (!session.agentView && (previous === undefined || options.sheetLayout)) continue;
+    if (options.sheetLayout && !options.autoShowFloatingPreview) continue;
     const threadRef = scopeThreadRef(environmentId, session.scope.threadId);
+    const hostRef = rightPanelHostRef(threadRef);
     const target = { sessionId: session.sessionId, incarnation: session.incarnation };
     if (options.autoShowFloatingPreview)
-      miniPlayer.open(threadRef, {
+      miniPlayer.open(hostRef, {
         kind: "plugin",
         target,
         title: session.target.title,
@@ -357,7 +362,7 @@ export function applyPluginPreviewSnapshot(
     else
       useRightPanelStore
         .getState()
-        .openPluginPreview(threadRef, target, session.target.title, true);
+        .openPluginPreview(hostRef, target, session.target.title, true, threadRef.threadId);
   }
 }
 

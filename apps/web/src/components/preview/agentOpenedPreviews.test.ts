@@ -1038,6 +1038,35 @@ describe("applyPluginPreviewSnapshot", () => {
       title: "Screen",
     },
   };
+  it("floats the first agent observation, respects dismissal and clears the window on Stop", () => {
+    setup();
+    const opening = { ...preview, agentView: { click: null } };
+    const ready = {
+      ...opening,
+      observation: {
+        mediaId: "first",
+        sequence: 1,
+        width: 640,
+        height: 360,
+        capturedAt: "2026-12-01T00:00:00.000Z",
+        purpose: "agent" as const,
+      },
+    };
+    const show = (session: PluginPreviewSession) =>
+      applyPluginPreviewSnapshot(ref.environmentId, { sessions: [session] }, floating);
+    show(opening);
+    expect(miniPlayerSource()).toBeUndefined();
+    show(ready);
+    expect(miniPlayerSource()).toMatchObject({ kind: "plugin", target: { incarnation: "first" } });
+    usePreviewMiniPlayerStore.getState().close(ref);
+    show({ ...ready, agentView: { click: { x: 0.25, y: 0.75 } } });
+    expect(miniPlayerSource()).toBeUndefined();
+    show({ ...ready, incarnation: "second" });
+    expect(miniPlayerSource()).toMatchObject({ kind: "plugin", target: { incarnation: "second" } });
+    show({ ...opening, incarnation: "second", status: "ended" });
+    expect(miniPlayerSource()).toBeUndefined();
+  });
+
   it("uses the first snapshot as a baseline and never reopens a dismissed view for new frames", () => {
     setup();
     applyPluginPreviewSnapshot(ref.environmentId, { sessions: [preview] }, floating);

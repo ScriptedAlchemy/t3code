@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { agentPreviewPoint } from "@t3tools/client-runtime/state/pluginPreviews";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -18,15 +19,18 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatFullTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
+import { AgentCursorMark } from "./AgentBrowserCursor";
 
 export function PluginPreviewView({
   threadRef,
   target,
   visible,
+  compact = false,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly target: PluginPreviewHandle;
   readonly visible: boolean;
+  readonly compact?: boolean;
 }) {
   const gt = useGT();
   const session = usePluginPreviewSession(threadRef, target);
@@ -40,8 +44,12 @@ export function PluginPreviewView({
   const image = usePluginPreviewImage(
     threadRef,
     target,
-    visible && !paused && session?.status === "active",
+    visible &&
+      !paused &&
+      session?.status === "active" &&
+      (!session.agentView || !!session.observation),
   );
+  const point = agentPreviewPoint(session, image.observation);
   const status =
     session?.status === "ended" || image.status === "ended"
       ? gt`Session ended`
@@ -80,14 +88,33 @@ export function PluginPreviewView({
       aria-label={session?.target.title ?? gt`Plugin preview`}
       className="flex size-full min-h-0 flex-col bg-background"
     >
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/30">
-        {image.url !== null && image.url !== failedUrl ? (
-          <img
-            src={image.url}
-            alt={session?.target.title ?? gt`Preview`}
-            className="size-full object-contain"
-            onError={() => setFailedUrl(image.url)}
-          />
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/30 [container-type:size]">
+        {image.url !== null && image.url !== failedUrl && image.observation ? (
+          <div
+            className="relative"
+            style={{
+              width: `min(100cqw, ${(100 * image.observation.width) / image.observation.height}cqh)`,
+              aspectRatio: image.observation.width / image.observation.height,
+            }}
+          >
+            <img
+              src={image.url}
+              alt={session?.target.title ?? gt`Preview`}
+              className="size-full object-contain"
+              onError={() => setFailedUrl(image.url)}
+            />
+            {point && (
+              <div className="pointer-events-none absolute" style={point}>
+                <AgentCursorMark
+                  phase="click"
+                  controller="agent"
+                  sequence={image.observation.sequence}
+                  left={0}
+                  top={0}
+                />
+              </div>
+            )}
+          </div>
         ) : (
           <p className="px-4 text-center text-xs text-muted-foreground">{status}</p>
         )}
@@ -99,21 +126,25 @@ export function PluginPreviewView({
               .filter(Boolean)
               .join(" · ")}
           </div>
-          <div className="text-muted-foreground" role="status">
-            {status}
-            {image.observation
-              ? ` · ${formatFullTimestamp(image.observation.capturedAt, settings.timestampFormat)}`
-              : ""}
-          </div>
+          {!compact && (
+            <div className="text-muted-foreground" role="status">
+              {status}
+              {image.observation
+                ? ` · ${formatFullTimestamp(image.observation.capturedAt, settings.timestampFormat)}`
+                : ""}
+            </div>
+          )}
         </div>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={session?.status !== "active"}
-          onClick={() => setPaused(!paused)}
-        >
-          {paused ? gt`Resume viewing` : gt`Pause viewing`}
-        </Button>
+        {!compact && (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={session?.status !== "active"}
+            onClick={() => setPaused(!paused)}
+          >
+            {paused ? gt`Resume viewing` : gt`Pause viewing`}
+          </Button>
+        )}
         <Button
           size="xs"
           variant="outline"
