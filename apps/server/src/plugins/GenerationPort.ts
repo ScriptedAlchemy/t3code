@@ -455,10 +455,23 @@ const make = Effect.gen(function* () {
           return value;
         },
         Effect.scoped,
-        Effect.tapError(({ code }) =>
-          Effect.sync(() => {
-            if (code === "background-off" || code === "daily-limit") onRefused?.();
-          }),
+        Effect.catchIf(
+          ({ code }) => code === "background-off" || code === "daily-limit",
+          (error) => {
+            // Withdrawal can interrupt a pending claim check. A revoked task must not
+            // turn a settings change into a permanent refusal in the worker.
+            if (!isCurrent()) {
+              return Effect.fail(
+                new FeatureGenerationError({
+                  code: "stale",
+                  retryable: false,
+                  ...(error.notSent && { notSent: error.notSent }),
+                }),
+              );
+            }
+            onRefused?.();
+            return Effect.fail(error);
+          },
         ),
       );
 

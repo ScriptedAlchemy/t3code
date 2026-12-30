@@ -191,10 +191,14 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
             let generationRefused = false;
             let answerDelivered = false;
             const endRefused = Effect.gen(function* () {
+              const failed = yield* outbox.fail({
+                ...fence,
+                error: "Plugin model use was refused.",
+              });
+              if (!failed) return;
               yield* Effect.logWarning("Plugin task ended: its model call was refused", {
                 effectId: effect.id,
               });
-              yield* outbox.fail({ ...fence, error: "Plugin model use was refused." });
             });
             const execution = Effect.gen(function* () {
               let closed = false;

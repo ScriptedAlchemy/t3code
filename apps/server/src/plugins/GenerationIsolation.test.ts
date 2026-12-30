@@ -1347,6 +1347,31 @@ it.effect.each(["native", "configured", "unrelated"] as const)(
   },
 );
 
+it.effect("does not record a settings refusal for a task withdrawn during admission", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const entered = yield* Deferred.make<void>();
+    let current = true;
+    let refused = false;
+    const generation = yield* (yield* GenerationPort.GenerationPort).forTask({
+      claim,
+      isCurrent: () => current,
+      admitted: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+      onRefused: () => {
+        refused = true;
+      },
+    });
+    const pending = yield* Effect.forkChild(Effect.flip(generation.generate(request)));
+    yield* Deferred.await(entered);
+    current = false;
+    yield* settings.updateSettings({ pausePluginGeneration: true });
+    const failure = yield* Fiber.join(pending);
+    assert.strictEqual(failure.code, "stale");
+    assert.isTrue(failure.notSent);
+    assert.isFalse(refused);
+  }).pipe(Effect.scoped, Effect.provide(layerTransport({}))),
+);
+
 const pendingChanges = [
   "pause",
   "opt-out",
