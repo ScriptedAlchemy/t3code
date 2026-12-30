@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "effect-rstest";
 import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
@@ -42,6 +43,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
@@ -59,6 +62,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import migrateFeatureState from "../persistence/FederationMigrations/134_FeaturePluginState.ts";
+import * as AgentCommands from "./AgentCommands.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistry.ts";
 import * as EvaluationPlugin from "../modelEvaluations/EvaluationPlugin.ts";
@@ -1804,6 +1808,95 @@ describe("feature activation and operations", () => {
       activate,
     },
   });
+
+  const commandFixture = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const service = yield* AgentCommands.make({ stateDir, selected: true });
+    const folder = service.prepareEnvironment({ PATH: "" }).T3_AGENT_COMMANDS_DIR!;
+    const command = {
+      ...loadable().featurePlugin,
+      agentCommands: {
+        programs: { first: "", second: "" },
+        reviewShellCommand: () => "active",
+      },
+    };
+    const selected = { ...release, format: 29, agentCommands: ["first", "second"] };
+    const visible = fs.readDirectory(folder).pipe(
+      Effect.map((names) => names.filter((name) => !name.startsWith(".")).length),
+      Effect.orDie,
+    );
+    return { fs, path, folder, service, command, selected, visible };
+  });
+
+  it.effect("exposes commands only between publication and the start of host cleanup", () =>
+    Effect.gen(function* () {
+      const { service, command, selected, visible } = yield* commandFixture;
+      const blocker = { ...release, pluginId: "example/blocker", releaseId: "blocker-v1" };
+      const entered = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const host = yield* Scope.fork(yield* Effect.scope);
+      let before: number | undefined;
+      const runtime = yield* build(
+        fixture({
+          selected: {
+            format: 1,
+            plugins: [selected, blocker].map((release) => ({ enabled: true, release })),
+          },
+          load: (entry) =>
+            Promise.resolve({
+              featurePlugin:
+                entry.pluginId === selected.pluginId
+                  ? command
+                  : {
+                      ...loadable().featurePlugin,
+                      pluginId: blocker.pluginId,
+                      releaseId: blocker.releaseId,
+                      activate: Effect.gen(function* () {
+                        before = yield* visible;
+                        yield* Effect.addFinalizer(() =>
+                          Deferred.succeed(entered, undefined).pipe(
+                            Effect.andThen(Deferred.await(resume)),
+                          ),
+                        );
+                        return [readContext];
+                      }),
+                    },
+            }),
+        }),
+      ).pipe(Scope.provide(host), Effect.provideService(AgentCommands.AgentCommands, service));
+      const live = yield* visible;
+      const close = yield* Effect.forkChild(Scope.close(host, Exit.void));
+      yield* Deferred.await(entered);
+      const during = yield* visible.pipe(Effect.ensuring(Deferred.succeed(resume, undefined)));
+      yield* Fiber.join(close);
+      expect(runtime.catalog[0]?.available).toBe(true);
+      expect([before, live, during]).toEqual([0, 2, 0]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("withdraws a partial command publication and allows a clean retry", () =>
+    Effect.gen(function* () {
+      const { fs, path, folder, service, command, selected, visible } = yield* commandFixture;
+      const obstacle = path.join(folder, path.sep === "/" ? "second" : "second.cmd");
+      yield* fs.makeDirectory(obstacle);
+      const runtime = yield* build(
+        fixture({
+          selected: { format: 1, plugins: [{ enabled: true, release: selected }] },
+          load: () => Promise.resolve({ featurePlugin: command }),
+        }),
+      ).pipe(Effect.provideService(AgentCommands.AgentCommands, service));
+      expect(runtime.catalog[0]?.startup).toMatchObject({ status: "failed", canRetry: true });
+      expect(yield* fs.readDirectory(folder)).toEqual([path.basename(obstacle)]);
+      expect(service.reviewShellCommand?.("first")).toBeUndefined();
+      yield* fs.remove(obstacle, { recursive: true });
+      expect(yield* runtime.retry(release.pluginId)).toBe("started");
+      yield* catalogWhere(runtime, (entry) => entry.available);
+      expect(yield* visible).toBe(2);
+      expect(service.reviewShellCommand?.("first")).toBe("active");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.effect(
     "asks for a restart once loading passed the limit, whatever the import does later",

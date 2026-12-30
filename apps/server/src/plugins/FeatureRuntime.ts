@@ -379,6 +379,7 @@ function compileOperation(handler: FeatureOperationHandler) {
 }
 
 interface Activation {
+  readonly commands?: AgentCommands.StagedCommands | undefined;
   readonly historySearch?: HistorySearch;
   readonly releaseId: string;
   readonly generation: string;
@@ -648,9 +649,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   let closed = false;
   // Admitted services, tasks and workers become callable together, once every activation and
   // the context and thread-policy registries are final. Closing also wakes waiting callers.
+  let publicationStarted = false;
   let published = false;
   const publication = yield* Deferred.make<void>();
   const activationScope = yield* Scope.fork(parentScope, "sequential");
+  const commandInstallations = new Set<AgentCommands.StagedCommands>();
   const running = new Set<Fiber.Fiber<unknown, unknown>>();
   let abandoned = false;
   // A plugin can ignore interruption, so its attempt is stopped without waiting for it forever.
@@ -666,7 +669,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() => {
       closed = true;
-      return Deferred.succeed(publication, undefined).pipe(
+      // Withdraw PATH entries before a stalled worker or a later plugin's finalizer can delay us.
+      return Effect.forEach([...commandInstallations], (commands) => commands.retire, {
+        discard: true,
+        concurrency: "unbounded",
+      }).pipe(
+        Effect.andThen(Deferred.succeed(publication, undefined)),
         Effect.andThen(published || abandoned ? stopStarts : Effect.void),
       );
     }),
@@ -740,6 +748,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }
   });
 
+  const offerRetry = (start: PluginStart) =>
+    start.status === "failed" && !start.needsRestart && !closed
+      ? listUnavailable(start, "failed", true).pipe(
+          Effect.andThen(Effect.forkIn(withdrawRetryOnceChanged(start), parentScope)),
+        )
+      : Effect.void;
+
   /**
    * Runs one phase of a plugin's only attempt. It succeeds once the phase settles, and the host
    * may stop waiting for it earlier. The phase itself is stopped at the start limit.
@@ -793,13 +808,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       const cleanup = yield* Fiber.interrupt(worker).pipe(
         Effect.andThen(release(exit)),
         Effect.exit,
-        Effect.tap(() =>
-          start.status === "failed" && !start.needsRestart && !closed
-            ? listUnavailable(start, "failed", true).pipe(
-                Effect.andThen(Effect.forkIn(withdrawRetryOnceChanged(start), parentScope)),
-              )
-            : Effect.void,
-        ),
+        Effect.tap(() => offerRetry(start)),
         Effect.forkDetach({ startImmediately: true }),
       );
       const cleanupExit = yield* Fiber.join(cleanup).pipe(
@@ -917,21 +926,34 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       )
     : selected.plugins;
   /** Undoes a start before anything could use it. Its registrations end with its scope. */
-  const takeBack = Effect.fnUntraced(function* (start: PluginStart, status: "waiting" | "changed") {
+  const takeBack = Effect.fnUntraced(function* (
+    start: PluginStart,
+    status: "waiting" | "changed" | "failed",
+    activation: Activation | undefined = activations.get(start.release.pluginId),
+  ) {
     const { pluginId } = start.release;
-    const activation = activations.get(pluginId);
     activations.delete(pluginId);
     notifications.delete(pluginId);
     tools.splice(0, tools.length, ...tools.filter((tool) => tool.pluginId !== pluginId));
     start.status = status;
+    if (activation?.commands) {
+      yield* activation.commands.retire;
+      commandInstallations.delete(activation.commands);
+    }
     yield* listUnavailable(start, status);
     yield* Effect.logInfo("Feature plugin was taken back before it was published", {
       pluginId,
-      reason: status === "changed" ? "selection-changed" : "provider-unavailable",
+      reason:
+        status === "failed"
+          ? "command-publication-failed"
+          : status === "changed"
+            ? "selection-changed"
+            : "provider-unavailable",
     });
     if (!activation) return;
     const cleanup = yield* Scope.close(activation.scope, Exit.void).pipe(
       Effect.exit,
+      Effect.tap(() => (status === "failed" ? offerRetry(start) : Effect.void)),
       Effect.forkDetach({ startImmediately: true }),
     );
     const settled = yield* Fiber.await(cleanup).pipe(
@@ -939,6 +961,15 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
     if (Option.isNone(settled))
       yield* Effect.logWarning("Feature activation cleanup timed out", { pluginId });
+  });
+  const publishCommands = Effect.fnUntraced(function* (start: PluginStart, activation: Activation) {
+    if (!activation.commands) return true;
+    if (closed) return false;
+    commandInstallations.add(activation.commands);
+    const result = yield* Effect.exit(activation.commands.publish);
+    if (Exit.isSuccess(result)) return true;
+    yield* takeBack(start, "failed", activation);
+    return false;
   });
   const activate = Effect.fnUntraced(function* (
     start: PluginStart,
@@ -1112,19 +1143,21 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         isPublished: () => published,
         isOpen: () => !closed && scope.state._tag !== "Closed",
       }).pipe(Scope.provide(scope));
-      if (plugin.agentCommands && Option.isSome(agentCommands)) {
-        yield* agentCommands.value
-          .install({ commands: plugin.agentCommands, isActive: () => published && isCurrent() })
-          .pipe(
-            Scope.provide(scope),
-            Effect.mapError((cause) => new FeatureActivationError({ cause })),
-          );
-      }
+      const commands =
+        plugin.agentCommands && Option.isSome(agentCommands)
+          ? yield* agentCommands.value
+              .stage({ commands: plugin.agentCommands, isActive: () => published && isCurrent() })
+              .pipe(
+                Scope.provide(scope),
+                Effect.mapError((cause) => new FeatureActivationError({ cause })),
+              )
+          : undefined;
       const [firstCollection, ...otherCollections] = release.projectStorage ?? [];
       return {
         releaseId: release.releaseId,
         generation,
         scope,
+        commands,
         operations,
         ...(plugin.historySearch && { historySearch: plugin.historySearch }),
         bindingsForTools,
@@ -1155,10 +1188,16 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       const executionWorkers = release.projectWorkers?.filter(
         ({ evidence }) => evidence?.version === "2",
       );
+      if (publicationStarted) yield* Deferred.await(publication);
+      if (closed) return;
+      // Its required provider can be taken back while it activates.
+      if (!readyServices(planStarts(), release.pluginId))
+        return yield* takeBack(start, "waiting", activation);
+      if (published && activation.commands) {
+        if (!(yield* publishCommands(start, activation)) || closed) return;
+      }
       activations.set(release.pluginId, activation);
       tools.push(...activation.bindingsForTools);
-      // Its required provider can be taken back while it activates.
-      if (!readyServices(planStarts(), release.pluginId)) return yield* takeBack(start, "waiting");
       start.status = "active";
       if (
         plugin.modelEvaluation &&
@@ -1317,6 +1356,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   }
   if (Option.isSome(contexts)) yield* contexts.value.finish;
   if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
+  // Freeze the startup group. Keep its tasks private until failed command renames
+  // have withdrawn both the provider and its dependent activations.
+  publicationStarted = true;
+  let failedProvider = false;
+  for (const [pluginId, activation] of activations) {
+    if (closed) break;
+    const start = starts.get(pluginId);
+    if (!start) continue;
+    if (failedProvider && !readyServices(planStarts(), pluginId)) {
+      yield* takeBack(start, "waiting");
+      continue;
+    }
+    if (activation.commands && !(yield* publishCommands(start, activation))) failedProvider = true;
+  }
   published = !closed;
   const dataTools = yield* Effect.serviceOption(PluginDataTools.PluginDataTools);
   if (published && Option.isSome(dataTools)) yield* dataTools.value.publish(tools);
