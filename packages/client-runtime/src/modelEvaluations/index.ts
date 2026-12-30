@@ -56,15 +56,15 @@ export const modelEvaluationsShown = (
   optOuts.has(environmentId);
 
 const pluginNotice = msg(
-  "Scoring now needs a plugin. Install Blind model evaluations in Settings → Plugins, or enable it if it's already installed, then restart T3 Code. You're still opted in, so scoring resumes after that restart and each score uses an extra model call. To prevent that, turn evaluations off first. Your saved scores are kept.",
+  "Scoring is unavailable. When a scoring plugin starts, each score will use an extra model call. Turn off evaluations to prevent this. Your saved scores are kept.",
 );
 
 const pausedPluginNotice = msg(
-  "Scoring now needs a plugin. Install Blind model evaluations in Settings → Plugins, or enable it if it's already installed, then restart T3 Code. You're still opted in, but plugin model use is paused, so scoring resumes only once you also turn that pause off. Each score then uses an extra model call. To prevent that, turn evaluations off first. Your saved scores are kept.",
+  "Scoring is unavailable and plugin model use is paused. If you resume model use with a scoring plugin running, each score will use an extra model call. Turn off evaluations to prevent this. Your saved scores are kept.",
 );
 
 export const modelEvaluationsOptedOutNotice = msg(
-  "Evaluations are off and stay off if you install the plugin. To turn them on again, install or enable Blind model evaluations and restart T3 Code first.",
+  "Evaluations are off. You can turn them back on when a scoring plugin is running.",
 );
 
 /** What to tell a user whose shown environment is not running the plugin. */

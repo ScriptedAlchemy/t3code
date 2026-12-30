@@ -382,7 +382,7 @@ export function PeekabooAccessDetails({
               </p>
             ) : !running || plugin === "absent" ? (
               <p className="text-muted-foreground">
-                <T>Install and enable the Peekaboo plugin, then restart T3 Code.</T>
+                <T>Unavailable</T>
               </p>
             ) : status.companion === "unavailable" ||
               (status.os.state === "unknown" &&

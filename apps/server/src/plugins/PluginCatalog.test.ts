@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "effect-rstest";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { ProviderInstallationError } from "@t3tools/plugin-api/installation";
+import { encodeSavedRegistries, readSavedRegistries } from "@t3tools/plugin-api/provider-sources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
+import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PluginCatalog from "./PluginCatalog.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 import { featureToolName } from "./canonicalIdentity.ts";
@@ -46,11 +48,11 @@ const listing = (
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-const setup = Effect.gen(function* () {
+const setupCatalog = Effect.fnUntraced(function* (host?: { site: string; catalog: string }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const stateDir = yield* fs.makeTempDirectoryScoped();
-  const site = yield* fs.makeTempDirectoryScoped();
+  const site = host?.site ?? (yield* fs.makeTempDirectoryScoped());
   const registries = new Map<string, unknown>();
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
   const fetch: typeof globalThis.fetch = (input) => {
@@ -79,7 +81,10 @@ const setup = Effect.gen(function* () {
         ),
       ),
     ),
-    Effect.provideService(HostProcess.Environment, { T3CODE_PLUGIN_REGISTRY_URL: official }),
+    Effect.provideService(HostProcess.Environment, {
+      T3CODE_PLUGIN_REGISTRY_URL: official,
+      T3CODE_FEATURE_COMPANION_CATALOG: host?.catalog,
+    }),
     onCompanionHost,
   );
   const online = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -98,6 +103,7 @@ const setup = Effect.gen(function* () {
     change: (input: Parameters<typeof service.change>[0]) => online(service.change(input)),
   };
 });
+const setup = setupCatalog();
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalog", (it) => {
   it.effect(
@@ -233,6 +239,38 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         expect(plugins.map(({ icon }) => icon)).toEqual([good, undefined, undefined, undefined]);
         expect(registries[0]?.problem).toBeUndefined();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports duplicate host releases and installs the one it lists", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const site = yield* fs.makeTempDirectoryScoped();
+      const first = yield* writeCompanion(path.join(site, "v1"), { hosted: true });
+      const second = yield* writeCompanion(path.join(site, "v2"), {
+        hosted: true,
+        releaseId: "companion-v2",
+      });
+      const { publish, publishFiles, list, change } = yield* setupCatalog({
+        site,
+        catalog: encodeJson([
+          { title: "First", source: "https://host.example.test/v1/", manifestSha256: first.pin },
+          { title: "Second", source: "https://host.example.test/v2/", manifestSha256: second.pin },
+        ]),
+      });
+      yield* publishFiles;
+      publish(official, [listing(second, "v2")]);
+      const listed = yield* list();
+      expect(listed.plugins).toMatchObject([
+        { registryId: "official", available: { digest: second.pin } },
+        { registryId: "host", available: { digest: first.pin } },
+      ]);
+      const { pluginId } = first;
+      expect(listed.registries.find(({ id }) => id === "host")?.problem).toContain(pluginId);
+      const installed = yield* change({ action: "install", registryId: "host", pluginId });
+      const host = installed.plugins.find(({ registryId }) => registryId === "host");
+      expect(host?.installed?.digest).toBe(first.pin);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("updates a plugin only from its own registry and only with the listed files", () =>
@@ -462,6 +500,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       );
       yield* check("registry removed", true, change({ action: "removeRegistry", id }));
       yield* check("another publisher", false, offer(v3, "v3", "Somebody else"));
+      yield* check("same files from another publisher", false, offer(v3, "v3"));
       yield* check("uninstall", false, change({ action: "uninstall", pluginId }));
 
       yield* local.enable(path.join(site, "v1"), v1.pin);
@@ -474,6 +513,131 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         change({ action: "rollback", kind: "feature" }),
       );
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps Peekaboo access only for releases from the same verified publisher", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir, site, saved, publish, publishFiles, list, change } = yield* setup;
+      const pluginId = PEEKABOO_PLUGIN_ID;
+      const release = (releaseId: string) =>
+        writeCompanion(path.join(site, releaseId), { hosted: true, pluginId, releaseId });
+      const first = yield* release("v1");
+      const second = yield* release("v2");
+      yield* publishFiles;
+      const install = Effect.fnUntraced(function* (version: typeof first, publisher: string) {
+        publish(official, [{ ...listing(version, version.releaseId), publisher }]);
+        yield* list(true);
+        yield* change({ action: "install", registryId: "official", pluginId });
+      });
+      const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+      const grant = Effect.all([
+        fs.writeFileString(access, "saved"),
+        fs.writeFileString(access + ".pending", "observe"),
+      ]);
+      const files = Effect.all([fs.exists(access), fs.exists(access + ".pending")]);
+      const rollback = change({ action: "rollback", kind: "feature" });
+      yield* install(first, "Original");
+      yield* grant;
+      yield* install(second, "Original");
+      yield* rollback;
+      expect(yield* files).toEqual([true, true]);
+
+      const records = yield* readSavedRegistries(stateDir);
+      const setOrigins = (installs: typeof records.installs) =>
+        encodeSavedRegistries({ ...records, installs }).pipe(
+          Effect.flatMap((contents) => fs.writeFileString(saved, contents)),
+        );
+      yield* setOrigins(
+        records.installs.map((record) =>
+          record.artifact === second.pin ? { ...record, restored: true } : record,
+        ),
+      );
+      const local = yield* installer(stateDir);
+      yield* local.enable(path.join(site, "v2"), second.pin);
+      expect(yield* files, "enable a restored release locally").toEqual([false, false]);
+      yield* grant;
+      yield* local.enable(path.join(site, "v1"), first.pin);
+      expect(yield* files, "replace a restored release locally").toEqual([false, false]);
+      yield* grant;
+      yield* rollback;
+      expect(yield* files, "restored origin").toEqual([false, false]);
+      yield* grant;
+      yield* setOrigins(records.installs.map(({ publisher: _, ...record }) => record));
+      yield* rollback;
+      expect(yield* files, "unknown publishers").toEqual([false, false]);
+      yield* setOrigins(records.installs);
+      yield* grant;
+      yield* install(first, "Replacement");
+      expect(yield* files, "same files from a new publisher").toEqual([false, false]);
+      yield* grant;
+      yield* rollback;
+      expect(yield* files, "rollback across publishers").toEqual([false, false]);
+      yield* grant;
+      yield* fs.remove(saved);
+      yield* rollback;
+      expect(yield* files, "missing origins").toEqual([false, false]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["t3/external-history", "t3/model-evaluations"])(
+    "revokes only %s consent when switching publishers or rolling back",
+    (pluginId) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const {
+          stateDir,
+          site,
+          saved: sources,
+          publish,
+          publishFiles,
+          list,
+          change,
+        } = yield* setup;
+        const release = (releaseId: string) =>
+          writeCompanion(path.join(site, releaseId), { hosted: true, pluginId, releaseId });
+        const first = yield* release("v1");
+        const update = yield* release("v2");
+        const replacement = yield* release("v3");
+        yield* publishFiles;
+        const install = Effect.fnUntraced(function* (version: typeof first, publisher: string) {
+          publish(official, [{ ...listing(version, version.releaseId), publisher }]);
+          yield* list(true);
+          yield* change({ action: "install", registryId: "official", pluginId });
+        });
+        const settingsPath = path.join(stateDir, "settings.json");
+        const settings = {
+          externalHistory: { enabled: true },
+          enableModelEvaluations: true,
+          modelEvaluationModelSelection: { instanceId: "codex", model: "judge" },
+        };
+        const revoked = {
+          ...settings,
+          externalHistory: { enabled: pluginId !== "t3/external-history" },
+          enableModelEvaluations: pluginId !== "t3/model-evaluations",
+        };
+        const grant = fs.writeFileString(settingsPath, encodeJson(settings));
+        const saved = fs.readFileString(settingsPath).pipe(Effect.flatMap(decodeJson));
+        yield* install(first, "Original");
+        yield* grant;
+        yield* install(update, "Original");
+        expect(yield* saved).toEqual(settings);
+        yield* fs.remove(sources);
+        yield* change({ action: "rollback", kind: "feature" });
+        expect(yield* saved, "missing publisher records").toEqual(revoked);
+        yield* install(update, "Original");
+        yield* grant;
+        yield* install(replacement, "Replacement");
+        expect(yield* saved).toEqual(revoked);
+        yield* grant;
+        yield* change({ action: "rollback", kind: "feature" });
+        expect(yield* saved).toEqual(revoked);
+        yield* grant;
+        yield* change({ action: "uninstall", pluginId });
+        expect(yield* saved).toEqual(revoked);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("installs a plugin while another installed one cannot run", () =>

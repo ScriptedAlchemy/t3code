@@ -3,11 +3,18 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalog } from "@t3tools/contracts/pluginCatalog";
 import type { PluginOperationInput, ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import type { PluginScreenView } from "@t3tools/contracts/pluginScreens";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import type { PluginPageProps, PluginPageScope, PluginSearch } from "@t3tools/plugin-api/ui";
+import {
+  PluginSwitch,
+  PluginGenerationModelPicker,
+  type PluginPageProps,
+  type PluginPageScope,
+  type PluginSearch,
+} from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import { threadContextPagesRelease } from "@t3tools/plugin-thread-context/release";
@@ -44,6 +51,20 @@ import { useCommandPaletteSettingsItems } from "~/components/CommandPaletteSetti
 import { usePluginPaletteItems } from "~/components/plugins/usePluginPaletteItems";
 import { pluginPageLink } from "~/components/plugins/pluginPageNavigation";
 import { pluginSettingsPageLink } from "~/components/plugins/pluginPageSettings";
+
+const offeredModels = [
+  { value: "", label: "Choose a model" },
+  {
+    value: "offer-17",
+    label: "GPT-5.4",
+    generationModel: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  },
+  {
+    value: "offer-42",
+    label: "GPT-5.5",
+    generationModel: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+  },
+] as const;
 
 const guide = {
   kind: "navigation.page",
@@ -178,6 +199,7 @@ async function mountHost(
 async function mountApp(options: { readonly guideScope?: PluginPageScope | false } = {}) {
   await using stack = new AsyncDisposableStack();
   const guideProps = rs.fn<(props: PluginPageProps) => void>();
+  const onModel = rs.fn<(value: string) => void>();
   const preferencesProps = rs.fn<(props: PluginPageProps) => void>();
   const tuningProps = rs.fn<(props: PluginPageProps) => void>();
   const registry = createComposerUiRegistry({
@@ -204,7 +226,22 @@ async function mountApp(options: { readonly guideScope?: PluginPageScope | false
             ...preferences,
             Component: (props: PluginPageProps) => {
               preferencesProps(props);
-              return <h1>Draft guide preferences page</h1>;
+              return (
+                <>
+                  <h1>Draft guide preferences page</h1>
+                  <PluginSwitch
+                    label="Example"
+                    checked={props.settings?.get("example")?.value === true}
+                    onCheckedChange={(checked) => void props.settings?.set("example", checked)}
+                  />
+                  <PluginGenerationModelPicker
+                    label="Example model"
+                    options={offeredModels}
+                    value=""
+                    onValueChange={onModel}
+                  />
+                </>
+              );
             },
           },
           { ...find, search: hits },
@@ -254,6 +291,7 @@ async function mountApp(options: { readonly guideScope?: PluginPageScope | false
     registerGuide,
     guideProps,
     preferencesProps,
+    onModel,
     tuningProps,
     patches,
     scope,
@@ -267,7 +305,7 @@ const lastProps = (props: ReturnType<typeof rs.fn<(props: PluginPageProps) => vo
   props.mock.lastCall![0];
 
 it("opens the sibling settings page for the project and returns to the same thread", async () => {
-  const { app, router, guideProps, preferencesProps, patches, scope } = await mountApp();
+  const { app, router, guideProps, preferencesProps, patches, scope, onModel } = await mountApp();
   await using _app = app;
 
   await expect(act(() => lastProps(guideProps).openPluginView(preferencesId))).resolves.toBe(true);
@@ -282,8 +320,12 @@ it("opens the sibling settings page for the project and returns to the same thre
   expect(settingsProps.scope).toEqual(scope);
   expect(settingsProps.settings!.get("example")).toEqual({ value: false, source: "default" });
 
-  await expect(settingsProps.settings!.set("example", true)).resolves.toBe(true);
-  expect(patches).toEqual([{ extensionSettings: { [exampleKey]: true } }]);
+  await page.getByRole("button", { name: /Example model.*Choose a model/ }).click();
+  await page.getByRole("option", { name: /GPT-5\.4/ }).click();
+  expect(onModel).toHaveBeenCalledWith("offer-17");
+  expect(patches).toEqual([]);
+  await page.getByRole("switch", { name: "Example", exact: true }).click();
+  await expect.poll(() => patches).toEqual([{ extensionSettings: { [exampleKey]: true } }]);
 
   await expect(act(() => settingsProps.openPluginView(guideId))).resolves.toBe(true);
   await expect.element(page.getByRole("heading", { name: "Draft validation guide" })).toBeVisible();
@@ -757,7 +799,7 @@ it("opens two paginated results from the emitted search source on the same proje
   }
 });
 
-it("keeps a plugin screen's pressed button focused when its answer adds a message", async () => {
+it("reviews a plugin screen's model and switch and keeps Review focused after validation", async () => {
   await using stack = new AsyncDisposableStack();
   const limits: ServerFeaturePlugin = {
     ...featurePlugin({ pluginId: "example/limits", releaseId: "v1" }),
@@ -782,11 +824,25 @@ it("keeps a plugin screen's pressed button focused when its answer adds a messag
     canRollback: { provider: false, feature: false },
     overridden: { provider: false, feature: false },
   };
-  const view = (limit: string, problem?: string): PluginScreenView => ({
+  type LimitsInput = { limit?: string; model?: string; enabled?: boolean; review?: boolean };
+  const view = ({
+    limit = "20",
+    model = "",
+    enabled = false,
+    review,
+  }: LimitsInput): PluginScreenView => ({
     sections: [
       {
         items: [
-          ...(problem ? [{ kind: "text", text: problem, tone: "danger" } as const] : []),
+          ...(review ? [{ kind: "text", text: "Too high.", tone: "danger" } as const] : []),
+          { kind: "toggle", id: "enabled", label: "Apply limit", value: enabled },
+          {
+            kind: "choice",
+            id: "model",
+            label: "Target model",
+            value: model,
+            options: offeredModels,
+          },
           { kind: "text-input", id: "limit", label: "Limit", value: limit },
           { kind: "submit", label: "Review", parameters: { review: true } },
         ],
@@ -794,15 +850,16 @@ it("keeps a plugin screen's pressed button focused when its answer adds a messag
     ],
   });
   const answered = Deferred.makeUnsafe<void>();
-  let reviews = 0;
+  const reviews: LimitsInput[] = [];
   using _catalog = answerRpc(WS_METHODS.serverListPlugins, () => Effect.succeed(catalog));
   using _reads = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) =>
     Effect.gen(function* () {
-      const { parameters } = input.input as { parameters: { limit?: string; review?: boolean } };
-      if (!parameters.review) return { requestId: input.requestId, value: view("20") };
-      reviews += 1;
-      yield* Deferred.await(answered);
-      return { requestId: input.requestId, value: view(parameters.limit ?? "", "Too high.") };
+      const { parameters } = input.input as { parameters: LimitsInput };
+      if (parameters.review) {
+        reviews.push(parameters);
+        yield* Deferred.await(answered);
+      }
+      return { requestId: input.requestId, value: view(parameters) };
     }),
   );
   const { router } = await mountHost(stack, [limits]);
@@ -818,14 +875,22 @@ it("keeps a plugin screen's pressed button focused when its answer adds a messag
   await act(() => router.history.push(`/settings/plugins/${limits.pluginId}`));
 
   await page.getByRole("button", { name: "Open Limits" }).click();
+  const enabled = page.getByRole("switch", { name: "Apply limit" });
+  await enabled.click();
+  await page.getByRole("button", { name: /Choose a model/ }).click();
+  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
   await page.getByRole("textbox", { name: "Limit" }).fill("99");
   const review = page.getByRole("button", { name: "Review" });
   await review.click();
-  await expect.poll(() => reviews).toBe(1);
+  await rs.waitFor(() =>
+    expect(reviews).toEqual([{ limit: "99", model: "offer-42", enabled: true, review: true }]),
+  );
   await expect.element(review).toBeFocused();
 
   Deferred.doneUnsafe(answered, Effect.void);
   await expect.element(page.getByText("Too high.")).toBeVisible();
   await expect.element(review).toBeFocused();
+  await expect.element(enabled).toBeChecked();
+  await expect.element(page.getByRole("button", { name: /GPT-5\.5/ })).toBeVisible();
   await expect.element(page.getByRole("textbox", { name: "Limit" })).toHaveValue("99");
 });

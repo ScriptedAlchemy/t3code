@@ -58,7 +58,7 @@ import {
   SidebarInput,
 } from "../ui/sidebar";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
-import { pluginSettingsPageLink, useSettingsPages } from "../plugins/pluginPageSettings";
+import { pluginSettingsPageLink } from "../plugins/pluginPageSettings";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import {
@@ -71,11 +71,8 @@ import {
   type SettingsPath,
   type SettingsSearchItem,
 } from "./settingsSearch";
-import {
-  useAvailableSettingsSearchItems,
-  useHasSecretProvidersEnvironment,
-} from "./useAvailableSettingsSearchItems";
-import { useWithPluginSearchItems } from "./usePluginSearchItems";
+import { useHasSecretProvidersEnvironment } from "./useAvailableSettingsSearchItems";
+import { useSettingsSearchItems } from "./usePluginSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
@@ -173,12 +170,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
-  const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment(), searchableItems);
-  const settingsPages = useSettingsPages();
   const isSearching = query.trim().length > 0;
+  const { items, settingsPages } = useSettingsSearchItems(isSearching);
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment(), items);
   const results: ReadonlyArray<SettingsSearchItem | RegisteredSettingsPage> = [
-    ...searchSettings(query, useWithPluginSearchItems(searchableItems, isSearching), m),
+    ...searchSettings(query, items, m),
     ...(isSearching ? settingsPages.filter((page) => matchesSettingsPage(page, query)) : []),
   ];
   const hasResults = results.length > 0;

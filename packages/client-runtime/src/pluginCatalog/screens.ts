@@ -1,4 +1,5 @@
 import { CommandId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import {
   PLUGIN_OPERATION_MAX_DEADLINE_MS,
   type ServerFeaturePlugin,
@@ -28,6 +29,7 @@ import {
   EXTERNAL_HISTORY_PLUGIN_ID,
   EXTERNAL_HISTORY_SCREEN_ID,
 } from "../externalHistory/index.ts";
+import { MODEL_EVALUATIONS_PLUGIN_ID } from "../modelEvaluations/index.ts";
 import { executeFeatureCommand } from "../rpc/featureCommands.ts";
 import { invokeFeatureOperation } from "../rpc/featureOperations.ts";
 import { createCommandPermissions } from "../state/commandPermissions.ts";
@@ -36,6 +38,7 @@ import {
   createEnvironmentQueryAtomFamily,
   withEnvironmentRpcPermissions,
 } from "../state/runtime.ts";
+import { SKILLS_LIBRARY_PLUGIN_ID } from "./index.ts";
 
 type ServerCommand = NonNullable<ServerFeaturePlugin["domains"]>[number]["commands"][number];
 /** A command a screen can run, with what the plugin wants asked first. */
@@ -64,6 +67,47 @@ export interface PluginScreen extends PluginScreenDeclaration {
   };
 }
 
+function runningFeature(config: Pick<ServerConfig, "featurePlugins"> | null, pluginId: string) {
+  return config?.featurePlugins?.find(
+    (entry): entry is ServerFeaturePlugin & { readonly generation: string } =>
+      entry.pluginId === pluginId && entry.available && entry.generation !== undefined,
+  );
+}
+
+export function pluginHostSetting(
+  config: Pick<ServerConfig, "environment" | "featurePlugins" | "settings"> | null,
+  { kind, pluginId, installed, accountRequest, startsAfterRestart }: PluginCatalogEntry,
+) {
+  if (!config || kind !== "feature" || !installed || accountRequest || startsAfterRestart)
+    return null;
+  const running = runningFeature(config, pluginId);
+  if (!running) return null;
+  // A disabled or replaced release can still run until restart. Keep its opt-out reachable.
+  const canEnable =
+    installed.enabled &&
+    installed.unavailable === undefined &&
+    running.releaseId === installed.releaseId;
+  const { capabilities } = config.environment;
+  const { settings } = config;
+  switch (running.pluginId) {
+    case EXTERNAL_HISTORY_PLUGIN_ID:
+      return capabilities.externalHistory === 1 && (canEnable || settings.externalHistory.enabled)
+        ? "externalHistory"
+        : null;
+    case MODEL_EVALUATIONS_PLUGIN_ID:
+      return capabilities.modelEvaluations === true &&
+        (canEnable || settings.enableModelEvaluations)
+        ? "modelEvaluations"
+        : null;
+    case SKILLS_LIBRARY_PLUGIN_ID:
+      return capabilities.skillsLibrary === true && (canEnable || settings.skillsLibraryEnabled)
+        ? "skillsLibrary"
+        : null;
+    default:
+      return null;
+  }
+}
+
 /**
  * The settings pages and screens the host can draw for a running plugin, without loading its code.
  * Both are gone while it is off or starting.
@@ -79,9 +123,8 @@ export function pluginHostSurface(
   readonly settingsPages: NonNullable<ServerFeaturePlugin["settingsPages"]>;
   readonly screens: ReadonlyArray<PluginScreen>;
 } {
-  const plugin = config?.featurePlugins?.find((entry) => entry.pluginId === pluginId);
-  if (!plugin?.available || plugin.generation === undefined)
-    return { settingsPages: [], screens: [] };
+  const plugin = runningFeature(config, pluginId);
+  if (!plugin) return { settingsPages: [], screens: [] };
   const { releaseId, hostApiVersion, generation } = plugin;
   const commands = (plugin.domains ?? []).flatMap((domain) =>
     domain.commands.flatMap(({ scope, ...command }) =>
@@ -308,6 +351,26 @@ export function createPluginScreenAtoms<R, E>(
       return yield* followPluginScreen(read, parameters, emit);
     }),
   });
+}
+
+/** Fall back to the ordinary choice control unless each model selects exactly one option. */
+export function pluginScreenModelOptions(
+  item: Pick<Extract<PluginScreenItem, { kind: "choice" }>, "options">,
+) {
+  const values = new Set<string>();
+  const models = new Set<string>();
+  const options = [];
+  for (const { value, label, generationModel } of item.options) {
+    if (values.has(value)) return null;
+    values.add(value);
+    if (!value && !generationModel) continue;
+    if (!value || !generationModel) return null;
+    const key = `${generationModel.instanceId}/${generationModel.model}`;
+    if (models.has(key)) return null;
+    models.add(key);
+    options.push({ value, label, ...generationModel });
+  }
+  return options.length > 0 ? options : null;
 }
 
 /** What a submit sends: every input of the view, as edited, under the submit's own parameters. */

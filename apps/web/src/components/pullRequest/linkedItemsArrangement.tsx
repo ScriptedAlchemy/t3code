@@ -1,52 +1,47 @@
-import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
-import type { PullRequestListLine } from "@t3tools/client-runtime/thread-pull-requests";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  threadPullRequestKeyOf,
+  type PullRequestListLine,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { threadIssueKeyOf, type ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { useUiViewArrangement, type UiViewArrangement } from "@t3tools/plugin-api/ui";
+import {
+  useUiViewArrangement,
+  type UiViewArrangement,
+  type UiViewData,
+} from "@t3tools/plugin-api/ui";
 import type { LegendListRef } from "@legendapp/list/react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 
-import { useQuietThreadShell } from "~/state/entities";
-import { HostViewSurface, useRegisteredView } from "../plugins/HostViewSurface";
-
-type LinkId = Pick<ThreadPullRequestLink, "host" | "repository" | "number">;
-const pullRequestId = ({ host, repository, number }: LinkId) => `${host}/${repository}#${number}`;
 const issueId = (issue: ThreadIssueLink) => `issue:${threadIssueKeyOf(issue)}`;
 
-/** Lets plugins compose the linked items panel. Without one, the panel renders as is. */
-export function LinkedItemsViewSurface(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly children: ReactNode;
-}) {
-  return useRegisteredView("thread.linked-items") ? <LinkedItemsView {...props} /> : props.children;
-}
-
-function LinkedItemsView({
-  threadRef,
-  children,
+export function linkedItemsViewData({
+  links,
+  issues,
+  statusOf,
 }: {
-  readonly threadRef: ScopedThreadRef;
-  readonly children: ReactNode;
-}) {
-  const thread = useQuietThreadShell(threadRef);
+  readonly links: ReadonlyArray<ThreadPullRequestLink>;
+  readonly issues: ReadonlyArray<ThreadIssueLink>;
+  readonly statusOf: (
+    link: ThreadPullRequestLink,
+  ) => Pick<PullRequestSummary, "title" | "state" | "isDraft"> | null;
+}): UiViewData["thread.linked-items"] {
   const items = [
-    ...visibleThreadPullRequests(thread?.pullRequests ?? []).map((link) => {
-      const { snapshot } = link;
+    ...links.map((link) => {
+      const status = statusOf(link);
       return {
-        id: pullRequestId(link),
-        title: snapshot?.title ?? `${link.repository}#${link.number}`,
+        id: threadPullRequestKeyOf(link),
+        title: status?.title ?? `${link.repository}#${link.number}`,
         kind: "pull-request" as const,
         url: link.url,
         displayKey: `#${link.number}`,
         repository: link.repository,
-        ...(snapshot && {
-          state:
-            snapshot.state === "open" && snapshot.isDraft ? ("draft" as const) : snapshot.state,
+        ...(status && {
+          state: status.state === "open" && status.isDraft ? ("draft" as const) : status.state,
         }),
       };
     }),
-    ...(thread?.issues ?? []).map((issue) => ({
+    ...issues.map((issue) => ({
       id: issueId(issue),
       title: issue.title,
       kind: "issue" as const,
@@ -55,15 +50,8 @@ function LinkedItemsView({
       repository: issue.scope,
     })),
   ];
-  return (
-    <HostViewSurface surface="thread.linked-items" owner={threadRef} data={{ items }}>
-      {children}
-    </HostViewSurface>
-  );
+  return { items };
 }
-
-const NO_LINKS: ReadonlyArray<ThreadPullRequestLink> = [];
-const NO_ISSUES: ReadonlyArray<ThreadIssueLink> = [];
 
 const rankOf = (ids: ReadonlyArray<string>) => {
   const ranks = new Map<string, number>();
@@ -80,7 +68,7 @@ function orderLines(
   const chainRanks = new Map<string, number>();
   for (const line of lines) {
     if (!chainRanks.has(line.chainKey))
-      chainRanks.set(line.chainKey, rank(pullRequestId(line.link)));
+      chainRanks.set(line.chainKey, rank(threadPullRequestKeyOf(line.link)));
   }
   return lines.toSorted(
     (left, right) => (chainRanks.get(left.chainKey) ?? 0) - (chainRanks.get(right.chainKey) ?? 0),
@@ -99,7 +87,7 @@ function arrangeLinkedItems(
   const rank = orderedIds && rankOf(orderedIds);
   return {
     shownLinks:
-      hidden.size === 0 ? links : links.filter((link) => !hidden.has(pullRequestId(link))),
+      hidden.size === 0 ? links : links.filter((link) => !hidden.has(threadPullRequestKeyOf(link))),
     issues: rank
       ? shownIssues.toSorted((left, right) => rank(issueId(left)) - rank(issueId(right)))
       : shownIssues,
@@ -111,10 +99,8 @@ function arrangeLinkedItems(
 }
 
 export function useArrangedLinkedItems(
-  thread: {
-    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
-    readonly issues?: ReadonlyArray<ThreadIssueLink> | undefined;
-  } | null,
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  issues: ReadonlyArray<ThreadIssueLink>,
 ) {
   const arrangement = useUiViewArrangement();
   const listRef = useRef<LegendListRef>(null);
@@ -125,11 +111,7 @@ export function useArrangedLinkedItems(
       void listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [revision]);
   return {
-    ...arrangeLinkedItems(
-      thread?.pullRequests ?? NO_LINKS,
-      thread?.issues ?? NO_ISSUES,
-      arrangement,
-    ),
+    ...arrangeLinkedItems(links, issues, arrangement),
     listRef,
   };
 }

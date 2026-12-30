@@ -1,6 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
-import { MODEL_EVALUATIONS_PLUGIN_ID } from "@t3tools/client-runtime/modelEvaluations";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
@@ -65,7 +63,10 @@ import {
 import { PluginOptionNames, PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginToolApprovals } from "./PluginToolApprovals";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
-import { pluginHostSurface } from "@t3tools/client-runtime/pluginCatalog/screens";
+import {
+  pluginHostSetting,
+  pluginHostSurface,
+} from "@t3tools/client-runtime/pluginCatalog/screens";
 import {
   isRunning,
   usePluginCatalog,
@@ -83,7 +84,6 @@ import {
   pluginHomepage,
   pluginOrigin,
   pluginReleaseMismatch,
-  SKILLS_LIBRARY_PLUGIN_ID,
 } from "@t3tools/client-runtime/pluginCatalog";
 import {
   SettingsPageContainer,
@@ -194,7 +194,7 @@ function PluginDetails(props: ScopedProps) {
             </T>
           </p>
         )}
-        <PluginOptions {...props} peekabooPlugin="absent" />
+        <PluginOptions {...props} pluginState="absent" />
       </>
     );
   }
@@ -233,7 +233,7 @@ function PluginDetails(props: ScopedProps) {
         />
       ) : pluginId === PEEKABOO_PLUGIN_ID ? (
         // Access outlives the plugin, so it can still be turned off here.
-        <PluginOptions {...props} peekabooPlugin="absent" />
+        <PluginOptions {...props} pluginState="absent" />
       ) : null}
       {!plugin.installed && !plugin.available?.problem && api.canChange ? (
         <BeforeInstalling environmentLabel={label} />
@@ -542,29 +542,6 @@ function AccountRequestNotice({
   );
 }
 
-/**
- * What T3 Code itself keeps for a plugin. The Plugins page has these for several environments at
- * once; here they are beside the plugin whose description sends people looking for them.
- */
-function HostSettings({ pluginId }: { readonly pluginId: string }) {
-  switch (pluginId) {
-    case EXTERNAL_HISTORY_PLUGIN_ID:
-      return <ExternalHistorySettings />;
-    case MODEL_EVALUATIONS_PLUGIN_ID:
-      return <ModelEvaluationSettings />;
-    case SKILLS_LIBRARY_PLUGIN_ID:
-      return <SkillsLibrarySettings />;
-    default:
-      return null;
-  }
-}
-
-const HAS_HOST_SETTINGS = new Set([
-  EXTERNAL_HISTORY_PLUGIN_ID,
-  MODEL_EVALUATIONS_PLUGIN_ID,
-  SKILLS_LIBRARY_PLUGIN_ID,
-]);
-
 function InstalledPluginOptions(
   props: ScopedProps & {
     readonly catalog: PluginCatalog;
@@ -594,10 +571,9 @@ function InstalledPluginOptions(
   const withModelRoles = pluginWithModelRoles(serverConfig, plugin.pluginId);
   const { screens, settingsPages } = pluginHostSurface(serverConfig, plugin.pluginId);
   const places = usePluginPlaces(plugin.pluginId);
-  // Each hides itself while the plugin does not run.
-  const hostSettings = isRunning(plugin) && HAS_HOST_SETTINGS.has(plugin.pluginId);
+  const hostSetting = pluginHostSetting(serverConfig, plugin);
   const hasOptions =
-    hostSettings ||
+    hostSetting !== null ||
     pages.length > 0 ||
     screens.length > 0 ||
     settingsPages.length > 0 ||
@@ -618,8 +594,7 @@ function InstalledPluginOptions(
           <AlertDescription>
             {mismatch.appRelease === null ? (
               <T>
-                <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it. If
-                reloading doesn't help, install the plugin on the machine that serves the app.
+                <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it.
               </T>
             ) : (
               <T>
@@ -637,7 +612,9 @@ function InstalledPluginOptions(
         </Alert>
       ) : null}
       {enabled ? <PluginPlaces {...places} /> : null}
-      {hostSettings ? <HostSettings pluginId={plugin.pluginId} /> : null}
+      {hostSetting === "externalHistory" ? <ExternalHistorySettings /> : null}
+      {hostSetting === "modelEvaluations" ? <ModelEvaluationSettings /> : null}
+      {hostSetting === "skillsLibrary" ? <SkillsLibrarySettings /> : null}
       {tools.length > 0 ? (
         <details className="px-3 text-sm sm:px-4">
           <summary className="cursor-pointer font-medium">
@@ -762,7 +739,7 @@ function InstalledPluginOptions(
         />
       ) : null}
       <PluginScreens environment={environment} pluginId={plugin.pluginId} />
-      <PluginOptions {...props} peekabooPlugin={enabled ? "enabled" : "disabled"} />
+      <PluginOptions {...props} pluginState={enabled ? "enabled" : "disabled"} />
       {settingsPages
         // This app draws a page itself while it has not loaded the plugin's own.
         .filter((page) => !pages.some(({ id }) => id === page.id))
@@ -854,9 +831,13 @@ function PluginOptions({
   threadId,
   resultKey,
   environment,
-  peekabooPlugin,
-}: ScopedProps & { readonly peekabooPlugin?: PeekabooPluginState }) {
-  const pages = useSettingsPages().filter((page) => page.pluginId === pluginId);
+  pluginState,
+}: ScopedProps & { readonly pluginState?: PeekabooPluginState }) {
+  const present =
+    pluginState === undefined
+      ? environment.serverConfig?.featurePlugins?.some((entry) => entry.pluginId === pluginId)
+      : pluginState !== "absent";
+  const pages = useSettingsPages().filter((page) => present && page.pluginId === pluginId);
   const peekaboo = useToolsSettingsEnvironments().get("peekaboo-access");
   return (
     <>
@@ -890,7 +871,7 @@ function PluginOptions({
         <PeekabooAccessSettings
           environmentId={environment.environmentId}
           environmentLabel={environment.label}
-          plugin={peekabooPlugin}
+          plugin={pluginState}
         />
       ) : null}
     </>

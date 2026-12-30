@@ -1,4 +1,5 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import type { DraftVersionStorage } from "@t3tools/client-runtime/state/saved-drafts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   defineFeatureService,
@@ -16,7 +17,6 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { draftHistory } from "../composerDraftHistory";
-import type { DraftVersionStorage } from "@t3tools/plugin-saved-drafts/src/versions.ts";
 import { isSentMessage } from "../composerDraftVersions";
 import { createMemoryStorage } from "../lib/storage";
 import { pluginCommandForKeyDown } from "./uiCommands";
@@ -83,31 +83,15 @@ describe("UI release startup", () => {
       contributions: [{ kind: "composer.drafts", localId: "history", order: 0 }],
     };
     const ready = Promise.withResolvers<void>();
-    const unused = () => {
-      throw new Error("unexpected operation");
-    };
+    const native = draftHistory();
     const remote = {
-      beginSend: unused,
-      sendingEnds: unused,
-      recoverSend: unused,
-      rewindCards: unused,
-      rewindActions: unused,
-      inStore: unused,
-      importDrafts: unused,
-      markDraftsErased: unused,
-      readErasedMarks: unused,
-      visibleDraftVersions: unused,
-      nextStep: unused,
-      versionToOffer: unused,
-      removeDraftVersion: unused,
-      readDraftVersions: unused,
+      ...native,
       saveDraftVersion: (target, _validate, input) => {
         const version = { ...input, id: "remote", savedAt: 2, startedAt: 2, replaces: [] };
         target.setItem("t3code:composer-draft:v1:remote", JSON.stringify(version));
         return version;
       },
     } satisfies ComposerDraftHistory;
-    const bundled = draftHistory();
     const loading = initializeFederatedUiPlugins(selection(selected), async () => {
       await ready.promise;
       return {
@@ -117,7 +101,7 @@ describe("UI release startup", () => {
         },
       };
     });
-    draftHistory().saveDraftVersion(storage, isSentMessage, {
+    const startup = draftHistory().saveDraftVersion(storage, isSentMessage, {
       draftKey: "thread",
       content: "before activation",
       after: [],
@@ -125,6 +109,11 @@ describe("UI release startup", () => {
     ready.resolve();
     const loaded = await loading;
     try {
+      expect(JSON.parse(storage.getItem(`t3code:composer-draft:v1:${startup.id}`)!)).toMatchObject({
+        draftKey: "thread",
+        content: "before activation",
+        replaces: [],
+      });
       expect(
         draftHistory().saveDraftVersion(storage, isSentMessage, {
           draftKey: "thread",
@@ -135,7 +124,7 @@ describe("UI release startup", () => {
     } finally {
       loaded.dispose();
     }
-    expect(draftHistory()).toBe(bundled);
+    expect(draftHistory()).toBe(native);
     expect(
       draftHistory()
         .readDraftVersions(storage, isSentMessage)

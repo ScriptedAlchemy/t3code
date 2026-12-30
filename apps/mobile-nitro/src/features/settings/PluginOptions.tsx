@@ -1,18 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  EXTERNAL_HISTORY_PLUGIN_ID,
-  externalHistoryUpdateNotice,
-} from "@t3tools/client-runtime/externalHistory";
-import {
-  MODEL_EVALUATIONS_PLUGIN_ID,
-  modelEvaluationJudgeReady,
-} from "@t3tools/client-runtime/modelEvaluations";
-import {
-  agentToolAccess,
-  declaredAgentTools,
-  SKILLS_LIBRARY_PLUGIN_ID,
-} from "@t3tools/client-runtime/pluginCatalog";
+import { externalHistoryUpdateNotice } from "@t3tools/client-runtime/externalHistory";
+import { modelEvaluationJudgeReady } from "@t3tools/client-runtime/modelEvaluations";
+import { agentToolAccess, declaredAgentTools } from "@t3tools/client-runtime/pluginCatalog";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -30,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/pluginCatalog/forms";
 import {
   externalHistoryNeedsUpdate,
+  pluginHostSetting,
   pluginHostSurface,
   pluginSurfaceUsesProjects,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
@@ -90,17 +81,12 @@ export function PluginOptions(props: {
   const surface = pluginHostSurface(config, plugin.pluginId);
   const { settingsPages, screens } = surface;
   const byProject = pluginSurfaceUsesProjects(surface);
-  const judgeReady = config !== null && modelEvaluationJudgeReady(config);
+  const hostSetting = pluginHostSetting(config, plugin);
+  const judgeReady =
+    hostSetting === "modelEvaluations" && config !== null && modelEvaluationJudgeReady(config);
   const shown = screens.filter(
     ({ scope, linkOnly }) => !linkOnly && (scope === "environment" || projects.length > 0),
   );
-  const hostSwitch =
-    (plugin.pluginId === EXTERNAL_HISTORY_PLUGIN_ID &&
-      config?.environment.capabilities.externalHistory === 1) ||
-    (plugin.pluginId === SKILLS_LIBRARY_PLUGIN_ID &&
-      config?.environment.capabilities.skillsLibrary === true) ||
-    (plugin.pluginId === MODEL_EVALUATIONS_PLUGIN_ID &&
-      config?.environment.capabilities.modelEvaluations === true);
   const pages = settingsPages.filter(
     (page) =>
       config !== null &&
@@ -111,7 +97,7 @@ export function PluginOptions(props: {
   // An empty child would still take the page's gap.
   if (
     tools.length === 0 &&
-    !hostSwitch &&
+    !hostSetting &&
     shown.length === 0 &&
     pages.length === 0 &&
     !(byProject && projects.length > 0) &&
@@ -155,13 +141,10 @@ export function PluginOptions(props: {
           />
         </GroupedSection>
       ) : null}
-      {plugin.pluginId === EXTERNAL_HISTORY_PLUGIN_ID &&
-      config?.environment.capabilities.externalHistory === 1 ? (
+      {hostSetting === "externalHistory" ? (
         <ExternalHistoryPermission environmentId={environmentId} />
       ) : null}
-      {config &&
-      plugin.pluginId === SKILLS_LIBRARY_PLUGIN_ID &&
-      config.environment.capabilities.skillsLibrary === true ? (
+      {config && hostSetting === "skillsLibrary" ? (
         <HostSwitch
           environmentId={environmentId}
           title={m(msg("Skills library"))}
@@ -173,9 +156,7 @@ export function PluginOptions(props: {
           patch={(skillsLibraryEnabled) => ({ skillsLibraryEnabled })}
         />
       ) : null}
-      {config &&
-      plugin.pluginId === MODEL_EVALUATIONS_PLUGIN_ID &&
-      config.environment.capabilities.modelEvaluations === true ? (
+      {config && hostSetting === "modelEvaluations" ? (
         <HostSwitch
           environmentId={environmentId}
           title={m(msg("Blind model evaluations"))}

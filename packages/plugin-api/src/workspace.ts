@@ -16,7 +16,7 @@ import type {
   WorkspaceResource,
 } from "./activity.ts";
 import type { FeatureClient } from "./featureClient.ts";
-import { panelHostSurface, PluginHostProvider } from "./uiHost.ts";
+import { panelHostSurface, PluginHostProvider, type PluginHostControls } from "./uiHost.ts";
 import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
 
 export type WorkspaceSourceLocation = ActivityScope &
@@ -378,12 +378,13 @@ function WorkspacePanelInstance(props: {
   readonly registry: ComposerUiRegistry;
   readonly entry: RegisteredWorkspacePanel;
   readonly panelProps: WorkspacePanelProps;
+  readonly controls?: PluginHostControls | undefined;
 }) {
   const scoped = useMemo(
     () => scopeWorkspacePanelProps(props.panelProps, props.registry, props.entry),
     [props.panelProps, props.registry, props.entry],
   );
-  const surface = useMemo(() => panelHostSurface(scoped), [scoped]);
+  const surface = useMemo(() => panelHostSurface(scoped, props.controls), [scoped, props.controls]);
   // createElement copies the scoped getters into plain values.
   return createElement(PluginHostProvider, { surface }, jsx(props.entry.Component, scoped));
 }
@@ -392,6 +393,7 @@ export function WorkspacePanelSurface(props: {
   readonly registry: ComposerUiRegistry;
   readonly contributionId: string;
   readonly panelProps: WorkspacePanelProps;
+  readonly controls?: PluginHostControls | undefined;
   readonly fallback?: ReactNode;
   readonly onError?: (error: unknown, contributionId: string) => void;
 }) {
@@ -411,6 +413,7 @@ export function WorkspacePanelSurface(props: {
       registry: props.registry,
       entry,
       panelProps: props.panelProps,
+      controls: props.controls,
     }),
   );
 }

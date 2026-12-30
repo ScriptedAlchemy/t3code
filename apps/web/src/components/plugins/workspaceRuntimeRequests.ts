@@ -178,7 +178,7 @@ export function focusRuntimeRequest(input: {
 }
 
 export function workspaceRuntimeRequestGeneration(
-  config: ServerConfig | null,
+  config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
   scope: Pick<ActivityScope, "environmentId">,
   entry: RequestContribution,
 ) {

@@ -1,18 +1,15 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import { EXTERNAL_HISTORY_PLUGIN_ID } from "@t3tools/client-runtime/externalHistory";
-import { MODEL_EVALUATIONS_PLUGIN_ID } from "@t3tools/client-runtime/modelEvaluations";
-import {
-  findCatalogPlugin,
-  pluginFacts,
-  SKILLS_LIBRARY_PLUGIN_ID,
-} from "@t3tools/client-runtime/pluginCatalog";
+import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
 import {
   type PluginAction,
   pluginActions,
   pluginCodeSearch,
   pluginNotes,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
-import { pluginHasModelRoles } from "@t3tools/client-runtime/pluginCatalog/screens";
+import {
+  pluginHasModelRoles,
+  pluginHostSetting,
+} from "@t3tools/client-runtime/pluginCatalog/screens";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -54,13 +51,13 @@ export function SettingsPluginRouteScreen({
     (entry) => entry.environmentId === environmentId,
   );
   const label = environment?.label ?? gt`Environment`;
-  const hasModelRoles = pluginHasModelRoles(
-    environment?.serverConfig ?? null,
-    route.params.pluginId,
-  );
+  const serverConfig = environment?.serverConfig ?? null;
+  const target = environment && serverConfig ? { ...environment, serverConfig } : null;
+  const hasModelRoles = pluginHasModelRoles(serverConfig, route.params.pluginId);
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
   const plugin = catalog && findCatalogPlugin(catalog, route.params.pluginId, route.params.source);
+  const hostSetting = plugin && pluginHostSetting(serverConfig, plugin);
   // Keeps the title while the page slides away after Uninstall.
   const [title, setTitle] = useState(plugin?.title);
   if (plugin && plugin.title !== title) setTitle(plugin.title);
@@ -200,13 +197,23 @@ export function SettingsPluginRouteScreen({
             ) : null}
             {plugin.installed ? (
               <>
-                {environment?.serverConfig ? (
-                  <PluginModelUse
-                    environment={{ ...environment, serverConfig: environment.serverConfig }}
-                    pluginId={plugin.pluginId}
+                {target ? <PluginModelUse environment={target} pluginId={plugin.pluginId} /> : null}
+                {hostSetting === "externalHistory" ? (
+                  <ExternalHistoryPermission environmentId={environmentId} />
+                ) : null}
+                {hostSetting === "skillsLibrary" && target ? (
+                  <SettingsSection>
+                    <SkillsLibrarySettings environment={target} />
+                  </SettingsSection>
+                ) : null}
+                {hostSetting === "modelEvaluations" ? (
+                  <EnvironmentEvaluationSettings
+                    environmentId={environmentId}
+                    label={label}
+                    scopedProjectId={null}
+                    projectSelected={false}
                   />
                 ) : null}
-                <HostPluginSettings environmentId={environmentId} pluginId={plugin.pluginId} />
                 <PluginOptions environmentId={environmentId} plugin={plugin} />
               </>
             ) : null}
@@ -227,35 +234,4 @@ export function SettingsPluginRouteScreen({
       </ScrollView>
     </SettingsScreen>
   );
-}
-
-/** What T3 Code itself keeps for a running plugin, beside the description that mentions it. */
-function HostPluginSettings(props: {
-  readonly environmentId: EnvironmentId;
-  readonly pluginId: string;
-}) {
-  const environment = useEnvironments().environments.find(
-    (entry) => entry.environmentId === props.environmentId,
-  );
-  const serverConfig = environment?.serverConfig;
-  if (!environment || !serverConfig) return null;
-  const { capabilities } = serverConfig.environment;
-  if (props.pluginId === EXTERNAL_HISTORY_PLUGIN_ID && capabilities.externalHistory === 1)
-    return <ExternalHistoryPermission environmentId={props.environmentId} />;
-  if (props.pluginId === SKILLS_LIBRARY_PLUGIN_ID && capabilities.skillsLibrary === true)
-    return (
-      <SettingsSection>
-        <SkillsLibrarySettings environment={{ ...environment, serverConfig }} />
-      </SettingsSection>
-    );
-  if (props.pluginId === MODEL_EVALUATIONS_PLUGIN_ID && capabilities.modelEvaluations === true)
-    return (
-      <EnvironmentEvaluationSettings
-        environmentId={props.environmentId}
-        label={environment.label}
-        scopedProjectId={null}
-        projectSelected={false}
-      />
-    );
-  return null;
 }

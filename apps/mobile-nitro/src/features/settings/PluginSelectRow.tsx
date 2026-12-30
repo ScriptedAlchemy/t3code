@@ -7,12 +7,14 @@ import { ValueRow } from "./controls.tsx";
 export function SelectRow(props: {
   readonly label: string;
   readonly selected: string;
+  readonly placeholder?: string | undefined;
   readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
   readonly disabled?: boolean;
   readonly onSelect: (value: string) => void;
 }) {
   const { label, selected, options } = props;
-  const value = options.find((option) => option.value === selected)?.label ?? "";
+  const value =
+    options.find((option) => option.value === selected)?.label ?? props.placeholder ?? "";
   return (
     <View>
       <ValueRow

@@ -220,7 +220,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   // The launch environment gives a digest and an address, so the plugin's name comes from its pinned manifest.
   const fetchHostCatalog = Effect.fn("PluginRegistries.fetchHostCatalog")(function* () {
     const releases = yield* readCompanionCatalog(companionCatalog);
-    const plugins = yield* Effect.forEach(
+    const results = yield* Effect.forEach(
       releases,
       ({ title, manifestSha256, source }) =>
         Effect.gen(function* () {
@@ -260,12 +260,21 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
         ),
       { concurrency: 4 },
     );
-    const registry: PluginRegistry = {
-      name: "This server",
-      plugins: plugins.flatMap((item) => (item._tag === "Success" ? [item.success] : [])),
+    const plugins = new Map<string, PluginRegistryEntry>();
+    let problem: string | undefined;
+    for (const result of results) {
+      if (result._tag === "Failure") {
+        problem ??= result.failure.problem;
+      } else if (plugins.has(result.success.pluginId)) {
+        problem ??= `This server lists '${result.success.pluginId}' more than once. Only the first release is available.`;
+      } else {
+        plugins.set(result.success.pluginId, result.success);
+      }
+    }
+    return {
+      registry: { name: "This server", plugins: [...plugins.values()] },
+      ...(problem === undefined ? {} : { problem }),
     };
-    const failed = plugins.find((item) => item._tag === "Failure");
-    return { registry, ...(failed ? { problem: failed.failure.problem } : {}) };
   });
 
   const readCached = Effect.fn("PluginRegistries.readCached")(function* (

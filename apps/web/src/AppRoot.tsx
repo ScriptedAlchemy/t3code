@@ -8,7 +8,6 @@ import { startBackgroundThreadAnnouncements } from "./components/BackgroundThrea
 import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
 import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
-import { startPluginOffers } from "./components/PluginOfferNotice";
 import { startSettingsFileNotices } from "./components/SettingsFileNotice";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
@@ -36,7 +35,6 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startHostFreezeToasts(m),
       startLegacyThreadMigrationToast(m),
       startPermissionUpdateNotices(router, m),
-      startPluginOffers(router, m),
       startSettingsFileNotices(m),
       startGuideRunNotifications(appAtomRegistry, router, m),
     ];

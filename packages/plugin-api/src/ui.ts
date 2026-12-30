@@ -143,6 +143,11 @@ export {
 } from "./workspace.ts";
 export {
   PluginHostProvider,
+  PluginSwitch,
+  PluginGenerationModelPicker,
+  type PluginSwitchProps,
+  type PluginGenerationModelPickerProps,
+  type PluginHostControls,
   usePluginActions,
   usePluginPresentation,
   usePluginProjectNavigation,

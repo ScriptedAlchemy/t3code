@@ -279,7 +279,9 @@ Accounts that used the retired CLI proxy stay unavailable until you choose a pro
 
 Refresh models to update the selected endpoint's IDs and labels without interrupting sessions. If discovery fails or returns a different endpoint, credentials or launch settings, T3 keeps the last working catalog. To deliberately pick up a route change, disable and re-enable the account after its sessions finish.
 
-A format 2 release can also read CLIProxyAPI usage hubs in place of T3's own reader. Declare `"usageLimitSources": ["cliproxy"]` and export a matching `usageLimitSources` implementation from `t3_api/usage-limit-source` on the Node `providerPlugin`. [CPA 3.1.3 or later](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/cpa) does this. Saved hubs and their keys stay in **Settings → Providers → Usage sources**. The server reads the key and hands it to the reader. It also sets the deadline, refuses redirects, validates results, and withholds any result that contains the key. After you disable or remove the plugin and restart, T3's own reader takes over with the same settings. An enabled plugin that cannot load shows an error and nothing replaces it.
+T3 reads CLIProxyAPI hubs and handles reset credits. The [CPA plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/cpa) prepares accounts and discovers models. Starting with CPA 3.2, it leaves usage to T3. Upgrading from 3.1 keeps hub settings and management keys in **Settings → Providers → Usage sources**.
+
+A format 2 release that declares `usageLimitSources` for `cliproxy` replaces the built-in reader for every hub. Use that contract only for a deliberate replacement. An enabled reader that fails to load leaves its hubs unavailable. Disable the reader and restart to restore T3's reader.
 
 ## Availability, saved accounts, and release changes
 
@@ -520,6 +522,64 @@ The [authoring skill](../../.agents/skills/author-t3-plugin/SKILL.md) maps nativ
 - `linked-work-evidence` v1 receives a linked issue key or a PR identity with head SHA, check counts and up to twenty review paths. The caller must own the active linked thread and have project code and orchestration access. The hook may return up to five file observations with turn item and run references. A thread observation cannot establish which files were merged or tested.
 - Both hooks are optional local reads with a 250 ms deadline. A disabled, stale or failed provider leaves the native answer intact. No new forge or model request is needed.
 - The selected code provider can implement `code-lineage` v1 for file history. T3 uses the thread and optional repository ID with a 1.5 second deadline. It keeps checkpoint observations separate from recorded edits. Only matched hunks in a verified checkout can contribute current symbol names. In web and desktop, open **Prior work** in a file or **Code index** in thread details for read-only graph statistics.
+
+### Register a skill pack from a feature plugin
+
+Choose a unique prefix for your [format 29 release](../../packages/plugin-api/src/featureRelease.ts). With the prefix `example`, [`defineFeatureSkillPack`](../../packages/plugin-api/src/featureSkillPack.ts) declares a project read named `example-pack` by default.
+
+In `t3-plugins`, point `T3_API_URL` at a release that publishes `feature-skill-pack`, or use a running host that serves it. Node cannot resolve static `t3_api` imports in `rslib.config.ts`. Use [`rslib.shared.ts`](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/rslib.shared.ts) to load the helper and set the versions for each [platform variant](#package-a-provider-for-offline-use).
+
+```ts
+import { featureVersions, loadApi } from "../../rslib.shared.ts";
+
+const { defineFeatureSkillPack } = await loadApi("feature-skill-pack");
+const pack = defineFeatureSkillPack({ prefix: "example" });
+const release = {
+  format: 29,
+  pluginId: "example/reviews",
+  releaseId: "reviews-v1",
+  ...featureVersions,
+  skillPack: pack.skillPack,
+  operations: [pack.operation],
+  contributions: [],
+  artifacts: { node: { entry: "node/mf-manifest.json", expose: "./feature" } },
+} as const;
+```
+
+In the bundled Node module exposed as `./feature`, import the helper through the [host remote](#import-another-remote-from-a-plugin). Match the release's prefix and operation ID. Include YAML frontmatter in each skill. Paths in `files` are relative to the pack root.
+
+```ts
+import * as Effect from "effect/Effect";
+import { defineFeatureSkillPack } from "t3_api/feature-skill-pack";
+
+const pack = defineFeatureSkillPack({ prefix: "example" });
+const review = `---
+name: review
+description: Check a diff for changes that break callers.
+---
+Review the diff using checklist.md in this directory.`;
+export const featurePlugin = {
+  pluginId: "example/reviews",
+  releaseId: "reviews-v1",
+  hostApiVersion: "1",
+  target: "node",
+  activate: Effect.succeed([
+    pack.implement({
+      version: "1",
+      skills: { review },
+      files: [{ path: "skills/review/checklist.md", content: "Which callers need updates?" }],
+    }),
+  ]),
+} as const;
+```
+
+If you build against a pinned feature SDK, import `defineFeatureSkillPack` from `@t3tools/plugin-api/feature-skill-pack` once and share the pack definition between the release and the Node remote. Use [`@t3tools/plugin-api/feature-sharing`](../../packages/plugin-api/src/featureSharing.ts) for the release's `featureHostCompatibility` and the remote's `featureNodeShareKeys`.
+
+[Package the feature](#package-a-provider-for-offline-use), [enable it](#install-a-paired-release), and restart T3 Code. Once the environment has a project, T3 writes `skills/review/SKILL.md` beside the checklist and lists `example:review` in the composer. Send `$example:review` to point the selected provider at the skill.
+
+T3 caches the files by plugin ID and release ID. Change `releaseId` in both modules when the files change. Disabling or uninstalling the plugin removes its skills from the composer after restart.
+
+T3 leaves native plugins unchanged by default. To disable a native plugin named `example` when Codex and Claude sessions start, add `replacesNative: ["codex", "claude"]` to each call to `defineFeatureSkillPack`.
 
 ### Serve code queries from a plugin
 

@@ -39,10 +39,12 @@ import {
 } from "./composer.ts";
 import { SkillPackHost, skillPackOperation, type SkillPackBinding } from "./SkillPackHost.ts";
 import {
+  MAX_PROVIDER_PACK_BYTES,
+  isProviderPackPath,
   SKILL_PACK_LAYOUT_VERSION,
   SkillPackProviderResponse,
   skillPackHash,
-} from "./providerContract.ts";
+} from "@t3tools/plugin-api/feature-skill-pack";
 
 class SkillPackError extends Schema.TaggedError<SkillPackError>()("SkillPackError", {
   path: Schema.String,
@@ -100,12 +102,7 @@ const isAbsent = (error: unknown) =>
   isSkillPackProviderError(error) && ABSENT_REASONS.some((reason) => reason === error.reason);
 
 const decodeProviderResponse = Schema.decodeUnknownEffect(SkillPackProviderResponse);
-const MAX_PROVIDER_PACK_BYTES = 64 * 1024 * 1024;
 const MIN_PROVIDER_CHUNK_BYTES = 16 * 1024;
-const isProviderPackPath = (packPath: string) =>
-  !packPath.toLowerCase().startsWith(".t3-") &&
-  !/[\\:\0]/.test(packPath) &&
-  packPath.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 
 const providerPrincipal: FeatureRuntime.FeaturePrincipal = {
   sessionId: "t3:skill-packs",
@@ -250,6 +247,9 @@ const make = Effect.fn("SkillPacks.make")(function* () {
               : {}),
             ...(frontmatter.kind === "parsed" && frontmatter.userInvocationOnly
               ? { userInvocationOnly: true }
+              : {}),
+            ...(frontmatter.kind === "parsed" && frontmatter.userInvocable === false
+              ? { userInvocable: false }
               : {}),
           });
         }
@@ -592,7 +592,7 @@ const make = Effect.fn("SkillPacks.make")(function* () {
           if (skillNames.length === 0)
             return formatSkillPackLocator({ prefix, packDir: pack.packDir, hasModelRoles });
           const names = skillNames.filter((name) =>
-            pack.skills.some((skill) => skill.name === name),
+            pack.skills.some((skill) => skill.name === name && skill.userInvocable !== false),
           );
           if (names.length === 0) return undefined;
           if (hasModelRoles && input.supportsOrchestrationTools === false) {

@@ -165,9 +165,9 @@ describe("project code atoms", () => {
       );
       const missing = yield* fail({
         ...builtIn,
-        plugin: { id: "tracedecay/workspace", failure: "not-installed" },
+        plugin: { id: "example/code", failure: "not-installed" },
       });
-      expect(errorDisplayMessage(missing)).toMatch(/^Code search needs TraceDecay\. Install it/);
+      expect(errorDisplayMessage(missing)).toContain("example/code is not installed");
       expect(needsCodePlugin(missing)).toBe(true);
       expect(needsCodePlugin(error)).toBe(false);
     }).pipe(Effect.scoped),

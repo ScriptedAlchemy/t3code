@@ -247,6 +247,25 @@ describe("format 29 feature declarations", () => {
     expect(() => decodeTool({ ...command, linkedEnvironments: true })).toThrow();
   });
 
+  it("requires a skill pack to reference a declared project read", () => {
+    const operation = { ...release.operations[0]!, scope: "project" } as const;
+    const declares = {
+      ...release,
+      format: 29,
+      operations: [operation],
+      contributions: [],
+      artifacts: { node: release.artifacts.node },
+      skillPack: { prefix: "example", operationId: operation.localId },
+    };
+    expect(decode(declares)).toEqual(selection(declares));
+    for (const operations of [
+      [{ ...operation, localId: "other" }],
+      release.operations,
+      [{ ...operation, scope: "environment" }],
+    ])
+      expect(() => decode({ ...declares, operations })).toThrow("declared project read operation");
+  });
+
   it("admits environment reads and the screens they fill, without a thread", () => {
     const operation = { ...release.operations[0]!, scope: "environment" } as const;
     const screen = { localId: "search", title: "Search", operationId: operation.localId };

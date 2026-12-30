@@ -15,7 +15,16 @@ import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts
 import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import {
+  normalizeCliArch,
+  normalizeCliPlatform,
+  resolveCliExecutableTarget,
+  type CliExecutableArch,
+  type CliExecutablePlatform,
+} from "./cliExecutableTarget.ts";
+import { ensureNodeBinary } from "./cliNodeBinary.ts";
 import {
   ServerCliBootstrapTooLargeError,
   ServerCliBuildAssetMissingError,
@@ -23,6 +32,7 @@ import {
   ServerCliDevelopmentIconSourceMissingError,
   ServerCliDevelopmentIconTargetMissingError,
   ServerCliExecutableImportError,
+  ServerCliNodeBinaryError,
 } from "./cliErrors.ts";
 
 const RepoRoot = Effect.service(Path.Path).pipe(
@@ -42,6 +52,25 @@ const runCommand = Effect.fn("runCommand")(function* (command: ChildProcess.Stan
       exitCode,
     });
   }
+});
+
+const prepareNodeBinary = Effect.fn("prepareNodeBinary")(function* (input: {
+  readonly platform: CliExecutablePlatform;
+  readonly arch: CliExecutableArch;
+  readonly nodeVersion: string;
+  readonly binaryPath?: string;
+  readonly stagingDir: string;
+}) {
+  return yield* Effect.tryPromise({
+    try: () => ensureNodeBinary(input),
+    catch: (cause) =>
+      new ServerCliNodeBinaryError({
+        platform: input.platform,
+        arch: input.arch,
+        nodeVersion: input.nodeVersion,
+        cause,
+      }),
+  });
 });
 
 const applyDevelopmentIconOverrides = Effect.fn("applyDevelopmentIconOverrides")(function* (
@@ -129,21 +158,28 @@ const buildExeCmd = Command.make(
       const fs = yield* FileSystem.FileSystem;
       const repoRoot = yield* RepoRoot;
       const serverDir = path.join(repoRoot, "apps/server");
+      const hostPlatform = yield* HostProcess.Platform;
+      const hostArch = yield* HostProcess.Architecture;
+      const environment = yield* HostProcess.Environment;
 
       yield* Effect.log("[cli] Building single-executable...");
       const target = Option.getOrUndefined(config.target);
-      // Release workflows invoke this file directly, outside a package script's PATH.
-      const tsdown = yield* path.fromFileUrl(new URL(import.meta.resolve("tsdown/run")));
+      const resolvedTarget = resolveCliExecutableTarget({
+        target,
+        nodeVersion: rootPackageJson.engines.node,
+        hostNodeVersion: process.versions.node,
+        hostPlatform,
+        hostArch,
+      });
       const cliAssetDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-asset-" });
-      const pack = (packMode: "bundle" | "1") =>
+      const buildWithRslib = (mode: "modules" | "bootstrap") =>
         runCommand(
-          ChildProcess.make(process.execPath, [tsdown], {
+          ChildProcess.make(process.execPath, ["--run", "build:bundle"], {
             cwd: serverDir,
             env: {
-              ...process.env,
-              T3CODE_PACK_EXE: packMode,
+              ...environment,
+              T3CODE_CLI_BUILD: mode,
               T3CODE_CLI_ASSET_DIR: cliAssetDir,
-              T3CODE_PACK_EXE_TARGET: target ?? "",
             },
             stdout: config.verbose ? "inherit" : "ignore",
             stderr: "inherit",
@@ -151,8 +187,8 @@ const buildExeCmd = Command.make(
           }),
         );
 
-      yield* pack("bundle");
-      yield* pack("1");
+      yield* buildWithRslib("modules");
+      yield* buildWithRslib("bootstrap");
 
       // Executables reject non-builtin imports even when bundling succeeds; inspect the emitted graph.
       const bootstrapPath = path.join(serverDir, "dist-exe/bin.mjs");
@@ -171,13 +207,71 @@ const buildExeCmd = Command.make(
           bytes: Number(bootstrapBytes),
         });
       }
+
+      const seaDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-sea-" });
+      const releaseHostPlatform = normalizeCliPlatform(hostPlatform);
+      const releaseHostArch = normalizeCliArch(hostArch);
+      const builderNodePath =
+        process.versions.node === rootPackageJson.engines.node
+          ? process.execPath
+          : yield* prepareNodeBinary({
+              stagingDir: seaDir,
+              platform: releaseHostPlatform,
+              arch: releaseHostArch,
+              nodeVersion: rootPackageJson.engines.node,
+            });
+      const targetNodeBinary = environment.T3CODE_CLI_TARGET_NODE_BINARY?.trim();
+      const targetNodePath = resolvedTarget.native
+        ? process.execPath
+        : yield* prepareNodeBinary({
+            stagingDir: seaDir,
+            platform: resolvedTarget.platform,
+            arch: resolvedTarget.arch,
+            nodeVersion: rootPackageJson.engines.node,
+            ...(targetNodeBinary ? { binaryPath: targetNodeBinary } : {}),
+          });
+
+      const seaConfigPath = path.join(seaDir, "sea-config.json");
+      const outputPath = path.join(serverDir, "dist-exe", resolvedTarget.fileName);
+      yield* fs.writeFileString(
+        seaConfigPath,
+        // oxlint-disable-next-line effecttsgo/global-json-in-effect -- fixed SEA build metadata, not untrusted data.
+        JSON.stringify({
+          main: bootstrapPath,
+          mainFormat: "module",
+          executable: targetNodePath,
+          output: outputPath,
+          disableExperimentalSEAWarning: true,
+          useCodeCache: false,
+          // The bootstrap loads the embedded CLI with require(esm).
+          execArgv: ["--require-module"],
+          assets: cliAssets(cliAssetDir),
+        }),
+      );
+      yield* runCommand(
+        ChildProcess.make(builderNodePath, ["--build-sea", seaConfigPath], {
+          cwd: serverDir,
+          stdout: config.verbose ? "inherit" : "ignore",
+          stderr: "inherit",
+          shell: false,
+        }),
+      );
+      if (resolvedTarget.platform === "darwin" && hostPlatform === "darwin") {
+        yield* runCommand(
+          ChildProcess.make("codesign", ["--force", "--sign", "-", outputPath], {
+            stdout: config.verbose ? "inherit" : "ignore",
+            stderr: "inherit",
+            shell: false,
+          }),
+        );
+      }
       yield* Effect.log(
-        "[cli] Built dist-exe/t3 (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)",
+        `[cli] Built dist-exe/${resolvedTarget.fileName} (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)`,
       );
     }),
 ).pipe(
   Command.withDescription(
-    `Build the server as a Node single-executable. Native builds require Node ${rootPackageJson.engines.node}; explicit cross-target builds need a Node 25.7+ host for --build-sea. Linux ARM64 builds only on a Linux ARM64 host. The binary still resolves native packages from a node_modules tree beside it.`,
+    `Build the server as a Node single-executable. Native builds require Node ${rootPackageJson.engines.node}; explicit cross-target builds use that exact Node version for both the target and, when needed, a host builder Node. Linux ARM64 builds only on a Linux ARM64 host. The binary still resolves native packages from a node_modules tree beside it.`,
   ),
 );
 

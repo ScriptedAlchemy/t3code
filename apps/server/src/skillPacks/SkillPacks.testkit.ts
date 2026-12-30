@@ -19,9 +19,9 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as SkillPackHost from "./SkillPackHost.ts";
 import * as SkillPacks from "./SkillPacks.ts";
-import { skillPackHash } from "./providerContract.ts";
+import { skillPackHash } from "@t3tools/plugin-api/feature-skill-pack";
 
-export const packOperation = {
+const packOperation = {
   localId: "pstack-pack",
   version: "1",
   scope: "project",

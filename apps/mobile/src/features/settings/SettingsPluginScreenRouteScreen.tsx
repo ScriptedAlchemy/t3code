@@ -14,17 +14,22 @@ import {
   pluginScreenChangeOf,
   pluginScreenConfirmationText,
   pluginScreenHasCommands,
+  pluginScreenModelOptions,
   type PluginScreenOutcome,
   unansweredChangeText,
   settlePluginScreenNavigation,
   submittedScreenParameters,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { textGeneratorDisplayName } from "@t3tools/client-runtime/text-generators";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PluginScreenItem,
   PluginScreenParameters,
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { textGeneratorForSelection } from "@t3tools/contracts/settings";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, TextInput } from "react-native";
@@ -37,6 +42,7 @@ import { ListInputRow } from "../../components/ui/ListInputRow";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
+import { buildModelMenuActions, groupByProvider, type ModelOption } from "../../lib/modelOptions";
 import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -64,12 +70,13 @@ export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<Scr
   const screen = pluginHostSurface(config, pluginId).screens.find(
     ({ localId }) => localId === screenId,
   );
-  if (screen)
+  if (screen && config)
     return (
       <ScreenBody
         key={pluginScreenAccessKey(screen)}
         params={route.params}
         environmentId={environmentId}
+        config={config}
         screen={screen}
       />
     );
@@ -85,9 +92,10 @@ export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<Scr
 function ScreenBody(props: {
   readonly params: ScreenParams;
   readonly environmentId: EnvironmentId;
+  readonly config: ServerConfig;
   readonly screen: PluginScreen;
 }) {
-  const { params, environmentId, screen } = props;
+  const { params, environmentId, config, screen } = props;
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
@@ -257,6 +265,47 @@ function ScreenBody(props: {
         );
       case "choice": {
         const value = inputs[entry.id] ?? entry.value;
+        const select = (id: string) => setInputs((current) => ({ ...current, [entry.id]: id }));
+        const offered = pluginScreenModelOptions(entry);
+        if (offered) {
+          const selected = offered.find((option) => option.value === value) ?? null;
+          const models = offered.map(({ instanceId, model, label, value }): ModelOption => {
+            const generator = textGeneratorForSelection(config.settings, instanceId);
+            const provider = config.providers.find((item) => item.instanceId === instanceId);
+            return {
+              key: value,
+              slug: model,
+              label,
+              subtitle: "",
+              providerKey: instanceId,
+              providerLabel: generator
+                ? textGeneratorDisplayName(generator, m)
+                : provider
+                  ? resolveProviderInstanceDisplayName(provider)
+                  : instanceId,
+              providerDriver: generator?.kind ?? provider?.driver ?? instanceId,
+              isDefault: false,
+              isLegacy: false,
+              capabilities: null,
+              selection: { instanceId, model },
+            };
+          });
+          return (
+            <SettingsSelectRow
+              wrap
+              key={entry.id}
+              label={entry.label}
+              value={
+                selected?.label ?? entry.options.find((option) => option.value === "")?.label ?? ""
+              }
+              actions={buildModelMenuActions(groupByProvider(models), selected, m)}
+              onSelect={(id) => {
+                const choice = offered.find((option) => `model:${option.value}` === id);
+                if (choice) select(choice.value);
+              }}
+            />
+          );
+        }
         return (
           <SettingsSelectRow
             wrap
@@ -264,7 +313,7 @@ function ScreenBody(props: {
             label={entry.label}
             value={entry.options.find((option) => option.value === value)?.label ?? ""}
             actions={entry.options.map((option) => ({ id: option.value, title: option.label }))}
-            onSelect={(id) => setInputs((current) => ({ ...current, [entry.id]: id }))}
+            onSelect={select}
           />
         );
       }

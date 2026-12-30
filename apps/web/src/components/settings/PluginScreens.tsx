@@ -44,6 +44,7 @@ import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens"
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { pluginControls } from "../plugins/PluginControls";
 import { pluginPageLink } from "../plugins/pluginPageNavigation";
 import {
   AlertDialog,
@@ -58,9 +59,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
-import { Switch } from "../ui/switch";
 import { ScalarControl } from "./PluginSettingsForm";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -365,6 +364,8 @@ function ScreenPanel({
                             ? `submit:${submits.indexOf(item)}`
                             : position
                       }
+                      environmentId={environmentId}
+                      projectId={screen.scope === "project" ? projectId : null}
                       item={item}
                       value={"id" in item ? (inputs[item.id] ?? item.value) : undefined}
                       // While it reads on, another search can take over.
@@ -432,6 +433,8 @@ function ScreenPanel({
 }
 
 function ScreenItem({
+  environmentId,
+  projectId,
   item,
   value,
   pending,
@@ -441,6 +444,8 @@ function ScreenItem({
   onSubmit,
   onCommand,
 }: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
   readonly item: PluginScreenItem;
   readonly value: string | boolean | undefined;
   readonly pending: boolean;
@@ -500,39 +505,22 @@ function ScreenItem({
       );
     case "toggle":
       return (
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <Label htmlFor={id}>{item.label}</Label>
-            {item.detail ? <p className="text-xs text-muted-foreground">{item.detail}</p> : null}
-          </div>
-          <Switch
-            id={id}
-            checked={value === true}
-            onCheckedChange={(checked) => onChange(item.id, checked)}
-          />
-        </div>
+        <pluginControls.Switch
+          label={item.label}
+          detail={item.detail}
+          checked={value === true}
+          onCheckedChange={(checked) => onChange(item.id, checked)}
+        />
       );
     case "choice":
       return (
-        <div className="flex items-center justify-between gap-3">
-          <Label htmlFor={id}>{item.label}</Label>
-          <Select
-            items={item.options}
-            value={typeof value === "string" ? value : item.value}
-            onValueChange={(next) => next !== null && onChange(item.id, next)}
-          >
-            <SelectTrigger id={id} size="sm" className="w-auto min-w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {item.options.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </div>
+        <pluginControls.GenerationModelPicker
+          scope={{ environmentId, ...(projectId && { projectId }) }}
+          label={item.label}
+          options={item.options}
+          value={typeof value === "string" ? value : item.value}
+          onValueChange={(next) => onChange(item.id, next)}
+        />
       );
     case "submit":
       return (

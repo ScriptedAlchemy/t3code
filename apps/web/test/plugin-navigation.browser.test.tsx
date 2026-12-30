@@ -766,7 +766,10 @@ it("registers extension settings pages, palette commands and sidebar collections
   const preferencesId = `${kinds.pluginId}/${settingsPage.localId}`;
   const limitKey = JSON.stringify([preferencesId, "limit", null]);
   stack.use(
-    installFakeEnvironment([kept, hidden], { settings: { extensionSettings: { [limitKey]: 7 } } }),
+    installFakeEnvironment([kept, hidden], {
+      featurePlugins: [{ ...plugin, pluginId: kinds.pluginId, operations: [] }],
+      settings: { extensionSettings: { [limitKey]: 7 } },
+    }),
   );
   const patches: unknown[] = [];
   stack.use(

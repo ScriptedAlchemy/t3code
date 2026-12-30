@@ -19,7 +19,6 @@ import {
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   scopedThreadKey,
@@ -81,10 +80,7 @@ import {
   threadWithHistory,
   threadWithPolicyApproval,
   withRequest,
-  makeServerConfig,
-  publishServerConfig,
 } from "./fakeEnvironment";
-import { openApp } from "./openApp";
 import { createTestFederationHost } from "./federationHost";
 import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
@@ -1706,95 +1702,3 @@ it.each([true, false])(
     }
   },
 );
-
-const meterRelease = {
-  installed: { releaseId: "context-meter-v1", enabled: true },
-  available: { releaseId: "context-meter-v1", digest: "a".repeat(64) },
-};
-const meterCatalog = (entry: Partial<PluginCatalogEntry>): PluginCatalog => ({
-  registries: [],
-  plugins: [
-    {
-      pluginId: "t3/context-meter",
-      kind: "feature",
-      title: "Context meter",
-      description: "Shows how full the context is.",
-      update: "none",
-      usedBy: [],
-      hasSettings: false,
-      ...entry,
-    },
-  ],
-  restartRequired: false,
-  canRollback: { provider: false, feature: false },
-  overridden: { provider: false, feature: false },
-});
-
-async function openWithMeterSetting(hadMeter: boolean, entry: Partial<PluginCatalogEntry>) {
-  await using stack = new AsyncDisposableStack();
-  const thread = threadWithHistory("plugin-offer", 1);
-  stack.use(installFakeEnvironment([thread]));
-  const read = rs.fn(() => Effect.succeed(meterCatalog(entry)));
-  stack.use(answerRpc(WS_METHODS.serverListPlugins, read));
-  const { environment } = makeServerConfig([]);
-  publishServerConfig({
-    environment: {
-      ...environment,
-      capabilities: { ...environment.capabilities, pluginCatalog: true },
-    },
-  });
-  const app = stack.use(
-    await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, () =>
-      __setClientSettingsForTests({
-        ...DEFAULT_CLIENT_SETTINGS,
-        onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-        contextWindowMeterEnabled: hadMeter,
-      }),
-    ),
-  );
-  return Object.assign(stack.move(), { read, router: app.router });
-}
-
-function freshStorage(): Disposable {
-  localStorage.clear();
-  return { [Symbol.dispose]: () => localStorage.clear() };
-}
-
-const meterOffer = page.getByText("The context window indicator is now a plugin");
-
-it("offers the context meter once to someone who had it on", async () => {
-  using _storage = freshStorage();
-  {
-    await using app = await openWithMeterSetting(true, { available: meterRelease.available });
-    await expect.element(meterOffer).toBeVisible();
-    await page.getByRole("button", { name: "View plugin" }).click();
-    await rs.waitFor(() =>
-      expect(app.router.state.location.pathname).toBe("/settings/plugins/t3/context-meter"),
-    );
-    await expect.element(meterOffer).not.toBeAttached();
-  }
-  await using again = await openWithMeterSetting(true, { available: meterRelease.available });
-  await expect.element(page.getByText("Answer 0 for plugin-offer.")).toBeVisible();
-  expect(again.read).not.toHaveBeenCalled();
-});
-
-it("does not read the plugin list for someone who never had it on", async () => {
-  using _storage = freshStorage();
-  await using app = await openWithMeterSetting(false, { available: meterRelease.available });
-  await expect.element(page.getByText("Answer 0 for plugin-offer.")).toBeVisible();
-  expect(app.read).not.toHaveBeenCalled();
-});
-
-it("does not offer an installed plugin, also after it is uninstalled", async () => {
-  using _storage = freshStorage();
-  {
-    await using app = await openWithMeterSetting(true, { installed: meterRelease.installed });
-    await rs.waitFor(() => expect(app.read).toHaveBeenCalled());
-    await rs.waitFor(() =>
-      expect(localStorage.getItem("t3code:plugin-offer-answered:v1:t3/context-meter")).toBe("true"),
-    );
-  }
-  await using again = await openWithMeterSetting(true, { available: meterRelease.available });
-  await expect.element(page.getByText("Answer 0 for plugin-offer.")).toBeVisible();
-  expect(again.read).not.toHaveBeenCalled();
-});

@@ -3,6 +3,8 @@ import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
 import type {
   ThreadPullRequestLink,
   ThreadPullRequestSnapshot,
@@ -24,7 +26,9 @@ import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
+  answerRpc,
   installFakeEnvironment,
+  publishFakeThreads,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
@@ -75,7 +79,7 @@ it("lets a plugin hide and order linked items, and shows them all when it fails"
       pullRequest(2, "Bottom of the stack", "open", { headBranch: "one", baseBranch: "main" }),
       pullRequest(3, "Top of the stack", "open", { headBranch: "two", baseBranch: "one" }),
       pullRequest(14, "Publish the release", "merged"),
-      pullRequest(16, "Tidy the old settings", "closed"),
+      { ...pullRequest(16, "Tidy the old settings", "closed"), host: "GitHub.com" },
     ],
     issues: [
       {
@@ -163,6 +167,9 @@ it("lets a plugin hide and order linked items, and shows them all when it fails"
   await expect
     .element(page.getByText("Thread linked-items", { exact: true }).first())
     .toBeVisible();
+  const read = rs.fn(() => Effect.never);
+  using _summary = answerRpc(WS_METHODS.pullRequestsSummary, read);
+  using _detail = answerRpc(WS_METHODS.pullRequestsDetail, read);
   await act(() => useRightPanelStore.getState().open(ref, "pull-requests"));
   const titles = thread.pullRequests.map((link) => link.snapshot?.title ?? "");
   const shown = () =>
@@ -210,6 +217,28 @@ it("lets a plugin hide and order linked items, and shows them all when it fails"
   await act(() => arrange({ hiddenIds: items.map(({ id }) => id) }));
   await expect.poll(shown).toEqual([]);
   await expect.element(page.getByText("4 linked")).toBeVisible();
+
+  const newer = pullRequest(16, "Tidy the old settings", "open");
+  await act(() =>
+    publishFakeThreads([
+      thread,
+      {
+        ...threadWithHistory("also-linked", 1),
+        pullRequests: [
+          {
+            ...newer,
+            snapshot: { ...newer.snapshot!, isDraft: true, updatedAt: "2026-01-17T00:00:00.000Z" },
+          },
+        ],
+      },
+    ]),
+  );
+  await expect.element(page.getByText("3 open", { exact: true })).toBeVisible();
+  expect(items.find((item) => item.displayKey === "#16")).toMatchObject({
+    id: "github.com/demo/workspace#16",
+    state: "draft",
+  });
+  expect(read).not.toHaveBeenCalled();
 
   await act(() => arrange("crash"));
   await expect.poll(shown).toHaveLength(4);

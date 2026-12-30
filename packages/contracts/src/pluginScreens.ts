@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import { ForwardCompatibleArray, ForwardCompatibleUnionArray } from "./baseSchemas.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 
 const LocalId = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/),
@@ -139,7 +140,21 @@ export const PluginScreenItem = Schema.Union([
     label: Label,
     value: Schema.String.check(Schema.isMaxLength(4096)),
     options: Schema.NonEmptyArray(
-      Schema.Struct({ value: Schema.String.check(Schema.isMaxLength(4096)), label: Line }),
+      Schema.Struct({
+        value: Schema.String.check(Schema.isMaxLength(4096)),
+        label: Line,
+        /** A picker hint only. The plugin still receives the opaque option value it issued. */
+        generationModel: Schema.optionalKey(
+          Schema.Struct({
+            instanceId: ProviderInstanceId,
+            model: Schema.String.check(
+              Schema.isTrimmed(),
+              Schema.isNonEmpty(),
+              Schema.isMaxLength(256),
+            ),
+          }),
+        ),
+      }),
     ).check(Schema.isMaxLength(64)),
   }),
   /** Reads this screen again with what the inputs hold, over `parameters`. */

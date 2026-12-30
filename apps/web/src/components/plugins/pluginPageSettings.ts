@@ -9,10 +9,27 @@ import {
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
+import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
 import { useUiCompositionValue } from "../../federation/uiComposition";
+import type { EnvironmentPresentation } from "../../state/environments";
+import { useOptionalSettingsScope } from "../settings/SettingsScopeContext";
+import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
-export function useSettingsPages() {
-  return useUiCompositionValue((snapshot) => snapshot.settingsPages);
+export function settingsPageGeneration(
+  environment: EnvironmentPresentation | null,
+  page: RegisteredSettingsPage,
+) {
+  return environment?.connection.phase === "connected"
+    ? workspaceRuntimeRequestGeneration(environment.serverConfig, environment, page)
+    : null;
+}
+
+/** The browser shares a registry across machines. Only the selected machine can admit a page. */
+export function useSettingsPages(target?: EnvironmentPresentation | null) {
+  const scope = useOptionalSettingsScope();
+  const environment = target === undefined ? (scope?.environment ?? null) : target;
+  const pages = useUiCompositionValue((snapshot) => snapshot.settingsPages);
+  return pages.filter((page) => settingsPageGeneration(environment, page) !== null);
 }
 
 /** A page ID is its plugin's ID and one more segment. */

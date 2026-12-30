@@ -18,7 +18,6 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
-import { PEEKABOO_PLUGIN_ID } from "@t3tools/client-runtime/pluginCatalog";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -89,7 +88,8 @@ export interface SettingsSearchItem {
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly pluginsOnly?: boolean;
-  readonly peekabooOnly?: boolean;
+  readonly externalHistoryOnly?: boolean;
+  readonly skillsLibraryOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
 }
@@ -114,6 +114,8 @@ export interface SettingsSearchAvailability {
   readonly hasSecretProvidersEnvironment?: boolean;
   /** An environment that lists its plugins, or a plugin with settings already loaded. */
   readonly hasPlugins?: boolean;
+  readonly hasExternalHistoryEnvironment?: boolean;
+  readonly hasSkillsLibraryEnvironment?: boolean;
   readonly tools?: ReadonlyMap<string, readonly EnvironmentId[]>;
 }
 
@@ -1189,9 +1191,10 @@ const SETTINGS_ROWS = [
   },
   {
     id: "external-history",
+    externalHistoryOnly: true,
     title: msg("External history"),
     to: "/settings/plugins",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: ["lcm lossless context codex native cli app vscode conversation search history"],
   },
   {
@@ -1449,6 +1452,7 @@ const SETTINGS_ROWS = [
   },
   {
     id: "skills-library",
+    skillsLibraryOnly: true,
     title: msg("Skills library"),
     to: "/settings/plugins",
     scope: "environment-defaults",
@@ -1505,17 +1509,6 @@ const SETTINGS_ROWS = [
     to: "/settings/plugins",
     searchTerms: [msg("registry url provider.json add official")],
     pluginsOnly: true,
-  },
-  {
-    id: "peekaboo-access",
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- Product name.
-    title: "Peekaboo",
-    to: "/settings/plugins",
-    pluginId: PEEKABOO_PLUGIN_ID,
-    searchTerms: [
-      msg("computer use full access observe windows click screen recording accessibility"),
-    ],
-    peekabooOnly: true,
   },
   {
     id: "mcp-servers",
@@ -2406,7 +2399,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.pluginsOnly || availability.hasPlugins === true) &&
-      (!item.peekabooOnly || (availability.tools?.get("peekaboo-access")?.length ?? 0) > 0) &&
+      (!item.externalHistoryOnly || availability.hasExternalHistoryEnvironment === true) &&
+      (!item.skillsLibraryOnly || availability.hasSkillsLibraryEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
       (item.to !== "/settings/tools" || (availability.tools?.get(item.id)?.length ?? 0) > 0),
   );

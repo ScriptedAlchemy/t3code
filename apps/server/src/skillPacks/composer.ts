@@ -4,12 +4,21 @@ import {
   parseGoalCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import {
+  SKILL_MENTION_PATTERN,
+  SKILL_TRAILING_BOUNDARY,
+} from "@t3tools/shared/composerInlineTokens";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import type { ResolvedModelRole } from "@t3tools/shared/modelRoles";
+
+const PACK_MENTION_PATTERN = new RegExp(
+  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})[\\p{Ps}\\p{Pi}"'\`*~]*\\$?([a-z][a-z0-9-]*)(?:['’]s)?\`*${SKILL_TRAILING_BOUNDARY}`,
+  "giu",
+);
 
 type ComposerMessage = Pick<
   OrchestrationV2ConversationMessage,
@@ -112,10 +121,8 @@ export function findSkillPackReferences(
     requested.set(prefix, reference);
   }
   if (parseGoalCommand(input) === null) {
-    // Longest first, so naming `review-kit` does not also name `review`.
-    const prefixes = [...owners.keys()].sort((a, b) => b.length - a.length).join("|");
-    for (const [match] of input.text.matchAll(new RegExp(`\\b(?:${prefixes})\\b`, "gi"))) {
-      const prefix = match.toLowerCase();
+    for (const match of input.text.matchAll(PACK_MENTION_PATTERN)) {
+      const prefix = match[1]!.toLowerCase();
       const plugin = owners.get(prefix);
       if (plugin?.available && !requested.has(prefix))
         requested.set(prefix, { plugin, skillNames: [] });

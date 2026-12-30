@@ -1,4 +1,7 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "@rstest/core";
 import { mSource } from "gt-i18n";
 
@@ -9,6 +12,7 @@ import {
   pluginConfirmation,
 } from "./actions.ts";
 import { agentToolAccess } from "./index.ts";
+import { pluginHostSetting } from "./screens.ts";
 
 const digest = "a".repeat(64);
 const catalog: PluginCatalog = {
@@ -40,6 +44,62 @@ it("keeps command access visible when an agent tool extends a native tool", () =
   expect(agentToolAccess({ name: "get_limit", title: "Get limit", access: "read" }, mSource)).toBe(
     "Read only",
   );
+});
+
+it("requires a running host capability and keeps consent revocable until restart", () => {
+  const environment: ExecutionEnvironmentDescriptor = {
+    environmentId: EnvironmentId.make("remote"),
+    label: "Remote",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "1",
+    capabilities: {
+      repositoryIdentity: true,
+      externalHistory: 1,
+      modelEvaluations: true,
+      skillsLibrary: true,
+    },
+  };
+  const active = {
+    pluginId: "t3/external-history",
+    releaseId: "1",
+    hostApiVersion: "1",
+    available: true,
+    generation: "running",
+    operations: [],
+  };
+  const config = { environment, featurePlugins: [active], settings: DEFAULT_SERVER_SETTINGS };
+  const history = { ...plugin, pluginId: active.pluginId };
+  for (const [pluginId, setting] of [
+    [active.pluginId, "externalHistory"],
+    ["t3/model-evaluations", "modelEvaluations"],
+    ["t3/skills-library", "skillsLibrary"],
+    ["t3/peekaboo", null],
+    [plugin.pluginId, null],
+  ] as const) {
+    const entry = { ...plugin, pluginId };
+    const running = { ...config, featurePlugins: [{ ...active, pluginId }] };
+    expect(pluginHostSetting(running, entry)).toBe(setting);
+    if (setting) {
+      const { [setting]: _, ...capabilities } = environment.capabilities;
+      const missing = { ...environment, capabilities };
+      expect(pluginHostSetting({ ...running, environment: missing }, entry)).toBeNull();
+    }
+  }
+  expect(pluginHostSetting(config, { ...listed, pluginId: active.pluginId })).toBeNull();
+  expect(pluginHostSetting(config, { ...history, kind: "provider" })).toBeNull();
+  expect(pluginHostSetting({ ...config, featurePlugins: [] }, history)).toBeNull();
+  expect(
+    pluginHostSetting({ ...config, featurePlugins: [{ ...active, available: false }] }, history),
+  ).toBeNull();
+  const settings = { ...config.settings, externalHistory: { enabled: true } };
+  for (const installed of [
+    { releaseId: "2", enabled: true },
+    { releaseId: "1", enabled: false },
+  ]) {
+    const pending = { ...history, installed };
+    expect(pluginHostSetting(config, pending)).toBeNull();
+    expect(pluginHostSetting({ ...config, settings }, pending)).toBe("externalHistory");
+  }
 });
 
 describe("pluginActions", () => {
