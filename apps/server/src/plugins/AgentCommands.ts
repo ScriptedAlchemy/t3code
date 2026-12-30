@@ -117,7 +117,10 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
           prefix: ".commands-",
         });
         for (const [name, source] of Object.entries(installed.commands.programs)) {
-          const script = path.join(directory, `${name}.mjs`);
+          // Wrappers skip import.meta.dirname on PATH to find the underlying command.
+          // Keep their private script beside the launcher, with a fresh name per install.
+          const stagedScript = path.join(directory, `${name}.mjs`);
+          const script = `${directory}-${name}.mjs`;
           const command = [node.command, ...node.args, script];
           const windows = platform === "win32";
           const filename = windows ? `${name}.cmd` : name;
@@ -126,7 +129,7 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
           const contents = windows
             ? `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n${command.map(quoteBatch).join(" ")} %*\r\n`
             : `#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ${command.map(quoteShell).join(" ")} "$@"\n`;
-          yield* fs.writeFileString(script, source);
+          yield* fs.writeFileString(stagedScript, source, { mode: 0o600 });
           yield* fs.writeFileString(temporary, contents);
           yield* fs.chmod(temporary, windows ? 0o644 : 0o755);
           // Register before rename so close waits even if publication is still in flight.
@@ -139,6 +142,8 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
             }).pipe(changes.withPermit),
           );
           yield* Effect.gen(function* () {
+            if (closed()) return;
+            yield* fs.rename(stagedScript, script);
             if (closed()) return;
             yield* fs.rename(temporary, launcher);
             const previous = owners.get(launcher);

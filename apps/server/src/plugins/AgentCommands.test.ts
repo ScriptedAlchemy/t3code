@@ -15,7 +15,15 @@ import * as AgentCommands from "./AgentCommands.ts";
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 const windows = HostProcess.Platform.defaultValue() === "win32";
 
-const echoScript = `console.log(JSON.stringify({ args: process.argv.slice(2), dir: process.env.T3_AGENT_COMMANDS_DIR }));`;
+// A wrapper such as managed-gh skips its own directory when calling the agent's executable.
+const echoScript = `
+  import { execFileSync } from "node:child_process";
+  import { delimiter } from "node:path";
+  if (process.env.REENTERED) throw new Error("The wrapper called itself.");
+  const PATH = process.env.PATH.split(delimiter).filter(entry => entry !== import.meta.dirname).join(delimiter);
+  const forwarded = execFileSync("tool", [], { env: { PATH, REENTERED: "1" }, encoding: "utf8" }).trim();
+  console.log(JSON.stringify({ args: process.argv.slice(2), dir: process.env.T3_AGENT_COMMANDS_DIR, forwarded }));
+`;
 
 describe("AgentCommands", () => {
   it.effect.skipIf(windows)(
@@ -55,7 +63,7 @@ describe("AgentCommands", () => {
           })
           .pipe(Scope.provide(scope));
         const args = ["a 'quote' \"and\" $HOME; $(literal)", ""];
-        expect(JSON.parse(yield* run(...args))).toEqual({ args, dir: folder });
+        expect(JSON.parse(yield* run(...args))).toEqual({ args, dir: folder, forwarded: "own" });
         expect(service.reviewShellCommand?.("tool")).toBeUndefined();
         active = true;
         expect(service.reviewShellCommand?.("tool")).toBe("No.");
@@ -102,7 +110,7 @@ describe("AgentCommands", () => {
           });
           expect(yield* runSaved()).toContain("MODULE_NOT_FOUND");
           yield* Scope.close(older, Exit.void);
-          expect(JSON.parse(yield* run(...args))).toEqual({ args, dir: folder });
+          expect(JSON.parse(yield* run(...args))).toEqual({ args, dir: folder, forwarded: "own" });
         }).pipe(Effect.ensuring(Effect.sync(() => running.child.stdin?.end())));
         expect((yield* Effect.promise(() => running)).stdout.trim()).toBe("loaded\nfinished");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -181,11 +189,9 @@ describe("AgentCommands", () => {
       const service = yield* AgentCommands.make({ stateDir, selected: true });
       yield* service.install({ commands: { programs: { tool: "" } }, isActive: () => true });
       const folder = path.join(stateDir, "agent-commands");
-      const directory = (yield* fs.readDirectory(folder)).find((name) =>
-        name.startsWith(".commands-"),
-      );
-      expect(directory).toBeDefined();
-      const script = path.join(folder, directory!, "tool.mjs");
+      const name = (yield* fs.readDirectory(folder)).find((entry) => entry.endsWith(".mjs"));
+      expect(name).toBeDefined();
+      const script = path.join(folder, name!);
       expect(yield* fs.readFileString(path.join(stateDir, "agent-commands", "tool.cmd"))).toContain(
         `"C:\\T3 100%%\\t3.exe" "__plugin-node-script" "${script}" %*`,
       );
