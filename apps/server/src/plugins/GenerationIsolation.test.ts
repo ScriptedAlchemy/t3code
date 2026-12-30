@@ -1236,6 +1236,59 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect.each(["pause", "opt-out", "generator change"] as const)(
+  "a %s interrupts an outstanding model call without freeing its reservation",
+  (reason) =>
+    Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>();
+      const pendingReply = Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
+      const transport = layerTransport({
+        native: ({ beforeDispatch }) => beforeDispatch.pipe(Effect.andThen(pendingReply)),
+        http: pendingReply,
+      });
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const { generation, rows } = yield* bindTransport();
+        const [modelSelection] = yield* generation.provider!.models;
+        assert.isDefined(modelSelection);
+        const call =
+          reason === "pause"
+            ? generation.provider!.generate({ ...providerRequest, modelSelection })
+            : generation.generate(request);
+        const pending = yield* Effect.forkChild(Effect.flip(call));
+        yield* Deferred.await(sent);
+        if (reason === "generator change") {
+          yield* settings.updateSettings({
+            textGenerators: {
+              [GENERATOR_ID]: {
+                kind: "openaiCompatible",
+                baseUrl: "https://other.invalid/v1",
+                enabled: true,
+                apiKey: "",
+              },
+            },
+          });
+        } else if (reason === "pause") {
+          yield* settings.updateSettings({ pausePluginGeneration: true });
+          yield* settings.updateSettings({ pausePluginGeneration: false });
+        } else {
+          yield* settings.updateSettings({
+            pluginGeneration: { [claim.pluginId]: { enabled: false } },
+          });
+        }
+        // The provider never answers and the test clock never reaches the request deadline.
+        const error = yield* Fiber.join(pending);
+        assert.strictEqual(error.code, reason === "generator change" ? "stale" : "background-off");
+        assert.isUndefined(error.notSent);
+        const [row] = yield* rows;
+        assert.strictEqual(row?.outcome, "interrupted");
+        if (reason === "pause") {
+          assert.strictEqual((yield* Effect.flip(call)).code, "dispatch-already-claimed");
+        }
+      }).pipe(Effect.scoped, Effect.provide(transport));
+    }),
+);
+
 it.effect("an interrupted native send retains partial usage and blocks a configured retry", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
@@ -1367,18 +1420,21 @@ it.effect("does not classify a lost HTTP response as model output or allow repla
   ),
 );
 
-it.effect.each(["domain", "generator", "instance", "account"] as const)(
+it.effect.each(["domain", "generator", "instance", "account", "pause"] as const)(
   "withholds a paid reply after a change to the %s and keeps its charge",
   (change) => {
     let returned = false;
-    let generatorRemoved = false;
+    let claimRead = false;
     const transport = layerTransport({
       replaced: () => returned && change === "instance",
       account: Effect.sync(() =>
         returned && change === "account" ? "other@example.invalid" : "fixture@example.invalid",
       ),
-      onSettingsRead: (settings) =>
-        generatorRemoved ? { ...settings, textGenerators: {} } : settings,
+      onSettingsRead: (settings) => {
+        if (claimRead && change === "generator") return { ...settings, textGenerators: {} };
+        if (claimRead && change === "pause") return { ...settings, pausePluginGeneration: true };
+        return settings;
+      },
       native: ({ beforeDispatch }) =>
         Effect.gen(function* () {
           yield* beforeDispatch;
@@ -1409,7 +1465,7 @@ it.effect.each(["domain", "generator", "instance", "account"] as const)(
           }),
         admitted: Effect.sync(() => {
           // Settings can change during the claim read after decoding and route validation.
-          if (delivering && change === "generator") generatorRemoved = true;
+          if (delivering) claimRead = true;
           return true;
         }),
         onDelivered: () => {
@@ -1424,7 +1480,7 @@ it.effect.each(["domain", "generator", "instance", "account"] as const)(
         : generation.generate(request);
       const error = yield* generation.withDispatchAdmission(Effect.void, call).pipe(Effect.flip);
       assert.isFalse(delivered);
-      assert.strictEqual(error.code, "stale");
+      assert.strictEqual(error.code, change === "pause" ? "background-off" : "stale");
       const [row] = yield* rows;
       assert.strictEqual(row?.outcome, "returned");
       if (!native) assert.strictEqual(row?.usage_json?.outputTokens, 3);

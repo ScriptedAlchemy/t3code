@@ -583,6 +583,11 @@ export class ServerSettingsService extends Context.Service<
 
     readonly streamChanges: Stream.Stream<ServerSettings>;
 
+    /** Host-only checks at publication. A later save cannot undo the first refusal. */
+    readonly watchForWithdrawal: <E>(
+      check: (settings: ServerSettings) => E | undefined,
+    ) => Effect.Effect<Deferred.Deferred<never, E>, never, Scope.Scope>;
+
     /** Subscribe before reading a snapshot to retain changes before lazy stream startup. */
     readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
   }
@@ -606,6 +611,46 @@ const refuseThreadPolicyDefaultChange = (
       )
     : Effect.void;
 
+const makeSettingsChanges = Effect.gen(function* () {
+  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
+  const observers = new Set<(settings: ServerSettings) => void>();
+  const watchForWithdrawal = Effect.fn("serverSettings.watchForWithdrawal")(function* <E>(
+    check: (settings: ServerSettings) => E | undefined,
+  ) {
+    const withdrawn = yield* Deferred.make<never, E>();
+    const observe = (settings: ServerSettings) => {
+      if (Deferred.isDoneUnsafe(withdrawn)) return;
+      try {
+        const error = check(settings);
+        if (error !== undefined) Deferred.doneUnsafe(withdrawn, Effect.fail(error));
+      } catch (cause) {
+        // Fail the guarded operation without interrupting the settings write or other observers.
+        Deferred.doneUnsafe(withdrawn, Effect.die(cause));
+      }
+    };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => observers.add(observe)),
+      () => Effect.sync(() => observers.delete(observe)),
+    );
+    return withdrawn;
+  });
+  const emitChange = (settings: ServerSettings) =>
+    Effect.suspend(() => {
+      for (const observe of observers) observe(settings);
+      return PubSub.publish(changesPubSub, settings).pipe(Effect.asVoid);
+    });
+  return {
+    emitChange,
+    changes: {
+      watchForWithdrawal,
+      streamChanges: Stream.fromPubSub(changesPubSub),
+      subscribeChanges: PubSub.subscribe(changesPubSub).pipe(
+        Effect.map((subscription) => Stream.fromSubscription(subscription)),
+      ),
+    },
+  };
+});
+
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
   managedPolicy?: ManagedPolicySummary,
@@ -625,7 +670,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const secretUseRevisions = makeSecretUseRevisions();
   secretUseRevisions.observe(resolveTextGenerationProvider(initialSettings));
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
-  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
+  const { changes, emitChange } = yield* makeSettingsChanges;
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
 
@@ -651,7 +696,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         yield* Ref.set(currentSettingsRef, next);
         const resolved = resolveTextGenerationProvider(next);
         secretUseRevisions.observe(resolved, intent);
-        yield* PubSub.publish(changesPubSub, resolved);
+        yield* emitChange(resolved);
         return resolved;
       }),
     );
@@ -707,14 +752,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     getFileIssue: Effect.undefined,
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
-    get streamChanges() {
-      return Stream.fromPubSub(changesPubSub);
-    },
-    get subscribeChanges() {
-      return PubSub.subscribe(changesPubSub).pipe(
-        Effect.map((subscription) => Stream.fromSubscription(subscription)),
-      );
-    },
+    ...changes,
   } satisfies ServerSettingsService["Service"];
 });
 
@@ -1621,15 +1659,12 @@ const make = Effect.gen(function* () {
     );
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
-  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
+  const { changes, emitChange } = yield* makeSettingsChanges;
   const secretUseRevisions = makeSecretUseRevisions();
   const startedRef = yield* Ref.make(false);
   const startedDeferred = yield* Deferred.make<void, ServerSettingsError>();
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
-
-  const emitChange = (settings: ServerSettings) =>
-    PubSub.publish(changesPubSub, settings).pipe(Effect.asVoid);
 
   const readConfigExists = fs.exists(settingsPath).pipe(
     Effect.mapError(
@@ -2634,14 +2669,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     ),
     withSettingsSnapshot,
-    get streamChanges() {
-      return Stream.fromPubSub(changesPubSub);
-    },
-    get subscribeChanges() {
-      return PubSub.subscribe(changesPubSub).pipe(
-        Effect.map((subscription) => Stream.fromSubscription(subscription)),
-      );
-    },
+    ...changes,
   } satisfies ServerSettingsService["Service"];
 });
 

@@ -447,6 +447,7 @@ function makeMutableServerSettingsService(
       ready: Effect.void,
       getSettings: Ref.get(settingsRef),
       getSecretUseSnapshot: () => Effect.die("Unexpected interactive secret-use snapshot"),
+      watchForWithdrawal: () => Effect.die("Unexpected generation withdrawal check"),
       updateSettings: (patch) =>
         Effect.gen(function* () {
           const current = yield* Ref.get(settingsRef);

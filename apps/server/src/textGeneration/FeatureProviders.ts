@@ -2,7 +2,10 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts/settings";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
@@ -56,7 +59,8 @@ export interface FeatureProviderDispatch {
 }
 
 export type RetainDeliveryCheck = (
-  check: Effect.Effect<() => boolean, FeatureGenerationError>,
+  matchesRoute: (settings: Settings) => boolean,
+  check: Effect.Effect<void, FeatureGenerationError>,
 ) => void;
 
 export class FeatureProviders extends Context.Service<
@@ -256,6 +260,7 @@ export const make = Effect.gen(function* () {
       Equal.equals(savedRoute(config, choice.instanceId), offered.saved) &&
       currentInstances(config)?.includes(instance) !== false;
     retainCheck?.(
+      matchesRoute,
       Effect.gen(function* () {
         const config = yield* readSettings;
         if (!matchesRoute(config)) return yield* stale();
@@ -265,10 +270,6 @@ export const make = Effect.gen(function* () {
           (yield* registry.getInstance(choice.instanceId)) !== instance
         )
           return yield* stale();
-        return () => {
-          const live = currentSettings(config);
-          return live !== undefined && matchesRoute(live);
-        };
       }),
     );
     return yield* dispatches.run(claim, choice, preflight, (gate, isDispatchCurrent) =>
