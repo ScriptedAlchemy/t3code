@@ -432,9 +432,11 @@ export const ServerFeaturePlugin = Schema.Struct({
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
   modelRoles: Schema.optionalKey(Schema.Array(PluginModelRole)),
   skillPack: Schema.optionalKey(PluginSkillPack),
-  /** Drawn by the host: a phone cannot load a plugin's code, nor web code only another machine has. */
+  /** Drawn by the host even where the plugin's UI cannot run. */
   settingsPages: Schema.optionalKey(Schema.Array(PluginSettingsPageFields)),
   screens: Schema.optionalKey(Schema.Array(PluginScreenDeclaration)),
+  /** The running release's installed web inventory. Never a plugin-provided address. */
+  webInventory: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;
 

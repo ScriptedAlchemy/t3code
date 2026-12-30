@@ -1,4 +1,15 @@
-import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import {
+  draftSeats,
+  MAX_MODEL_ROLE_SEATS,
+  type ModelRoleSeats,
+  moveSeat,
+  parseExclusions,
+  pluginRoleSettings,
+  previousRoles,
+  rolesAtEffort,
+  seatsToSave,
+  type DraftSeat,
+} from "@t3tools/client-runtime/pluginCatalog/modelRoles";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { PluginModelRoleSeat } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -6,7 +17,6 @@ import {
   MODEL_ROLE_EFFORTS,
   modelExclusion,
   pickModelRoleSeat,
-  resolveModelRoles,
   type ModelRoleEffort,
   type ModelRoleSeatProblem,
   type ResolvedModelRole,
@@ -41,17 +51,6 @@ import {
 } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import {
-  draftSeats,
-  MAX_MODEL_ROLE_SEATS,
-  type ModelRoleSeats,
-  moveSeat,
-  parseExclusions,
-  previousRoles,
-  rolesAtEffort,
-  seatsToSave,
-  type DraftSeat,
-} from "./PluginModelRoles.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -79,15 +78,15 @@ const EFFORT_LABELS: Record<ModelRoleEffort, string | Msg> = {
 
 /** The models a plugin's agents run on, and what T3 does now where one can't run. */
 export function PluginModelRoles({
-  plugin,
+  pluginId,
   environment,
 }: {
-  readonly plugin: ServerFeaturePlugin;
+  readonly pluginId: string;
   readonly environment: EnvironmentPresentation;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { environmentId, label } = environment;
+  const { environmentId, label, serverConfig } = environment;
   const environmentSettings = useEnvironmentSettings(environmentId);
   // Targets show a save before its environment confirms it.
   const saved =
@@ -98,14 +97,12 @@ export function PluginModelRoles({
   const locked =
     useSettingsControlLock({ serverScoped: true, managedPaths: ROLE_PATHS }).reason !== undefined;
 
-  const roles = resolveModelRoles([plugin], {
-    providers,
-    // Clients don't know which instances lack an adapter; the server still checks each task.
-    capableInstanceIds: new Set(providers.map(({ instanceId }) => instanceId)),
-    settings: saved,
-    // What a new thread runs on. The server uses the thread's own model.
-    parentSelection: saved.defaultModelSelection ?? undefined,
-  });
+  const roleSettings = pluginRoleSettings(
+    serverConfig && { ...serverConfig, providers, settings: saved },
+    pluginId,
+  );
+  if (!roleSettings) return null;
+  const { plugin, roles } = roleSettings;
   const exclusions = saved.pluginModelExclusions[plugin.pluginId] ?? NO_EXCLUSIONS;
   const entries = providerInstanceEntriesFor(providers, environmentSettings, null);
   const modelOptions = getCustomModelOptionsByInstance(environmentSettings, providers);

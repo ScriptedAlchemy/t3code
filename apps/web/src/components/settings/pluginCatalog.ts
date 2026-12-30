@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { pluginHostSurface } from "@t3tools/client-runtime/pluginCatalog/screens";
 import {
   isAtomCommandOutcomeUnknown,
   type AtomCommandResult,
@@ -166,11 +167,13 @@ const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
     );
     const canReadSettings = get(serverEnvironment.pluginSettings.permissionAtom(environmentId));
     if (!catalog) return NO_ENTRIES;
+    const config = get(serverEnvironment.configValueAtom(environmentId));
     // Two sources can list one plugin; a result opens the listing its page shows by default.
     const pluginIds = new Set(catalog.plugins.map(({ pluginId }) => pluginId));
     return [...pluginIds].flatMap((pluginId) => {
       const plugin = findCatalogPlugin(catalog, pluginId);
       if (!plugin) return [];
+      const { settingsPages, screens } = pluginHostSurface(config, pluginId);
       const settings =
         plugin.installed && plugin.hasSettings && isRunning(plugin) && canReadSettings
           ? AsyncResult.getOrElse(
@@ -192,7 +195,17 @@ const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
         {
           pluginId: plugin.pluginId,
           title: pluginDisplayText(plugin.title),
-          terms: [plugin.description, plugin.pluginId, ...labels],
+          terms: [
+            plugin.description,
+            plugin.pluginId,
+            ...labels,
+            ...screens.filter((screen) => !screen.linkOnly).map((screen) => screen.title),
+            ...settingsPages.flatMap((page) => [
+              page.title,
+              ...(page.searchTerms ?? []),
+              ...page.fields.flatMap((field) => [field.label, ...(field.searchTerms ?? [])]),
+            ]),
+          ],
           installed: plugin.installed !== undefined,
         },
       ];

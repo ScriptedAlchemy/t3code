@@ -143,7 +143,9 @@ export function modelEvaluationJudgeReady({
       provider.status !== "error" &&
       provider.auth.status !== "unauthenticated" &&
       provider.availability !== "unavailable" &&
-      provider.models.some((model) => model.slug === judge.model),
+      provider.models.some(
+        (model) => model.slug === judge.model && model.supportsTextGeneration !== false,
+      ),
   );
 }
 
@@ -152,6 +154,31 @@ export function isModelEvaluationJudge(provider: ServerProvider): boolean {
     provider.supportsTextGeneration !== false &&
     provider.textGenerationOperations?.includes("generateModelEvaluation") === true
   );
+}
+
+export function modelEvaluationJudgeModels({
+  providers,
+  settings,
+}: Pick<ServerConfig, "providers" | "settings">) {
+  const available = new Map<ServerProvider["instanceId"], Set<string>>();
+  for (const provider of providers) {
+    if (
+      !isModelEvaluationJudge(provider) ||
+      provider.status === "error" ||
+      provider.availability === "unavailable" ||
+      textGeneratorForSelection(settings, provider.instanceId) !== undefined
+    )
+      continue;
+    available.set(
+      provider.instanceId,
+      new Set(
+        provider.models
+          .filter((model) => model.supportsTextGeneration !== false)
+          .map((model) => model.slug),
+      ),
+    );
+  }
+  return ({ instanceId, model }: ModelSelection) => available.get(instanceId)?.has(model) === true;
 }
 
 export function modelEvaluationSelectionLabel(selection: ModelSelection): string {

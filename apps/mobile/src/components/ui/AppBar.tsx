@@ -162,12 +162,18 @@ export function AppBar(props: AppBarProps) {
           icon: "ellipsis",
           items: [
             ...overflowItems,
-            ...trailingMenus.map((menu) => ({
-              id: menu.title,
-              title: menu.title,
-              icon: iosIcon(menu.icon),
-              items: menu.items,
-            })),
+            ...trailingMenus.flatMap<AppBarMenuItem>((menu) =>
+              menu === overflowMenu
+                ? menu.items
+                : [
+                    {
+                      id: menu.title,
+                      title: menu.title,
+                      icon: iosIcon(menu.icon),
+                      items: menu.items,
+                    },
+                  ],
+            ),
           ],
         },
       ]

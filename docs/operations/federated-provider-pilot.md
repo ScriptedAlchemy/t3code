@@ -376,13 +376,15 @@ The artifacts directory holds the public state compared at each stage, screensho
 
 ## Composer UI composition
 
-Web and desktop builds can load optional composer plugins independently of provider selection. The staging script downloads published builds of Composer layout, Draft action and Follow from [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins). It verifies each plugin lock and the files it lists before staging the browser files. When changing the host API or React version, test compatible builds and update the pins and [test selections](../../apps/web/test/uiReleases.ts) together.
+Web and desktop builds can load optional composer plugins independently of provider selection. The staging script builds the Composer layout and Draft action demos from [plugins/](../../plugins/). It downloads the published build of Follow from [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) and verifies its lock and files before staging them. When changing the host API or React version, test a compatible Follow build and update its pin and [test release](../../apps/web/test/uiReleases.ts) together.
 
 ```sh
 node scripts/stage-composer-federation.ts
 export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
 pnpm run dev --home-dir /tmp/t3-composer-plugin-pilot
 ```
+
+To work offline, pass `--demos-only` to the staging script. It builds the two demos and leaves any staged copy of Follow alone.
 
 Use a fresh temporary home. The selection enables the layout's `frame` decorator and `compact` replacement, plus a toolbar action and a validator from a second plugin. Choose **Insert fixture draft** in an editable composer. Add `[fixture-block]` to reject a send, then remove it to allow the message. Add `[fixture-crash]` to trigger a render failure in the decorator. The editor, attachments, send controls, toolbar action and validator stay available.
 
@@ -433,16 +435,16 @@ Commands named by full path, scripts that replace `PATH` and agents on other mac
 
 The feature installer also accepts one browser-only release. The [PR Lens instructions](https://scriptedalchemy.github.io/t3-plugins/) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
 
-Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. To use an installed footer replacement, run `t3 plugins feature footer t3/composer-layout/compact`, or turn it on from the plugin's page in **Settings → Plugins**, then restart and reload. `t3 plugins feature footer default` restores the built-in footer. The editor is a separate choice, and a custom build's explicit `selectedReplacement` takes precedence.
+Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. To use an installed footer replacement, run `t3 plugins feature footer <plugin-id>/<replacement-id>`, or turn it on from the plugin's page in **Settings → Plugins**, then restart and reload. `t3 plugins feature footer default` restores the built-in footer. The editor is a separate choice, and a custom build's explicit `selectedReplacement` takes precedence.
 
 Before downgrading to a host without footer selection, run `t3 plugins feature footer default` on the newer host. Older hosts reject the saved footer field even when its plugin is disabled. Resetting the footer keeps the selected editor. The previous selection still contains the footer, so avoid `t3 plugins feature rollback` on the older host until another feature change replaces that selection.
 
 ### Choose an installed editor
 
-An installed plugin can offer a plain-text editor. Installing it leaves the built-in editor in place. Install **Composer layout** from **Settings → Plugins** on the host or follow the [published instructions](https://scriptedalchemy.github.io/t3-plugins/). Select its editor against the same T3 home.
+An installed plugin can offer a plain-text editor. Installing it leaves the built-in editor in place. The [Composer layout demo](../../plugins/composer-layout/src/client.tsx) shows how to write one. After installing such a plugin, select its editor against the same T3 home.
 
 ```sh
-t3 plugins feature editor t3/composer-layout/plain-editor
+t3 plugins feature editor <plugin-id>/<editor-id>
 ```
 
 Restart the server and reload the page, or quit and reopen desktop. Use **Send** to submit from the plain-text editor. Run `t3 plugins feature editor default` and restart to restore the built-in editor. A custom build's explicit `selectedEditor` takes precedence.
@@ -583,7 +585,7 @@ T3 leaves native plugins unchanged by default. To disable a native plugin named 
 
 ### Serve code queries from a plugin
 
-T3 Code has no code index of its own. Until a plugin is selected, code queries fail and ask for TraceDecay.
+T3 Code asks you to choose a plugin for code queries if none is selected.
 
 Install and enable a feature release on the server that owns the checkout. Declare the thread read operation `code-query` at version `1`. T3 calls the JavaScript handler directly. If the selected release also declares a matching agent tool, T3 exposes only its built-in `t3_project_code_query`. The operation receives the [project code query](../../packages/contracts/src/projectCode.ts) and returns a `ProjectCodeQueryResult` for that operation and checkout. For TraceDecay, use a release with a matching native engine for the server platform.
 
@@ -1194,36 +1196,79 @@ An operation declared with `scope: "environment"` runs without a project or a th
 
 One release has a further read. An environment operation of a release that declares `historySearch` gets `FeatureHistory`, which answers like the client's own history request, with the same opt-in, ownership and digest checks. It works only until the operation ends, and its source labels carry no paths.
 
-Phones cannot load a plugin's web code, and a desktop has only the web code of the plugins on its own machine. T3 therefore draws two things itself on web, desktop, `apps/mobile` and `apps/mobile-nitro`:
+### Open a screen from Settings and host menus
 
-- The `fields` of a `settings.page`. Web and desktop show the page's own component where it is loaded.
-- The release's `screens`. Each names an environment or project operation defined with `defineFeatureScreenOperation`. T3 sends it `{ screenId, parameters }` and draws the sections it returns.
+Declare `screens` on the format 29 feature release. Web, desktop, React Native and Nitro draw the returned [sections and controls](../../packages/contracts/src/pluginScreens.ts) themselves. A Node artifact with `contributions: []` is enough. Connecting to a remote environment does not load its JavaScript on the client.
+
+Spread `...archivePages` into the [archive release](../../examples/plugin-thread-context/src/archiveMetadata.ts) in place of its `operations` and `screens`. Use type-only imports to keep the release metadata readable at build time.
 
 ```ts
-export const readArchive = defineFeatureScreenOperation({
-  localId: "read-archive",
-  version: "1",
-  scope: "environment",
-});
+import type { PluginScreenDeclaration } from "t3_api/feature";
 
-// In the format 29 release, beside the declared operation:
-screens: [
-  { localId: "search", title: "Search the archive", operationId: "read-archive" },
-  { localId: "note", title: "Archived note", operationId: "read-archive", linkOnly: true },
-],
+export const archiveRead = { localId: "read-archive", version: "1", scope: "environment" } as const;
+
+export const archivePages = {
+  operations: [{ ...archiveRead, access: "read" }],
+  screens: [
+    {
+      localId: "search",
+      title: "Search the archive",
+      operationId: archiveRead.localId,
+      placements: ["sidebar", "thread-actions", "composer-actions"],
+    },
+    { localId: "note", title: "Archived note", operationId: archiveRead.localId, linkOnly: true },
+    { localId: "add", title: "Add a note", operationId: archiveRead.localId },
+  ] satisfies readonly PluginScreenDeclaration[],
+} as const;
 ```
 
-A `link` opens another screen with its parameters. A `submit` reads the same screen again with every input's value, under its own parameters. Parameters come from the client, so check them. Fail with `{ message }` to tell the user why a screen cannot open. A view must fit the 64 KB operation limit, so page long text, as [the example](../../examples/plugin-thread-context/src/archiveServer.ts) does. [Screen contract](../../packages/contracts/src/pluginScreens.ts)
+In the Node remote, import `defineFeatureScreenOperation` from `t3_api/feature` and `implementFeatureOperation` from `t3_api/feature-server`. Register `implementFeatureOperation(defineFeatureScreenOperation(archiveRead), read)` in `featurePlugin.activate`. The [archive handler](../../examples/plugin-thread-context/src/archiveServer.ts) dispatches on `screenId`.
+
+Open **Settings → Plugins** and select the running plugin. **Search the archive** and **Add a note** appear there. A `link` with the note ID opens **Archived note**. The host rejects placements on `linkOnly` screens.
+
+List each placement once. T3 uses the screen's title as the menu label.
+
+| `placements` entry | Where the user opens the screen |
+| ------------------ | ------------------------------- |
+| `sidebar`          | Project actions in the sidebar  |
+| `thread-actions`   | The thread's More menu          |
+| `composer-actions` | The composer's Add menu         |
+
+Opening an entry starts a read with empty `parameters` in the menu's environment. A `project` operation needs a project selected in Settings or supplied by the menu. An `environment` operation gets no project. Neither operation receives the thread or draft. Read the scope from `FeatureServiceInvocation` in `t3_api/feature-services`. Check the screen ID, parameters and record ownership on every request.
+
+Omit `placements` to remove all shortcuts and keep the Settings entry. Check the target [release schema](../../packages/plugin-api/src/featureRelease.ts) before publishing. Older hosts with strict format 29 validation reject unknown fields.
+
+To check removal, [disable or uninstall the plugin](#install-a-paired-release), restart the owning environment and reload the clients. Its screen entries should disappear while the built-in actions remain.
+
+### Return a screen in steps
+
+Fail with `{ message }` to tell the user why a screen cannot open. Keep the response within 64 KiB by paging long text as the [archive handler](../../examples/plugin-thread-context/src/archiveServer.ts) does.
 
 A read that scans for a long time can answer in steps. When the request has `canContinue: true`, return what you have with `continues`, the parameters of the next step. T3 shows the view, reads the same screen again with those parameters and offers **Stop**, then **Resume**. Carry every total in the parameters, so a resumed read counts nothing twice. After 100 steps T3 waits for **Resume**. Without `canContinue`, answer in full and link to the rest, since an older client or server drops `continues`.
 
 Every read, and every step of one, carries `locale`, the language of the app that asked, such as `pt-BR`. T3 draws your text as it is, so answer in that language, or in English when you do not have it or `locale` is missing. Two clients of one server can ask in different languages, so never keep the language between requests. Leave text out of `continues` and of a command's parameters, since the next request can come in another language. A command gets no `locale`.
+
+### Review a change before saving
+
+Return a `submit` item such as `{ kind: "submit", label: "Review", parameters: { review: true } }`. T3 reads the same screen again with the current inputs. The item's fixed parameters win on duplicate keys. Show the proposed change and offer a [command](#change-something-for-the-whole-environment) to save it. Recheck the input when the command runs. The server checks `orchestration:read` for reads and `orchestration:operate` for commands.
+
+For a model preference, use a `toggle` for opt-in and a `choice` for the model. Give each model option a label, an opaque value and a unique `generationModel: { instanceId, model }` hint. Resolve the reviewed value against the current [provider selection](../../packages/plugin-api/src/featureGeneration.ts), including its revision. Allow opt-out even if the saved model is unavailable. Choosing a model grants no permission to run it.
+
+### Share preferences with a web component
+
+For a saved field with a default, declare a `settings.page` contribution with `fields` in a [paired release](#install-a-paired-release). Match its `localId` in the web `uiPlugin`. See [the declaration](../../examples/plugin-thread-context/src/release.ts) and [the component](../../examples/plugin-thread-context/src/client-pages.tsx). Where the component is absent, including both mobile apps, T3 draws the declared fields in **Settings → Plugins**.
+
+Give each field a stable ID and declare its `scopes`. In the component, use `PluginPageProps.settings`. For example, `settings?.get("labels")` returns the effective value and its source when a target is available. T3 checks the project override, environment value and default in that order. Call `settings.set("labels", true)` or `settings.reset("labels")` for the selected scope. If either resolves to `false`, keep the previous value. Edits require `settings:write`. Saving a `secret-reference` also requires `providers:manage`.
+
+To add a custom [page or panel](#use-the-host-from-any-component) for the model preference on web and desktop, import `PluginSwitch` and `PluginGenerationModelPicker` from `t3_api/ui`. Give the picker the screen's `label`, `options` and `value`. Keep `onCheckedChange` and `onValueChange` edits local until review. Inside a feature client provider, call [useFeatureClient()](../../packages/plugin-api/src/featureClient.ts) from `t3_api/feature-client`. Use `invoke` for the same scoped review and `command` to save.
 
 ### Change something for the whole environment
 
 A command declared with `scope: "environment"` runs without a project or a thread. `implementFeatureEnvironmentCommand` returns `{ result, writes }`, and T3 commits the writes with the command's receipt or not at all. They go to the environment's own part of the plugin's collections, which no project reads and deleting a project never clears. The command has no domain state, and cannot queue jobs, post notices or erase receipts, so return an ID or a status and never the saved text.
 
 ```ts
+import { defineFeatureScreenCommand } from "t3_api/feature-domain";
+
 export const deleteNote = defineFeatureScreenCommand({
   localId: "delete-note",
   version: "1",

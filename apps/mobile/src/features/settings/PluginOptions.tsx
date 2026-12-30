@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/pluginCatalog/forms";
 import {
   pluginHostSurface,
+  pluginSettingsTarget,
   pluginSurfaceUsesProjects,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { settingSecretSources } from "@t3tools/client-runtime/secret-request";
@@ -130,12 +131,11 @@ export function PluginOptions(props: {
               // It opens once a project is chosen above.
               disabled={screen.scope === "project" && projectId === null}
               onPress={() =>
-                pushSettingsPage(navigation, "SettingsPluginScreen", {
-                  environmentId,
-                  pluginId: plugin.pluginId,
-                  screenId: screen.localId,
-                  ...(screen.scope === "project" && projectId ? { projectId } : {}),
-                })
+                pushSettingsPage(
+                  navigation,
+                  "SettingsPluginScreen",
+                  pluginSettingsTarget(screen, environmentId, projectId),
+                )
               }
             />
           ))}

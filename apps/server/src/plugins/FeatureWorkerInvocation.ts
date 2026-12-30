@@ -375,7 +375,16 @@ export const makeProjectWorktreeQueries = (
         ),
       );
       yield* verify;
-      return yield* deliver(input, result);
+      const reply = yield* deliver(input, result);
+      // A thread cannot resolve an opaque worktree id to a path to verify a worker's checkout claim.
+      if (
+        reply &&
+        typeof reply === "object" &&
+        "checkoutPath" in reply &&
+        reply.checkoutPath !== worktree.root
+      )
+        return yield* serviceUnavailable();
+      return reply;
     },
     Effect.mapError(serviceUnavailable),
   );

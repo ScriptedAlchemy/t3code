@@ -10,7 +10,7 @@ import {
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -25,6 +25,8 @@ import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
+import { useCodeIndexAction } from "../files/useCodeIndexAction";
+import { useThreadPluginActions } from "./useThreadPluginActions";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -43,6 +45,7 @@ import {
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
+  readonly projectId: ProjectId;
   readonly title: string;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
@@ -64,6 +67,11 @@ export function ThreadHeader(props: {
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const indexAction = useCodeIndexAction(serverConfig, props.draft ? null : props.thread);
+  const pluginActions = useThreadPluginActions(serverConfig, "thread-actions", {
+    environmentId,
+    projectId: props.projectId,
+  });
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
@@ -138,12 +146,13 @@ export function ThreadHeader(props: {
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
     });
   }
+  const moreItems: AppBarMenuItem[] = [];
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
-    actions.push({
-      accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
+    moreItems.push({
+      id: "open-in-devin",
+      title: gt`Open in ${{ editor: "Devin" }}`,
       icon: "desktopcomputer",
       subtitle: serverConfig.environment.label,
-      overflowOnly: true,
       disabled: !canOperate,
       onPress: async () => {
         if (!props.cwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
@@ -158,11 +167,20 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const threadMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  const menus: AppBarMenu[] = [];
+  if (gitMenu) {
+    menus.push(
+      props.activityMenu
+        ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
+        : gitMenu,
+    );
+  } else if (props.activityMenu) {
+    moreItems.push(...props.activityMenu.items);
+  }
+  if (terminalMenu) menus.push(terminalMenu);
+  if (indexAction) moreItems.push(indexAction);
+  moreItems.push(...pluginActions);
+  if (moreItems.length) menus.push({ title: gt`More actions`, icon: "ellipsis", items: moreItems });
 
   const bar = (
     <AppBar

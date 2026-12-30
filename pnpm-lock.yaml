@@ -1741,6 +1741,9 @@ importers:
       '@t3tools/plugin-browser-action':
         specifier: workspace:*
         version: link:../../examples/plugin-browser-action
+      '@t3tools/plugin-demos':
+        specifier: workspace:*
+        version: link:../../plugins
       '@t3tools/plugin-thread-context':
         specifier: workspace:*
         version: link:../../examples/plugin-thread-context
@@ -3465,6 +3468,28 @@ importers:
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../shared
+
+  plugins:
+    dependencies:
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../packages/plugin-api
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+    devDependencies:
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
 
   scripts:
     dependencies:

@@ -10,6 +10,7 @@ import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
+import { CodeIndexScreen } from "../features/files/CodeIndexScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
 import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
@@ -50,6 +51,7 @@ import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundW
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
+import { PluginViewScreen } from "../features/settings/PluginViewScreen.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
@@ -72,6 +74,11 @@ const DetailStack = createStackNavigator<DetailRoutes>();
 export function detailScreens(m: MessageResolver) {
   return (
     <>
+      <DetailStack.Screen
+        name="PluginView"
+        component={PluginViewScreen}
+        options={{ title: m(msg("Plugin")) }}
+      />
       <DetailStack.Screen
         name="NewChat"
         component={NewChatScreen}
@@ -230,6 +237,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadReviewComment"
         component={ReviewCommentScreen}
         options={{ title: m(msg("Add comment")) }}
+      />
+      <DetailStack.Screen
+        name="CodeIndex"
+        component={CodeIndexScreen}
+        options={{ title: m(msg("Code index")) }}
       />
       <DetailStack.Screen
         name="ThreadFiles"

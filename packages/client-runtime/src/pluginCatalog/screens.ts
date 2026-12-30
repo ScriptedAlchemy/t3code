@@ -8,6 +8,7 @@ import type {
   PluginScreenDeclaration,
   PluginScreenItem,
   PluginScreenParameters,
+  PluginScreenPlacement,
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
 import type { ServerConfig } from "@t3tools/contracts/server";
@@ -33,12 +34,22 @@ import { MODEL_EVALUATIONS_PLUGIN_ID } from "../modelEvaluations/index.ts";
 import { executeFeatureCommand } from "../rpc/featureCommands.ts";
 import { invokeFeatureOperation } from "../rpc/featureOperations.ts";
 import { createCommandPermissions } from "../state/commandPermissions.ts";
+import type { EnvironmentProject } from "../state/models.ts";
+import { isPickableProjectMember } from "../state/projectGrouping.ts";
+import { isScratchProject } from "../state/projects.ts";
 import {
   createEnvironmentCommand,
   createEnvironmentQueryAtomFamily,
   withEnvironmentRpcPermissions,
 } from "../state/runtime.ts";
 import { SKILLS_LIBRARY_PLUGIN_ID } from "./index.ts";
+
+export {
+  loadPluginVisual,
+  pluginVisualUpdate,
+  scheduleVisualRefresh,
+  visualTimeoutMs,
+} from "./visual.ts";
 
 type ServerCommand = NonNullable<ServerFeaturePlugin["domains"]>[number]["commands"][number];
 /** A command a screen can run, with what the plugin wants asked first. */
@@ -59,6 +70,7 @@ export interface PluginScreen extends PluginScreenDeclaration {
     /** Part of the request, so a restarted plugin is asked again. */
     readonly generation: string;
     readonly operationVersion: string;
+    readonly webInventory?: string;
     /**
      * The history permission, for the plugin that reads history. Part of the request, so an answer
      * from before it was turned off is never shown again.
@@ -67,11 +79,86 @@ export interface PluginScreen extends PluginScreenDeclaration {
   };
 }
 
-function runningFeature(config: Pick<ServerConfig, "featurePlugins"> | null, pluginId: string) {
-  return config?.featurePlugins?.find(
-    (entry): entry is ServerFeaturePlugin & { readonly generation: string } =>
-      entry.pluginId === pluginId && entry.available && entry.generation !== undefined,
-  );
+type ScreenAddress = {
+  readonly environmentId: EnvironmentId;
+  readonly pluginId: string;
+  readonly screenId: string;
+  readonly projectId?: ProjectId;
+};
+
+export type PluginScreenTarget = ScreenAddress & {
+  readonly releaseId: string;
+  readonly generation: string;
+  readonly placement?: PluginScreenPlacement;
+  readonly parameters?: PluginScreenParameters;
+};
+
+/** Saved app links resolve the current root. In-app navigation stays on the release that opened it. */
+export type PluginScreenRoute =
+  | PluginScreenTarget
+  | (ScreenAddress & {
+      readonly releaseId?: never;
+      readonly generation?: never;
+      readonly placement?: never;
+      readonly parameters?: never;
+    });
+
+export function pluginSettingsTarget(
+  screen: PluginScreen,
+  environmentId: EnvironmentId,
+  projectId: ProjectId | null,
+): PluginScreenTarget {
+  const { pluginId, releaseId, generation } = screen.source;
+  return {
+    pluginId,
+    releaseId,
+    generation,
+    environmentId,
+    screenId: screen.localId,
+    ...(screen.scope === "project" && projectId !== null && { projectId }),
+  };
+}
+
+export function linkedPluginScreen(
+  route: ScreenAddress,
+  { source }: PluginScreen,
+  link: { readonly screenId: string; readonly parameters?: PluginScreenParameters },
+): PluginScreenTarget {
+  return {
+    environmentId: route.environmentId,
+    ...(route.projectId !== undefined && { projectId: route.projectId }),
+    pluginId: source.pluginId,
+    releaseId: source.releaseId,
+    generation: source.generation,
+    screenId: link.screenId,
+    parameters: link.parameters ?? {},
+  };
+}
+
+export interface PluginScreenEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly target: PluginScreenTarget & { readonly placement: PluginScreenPlacement };
+}
+
+type PluginScreenConfig =
+  | (Pick<ServerConfig, "featurePlugins"> & {
+      readonly environment?: Pick<ServerConfig["environment"], "environmentId">;
+      readonly settings?: Pick<ServerConfig["settings"], "externalHistory">;
+    })
+  | null
+  | undefined;
+
+function isRunningFeature(
+  plugin: ServerFeaturePlugin | undefined,
+): plugin is ServerFeaturePlugin & { readonly generation: string } {
+  return plugin?.available === true && plugin.generation !== undefined;
+}
+
+function runningFeature(config: PluginScreenConfig, pluginId: string) {
+  const matches = config?.featurePlugins?.filter((entry) => entry.pluginId === pluginId);
+  const plugin = matches?.length === 1 ? matches[0] : undefined;
+  return isRunningFeature(plugin) ? plugin : undefined;
 }
 
 export function pluginHostSetting(
@@ -108,16 +195,33 @@ export function pluginHostSetting(
   }
 }
 
+function uniqueById<T>(items: ReadonlyArray<T>, idOf: (item: T) => string) {
+  const index = new Map<string, T | undefined>();
+  for (const item of items) {
+    const id = idOf(item);
+    index.set(id, index.has(id) ? undefined : item);
+  }
+  return index;
+}
+
+function* screenReads(plugin: ServerFeaturePlugin) {
+  if (!plugin.screens?.length) return;
+  const operations = uniqueById(plugin.operations, (operation) => operation.localId);
+  const screens = uniqueById(plugin.screens, (screen) => screen.localId);
+  for (const screen of screens.values()) {
+    if (!screen) continue;
+    const operation = operations.get(screen.operationId);
+    if (!operation || operation.scope === "thread") continue;
+    yield { screen, scope: operation.scope, operationVersion: operation.version };
+  }
+}
+
 /**
  * The settings pages and screens the host can draw for a running plugin, without loading its code.
  * Both are gone while it is off or starting.
  */
 export function pluginHostSurface(
-  config:
-    | (Pick<ServerConfig, "featurePlugins"> & {
-        readonly settings?: Pick<ServerConfig["settings"], "externalHistory">;
-      })
-    | null,
+  config: PluginScreenConfig,
   pluginId: string,
 ): {
   readonly settingsPages: NonNullable<ServerFeaturePlugin["settingsPages"]>;
@@ -131,43 +235,135 @@ export function pluginHostSurface(
       scope === undefined ? [] : [{ ...command, scope, domainId: domain.localId }],
     ),
   );
+  const environmentCommands = commands.filter(({ scope }) => scope === "environment");
   return {
     settingsPages: plugin.settingsPages ?? [],
-    screens: (plugin.screens ?? []).flatMap((screen) => {
-      const operation = plugin.operations.find(({ localId }) => localId === screen.operationId);
-      return operation === undefined || operation.scope === "thread"
-        ? []
-        : [
-            {
-              ...screen,
-              scope: operation.scope,
-              commands: commands.filter(
-                ({ scope }) => scope === "environment" || scope === operation.scope,
-              ),
-              source: {
-                pluginId,
-                releaseId,
-                hostApiVersion,
-                generation,
-                operationVersion: operation.version,
-                ...(pluginId === EXTERNAL_HISTORY_PLUGIN_ID && {
-                  historyAllowed: config?.settings?.externalHistory.enabled === true,
-                }),
-              },
-            },
-          ];
-    }),
+    screens: Array.from(screenReads(plugin), ({ screen, scope, operationVersion }) => ({
+      ...screen,
+      scope,
+      commands: scope === "project" ? commands : environmentCommands,
+      source: {
+        pluginId,
+        releaseId,
+        hostApiVersion,
+        generation,
+        operationVersion,
+        ...(plugin.webInventory && { webInventory: plugin.webInventory }),
+        ...(pluginId === EXTERNAL_HISTORY_PLUGIN_ID && {
+          historyAllowed: config?.settings?.externalHistory.enabled === true,
+        }),
+      },
+    })),
   };
 }
 
-/** Whether the user picks the models of this plugin's agents, which only web and desktop offer. */
-export const pluginHasModelRoles = (
-  config: Pick<ServerConfig, "featurePlugins"> | null,
-  pluginId: string,
-): boolean =>
-  config?.featurePlugins?.some(
-    (plugin) => plugin.pluginId === pluginId && (plugin.modelRoles?.length ?? 0) > 0,
-  ) === true;
+const offeredAt = (screen: PluginScreenDeclaration, placement: PluginScreenPlacement) =>
+  !screen.linkOnly && screen.placements?.includes(placement) === true;
+
+interface PluginScreenContext {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+}
+
+export function pluginScreenEntries(
+  config: PluginScreenConfig,
+  placement: PluginScreenPlacement,
+  { environmentId, projectId }: PluginScreenContext,
+): ReadonlyArray<PluginScreenEntry> {
+  if (
+    !config?.featurePlugins ||
+    (config.environment && config.environment.environmentId !== environmentId)
+  )
+    return [];
+  const entries: PluginScreenEntry[] = [];
+  const plugins = uniqueById(config.featurePlugins, (plugin) => plugin.pluginId);
+  for (const plugin of plugins.values()) {
+    if (
+      !isRunningFeature(plugin) ||
+      !plugin.screens?.some((screen) => offeredAt(screen, placement))
+    )
+      continue;
+    const { pluginId, releaseId, generation } = plugin;
+    for (const { screen, scope } of screenReads(plugin)) {
+      if (!offeredAt(screen, placement)) continue;
+      const project = scope === "project" ? projectId : null;
+      if (scope === "project" && project === null) continue;
+      const screenId = screen.localId;
+      entries.push({
+        id: JSON.stringify([environmentId, pluginId, screenId, project, placement]),
+        title: screen.title,
+        target: {
+          environmentId,
+          pluginId,
+          screenId,
+          ...(project !== null && { projectId: project }),
+          releaseId,
+          generation,
+          placement,
+        },
+      });
+    }
+  }
+  return entries;
+}
+
+export function pluginProjectShortcuts(config: PluginScreenConfig, context: PluginScreenContext) {
+  return pluginScreenEntries(config, "sidebar", context).filter(
+    ({ target }) => target.projectId !== undefined,
+  );
+}
+
+/** Phones share one menu for the thread's actions and its project's shortcuts. */
+export function pluginThreadMenuEntries(
+  config: PluginScreenConfig,
+  placement: "thread-actions" | "composer-actions",
+  context: PluginScreenContext,
+) {
+  const actions = pluginScreenEntries(config, placement, context);
+  if (placement === "composer-actions" || context.projectId === null) return actions;
+  return actions.concat(
+    pluginProjectShortcuts(config, context).filter(
+      ({ target }) =>
+        !actions.some(
+          (action) =>
+            action.target.pluginId === target.pluginId &&
+            action.target.screenId === target.screenId,
+        ),
+    ),
+  );
+}
+
+export function pluginScreenForTarget(
+  config: PluginScreenConfig,
+  target: PluginScreenRoute,
+): PluginScreen | undefined {
+  if (config?.environment && config.environment.environmentId !== target.environmentId)
+    return undefined;
+  return pluginHostSurface(config, target.pluginId).screens.find(
+    (screen) =>
+      screen.localId === target.screenId &&
+      (target.releaseId === undefined ||
+        (screen.source.releaseId === target.releaseId &&
+          screen.source.generation === target.generation)) &&
+      (target.placement === undefined
+        ? !screen.linkOnly || target.parameters !== undefined
+        : offeredAt(screen, target.placement)) &&
+      (screen.scope === "project"
+        ? target.projectId !== undefined
+        : target.projectId === undefined || target.parameters !== undefined),
+  );
+}
+
+export function pluginScreenProjectId(
+  project: EnvironmentProject | null,
+  config: Pick<ServerConfig, "scratchWorkspaceRoot"> | null | undefined,
+): ProjectId | null {
+  return project &&
+    isPickableProjectMember(project) &&
+    !isScratchProject(project, config?.scratchWorkspaceRoot)
+    ? project.id
+    : null;
+}
 
 /** The server searches history for agents, but its release gives this app no screen to search from. */
 export const externalHistoryNeedsUpdate = (
@@ -180,7 +376,13 @@ export const externalHistoryNeedsUpdate = (
 
 /** Give a screen's component this key, so it starts empty when its permission changes. */
 export const pluginScreenAccessKey = ({ source }: Pick<PluginScreen, "source">): string =>
-  String(source.historyAllowed);
+  JSON.stringify([
+    source.pluginId,
+    source.releaseId,
+    source.generation,
+    source.historyAllowed,
+    source.webInventory,
+  ]);
 
 /**
  * What stays up beside an error. A history result or message does not: it answers another search,
@@ -241,6 +443,7 @@ export const pluginSurfaceUsesProjects = ({
   settingsPages.some(({ fields }) => fields.some(({ scopes }) => scopes.includes("project")));
 
 export interface PluginScreenQuery {
+  readonly canShowVisual?: true;
   readonly screen: Pick<PluginScreen, "localId" | "operationId" | "scope" | "source">;
   readonly projectId: ProjectId | null;
   readonly parameters: PluginScreenParameters;
@@ -318,12 +521,18 @@ export function createPluginScreenAtoms<R, E>(
       readonly input: PluginScreenQuery;
     }) => changesOf(environmentId, input.screen.source),
     execute: Effect.fn("PluginScreens.read")(function* (
-      { screen, projectId, parameters, locale }: PluginScreenQuery,
+      { screen, projectId, parameters, locale, canShowVisual }: PluginScreenQuery,
       emit,
     ) {
       const registry = yield* AtomRegistry.AtomRegistry;
       const { environmentId } = (yield* EnvironmentSupervisor).target;
-      const { operationVersion, generation, historyAllowed: _, ...identity } = screen.source;
+      const {
+        operationVersion,
+        generation,
+        historyAllowed: _,
+        webInventory,
+        ...identity
+      } = screen.source;
       const read = Effect.fnUntraced(function* (step: PluginScreenParameters) {
         const result = yield* invokeFeatureOperation(
           identity,
@@ -332,7 +541,13 @@ export function createPluginScreenAtoms<R, E>(
             version: operationVersion,
             scope: screen.scope,
           }),
-          { screenId: screen.localId, parameters: step, canContinue: true, locale },
+          {
+            screenId: screen.localId,
+            parameters: step,
+            canContinue: true,
+            locale,
+            ...(webInventory && canShowVisual && { canShowVisual }),
+          },
           {
             scope:
               screen.scope === "project"
@@ -573,6 +788,7 @@ const sendPluginScreenChange = Effect.fnUntraced(function* (
     operationVersion: _operation,
     generation: _generation,
     historyAllowed: _history,
+    webInventory: _inventory,
     ...identity
   } = screen.source;
   const again =

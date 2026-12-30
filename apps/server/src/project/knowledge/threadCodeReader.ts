@@ -7,6 +7,7 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import {
   fitsPluginOperation,
   PLUGIN_OPERATION_MAX_BYTES,
+  PLUGIN_OPERATION_MAX_DEADLINE_MS,
   type PluginOperationError,
   PluginOperationJson,
 } from "@t3tools/contracts/plugins";
@@ -18,7 +19,10 @@ import {
   type ProjectFileHistoryResult,
 } from "@t3tools/contracts/projectCode";
 import { CodeLineageEvidence } from "@t3tools/plugin-api/feature-evidence";
-import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
+import {
+  FeatureServiceError,
+  type FeatureProjectWorktrees,
+} from "@t3tools/plugin-api/feature-services";
 import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -124,6 +128,7 @@ export type ThreadCodeReader = (input: {
   readonly threadId: ThreadId | undefined;
   /** Reads this repository instead of the project root or the thread's own checkout. */
   readonly repositoryId?: string | undefined;
+  readonly worktreeId?: string | undefined;
   readonly checkoutPath: string;
   readonly query: ProjectCodeQuery;
 }) => Effect.Effect<unknown, CodeReadError>;
@@ -134,6 +139,13 @@ export interface CodeRepositoryScope {
 }
 
 export interface CodeRepositoryReader {
+  readonly worktrees: (
+    scope: CodeRepositoryScope,
+  ) => Effect.Effect<FeatureProjectWorktrees, CodeReadError | FeatureServiceError>;
+  readonly resolveWorktree: (
+    scope: CodeRepositoryScope,
+    id: string,
+  ) => Effect.Effect<string | undefined, CodeReadError | FeatureServiceError>;
   /** The registered repositories a query may select, or the one an id still selects. */
   readonly list: (
     scope: CodeRepositoryScope,
@@ -266,13 +278,14 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
         if (error.code === "invalid-scope") return "thread-unavailable";
         return isCurrent() ? "plugin-error" : "not-running";
       };
-      const { projectId, threadId, repositoryId } = input;
-      if (repositoryId !== undefined || threadId === undefined) {
-        const request = { projectCode: input.query };
-        // The host picks a selected repository itself, so every plugin supports the choice.
-        // A draft has no thread or thread evidence. Only the registered project root is in scope.
+      const { projectId, threadId, repositoryId, worktreeId } = input;
+      if (worktreeId !== undefined || repositoryId !== undefined || threadId === undefined) {
+        const request = yield* decodeQuery({ projectCode: input.query }).pipe(
+          Effect.mapError(() => fail("plugin-error")),
+        );
+        // Explicit selectors go to the admitted worker. Only the default thread read uses thread evidence.
         const reply =
-          repositoryId !== undefined
+          worktreeId !== undefined || repositoryId !== undefined
             ? runtime
                 .bindRepositories(
                   provider,
@@ -281,7 +294,16 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
                   sessionCurrent,
                 )
                 .pipe(
-                  Effect.flatMap(({ query }) => query("project", "engine", request, repositoryId)),
+                  Effect.flatMap(({ query, worktrees }) =>
+                    worktreeId === undefined
+                      ? query("project", "engine", request, repositoryId!)
+                      : (worktrees?.queryProjectWorktree(
+                          "project",
+                          "engine",
+                          request,
+                          worktreeId,
+                        ) ?? Effect.fail(new FeatureServiceError({ reason: "unavailable" }))),
+                  ),
                 )
             : runtime.queryProjectRoot(
                 provider,
@@ -359,8 +381,30 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
           }),
         );
     return {
-      read: (input) => read(input).pipe(withDeadline(input.checkoutPath, CODE_QUERY_DEADLINE_MS)),
+      read: (input) =>
+        read(input).pipe(
+          withDeadline(
+            input.checkoutPath,
+            input.worktreeId ? PLUGIN_OPERATION_MAX_DEADLINE_MS : CODE_QUERY_DEADLINE_MS,
+          ),
+        ),
       repositories: {
+        worktrees: (scope) =>
+          bindRepositories(scope).pipe(
+            Effect.flatMap(
+              ({ worktrees }) =>
+                worktrees?.readProjectWorktrees ??
+                Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+            ),
+            Effect.tap(() => authorize),
+            withDeadline("", PLUGIN_OPERATION_MAX_DEADLINE_MS),
+          ),
+        resolveWorktree: (scope, id) =>
+          bindRepositories(scope).pipe(
+            Effect.flatMap(({ resolveWorktree }) => resolveWorktree?.(id) ?? Effect.undefined),
+            Effect.tap(() => authorize),
+            withDeadline("", PLUGIN_OPERATION_MAX_DEADLINE_MS),
+          ),
         list: (scope, repositoryId) =>
           bindRepositories(scope).pipe(
             Effect.flatMap(({ list }) => list(repositoryId)),

@@ -1,14 +1,22 @@
-import { StackActions, type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import {
+  StackActions,
+  type StaticScreenProps,
+  useIsFocused,
+  useNavigation,
+} from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  pluginHostSurface,
+  linkedPluginScreen,
+  pluginScreenForTarget,
+  type PluginScreenRoute,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
   pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenReading,
   pluginScreenRecordKey,
+  scheduleVisualRefresh,
   type PluginScreen,
   type PluginScreenChange,
   pluginScreenChangeOf,
@@ -22,7 +30,7 @@ import {
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { textGeneratorDisplayName } from "@t3tools/client-runtime/text-generators";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PluginScreenItem,
   PluginScreenParameters,
@@ -32,7 +40,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import { textGeneratorForSelection } from "@t3tools/contracts/settings";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Keyboard, TextInput } from "react-native";
+import { Keyboard, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -41,35 +49,32 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { cn } from "../../lib/cn";
+import { useAppForeground } from "../../lib/appState";
 import { buildModelMenuActions, groupByProvider, type ModelOption } from "../../lib/modelOptions";
 import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  PluginScreenPresentedLink,
+  PluginScreenPresentedText,
+} from "./components/PluginScreenPresentedRow";
+import { PluginVisualWebView } from "./components/PluginVisualWebView";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
-type ScreenParams = {
-  readonly environmentId: string;
-  readonly pluginId: string;
-  readonly screenId: string;
-  readonly projectId?: string;
-  readonly parameters?: PluginScreenParameters;
-};
-
 /** A screen a plugin declares, drawn from the data its server part returns. */
-export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<ScreenParams>) {
-  const { pluginId, screenId } = route.params;
+export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<PluginScreenRoute>) {
+  const { environmentId } = route.params;
   const gt = useGT();
-  const environmentId = EnvironmentId.make(route.params.environmentId);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const screen = pluginHostSurface(config, pluginId).screens.find(
-    ({ localId }) => localId === screenId,
-  );
+  const screen = pluginScreenForTarget(config, route.params);
   if (screen && config)
     return (
       <ScreenBody
@@ -82,15 +87,17 @@ export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<Scr
     );
   return (
     <SettingsScreen title={gt`Plugin`}>
-      <Text className="p-5 text-base text-foreground-muted">
-        {gt`This screen isn't available. Check that the plugin is running.`}
-      </Text>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" className="flex-1">
+        <Text className="p-5 text-base text-foreground-muted">
+          {gt`This screen isn't available. Check that the plugin is running.`}
+        </Text>
+      </ScrollView>
     </SettingsScreen>
   );
 }
 
 function ScreenBody(props: {
-  readonly params: ScreenParams;
+  readonly params: PluginScreenRoute;
   readonly environmentId: EnvironmentId;
   readonly config: ServerConfig;
   readonly screen: PluginScreen;
@@ -101,9 +108,11 @@ function ScreenBody(props: {
   const locale = useLocale();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const barOverlap = useBarOverlap();
+  const [layout, setLayout] = useState<"visual" | "list">("visual");
   const [parameters, setParameters] = useState<PluginScreenParameters>(params.parameters ?? {});
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
-  const projectId = params.projectId ? ProjectId.make(params.projectId) : null;
+  const projectId = params.projectId ?? null;
   const [stopped, setStopped] = useState(false);
   // Leaving the query ends its read.
   const query = useEnvironmentQuery(
@@ -112,6 +121,7 @@ function ScreenBody(props: {
       : pluginScreenView({
           environmentId,
           input: {
+            canShowVisual: true,
             screen: {
               localId: screen.localId,
               operationId: screen.operationId,
@@ -195,6 +205,17 @@ function ScreenBody(props: {
   const problem = outcome?.status === "done" && outcome.close ? null : query.error;
   const last = answer?.view ?? null;
   const view = problem && last ? pluginScreenBesideError(screen, last) : last;
+  // Without the installed web files there is no code to trust with the data.
+  const visual =
+    screen.source.webInventory === undefined || problem || unanswered ? undefined : view?.visual;
+  const foreground = useAppForeground();
+  const focused = useIsFocused();
+  const visible = focused && foreground && layout === "visual" && visual !== undefined;
+  const { refresh } = query;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to the visible scene's latest server data.
+  useEffect(() => {
+    if (visible && settled) return scheduleVisualRefresh(refresh);
+  }, [visible, settled, refresh]);
   const reading = pluginScreenReading(screen, {
     parameters,
     locale,
@@ -206,6 +227,10 @@ function ScreenBody(props: {
   const item = (shown: PluginScreenView, entry: PluginScreenItem, index: number) => {
     switch (entry.kind) {
       case "text":
+        if (entry.presentation)
+          return (
+            <PluginScreenPresentedText key={index} item={entry} presentation={entry.presentation} />
+          );
         return (
           <Text
             key={index}
@@ -219,7 +244,20 @@ function ScreenBody(props: {
             {entry.text}
           </Text>
         );
-      case "link":
+      case "link": {
+        const open = () =>
+          navigation.dispatch(
+            StackActions.push("SettingsPluginScreen", linkedPluginScreen(params, screen, entry)),
+          );
+        if (entry.presentation)
+          return (
+            <PluginScreenPresentedLink
+              key={index}
+              item={entry}
+              presentation={entry.presentation}
+              onPress={open}
+            />
+          );
         return (
           <SettingsRow
             key={index}
@@ -227,19 +265,10 @@ function ScreenBody(props: {
             label={entry.label}
             value={entry.detail}
             valuePosition="below"
-            onPress={() =>
-              navigation.dispatch(
-                StackActions.push("SettingsPluginScreen", {
-                  environmentId,
-                  pluginId: params.pluginId,
-                  screenId: entry.screenId,
-                  ...(params.projectId ? { projectId: params.projectId } : {}),
-                  ...(entry.parameters ? { parameters: entry.parameters } : {}),
-                }),
-              )
-            }
+            onPress={open}
           />
         );
+      }
       case "text-input": {
         const value = inputs[entry.id] ?? entry.value;
         return (
@@ -361,8 +390,77 @@ function ScreenBody(props: {
       }
     }
   };
+  const title = view?.title ?? screen.title;
+  const layoutControl = visual ? (
+    <SegmentedControl
+      options={[
+        { value: "visual", label: gt({ context: "menu section, display options" })`View` },
+        { value: "list", label: gt({ context: "menu section, pull requests or issues" })`List` },
+      ]}
+      selected={layout}
+      onSelect={setLayout}
+      role="tab"
+    />
+  ) : null;
+  const notices = (
+    <>
+      {unanswered ? (
+        <>
+          <Notice
+            tone="danger"
+            icon="exclamationmark.triangle"
+            title={unanswered.change.title}
+            message={m(unansweredChangeText)}
+          />
+          <SettingsSection>
+            <ListActionRow
+              icon="arrow.clockwise"
+              label={gt`Try again`}
+              loading={running}
+              onPress={() => void run(unanswered.change)}
+            />
+          </SettingsSection>
+        </>
+      ) : outcome?.status === "failed" ? (
+        <Notice
+          tone="danger"
+          icon="exclamationmark.triangle"
+          message={errorDisplayMessage(outcome, m) ?? outcome.message}
+        />
+      ) : outcome ? (
+        <Notice icon="checkmark" message={outcome.message ?? gt`Saved.`} />
+      ) : null}
+      {problem ? (
+        <>
+          <Notice tone="danger" icon="exclamationmark.triangle" message={problem} />
+          <SettingsSection>
+            <ListActionRow icon="arrow.clockwise" label={gt`Try again`} onPress={query.refresh} />
+          </SettingsSection>
+        </>
+      ) : null}
+    </>
+  );
+  if (visual && layout === "visual")
+    return (
+      <SettingsScreen title={title}>
+        <View className="flex-1" style={{ paddingTop: barOverlap }}>
+          <View className="gap-4 px-5 pb-3 pt-4">
+            {layoutControl}
+            {notices}
+          </View>
+          <PluginVisualWebView
+            key={visual.sha256}
+            environmentId={environmentId}
+            screen={screen}
+            visual={visual}
+            label={title}
+            onFail={() => setLayout("list")}
+          />
+        </View>
+      </SettingsScreen>
+    );
   return (
-    <SettingsScreen title={view?.title ?? screen.title}>
+    <SettingsScreen title={title}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -371,40 +469,8 @@ function ScreenBody(props: {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {unanswered ? (
-          <>
-            <Notice
-              tone="danger"
-              icon="exclamationmark.triangle"
-              title={unanswered.change.title}
-              message={m(unansweredChangeText)}
-            />
-            <SettingsSection>
-              <ListActionRow
-                icon="arrow.clockwise"
-                label={gt`Try again`}
-                loading={running}
-                onPress={() => void run(unanswered.change)}
-              />
-            </SettingsSection>
-          </>
-        ) : outcome?.status === "failed" ? (
-          <Notice
-            tone="danger"
-            icon="exclamationmark.triangle"
-            message={errorDisplayMessage(outcome, m) ?? outcome.message}
-          />
-        ) : outcome ? (
-          <Notice icon="checkmark" message={outcome.message ?? gt`Saved.`} />
-        ) : null}
-        {problem ? (
-          <>
-            <Notice tone="danger" icon="exclamationmark.triangle" message={problem} />
-            <SettingsSection>
-              <ListActionRow icon="arrow.clockwise" label={gt`Try again`} onPress={query.refresh} />
-            </SettingsSection>
-          </>
-        ) : null}
+        {layoutControl}
+        {notices}
         {view === null ? (
           problem || stopped ? null : (
             <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>

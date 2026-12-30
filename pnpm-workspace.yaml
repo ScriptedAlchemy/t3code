@@ -6,6 +6,7 @@ packages:
   - infra/*
   - oxlint-plugin-t3code
   - packages/*
+  - plugins
   - scripts
   - scripts/fixtures/native-federation
 

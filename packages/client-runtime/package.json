@@ -331,6 +331,7 @@
     "./pluginCatalog/actions": "./src/pluginCatalog/actions.ts",
     "./pluginCatalog/extensionSettings": "./src/pluginCatalog/extensionSettings.ts",
     "./pluginCatalog/forms": "./src/pluginCatalog/forms.ts",
+    "./pluginCatalog/modelRoles": "./src/pluginCatalog/modelRoles.ts",
     "./pluginCatalog/screens": "./src/pluginCatalog/screens.ts",
     "./externalHistory": "./src/externalHistory/index.ts",
     "./projectCode": "./src/projectCode/index.ts",

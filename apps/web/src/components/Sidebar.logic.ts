@@ -1350,8 +1350,7 @@ interface SidebarProjectScopeMenuState {
 
 type SidebarProjectScopeMenuAction =
   | { readonly type: "query-changed"; readonly query: string }
-  | { readonly type: "open-changed"; readonly open: boolean }
-  | { readonly type: "project-settings-opened" };
+  | { readonly type: "open-changed"; readonly open: boolean };
 
 export function reduceSidebarProjectScopeMenuState(
   state: SidebarProjectScopeMenuState,
@@ -1362,8 +1361,6 @@ export function reduceSidebarProjectScopeMenuState(
       return { ...state, query: action.query };
     case "open-changed":
       return { open: action.open, query: "" };
-    case "project-settings-opened":
-      return { open: false, query: "" };
   }
 }
 

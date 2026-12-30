@@ -215,6 +215,7 @@ on:
       - packages/plugin-api/**
       - examples/plugin-thread-context/**
       - examples/plugin-browser-action/**
+      - plugins/**
       - packages/provider-core/**
       - packages/provider-acp/**
       - packages/provider-testing/**
@@ -290,7 +291,7 @@ jobs:
         run: >-
           pnpm exec effect-tsgo oxlint --config oxlint.config.ts --type-aware --type-check
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
-          examples/plugin-thread-context examples/plugin-browser-action packages/contracts
+          examples/plugin-thread-context examples/plugin-browser-action plugins packages/contracts
           evals/mcp-tool-use
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts scripts/lib/featureTransactionSmokeEvidence.ts

@@ -19,7 +19,7 @@ import {
   modelEvaluationsInactiveNotice,
   modelEvaluationsNeedPlugin,
   modelEvaluationsShown,
-  isModelEvaluationJudge,
+  modelEvaluationJudgeModels,
 } from "@t3tools/client-runtime/modelEvaluations";
 import { pluginGenerationPausedLabel } from "@t3tools/client-runtime/pluginGeneration";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -149,9 +149,7 @@ export function EnvironmentEvaluationSettings(props: {
   const active = config.environment.capabilities.modelEvaluations === true;
   const needsPlugin = modelEvaluationsNeedPlugin(config);
   const selection = settings.modelEvaluationModelSelection ?? settings.textGenerationModelSelection;
-  const capable = new Set(
-    config.providers.filter(isModelEvaluationJudge).map((provider) => provider.instanceId),
-  );
+  const canJudge = modelEvaluationJudgeModels(config);
   const listedApiModels = apiModelLists.map((result) => AsyncResult.getOrElse(result, () => []));
   const apiModelsLoading = refreshing || apiModelLists.some((result) => result.waiting);
   const failedApis = apiJudges.flatMap(([, generator], index) =>
@@ -161,10 +159,7 @@ export function EnvironmentEvaluationSettings(props: {
   );
   const models = [
     ...buildModelOptions(config, selection, undefined, null).filter(
-      (model) =>
-        capable.has(model.selection.instanceId) &&
-        !model.isUnavailable &&
-        textGeneratorForSelection(settings, model.selection.instanceId) === undefined,
+      (model) => canJudge(model.selection) && !model.isUnavailable,
     ),
     ...apiJudges.flatMap(([instanceId, generator], index) =>
       (listedApiModels[index] ?? []).map((model): ModelOption => ({

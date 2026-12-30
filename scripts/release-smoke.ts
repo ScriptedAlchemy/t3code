@@ -44,6 +44,7 @@ const workspaceFiles = [
   "packages/pr-review-plugin-api/package.json",
   "examples/plugin-browser-action/package.json",
   "examples/plugin-thread-context/package.json",
+  "plugins/package.json",
   "packages/terminal-ghostty/package.json",
   "packages/provider-core/package.json",
   "packages/provider-testing/package.json",

@@ -166,6 +166,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
+import { useProjectPluginActions } from "./projectPluginActions.ts";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
@@ -1722,7 +1723,24 @@ function ChatsContent() {
     changeQuery(text);
   };
   // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
-  const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
+  const headerFilterGroups =
+    (Platform.OS === "android" || !hasAnyThreads) && environmentCount > 0 ? chipGroups : [];
+  const projectActions = useProjectPluginActions(
+    !focused || boringSidebarEnabled || selectionMode ? null : (projectScope ?? environmentFilter),
+  );
+  const menuItems = [
+    ...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
+      ? [
+          {
+            id: "select-threads",
+            title: m(msg("Select threads")),
+            icon: "checkmark.circle",
+            onPress: () => startMultiSelect(),
+          },
+        ]
+      : []),
+    ...projectActions,
+  ];
   const searchHistory = preferences.threadSearchHistory;
   const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
   const openEnvironments = () =>
@@ -1886,20 +1904,8 @@ function ChatsContent() {
           field: searchField,
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
-        {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
-          ? {
-              menu: {
-                title: m(msg("More actions")),
-                items: [
-                  {
-                    id: "select-threads",
-                    title: m(msg("Select threads")),
-                    icon: "checkmark.circle",
-                    onPress: () => startMultiSelect(),
-                  },
-                ],
-              },
-            }
+        {...(menuItems.length > 0
+          ? { menu: { title: m(msg("More actions")), items: menuItems } }
           : {})}
         railCompose
       />

@@ -532,6 +532,7 @@ function PathResult(props: {
 export default function CodeExplorer(
   props: Scope & {
     readonly symbol: ProjectCodeSymbol;
+    readonly onBack?: () => void;
     readonly onOpen: (path: string, line: number) => void;
   },
 ) {
@@ -556,8 +557,8 @@ export default function CodeExplorer(
       <Button
         variant="ghost-muted"
         size="compact"
-        disabled={history.length < 2}
-        onClick={() => setHistory(history.slice(0, -1))}
+        disabled={history.length < 2 && !props.onBack}
+        onClick={() => (history.length < 2 ? props.onBack?.() : setHistory(history.slice(0, -1)))}
       >
         <ArrowLeftIcon />
         <T>Back</T>
