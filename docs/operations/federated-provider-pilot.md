@@ -427,6 +427,8 @@ The browser shows a plugin's view only when the environment lists that plugin as
 
 A format 29 feature can name programs in `agentCommands` and export a script for each one in `agentCommands.programs`. Agents that T3 Code starts on this machine then run the script instead of their own program. The script gets the agent's arguments, environment and folder. To run the real program, it searches `PATH` without the folder in `T3_AGENT_COMMANDS_DIR`.
 
+When a plugin stops, T3 Code removes its launchers from the agent's command folder. The caller owns each running process. A script that has already loaded can still read input, write output and finish after the plugin stops or is replaced. Handle the loss of any plugin resources the script uses.
+
 `reviewShellCommand` can also refuse a Claude shell command before it runs, with a reason for the agent. If it throws, the command runs.
 
 Commands named by full path, scripts that replace `PATH` and agents on other machines are not covered. Do not use this as a sandbox. Two enabled plugins cannot answer the same program.

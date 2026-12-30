@@ -17,7 +17,9 @@ export const AGENT_COMMANDS_DIR_ENV = "T3_AGENT_COMMANDS_DIR";
 export interface FeatureAgentCommands {
   /**
    * ES module source by declared program. It runs in its own Node process with the caller's
-   * arguments, environment, folder and stdio, plus ELECTRON_RUN_AS_NODE=1.
+   * arguments, environment, folder and stdio, plus ELECTRON_RUN_AS_NODE=1. The caller owns
+   * the process. Stopping or replacing the plugin neither terminates nor waits for a program
+   * that has already loaded.
    */
   readonly programs: Readonly<Record<string, string>>;
   /**
