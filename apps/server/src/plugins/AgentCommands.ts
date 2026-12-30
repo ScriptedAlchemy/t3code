@@ -99,9 +99,13 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
 
   const stage = Effect.fn("AgentCommands.stage")(function* (installed: InstalledCommands) {
     const parent = yield* Effect.scope;
-    const scope = yield* Scope.fork(parent, "sequential");
+    // Scope.close marks a scope closed before its file removals finish. Rollback,
+    // retirement and parent shutdown must all wait for the same cleanup.
+    const scope = yield* Scope.make();
+    const cleanup = yield* Effect.cached(Scope.close(scope, Exit.void));
+    const retire = Effect.uninterruptible(cleanup);
+    yield* Scope.addFinalizer(parent, retire);
     const closed = () => parent.state._tag === "Closed" || scope.state._tag === "Closed";
-    const retire = Scope.close(scope, Exit.void);
     if (closed()) return { publish: Effect.void, retire };
     return yield* Effect.gen(function* () {
       // A launcher already read by a shell must never resolve a later installation's script.
@@ -172,7 +176,7 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
       return { publish, retire };
     }).pipe(
       Scope.provide(scope),
-      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+      Effect.onError(() => retire),
     );
   });
 

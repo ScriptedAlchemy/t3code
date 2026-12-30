@@ -4,8 +4,10 @@ import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -177,6 +179,52 @@ describe("AgentCommands", () => {
         );
         expect(Exit.hasInterrupts(result)).toBe(true);
         const folder = service.prepareEnvironment({ PATH: "/bin" }).T3_AGENT_COMMANDS_DIR!;
+        expect(yield* fs.readDirectory(folder)).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "joins publication rollback before either retirement or activation cleanup returns",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const removing = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const service = yield* AgentCommands.make({ stateDir, selected: true }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) =>
+              path.basename(to) === (windows ? "second.cmd" : "second")
+                ? Effect.interrupt
+                : fs.rename(from, to),
+            remove: (file, options) =>
+              file.endsWith("-first.mjs")
+                ? Deferred.succeed(removing, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                    Effect.andThen(fs.remove(file, options)),
+                  )
+                : fs.remove(file, options),
+          }),
+        );
+        const parent = yield* Scope.fork(yield* Effect.scope);
+        const staged = yield* service
+          .stage({ commands: { programs: { first: "", second: "" } }, isActive: () => true })
+          .pipe(Scope.provide(parent));
+        const publishing = yield* Effect.forkChild(Effect.exit(staged.publish));
+        yield* Deferred.await(removing);
+        const retiring = yield* Effect.forkChild(staged.retire, { startImmediately: true });
+        const closing = yield* Effect.forkChild(Scope.close(parent, Exit.void), {
+          startImmediately: true,
+        });
+        const early = [retiring.pollUnsafe(), closing.pollUnsafe()];
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(retiring);
+        yield* Fiber.join(closing);
+        expect(Exit.hasInterrupts(yield* Fiber.join(publishing))).toBe(true);
+        expect(early).toEqual([undefined, undefined]);
+        const folder = service.prepareEnvironment({ PATH: "" }).T3_AGENT_COMMANDS_DIR!;
         expect(yield* fs.readDirectory(folder)).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
