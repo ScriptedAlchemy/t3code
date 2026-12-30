@@ -32,6 +32,9 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 rl.on("line", (line) => {
   if (!line.trim()) return;
   const req = JSON.parse(line);
+  if (req.prompt !== undefined && process.argv[2]) {
+    require("node:fs").appendFileSync(process.argv[2], JSON.stringify([req.type, req.prompt]) + "\\n");
+  }
   if (req.type === "open") {
     if (mode === "config-error") {
       send({
@@ -506,9 +509,11 @@ describe("CursorAgentSdkProcessRunner", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const scriptPath = yield* writeFakeWorker;
+        const fs = yield* FileSystem.FileSystem;
+        const prompts = scriptPath + ".prompts";
         const executable = yield* HostProcess.ExecutablePath;
         const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
-          resolveLaunch: Effect.succeed({ command: executable, args: [scriptPath] }),
+          resolveLaunch: Effect.succeed({ command: executable, args: [scriptPath, prompts] }),
           protocolLoggerFor: () => undefined,
         });
         const input = {
@@ -547,6 +552,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           isDispatchCurrent: () => current,
         }).pipe(Effect.flip);
         assert.equal(stale.method, "textGenerate.dispatch");
+        assert.equal(yield* fs.readFileString(prompts), '["approveTextGenerate","feature"]\n');
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

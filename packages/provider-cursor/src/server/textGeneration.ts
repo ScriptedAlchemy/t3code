@@ -57,13 +57,12 @@ function cursorSdkResultDetail(result: RunResult): string {
 const runCursorTextGenerationWithStore = <E>(input: {
   readonly Agent: ReturnType<CursorSdk.CursorSdk["Service"]["load"]>["Agent"];
   readonly store: NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
-  readonly prompt: string;
+  readonly prompt: Effect.Effect<string, E>;
   readonly apiKey: string;
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly blind?: boolean | undefined;
   readonly evaluating?: boolean | undefined;
-  readonly beforeSend?: Effect.Effect<void, E> | undefined;
   readonly isDispatchCurrent?: (() => boolean) | undefined;
   readonly mapError: (
     step: "create" | "dispose" | "send" | "cancel" | "wait" | "stream" | "toolWork",
@@ -122,13 +121,13 @@ const runCursorTextGenerationWithStore = <E>(input: {
         ),
       { interruptible: true },
     );
-    if (input.beforeSend !== undefined) yield* input.beforeSend;
+    const prompt = yield* input.prompt;
     const run = yield* Effect.tryPromise({
       try: (signal) => {
         if (input.isDispatchCurrent?.() === false) {
           throw new Error("Cursor dispatch is no longer current.");
         }
-        return agent.send(input.prompt, { signal });
+        return agent.send(prompt, { signal });
       },
       catch: (cause) => input.mapError("send", cause),
     });
@@ -184,8 +183,9 @@ const runCursorTextGenerationWithStore = <E>(input: {
 
 export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.runInProcess")(
   function* (
-    input: CursorAgentSdk.CursorAgentSdkTextGenerateInput,
-    beforeSend?: Effect.Effect<void, CursorAgentSdk.CursorAgentSdkRunnerError>,
+    input: Omit<CursorAgentSdk.CursorAgentSdkTextGenerateInput, "prompt">,
+    prompt: Effect.Effect<string>,
+    isDispatchCurrent: () => boolean,
   ) {
     const sdk = yield* CursorSdk.CursorSdk;
     const { Agent } = yield* Effect.try({
@@ -212,13 +212,13 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
     return yield* runCursorTextGenerationWithStore({
       Agent,
       store: Object.assign(store, { persistRunEvents: false }),
-      prompt: input.prompt,
+      prompt,
       apiKey: input.apiKey,
       model: input.model,
       cwd: input.cwd,
       blind: input.blind,
       evaluating: input.evaluating,
-      beforeSend,
+      isDispatchCurrent,
       mapError: (step, cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: `textGenerate.${step}`, cause }),
     });
@@ -358,13 +358,12 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         executePrompt = runCursorTextGenerationWithStore({
           Agent,
           store: Object.assign(store, { persistRunEvents: false }),
-          prompt,
+          prompt: beforeDispatch ? Effect.as(beforeDispatch, prompt) : Effect.succeed(prompt),
           apiKey,
           model: resolvedModel,
           cwd,
           blind: evaluating,
           evaluating,
-          beforeSend: beforeDispatch,
           isDispatchCurrent: input.isDispatchCurrent,
           mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
           logDisposeErrors: true,

@@ -222,8 +222,6 @@ export interface CursorAgentSdkTextGenerateInput {
   readonly stateRoot: string;
   readonly blind?: boolean | undefined;
   readonly evaluating?: boolean | undefined;
-  /** The worker asks before sending and waits for the parent's approval. */
-  readonly awaitDispatch?: boolean | undefined;
 }
 
 export class CursorAgentSdkRunner extends Context.Service<
@@ -235,7 +233,7 @@ export class CursorAgentSdkRunner extends Context.Service<
     readonly assertComplete: Effect.Effect<void, CursorAgentSdkRunnerError>;
     /** Absent on in-process test doubles; the out-of-process runner provides it. */
     readonly textGenerate?: (
-      input: Omit<CursorAgentSdkTextGenerateInput, "awaitDispatch"> & {
+      input: CursorAgentSdkTextGenerateInput & {
         /** Runs in the parent when the worker is ready to send; failing it sends nothing. */
         readonly beforeDispatch?: Effect.Effect<void, CursorAgentSdkRunnerError> | undefined;
         readonly isDispatchCurrent?: (() => boolean) | undefined;

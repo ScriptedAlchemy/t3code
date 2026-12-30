@@ -1209,14 +1209,13 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             {
               id: textGenerateId,
               type: "textGenerate",
-              prompt: input.prompt,
               apiKey: input.apiKey,
               model: input.model,
               cwd: input.cwd,
               stateRoot: input.stateRoot,
               blind: input.blind,
               evaluating: input.evaluating,
-              ...(needsApproval ? { awaitDispatch: true } : {}),
+              ...(needsApproval ? { awaitDispatch: true as const } : { prompt: input.prompt }),
             },
             "textGenerate",
           )
@@ -1240,7 +1239,12 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 Effect.andThen(beforeDispatch ?? Effect.void),
                 Effect.andThen(
                   worker.request(
-                    (id) => ({ id, type: "approveTextGenerate", textGenerateId }),
+                    (id) => ({
+                      id,
+                      type: "approveTextGenerate",
+                      textGenerateId,
+                      prompt: input.prompt,
+                    }),
                     "textGenerate",
                     { isDispatchCurrent },
                   ),

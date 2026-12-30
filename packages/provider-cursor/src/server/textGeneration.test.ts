@@ -9,10 +9,16 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Sink from "effect/Sink";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, rs } from "@rstest/core";
 
+import { runCursorSdkWorkerWithStdio } from "./CursorAgentSdkWorker.ts";
+import { encodeWorkerFrame, type CursorWorkerMessage } from "./CursorAgentSdkWorkerProtocol.ts";
 import { makeCursorTextGeneration } from "./textGeneration.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import type { CursorAgentSdkTextGenerateInput } from "./CursorAgentSdk.ts";
@@ -469,6 +475,64 @@ describe("CursorTextGeneration", () => {
       totalTokens: 12,
     },
   };
+
+  it.effect("does not send when the worker receives cancellation with approval", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<string>();
+      const replies = yield* Queue.unbounded<CursorWorkerMessage>();
+      const stdio = Stdio.make({
+        args: Effect.succeed([]),
+        stdin: Stream.fromQueue(requests).pipe(Stream.encodeText),
+        stdout: () => Sink.forEach((frame) => Queue.offer(replies, JSON.parse(String(frame)))),
+        stderr: () => Sink.drain,
+      });
+      yield* runCursorSdkWorkerWithStdio().pipe(
+        Effect.provideService(Stdio.Stdio, stdio),
+        Effect.forkScoped,
+      );
+      const start = (id: number) =>
+        Queue.offer(
+          requests,
+          encodeWorkerFrame({
+            id,
+            type: "textGenerate",
+            awaitDispatch: true,
+            evaluating: true,
+            apiKey: "key",
+            model: { id: "composer-2" },
+            cwd: "/tmp",
+            stateRoot: "/tmp",
+          }),
+        );
+      const approve = (id: number, textGenerateId: number, prompt: string) =>
+        encodeWorkerFrame({ id, type: "approveTextGenerate", textGenerateId, prompt });
+
+      yield* start(1);
+      expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 1 });
+      yield* Queue.offer(
+        requests,
+        approve(2, 1, "cancelled") +
+          encodeWorkerFrame({ id: 3, type: "cancelTextGenerate", textGenerateId: 1 }),
+      );
+      const responses = yield* Queue.takeN(replies, 3);
+      expect(cursorSdkMock.send).not.toHaveBeenCalled();
+      expect(responses).toContainEqual(expect.objectContaining({ id: 1, ok: false }));
+      expect(cursorSdkMock.close).toHaveBeenCalledTimes(1);
+
+      cursorSdkMock.prompt.mockResolvedValueOnce(featureResult);
+      yield* start(4);
+      expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 4 });
+      yield* Queue.offer(requests, approve(5, 4, "approved") + approve(6, 4, "duplicate"));
+      expect(yield* Queue.takeN(replies, 3)).toContainEqual({
+        type: "response",
+        id: 4,
+        ok: true,
+        result: featureResult,
+      });
+      expect(cursorSdkMock.send).toHaveBeenCalledTimes(1);
+      expect(cursorSdkMock.send.mock.calls[0]?.[0]).toBe("approved");
+    }).pipe(Effect.provide(layerTest)),
+  );
 
   it.effect("checks a feature request right before its only send and reports usage", () =>
     Effect.gen(function* () {

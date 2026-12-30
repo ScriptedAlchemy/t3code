@@ -74,8 +74,14 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   const openingSessionIds = new Set<number>();
   const pendingClosedSessionIds = new Set<number>();
   // Other sessions keep the worker alive, so an abandoned generation must be interrupted here.
-  const textGenerations = new Map<number, Fiber.Fiber<unknown, unknown>>();
-  const textGenerateApprovals = new Map<number, Deferred.Deferred<void>>();
+  const textGenerations = new Map<
+    number,
+    {
+      readonly fiber: Fiber.Fiber<unknown, unknown>;
+      readonly approval: Deferred.Deferred<string>;
+      cancelled: boolean;
+    }
+  >();
   const activeRuns = new Map<
     number,
     { readonly sessionId: number; readonly run: CursorAgentSdk.CursorAgentSdkRun }
@@ -495,25 +501,24 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       }
 
       case "textGenerate": {
-        const approval = yield* Deferred.make<void>();
-        if (req.awaitDispatch) textGenerateApprovals.set(req.id, approval);
-        const beforeSend = req.awaitDispatch
+        const approval = yield* Deferred.make<string>();
+        const prompt = req.awaitDispatch
           ? Effect.sync(() => writeMessage({ type: "textGenerateReady", id: req.id })).pipe(
               Effect.andThen(Deferred.await(approval)),
             )
-          : undefined;
+          : Effect.succeed(req.prompt);
+        const isCurrent = () => !shuttingDown && textGenerations.get(req.id)?.cancelled === false;
         const fiber = yield* Effect.forkIn(
-          runCursorTextGenerationInProcess(req, beforeSend).pipe(
+          runCursorTextGenerationInProcess(req, prompt, isCurrent).pipe(
             Effect.provideService(CursorSdk.CursorSdk, cursorSdk),
           ),
           workerScope,
         );
-        textGenerations.set(req.id, fiber);
+        textGenerations.set(req.id, { fiber, approval, cancelled: false });
         const exit = yield* Fiber.await(fiber).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               textGenerations.delete(req.id);
-              textGenerateApprovals.delete(req.id);
             }),
           ),
         );
@@ -536,16 +541,19 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       }
 
       case "approveTextGenerate": {
-        const approval = textGenerateApprovals.get(req.textGenerateId);
-        if (approval !== undefined) yield* Deferred.succeed(approval, undefined);
+        const generation = textGenerations.get(req.textGenerateId);
+        if (generation && !generation.cancelled) {
+          yield* Deferred.succeed(generation.approval, req.prompt);
+        }
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
         return;
       }
 
       case "cancelTextGenerate": {
-        const fiber = textGenerations.get(req.textGenerateId);
-        if (fiber !== undefined) {
-          yield* Effect.forkIn(Fiber.interrupt(fiber), workerScope);
+        const generation = textGenerations.get(req.textGenerateId);
+        if (generation !== undefined) {
+          generation.cancelled = true;
+          yield* Effect.forkIn(Fiber.interrupt(generation.fiber), workerScope);
         }
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
         return;
@@ -600,7 +608,10 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           });
         }),
       ),
-      Effect.forkIn(workerScope),
+      // Register generations and record cancellation in frame order, before a pending send resumes.
+      Effect.forkIn(workerScope, {
+        startImmediately: parsed.type === "textGenerate" || parsed.type === "cancelTextGenerate",
+      }),
       Effect.asVoid,
     );
   };
@@ -614,14 +625,20 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   );
 
   shuttingDown = true;
-  yield* Effect.forEach(Array.from(textGenerations.values()), (fiber) => Fiber.interrupt(fiber), {
-    concurrency: "unbounded",
-    discard: true,
-  });
+  yield* Effect.forEach(
+    Array.from(textGenerations.values()),
+    ({ fiber }) => Fiber.interrupt(fiber),
+    {
+      concurrency: "unbounded",
+      discard: true,
+    },
+  );
   yield* closeAllSessions().pipe(Effect.ignore);
   yield* Queue.end(outgoing);
   yield* Fiber.await(writerFiber).pipe(Effect.timeoutOption(CLOSE_GRACE), Effect.ignore);
 });
+
+export { runCursorSdkWorkerWithStdio };
 
 // The worker has already booted, so agent shells can drop Electron's Node flag and the AppImage env.
 function scrubCursorWorkerEnvironment(env: NodeJS.ProcessEnv): void {
