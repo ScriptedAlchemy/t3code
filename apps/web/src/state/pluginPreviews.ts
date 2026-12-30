@@ -50,6 +50,7 @@ export function usePluginPreviewSession(
 }
 
 const viewerAtom = createPluginPreviewViewerAtoms({
+  sessions: threadSessionsAtom,
   access: createPluginPreviewMediaAccessAtom(
     connectionAtomRuntime,
     environmentSession.preparedConnectionValueAtom,

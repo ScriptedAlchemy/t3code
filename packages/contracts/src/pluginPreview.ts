@@ -49,6 +49,8 @@ export const PluginPreviewObservation = Schema.Struct({
 });
 export type PluginPreviewObservation = typeof PluginPreviewObservation.Type;
 
+const Fraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
 /** Metadata only. Image bytes, geometry and adapter receipts never enter this snapshot. */
 export const PluginPreviewSession = Schema.Struct({
   ...PluginPreviewHandle.fields,
@@ -61,6 +63,12 @@ export const PluginPreviewSession = Schema.Struct({
   target: PluginPreviewTarget,
   status: Schema.Literals(["active", "unavailable", "ended"]),
   observation: Schema.NullOr(PluginPreviewObservation),
+  /** Mirrors the agent's frame. A requested point is relative to that image, not proof of input. */
+  agentView: Schema.optionalKey(
+    Schema.Struct({
+      click: Schema.NullOr(Schema.Struct({ x: Fraction, y: Fraction })),
+    }),
+  ),
 });
 export type PluginPreviewSession = typeof PluginPreviewSession.Type;
 
@@ -92,6 +100,9 @@ export const NativePreviewFailure = Schema.Literals([
   "peekaboo-not-installed",
   "peekaboo-incompatible",
   "peekaboo-bridge-unavailable",
+  "background-click-refused",
+  "input-dispatched-unverified",
+  "input-timeout",
   "input-unconfirmed",
   "screen-recording-denied",
   "accessibility-denied",

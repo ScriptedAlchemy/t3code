@@ -110,7 +110,47 @@ export function createPluginPreviewMediaAccessAtom<R, E>(
   );
 }
 
+export function pluginPreviewInput(session: PluginPreviewSession): PluginPreviewSessionInput {
+  const { environmentId, threadId } = session.scope;
+  return {
+    environmentId,
+    threadId,
+    sessionId: session.sessionId,
+    incarnation: session.incarnation,
+  };
+}
+
+export function latestAgentPreview(sessions: ReadonlyArray<PluginPreviewSession>) {
+  let latest: PluginPreviewSession | undefined;
+  for (const session of sessions) {
+    if (
+      session.agentView &&
+      session.observation &&
+      session.status === "active" &&
+      (!latest?.observation || session.observation.capturedAt >= latest.observation.capturedAt)
+    )
+      latest = session;
+  }
+  return latest;
+}
+
+export function agentPreviewPoint(
+  session: PluginPreviewSession | null | undefined,
+  observation: PluginPreviewObservation | null,
+  containerAspect?: number,
+) {
+  const point = session?.agentView?.click;
+  if (!point || !observation || session.observation?.mediaId !== observation.mediaId) return null;
+  const aspect = observation.width / observation.height;
+  const ratio = aspect / (containerAspect ?? aspect);
+  return {
+    left: `${50 + (point.x - 0.5) * Math.min(1, ratio) * 100}%`,
+    top: `${50 + (point.y - 0.5) * Math.min(1, 1 / ratio) * 100}%`,
+  } as const;
+}
+
 export function createPluginPreviewViewerAtoms<T>(options: {
+  readonly sessions?: ReturnType<typeof createThreadPluginPreviewSessionsAtom>;
   readonly access: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<DeviceHubAccess, unknown>>;
@@ -131,6 +171,22 @@ export function createPluginPreviewViewerAtoms<T>(options: {
       let client: ReturnType<typeof createPluginPreviewImageClient> | undefined;
       let dispose: (() => void) | undefined;
       let retried = false;
+      const sessions = options.sessions?.(input.environmentId)(input.threadId);
+      const sessionFor = (list: ReadonlyArray<PluginPreviewSession>) =>
+        list.find(
+          (session) =>
+            session.sessionId === input.sessionId && session.incarnation === input.incarnation,
+        );
+      const session = sessions && sessionFor(get.once(sessions));
+      if (sessions && session?.agentView) {
+        let mediaId = session.observation?.mediaId;
+        get.subscribe(sessions, (list) => {
+          const next = sessionFor(list)?.observation?.mediaId;
+          if (!next || next === mediaId) return;
+          mediaId = next;
+          if (state.frame?.observation.mediaId !== next) client?.refresh();
+        });
+      }
       const clearFrame = () => {
         dispose?.();
         dispose = undefined;
@@ -153,6 +209,7 @@ export function createPluginPreviewViewerAtoms<T>(options: {
         client = createPluginPreviewImageClient({
           input,
           access: access.value,
+          followAgent: session?.agentView !== undefined,
           ...(options.fetchFrame ? { fetchFrame: options.fetchFrame } : {}),
           onFrame: (frame) => {
             retried = false;

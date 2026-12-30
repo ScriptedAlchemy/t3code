@@ -16,7 +16,7 @@ import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import type { ResolvedModelRole } from "@t3tools/shared/modelRoles";
 
 const PACK_MENTION_PATTERN = new RegExp(
-  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})[\\p{Ps}\\p{Pi}"'\`*~]*\\$?([a-z][a-z0-9-]*)(?:['’]s)?\`*${SKILL_TRAILING_BOUNDARY}`,
+  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})[\\p{Ps}\\p{Pi}"'\`*~]*\\$?([a-z][a-z0-9-]*)(?::[a-z0-9_-]+)*(?:['’]s)?\`*${SKILL_TRAILING_BOUNDARY}`,
   "giu",
 );
 

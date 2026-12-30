@@ -4,7 +4,7 @@ export function PluginPreviewFrame(props: {
   readonly uri: string;
   readonly mediaId: string;
   readonly title: string;
-  readonly onError: () => void;
+  readonly onError?: (() => void) | undefined;
 }) {
   return (
     <Image

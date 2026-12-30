@@ -215,7 +215,7 @@ it.effect.each([
     access: "read-only",
     unconfigured: true,
     dispatches: false,
-    failure: { code: "orchestration_error", message: "Install it on this server" },
+    failure: { code: "orchestration_error", message: "No code search plugin is selected" },
   },
 ] as const)("checks the receiving environment for linked code queries: $name", (row) =>
   Effect.gen(function* () {
