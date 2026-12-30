@@ -8,6 +8,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
@@ -29,6 +30,7 @@ const spawnSleep = Effect.acquireRelease(
     child.once("exit", () => Deferred.doneUnsafe(exited, Effect.void));
     return {
       pid,
+      exited: Deferred.await(exited),
       kill: Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
     };
   }),
@@ -57,7 +59,7 @@ describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform)
       Effect.provide(NodeServices.layer),
     );
 
-  it.live("stops a client left by a dead server and keeps one whose server still runs", () =>
+  it.effect("stops a client left by a dead server and keeps one whose server still runs", () =>
     run(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -74,6 +76,8 @@ describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform)
         yield* deadOwner.kill;
 
         const restarted = yield* RelayClientLedger.make({ stateDir });
+        // Let the ledger check for exit after the OS has reaped the child, even on a busy runner.
+        yield* Effect.forkChild(orphan.exited.pipe(Effect.andThen(TestClock.adjust("1 second"))));
         yield* restarted.reapOrphans;
 
         expect(isAlive(orphan.pid)).toBe(false);
@@ -83,7 +87,7 @@ describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform)
     ),
   );
 
-  it.live("never signals a recycled pid and forgets the stale record", () =>
+  it.effect("never signals a recycled pid and forgets the stale record", () =>
     run(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
