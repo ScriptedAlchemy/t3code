@@ -54,6 +54,40 @@ function cursorSdkResultDetail(result: RunResult): string {
   }
 }
 
+const acquireTextStore = <E>(
+  sdk: CursorSdk.CursorSdk["Service"],
+  cwd: string,
+  stateRoot: string,
+  openError: (cause: unknown) => E,
+  disposeError?: (cause: unknown) => E,
+) =>
+  Effect.acquireRelease(
+    Effect.tryPromise({
+      try: (signal) => {
+        const opening = sdk
+          .loadSqlite()
+          .SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot });
+        // SQLite has no abort hook. If interrupted before ownership transfers to the scope,
+        // release a late handle without holding withdrawal open.
+        signal.addEventListener(
+          "abort",
+          () => {
+            void opening.then((store) => store.dispose()).catch(() => undefined);
+          },
+          { once: true },
+        );
+        return opening;
+      },
+      catch: openError,
+    }),
+    (store) =>
+      Effect.tryPromise({
+        try: () => store.dispose(),
+        catch: (cause) => disposeError?.(cause),
+      }).pipe(Effect.timeout("5 seconds"), Effect.ignore(disposeError ? { log: true } : undefined)),
+    { interruptible: true },
+  );
+
 const runCursorTextGenerationWithStore = <E>(input: {
   readonly Agent: ReturnType<CursorSdk.CursorSdk["Service"]["load"]>["Agent"];
   readonly store: NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
@@ -193,21 +227,12 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
       catch: (cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "textGenerate.load", cause }),
     });
-    const store = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () =>
-          sdk.loadSqlite().SqliteLocalAgentStore.open({
-            workspaceRef: input.cwd,
-            stateRoot: input.stateRoot,
-          }),
-        catch: (cause) =>
-          new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "textGenerate.store", cause }),
-      }),
-      (opened) =>
-        Effect.tryPromise({
-          try: () => opened.dispose(),
-          catch: () => undefined,
-        }).pipe(Effect.ignore),
+    const store = yield* acquireTextStore(
+      sdk,
+      input.cwd,
+      input.stateRoot,
+      (cause) =>
+        new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "textGenerate.store", cause }),
     );
     return yield* runCursorTextGenerationWithStore({
       Agent,
@@ -334,17 +359,12 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           try: sdk.load,
           catch: sdkFailure("Cursor SDK could not be loaded."),
         });
-        const store = yield* Effect.acquireRelease(
-          Effect.tryPromise({
-            try: () =>
-              sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot }),
-            catch: sdkFailure("Cursor SDK agent store could not be opened."),
-          }),
-          (store) =>
-            Effect.tryPromise({
-              try: () => store.dispose(),
-              catch: sdkFailure("Cursor SDK agent store could not be disposed."),
-            }).pipe(Effect.ignore({ log: true })),
+        const store = yield* acquireTextStore(
+          sdk,
+          cwd,
+          stateRoot,
+          sdkFailure("Cursor SDK agent store could not be opened."),
+          sdkFailure("Cursor SDK agent store could not be disposed."),
         );
         const textGenerationErrorDetail = {
           create: "Cursor SDK agent could not be created.",

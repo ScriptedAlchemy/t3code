@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 
 import * as AgentCommands from "./AgentCommands.ts";
@@ -43,8 +44,26 @@ describe("AgentCommands", () => {
         yield* fs.makeDirectory(root);
         yield* fs.writeFileString(path.join(root, "tool"), "left by a crashed server");
 
+        let busyScript: string | undefined;
         const lifetime = yield* Scope.fork(yield* Effect.scope);
         const service = yield* AgentCommands.make({ stateDir, selected: true }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            remove: (file, options) =>
+              Effect.suspend(() => {
+                if (file.endsWith(".mjs")) busyScript ??= file;
+                if (file === busyScript) {
+                  return Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Busy",
+                      module: "FileSystem",
+                      method: "remove",
+                    }),
+                  );
+                }
+                return fs.remove(file, options);
+              }),
+          }),
           Scope.provide(lifetime),
         );
         const env = service.prepareEnvironment({ PATH: `${ownDir}:/usr/bin:/bin` });
@@ -99,6 +118,7 @@ describe("AgentCommands", () => {
             isActive: () => true,
           })
           .pipe(Scope.provide(older));
+        expect(busyScript).toBeDefined();
         expect(yield* runSaved()).toContain("MODULE_NOT_FOUND");
         yield* fs.copyFile(path.join(folder, "tool"), saved);
         const running = exec("tool", ["wait"], { env });

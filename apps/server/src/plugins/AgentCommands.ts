@@ -87,7 +87,6 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
 
   const changes = yield* Semaphore.make(1);
   const owners = new Map<string, string>();
-  const remove = (file: string) => fs.remove(file, { force: true }).pipe(Effect.ignore);
 
   return AgentCommands.of({
     prepareEnvironment: (environment) =>
@@ -117,6 +116,14 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
           directory: folder,
           prefix: ".commands-",
         });
+        // If unlink stays busy, move the file out of reach of saved launchers before
+        // the scope removes its staging directory.
+        const remove = (file: string) =>
+          fs.remove(file, { force: true }).pipe(
+            Effect.retry({ times: 1 }),
+            Effect.catch(() => fs.rename(file, path.join(directory, path.basename(file)))),
+            Effect.catch(() => Effect.logWarning("Could not retire a plugin command file.")),
+          );
         for (const [name, source] of Object.entries(installed.commands.programs)) {
           // Wrappers skip import.meta.dirname on PATH to find the underlying command.
           // Keep their private script beside the launcher, with a fresh name per install.

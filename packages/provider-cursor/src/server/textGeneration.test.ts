@@ -6,6 +6,7 @@ import * as TextGenerationOperations from "@t3tools/provider-core/server/textGen
 import { CursorSettings } from "../settings.ts";
 import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -475,6 +476,28 @@ describe("CursorTextGeneration", () => {
       totalTokens: 12,
     },
   };
+
+  it.effect("interrupts a stalled Cursor store open and disposes the late handle", () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<void>();
+      const opening = Promise.withResolvers<unknown>();
+      const disposed = Promise.withResolvers<void>();
+      cursorSdkMock.storeOpen.mockImplementationOnce(() => {
+        started.resolve();
+        return opening.promise;
+      });
+      cursorSdkMock.storeDispose.mockImplementationOnce(async () => disposed.resolve());
+      const generation = yield* makeCursorTextGeneration(cursorSettings, { CURSOR_API_KEY: "key" });
+      const pending = yield* Effect.forkChild(generation.generateFeature(featureInput));
+      yield* Effect.promise(() => started.promise);
+      yield* Fiber.interrupt(pending);
+      opening.resolve({ dispose: cursorSdkMock.storeDispose });
+      yield* Effect.promise(() => disposed.promise);
+      expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
+      expect(cursorSdkMock.create).not.toHaveBeenCalled();
+      expect(cursorSdkMock.send).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layerTest)),
+  );
 
   it.effect("does not send when the worker receives cancellation with approval", () =>
     Effect.gen(function* () {
