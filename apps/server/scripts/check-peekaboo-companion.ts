@@ -264,11 +264,11 @@ const stores = Layer.mergeAll(
 const check = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v4/51bb302f3d37/";
-  const pin = "51bb302f3d37a8938d275debf83e7f93551c0f6362e60ae9460874d198c84dae";
+  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v5/09abe5eb5a02/";
+  const pin = "09abe5eb5a02ada93eade085baf19e08d75316f136f794cb5419cb3030f601e7";
   const priorDist =
-    "https://raw.githubusercontent.com/ScriptedAlchemy/t3-plugins/67bcfe4abb22da3cdf418035dbd485756adc6732/peekaboo/peekaboo-v3/c6467f2b4ddd/";
-  const priorPin = "c6467f2b4ddd873739f402d65275c016d41f498dc74530a62b81b5e4c102e37a";
+    "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v4/51bb302f3d37/";
+  const priorPin = "51bb302f3d37a8938d275debf83e7f93551c0f6362e60ae9460874d198c84dae";
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
     const unsupported = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
@@ -310,7 +310,7 @@ const check = Effect.gen(function* () {
   yield* fs.copyFile(path.join(store, "locks", priorPin + ".json"), manifest);
   yield* installer.enable(previous, priorPin);
   const prior = yield* readFeatureInstallation(root);
-  NodeAssert.equal(prior?.selection.plugins[0]?.release.releaseId, "peekaboo-v3");
+  NodeAssert.equal(prior?.selection.plugins[0]?.release.releaseId, "peekaboo-v4");
   const accessFile = path.join(root, PEEKABOO_ACCESS_FILE);
   const savedGrant = yield* encodeGrant({
     id: "prior",
@@ -893,7 +893,7 @@ const check = Effect.gen(function* () {
     });
     NodeAssert.deepEqual(
       saved(yield* PeekabooAccess.manageCompanions({ action: "rollback" }, companions)),
-      companion("peekaboo-v3", priorPin),
+      companion("peekaboo-v4", priorPin),
     );
     // Without publisher records, rollback cannot establish continuity of trust.
     NodeAssert.equal(access.current(), undefined);

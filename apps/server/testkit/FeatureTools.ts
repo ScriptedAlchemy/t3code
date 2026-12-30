@@ -57,7 +57,7 @@ export const peekabooRelease = {
   format: 29,
   ...featureHostCompatibility,
   pluginId: "t3/peekaboo",
-  releaseId: "peekaboo-v4",
+  releaseId: "peekaboo-v5",
   operations: peekabooOperations.map(({ localId, version, scope, access }) => ({
     localId,
     version,
