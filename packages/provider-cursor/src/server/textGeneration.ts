@@ -156,25 +156,38 @@ const runCursorTextGenerationWithStore = <E>(input: {
       { interruptible: true },
     );
     const prompt = yield* input.prompt;
-    const run = yield* Effect.tryPromise({
-      try: (signal) => {
-        if (input.isDispatchCurrent?.() === false) {
-          throw new Error("Cursor dispatch is no longer current.");
-        }
-        return agent.send(prompt, { signal });
-      },
-      catch: (cause) => input.mapError("send", cause),
-    });
-    yield* Effect.addFinalizer(() =>
-      run.status === "running"
-        ? Effect.tryPromise({
-            try: () => run.cancel(),
-            catch: (cause) => input.mapError("cancel", cause),
-          }).pipe(
-            Effect.timeout("5 seconds"),
-            Effect.ignore(input.logDisposeErrors ? { log: true } : undefined),
-          )
-        : Effect.void,
+    const run = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: (signal) => {
+          if (input.isDispatchCurrent?.() === false) {
+            throw new Error("Cursor dispatch is no longer current.");
+          }
+          const sending = agent.send(prompt, { signal });
+          // The SDK can return a running handle after interruption, before the scope owns it.
+          signal.addEventListener(
+            "abort",
+            () => {
+              void sending
+                .then((run) => (run.status === "running" ? run.cancel() : undefined))
+                .catch(() => undefined);
+            },
+            { once: true },
+          );
+          return sending;
+        },
+        catch: (cause) => input.mapError("send", cause),
+      }),
+      (run) =>
+        run.status === "running"
+          ? Effect.tryPromise({
+              try: () => run.cancel(),
+              catch: (cause) => input.mapError("cancel", cause),
+            }).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.ignore(input.logDisposeErrors ? { log: true } : undefined),
+            )
+          : Effect.void,
+      { interruptible: true },
     );
     if (input.blind) {
       const attemptedToolWork = new Error(

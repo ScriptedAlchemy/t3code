@@ -27,7 +27,7 @@ import type { CursorAgentSdkTextGenerateInput } from "./CursorAgentSdk.ts";
 const cursorSdkMock = rs.hoisted(() => ({
   messages: [] as SDKMessage[],
   create: rs.fn<(options: AgentOptions) => Promise<unknown>>(),
-  send: rs.fn<(prompt: string) => Promise<unknown>>(),
+  send: rs.fn<(prompt: string, options: { signal: AbortSignal }) => Promise<unknown>>(),
   close: rs.fn(),
   cancel: rs.fn(async () => {}),
   storeOpen: rs.fn<(options: unknown) => Promise<unknown>>(),
@@ -496,6 +496,29 @@ describe("CursorTextGeneration", () => {
       expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
       expect(cursorSdkMock.create).not.toHaveBeenCalled();
       expect(cursorSdkMock.send).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("cancels a running handle returned after interruption during send", () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<AbortSignal>();
+      const sending = Promise.withResolvers<unknown>();
+      cursorSdkMock.send.mockImplementationOnce((_prompt, { signal }) => {
+        started.resolve(signal);
+        return sending.promise;
+      });
+      const generation = yield* makeCursorTextGeneration(cursorSettings, { CURSOR_API_KEY: "key" });
+      const pending = yield* Effect.forkChild(generation.generateFeature(featureInput));
+      const signal = yield* Effect.promise(() => started.promise);
+      yield* Fiber.interrupt(pending);
+      expect(signal.aborted).toBe(true);
+      expect(cursorSdkMock.close).toHaveBeenCalledOnce();
+      expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
+
+      cursorSdkMock.cancel.mockRejectedValueOnce(new Error("Agent already closed"));
+      sending.resolve({ status: "running", cancel: cursorSdkMock.cancel });
+      yield* Effect.promise(() => sending.promise);
+      expect(cursorSdkMock.cancel).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layerTest)),
   );
 
