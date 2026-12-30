@@ -4,6 +4,23 @@ import { lazy, Suspense, useEffect } from "react";
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { DialogWindow } from "./DialogWindow";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
+import { closePluginScreen, pluginScreenTargetAtom } from "./plugins/pluginScreenNavigation";
+
+const LazyPluginScreenDialog = lazy(() =>
+  import("./settings/PluginScreens").then((module) => ({ default: module.PluginScreenDialog })),
+);
+
+export function PluginScreenDialogHost() {
+  const target = useAtomValue(pluginScreenTargetAtom);
+  if (!target) return null;
+  return (
+    <DialogWindow key={JSON.stringify(target)} onWindowClosed={closePluginScreen}>
+      <Suspense fallback={null}>
+        <LazyPluginScreenDialog target={target} onClose={closePluginScreen} />
+      </Suspense>
+    </DialogWindow>
+  );
+}
 
 const LazyCustomSnoozeDialog = lazy(() =>
   import("./CustomSnoozeDialog").then((module) => ({ default: module.CustomSnoozeDialog })),

@@ -82,7 +82,7 @@ export function useCommandPaletteThreadActions(input: {
   const toPaletteItem = (
     item: ContextMenuItem<ThreadActionMenuId>,
   ): CommandPaletteActionItem | CommandPaletteSubmenuItem | null => {
-    if (SKIPPED.has(item.id)) return null;
+    if (SKIPPED.has(item.id) || item.id.startsWith("plugin-screen:")) return null;
     const Icon = item.icon ? ICONS[item.icon] : undefined;
     const shared = {
       value: `thread-action:${item.id}`,

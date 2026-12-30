@@ -1,9 +1,9 @@
+import { pluginWithModelRoles } from "@t3tools/client-runtime/pluginCatalog/modelRoles";
 import { msg } from "gt-react";
 
 import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
 import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { usePluginSearchEntries } from "./pluginCatalog";
-import { pluginWithModelRoles } from "./PluginModelRoles.logic";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { SettingsSearchItem } from "./settingsSearch";
 import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";

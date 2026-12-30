@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { externalHistoryUpdateNotice } from "@t3tools/client-runtime/externalHistory";
-import { modelEvaluationJudgeReady } from "@t3tools/client-runtime/modelEvaluations";
+import {
+  modelEvaluationJudgeModels,
+  modelEvaluationJudgeReady,
+  modelEvaluationSelectionLabel,
+} from "@t3tools/client-runtime/modelEvaluations";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -21,10 +25,15 @@ import {
   externalHistoryNeedsUpdate,
   pluginHostSetting,
   pluginHostSurface,
+  pluginSettingsTarget,
   pluginSurfaceUsesProjects,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { settingSecretSources } from "@t3tools/client-runtime/secret-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  textGeneratorDisplayName,
+  textGeneratorModelsKey,
+} from "@t3tools/client-runtime/text-generators";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -34,7 +43,9 @@ import type {
   PluginSettingsField,
 } from "@t3tools/contracts/pluginCatalog";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { textGeneratorForSelection, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -50,9 +61,19 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { ActionRow, FieldRow, Note, SETTINGS_SECTION_GAP, ToggleRow } from "./controls.tsx";
+import { buildModelOptions } from "../modelPicker/modelOptions.ts";
+import {
+  ActionRow,
+  FieldRow,
+  Note,
+  SETTINGS_SECTION_GAP,
+  ToggleRow,
+  ValueRow,
+} from "./controls.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
+import { textGeneratorCommands, textGeneratorModels } from "./TextGeneratorScreens.tsx";
 
 type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
 
@@ -79,8 +100,6 @@ export function PluginOptions(props: {
   const { settingsPages, screens } = surface;
   const byProject = pluginSurfaceUsesProjects(surface);
   const hostSetting = pluginHostSetting(config, plugin);
-  const judgeReady =
-    hostSetting === "modelEvaluations" && config !== null && modelEvaluationJudgeReady(config);
   const shown = screens.filter(
     ({ scope, linkOnly }) => !linkOnly && (scope === "environment" || projects.length > 0),
   );
@@ -132,23 +151,7 @@ export function PluginOptions(props: {
         />
       ) : null}
       {config && hostSetting === "modelEvaluations" ? (
-        <HostSwitch
-          environmentId={environmentId}
-          title={m(msg("Blind model evaluations"))}
-          footer={
-            judgeReady
-              ? m(msg("Each evaluation uses an additional model call."))
-              : m(
-                  msg(
-                    "Choose an available judge in Settings → Plugins on web or desktop before you turn this on.",
-                  ),
-                )
-          }
-          path="enableModelEvaluations"
-          value={config.settings.enableModelEvaluations}
-          blocked={!judgeReady}
-          patch={(enableModelEvaluations) => ({ enableModelEvaluations })}
-        />
+        <EvaluationSettings environmentId={environmentId} config={config} />
       ) : null}
       {shown.length > 0 ? (
         <GroupedSection separated>
@@ -162,12 +165,10 @@ export function PluginOptions(props: {
               // It opens once a project is chosen above.
               disabled={screen.scope === "project" && projectId === null}
               onPress={() =>
-                navigation.push("PluginView", {
-                  environmentId,
-                  pluginId: plugin.pluginId,
-                  screenId: screen.localId,
-                  ...(screen.scope === "project" && projectId ? { projectId } : {}),
-                })
+                navigation.push(
+                  "PluginView",
+                  pluginSettingsTarget(screen, environmentId, projectId),
+                )
               }
             />
           ))}
@@ -215,59 +216,208 @@ function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentI
   );
 }
 
-/** A switch that T3 Code itself keeps for a plugin, on the page of that plugin. */
-function HostSwitch(props: {
-  readonly environmentId: EnvironmentId;
-  readonly title: string;
-  readonly footer: string;
-  /** The setting's path, which an administrator can lock. */
-  readonly path: string;
-  readonly value: boolean;
-  /** It can be turned off but not on. */
-  readonly blocked?: boolean;
-  readonly patch: (value: boolean) => ServerSettingsPatch;
-  readonly children?: ReactNode;
-}) {
-  const { environmentId, value } = props;
+function useHostSettings(environmentId: EnvironmentId) {
   const m = useMessages();
   const policy = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.managedPolicy,
   );
-  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const allowed = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope) && allowed;
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const managed = isManagedSettingPath(policy, props.path);
-  const save = async (next: boolean) => {
+  const lock = (path: string) =>
+    isManagedSettingPath(policy, path)
+      ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
+      : canWrite
+        ? undefined
+        : m(msg("This connection cannot change environment settings."));
+  const save = async (patch: ServerSettingsPatch) => {
+    if (pending || !canWrite) return;
     setPending(true);
     setProblem(null);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
-      { environmentId, input: { patch: props.patch(next) } },
+      { environmentId, input: { patch } },
       { reportFailure: false },
     );
     setPending(false);
     setProblem(pluginCommandProblem(result, m));
   };
+  return { pending, problem: problem ?? undefined, lock, save };
+}
+
+function HostSwitch(props: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly footer: string;
+  readonly path: string;
+  readonly value: boolean;
+  readonly patch: (value: boolean) => ServerSettingsPatch;
+  readonly children?: ReactNode;
+}) {
+  const { pending, problem, lock, save } = useHostSettings(props.environmentId);
+  const locked = lock(props.path);
   return (
-    <GroupedSection
-      problem={problem ?? undefined}
-      footer={
-        managed
-          ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
-          : canWrite
-            ? props.footer
-            : m(msg("This connection cannot change environment settings."))
-      }
-    >
+    <GroupedSection problem={problem} footer={locked ?? props.footer}>
       {props.children}
       <ToggleRow
         title={props.title}
-        value={value}
-        disabled={managed || !canWrite || pending || (props.blocked === true && !value)}
-        onChange={(next) => void save(next)}
+        value={props.value}
+        disabled={locked !== undefined || pending}
+        onChange={(next) => void save(props.patch(next))}
       />
+    </GroupedSection>
+  );
+}
+
+function EvaluationSettings(props: {
+  readonly environmentId: EnvironmentId;
+  readonly config: ServerConfig;
+}) {
+  const { environmentId, config } = props;
+  const { settings } = config;
+  const m = useMessages();
+  const { pending, problem, lock, save } = useHostSettings(environmentId);
+  const consentLock = lock("enableModelEvaluations");
+  const judgeLock = lock("modelEvaluationModelSelection");
+  const canList = useAtomValue(
+    serverEnvironment.listTextGeneratorModels.permissionAtom(environmentId),
+  );
+  const apis =
+    canList && judgeLock === undefined
+      ? Object.entries(settings.textGenerators).flatMap(([key, generator]) => {
+          if (!generator.enabled) return [];
+          const id = ProviderInstanceId.make(key);
+          return [
+            {
+              id,
+              label: textGeneratorDisplayName(generator, m),
+              key: textGeneratorModelsKey(environmentId, id, generator),
+            },
+          ];
+        })
+      : [];
+  const lists = useAtomValue(
+    textGeneratorModels.catalogAtom(JSON.stringify(apis.map(({ key }) => key))),
+  );
+  const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState<ReadonlyArray<string>>([]);
+  const refresh = async () => {
+    setRefreshing(true);
+    const results = await Promise.all(
+      apis.map(async ({ id }) => {
+        const result = await textGeneratorCommands.listModels({
+          environmentId,
+          input: { id, refresh: true },
+        });
+        textGeneratorCommands.rereadModels(environmentId, id);
+        return result;
+      }),
+    );
+    setFailed(apis.flatMap(({ key }, index) => (results[index]?._tag === "Failure" ? [key] : [])));
+    setRefreshing(false);
+  };
+  const failures = apis.flatMap(({ key, label }, index) =>
+    lists[index]?._tag === "Failure" || failed.includes(key) ? [label] : [],
+  );
+  const selected = settings.modelEvaluationModelSelection;
+  const judge = selected ?? settings.textGenerationModelSelection;
+  const canJudge = modelEvaluationJudgeModels(config);
+  const models = [
+    ...buildModelOptions(config, judge, null).filter(({ selection }) => canJudge(selection)),
+    ...apis.flatMap(({ id: instanceId, label }, index) =>
+      AsyncResult.getOrElse(lists[index]!, () => []).map((model) => ({
+        key: `${instanceId}:${model.id}`,
+        label: model.name,
+        providerLabel: label,
+        selection: { instanceId, model: model.id },
+      })),
+    ),
+  ];
+  const judgeKey = `${judge.instanceId}:${judge.model}`;
+  const selectedKey = selected === null ? "default" : judgeKey;
+  const judgeReady =
+    modelEvaluationJudgeReady(config) &&
+    (textGeneratorForSelection(settings, judge.instanceId) !== undefined ||
+      models.some(({ key }) => key === judgeKey));
+  const label = m(msg("Judge model"));
+  const value = modelEvaluationSelectionLabel(judge);
+  const disabled = pending || judgeLock !== undefined;
+  return (
+    <GroupedSection
+      separated
+      problem={problem}
+      footer={
+        judgeLock ??
+        (!judgeReady ? m(msg("Choose an available judge before enabling.")) : undefined)
+      }
+    >
+      <ToggleRow
+        title={m(msg("Blind model evaluations"))}
+        description={
+          consentLock ??
+          (settings.pausePluginGeneration
+            ? m(msg("Paused for all plugins."))
+            : m(msg("Each evaluation uses an additional model call.")))
+        }
+        value={settings.enableModelEvaluations}
+        disabled={
+          pending || consentLock !== undefined || (!settings.enableModelEvaluations && !judgeReady)
+        }
+        onChange={(enabled) => {
+          if (consentLock === undefined && (!enabled || judgeReady))
+            void save({ enableModelEvaluations: enabled });
+        }}
+      />
+      <ValueRow
+        label={label}
+        value={value}
+        wrap
+        chevron="down"
+        disabled={disabled || (selected === null && models.length === 0)}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={`${label}, ${value}`}
+            items={[
+              {
+                id: "default",
+                title: m(msg("Use text generation model")),
+                subtitle: modelEvaluationSelectionLabel(settings.textGenerationModelSelection),
+                group: "",
+                on: selected === null,
+              },
+              ...models.map(({ key, label, providerLabel }) => ({
+                id: key,
+                title: label,
+                group: providerLabel,
+                on: key === selectedKey,
+              })),
+            ]}
+            onSelect={(key) => {
+              if (disabled || key === selectedKey) return;
+              const next =
+                key === "default" ? null : models.find((model) => model.key === key)?.selection;
+              if (next !== undefined) void save({ modelEvaluationModelSelection: next });
+            }}
+          />
+        }
+      />
+      {apis.length > 0 ? (
+        <ActionRow
+          icon="arrow.clockwise"
+          title={m(msg("Refresh API models"))}
+          busyTitle={m(msg("Loading API models…"))}
+          busy={refreshing || lists.some((result) => result.waiting)}
+          problem={
+            failures.length
+              ? `${m(msg("Couldn't load the models"))} · ${failures.join(", ")}`
+              : undefined
+          }
+          onPress={() => void refresh()}
+        />
+      ) : null}
     </GroupedSection>
   );
 }

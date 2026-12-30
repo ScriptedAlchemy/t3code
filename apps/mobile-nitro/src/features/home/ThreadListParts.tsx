@@ -32,6 +32,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
+import { useProjectPluginActions } from "./projectPluginActions.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import {
   chooseNewThreadInGroup,
@@ -434,6 +435,7 @@ export function ProjectFolderHeader(props: {
   const theme = useTheme();
   const m = useMessages();
   const project = props.scope.representative;
+  const actions = useProjectPluginActions(props.scope);
   const sidebarPane = props.sidebarPane === true;
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
   const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
@@ -489,6 +491,23 @@ export function ProjectFolderHeader(props: {
           </Text>
         ) : null}
       </Pressable>
+      {actions.length > 0 ? (
+        <View layout={GROUP_OVERFLOW_LAYOUT}>
+          <Icon name="ellipsis" size={14} color={mutedColor} />
+          <MenuOverlay
+            items={actions.map(({ id, title, subtitle, icon }) => ({
+              id,
+              title,
+              subtitle,
+              systemImage: icon,
+              group: "",
+              on: false,
+            }))}
+            onSelect={(id) => actions.find((action) => action.id === id)?.onPress()}
+            accessibilityTitle={m(msg`Group actions for ${{ name: props.scope.title }}`)}
+          />
+        </View>
+      ) : null}
       {props.onNewThread === undefined ? null : (
         <Pressable
           onPress={props.onNewThread}

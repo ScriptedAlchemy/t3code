@@ -67,6 +67,7 @@ const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState 
 const setup = Effect.fn("TestProjectCode.setup")(function* (
   projectCode = true,
   queryFailure?: ProjectCodeError,
+  generation?: () => number,
 ) {
   const requests: ProjectCodeQueryInput[] = [];
   const historyRequests: ProjectFileHistoryInput[] = [];
@@ -88,7 +89,10 @@ const setup = Effect.fn("TestProjectCode.setup")(function* (
       [WS_METHODS.projectCodeQuery]: (request: ProjectCodeQueryInput) =>
         Effect.sync(() => {
           requests.push(request);
-          return { operation: "symbols" };
+          return {
+            operation: request.query.operation,
+            ...(generation && { index: { generation: generation() } }),
+          };
         }).pipe(
           Effect.andThen((reply) =>
             queryFailure ? Effect.fail(queryFailure) : Effect.succeed(reply),
@@ -197,6 +201,40 @@ describe("project code atoms", () => {
         });
         expect(allowed).toEqual({ operation: "symbols" });
         expect(requests).toEqual([input]);
+      }),
+    ),
+  );
+
+  it.effect("refreshes the visible checkout only when a query publishes another generation", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let generation = 0;
+        const { atoms, registry, requests } = yield* setup(true, undefined, () => generation);
+        registry.set(
+          sessions(target.environmentId),
+          AsyncResult.success(session([AuthFilesystemReadScope])),
+        );
+        const environmentId = target.environmentId;
+        const badge = atoms.freshness({
+          environmentId,
+          input: { projectId: input.projectId, query: { operation: "freshness" } },
+        });
+        const unmount = registry.mount(badge);
+        yield* AtomRegistry.getResult(registry, badge);
+        generation++;
+        const query = atoms.query({ environmentId, input });
+        yield* AtomRegistry.getResult(registry, query);
+        const current = yield* AtomRegistry.getResult(registry, badge, { suspendOnWaiting: true });
+        expect(current.index?.generation).toBe(1);
+        registry.refresh(query);
+        yield* AtomRegistry.getResult(registry, query, { suspendOnWaiting: true });
+        expect(requests.map((request) => request.query.operation)).toEqual([
+          "freshness",
+          "symbols",
+          "freshness",
+          "symbols",
+        ]);
+        unmount();
       }),
     ),
   );

@@ -1,6 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
@@ -16,6 +17,8 @@ function deferred<T>() {
 
 const state = rs.hoisted(() => ({
   granted: new Set<string>(),
+  readEnvironment: rs.fn(),
+  readProject: rs.fn(),
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
@@ -61,6 +64,7 @@ rs.mock("../state/session", () => ({
 rs.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readProject: state.readProject,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
@@ -83,7 +87,11 @@ rs.mock("../state/threadHandoff", () => ({
   openThreadHandoffDialog: () => {},
   readCanMoveThreads: () => false,
 }));
-rs.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
+rs.mock("../state/environments", () => ({
+  usePrimaryEnvironmentId: () => "primary",
+  readEnvironment: state.readEnvironment,
+}));
+rs.mock("../components/plugins/pluginScreenNavigation", () => ({ openPluginScreen: rs.fn() }));
 rs.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
 rs.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
@@ -103,6 +111,7 @@ rs.mock("../localApi", () => ({
   }),
 }));
 rs.mock("@t3tools/client-runtime/state/project-grouping", () => ({
+  ...actualProjectGrouping,
   deriveLogicalProjectKeyFromSettings: () => "project",
   derivePhysicalProjectKey: () => "project",
   selectProjectGroupingSettings: () => ({}),
@@ -168,6 +177,9 @@ rs.mock("./useThreadActions", () => ({
 
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { useThreadActionMenu } from "./useThreadActionMenu";
+import * as actualProjectGrouping from "@t3tools/client-runtime/state/project-grouping" with {
+  rstest: "importActual",
+};
 import * as actualGtReact from "gt-react" with { rstest: "importActual" };
 
 const target = {
@@ -186,6 +198,8 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 
 beforeEach(() => {
   state.granted = new Set(["primary"]);
+  state.readEnvironment.mockReset().mockReturnValue(null);
+  state.readProject.mockReset().mockReturnValue(null);
   state.effects = [];
   state.latestRun = null;
   state.completed = deferred<void>();
@@ -193,6 +207,42 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
+  it("offers only environment plugin actions in scratch and archived projects", () => {
+    const placements = ["thread-actions"] as const;
+    const plugin: ServerFeaturePlugin = {
+      pluginId: "example/notes",
+      releaseId: "v1",
+      hostApiVersion: "1",
+      generation: "one",
+      available: true,
+      operations: [
+        { localId: "all", version: "1", scope: "environment", access: "read" },
+        { localId: "here", version: "1", scope: "project", access: "read" },
+      ],
+      screens: [
+        { localId: "all", title: "All notes", operationId: "all", placements },
+        { localId: "here", title: "Project notes", operationId: "here", placements },
+      ],
+    };
+    state.readEnvironment.mockReturnValue({
+      connection: { phase: "connected" },
+      serverConfig: { scratchWorkspaceRoot: "/scratch", featurePlugins: [plugin] },
+    });
+    const menu = createMenu();
+    const actions = () =>
+      menu
+        .readMenu()
+        ?.items.filter(({ id }) => id.startsWith("plugin-screen:"))
+        .map(({ label }) => label);
+    const project = { id: "project", environmentId: "secondary", workspaceRoot: "/project" };
+    state.readProject.mockReturnValue(project);
+    expect(actions()).toEqual(["All notes", "Project notes"]);
+    state.readProject.mockReturnValue({ ...project, workspaceRoot: "/scratch" });
+    expect(actions()).toEqual(["All notes"]);
+    state.readProject.mockReturnValue({ ...project, archivedAt: "2026-01-01T00:00:00Z" });
+    expect(actions()).toEqual(["All notes"]);
+  });
+
   it.each(["delete"] as const)("%s rechecks after the menu closes", async (action) => {
     state.granted.add("secondary");
     const choice = deferred<ThreadActionMenuId | null>();

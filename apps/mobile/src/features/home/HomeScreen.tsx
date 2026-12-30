@@ -11,6 +11,7 @@ import {
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { RecentSearchList } from "./RecentSearchList";
@@ -125,7 +126,6 @@ import {
   homeProjectIconFallbacksByKey,
   findHomeProjectScope,
   type HomeProjectSortOrder,
-  sortHomeProjectScopes,
 } from "./homeThreadList";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
@@ -156,6 +156,7 @@ interface HomeScreenProps {
   readonly bulkActions: BulkThreadListHandlers;
   readonly onOpenThread: OpenThread;
   readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly projectMenu: ReadonlyArray<AppBarMenuItem>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly catalogState: WorkspaceState;
@@ -998,11 +999,45 @@ export function HomeScreen(props: HomeScreenProps) {
     />
   );
 
+  const topSpacer = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
+
+  const listHeader = (
+    <>
+      {topSpacer}
+      {Platform.OS === "ios" && workspace ? (
+        <ThreadListFilters
+          gutter={sidebarSurface ? 8 : 0}
+          environments={props.environments}
+          projectMenu={props.projectMenu}
+          selectedEnvironmentId={props.selectedEnvironmentId}
+          selectedProjectTitle={scopedProjectGroup?.title ?? null}
+          onEnvironmentChange={props.onEnvironmentChange}
+          onProjectChange={props.onProjectChange}
+          hideOfflineEnvironments={props.hideOfflineEnvironments}
+          selectionActive={selectionMode}
+          onToggleSelectionMode={
+            visibleThreads.length > 0 || selectionMode
+              ? () => (selectionMode ? cancelSelection() : startSelection())
+              : undefined
+          }
+        />
+      ) : null}
+    </>
+  );
+
   if (!hasAnyThreads) {
+    const showFilters = Platform.OS === "ios" && workspace && props.projectMenu.length > 1;
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           <View className="flex-1">
+            {showFilters ? (
+              <View
+                style={{ paddingTop: emptyTopInset, paddingHorizontal: sidebarSurface ? 8 : 0 }}
+              >
+                {listHeader}
+              </View>
+            ) : null}
             <View
               className={cn(
                 "flex-1 items-center justify-center px-8",
@@ -1011,7 +1046,7 @@ export function HomeScreen(props: HomeScreenProps) {
               style={{
                 paddingBottom:
                   Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
-                paddingTop: emptyTopInset,
+                paddingTop: showFilters ? 0 : emptyTopInset,
                 paddingLeft: 32 + (contentSideInsets?.left ?? 0),
                 paddingRight: 32 + (contentSideInsets?.right ?? 0),
               }}
@@ -1049,42 +1084,6 @@ export function HomeScreen(props: HomeScreenProps) {
       </View>
     );
   }
-
-  const topSpacer = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
-
-  const listHeader = (
-    <>
-      {topSpacer}
-      {Platform.OS === "ios" && workspace ? (
-        <ThreadListFilters
-          gutter={sidebarSurface ? 8 : 0}
-          environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-          }))}
-          selectedEnvironmentId={props.selectedEnvironmentId}
-          selectedProjectKey={props.selectedProjectKey}
-          onEnvironmentChange={props.onEnvironmentChange}
-          onProjectChange={props.onProjectChange}
-          hideOfflineEnvironments={props.hideOfflineEnvironments}
-          selectionActive={selectionMode}
-          onToggleSelectionMode={
-            visibleThreads.length > 0 || selectionMode
-              ? () => (selectionMode ? cancelSelection() : startSelection())
-              : undefined
-          }
-        />
-      ) : null}
-    </>
-  );
 
   const listEmpty =
     hasSearchQuery && threadSearch.isPending ? (

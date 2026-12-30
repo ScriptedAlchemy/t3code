@@ -1,0 +1,29 @@
+{
+  "name": "@t3tools/plugin-demos",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./composer-layout": {
+      "types": "./composer-layout/src/release.ts",
+      "import": "./composer-layout/src/release.ts"
+    },
+    "./draft-action": {
+      "types": "./draft-action/src/release.ts",
+      "import": "./draft-action/src/release.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build:federation": "rslib build"
+  },
+  "dependencies": {
+    "@t3tools/plugin-api": "workspace:*",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@module-federation/rsbuild-plugin": "2.9.4",
+    "@rslib/core": "1.1.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:"
+  }
+}

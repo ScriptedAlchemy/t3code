@@ -4,6 +4,10 @@ import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/co
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import {
+  pluginScreenEntries,
+  pluginScreenForTarget,
+} from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { PluginSearchResult } from "@t3tools/plugin-api/ui";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
@@ -34,6 +38,7 @@ import {
   type validatePluginPageSearch,
 } from "./pluginPageNavigation";
 import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
+import { openPluginScreen } from "./pluginScreenNavigation";
 import { queryPluginSource } from "./queryPluginSource";
 import {
   readRuntimeRequestSession,
@@ -135,9 +140,7 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
   const query = input.trim().slice(0, 256);
-  // A release with only settings pages can still own a search source that opens them.
-  const { environmentId, projectId, threadId } =
-    pages.length || settingsPages.length ? (scope ?? {}) : {};
+  const { environmentId, projectId, threadId } = scope ?? {};
   const projectRef = environmentId && projectId ? { environmentId, projectId } : null;
   const threadRef = environmentId && projectId && threadId ? { environmentId, threadId } : null;
   const project = useProject(projectRef);
@@ -330,7 +333,7 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
     ...visiblePages.map((entry) => ({ kind: "pages" as const, entry })),
     ...settingsPages.filter(visible).map((entry) => ({ kind: "settingsPages" as const, entry })),
   ];
-  const pageItems = visiblePages.map<CommandPaletteActionItem>((page) => ({
+  const remotePages = visiblePages.map<CommandPaletteActionItem>((page) => ({
     kind: "action",
     value: `plugin-page:${page.id}`,
     title: page.title,
@@ -342,6 +345,35 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: openPage({ kind: "pages", entry: page }),
   }));
+  const threadScreens = owner.threadId
+    ? pluginScreenEntries(owner.config, "thread-actions", owner)
+    : [];
+  const pageItems = remotePages.concat(
+    threadScreens
+      .filter(
+        ({ target }) =>
+          !visiblePages.some((page) => page.id === `${target.pluginId}/${target.screenId}`),
+      )
+      .map<CommandPaletteActionItem>(({ id, title, target }) => ({
+        kind: "action",
+        value: `plugin-screen:${id}`,
+        title,
+        searchTerms: [title],
+        icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          if (
+            committed.current === owner &&
+            ownerIsCurrent(owner, router.latestLocation.href) &&
+            pluginScreenForTarget(
+              appAtomRegistry.get(serverEnvironment.configValueAtom(owner.environmentId)),
+              target,
+            )
+          ) {
+            openPluginScreen(target, router);
+          }
+        },
+      })),
+  );
   const searchItems =
     batch?.owner !== owner
       ? []

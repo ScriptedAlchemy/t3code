@@ -6,10 +6,7 @@ import {
   pluginCodeSearch,
   pluginNotes,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
-import {
-  pluginHasModelRoles,
-  pluginHostSetting,
-} from "@t3tools/client-runtime/pluginCatalog/screens";
+import { pluginHostSetting } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -29,6 +26,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
 import { EnvironmentEvaluationSettings } from "./ModelEvaluationSettings";
 import { PluginModelUse } from "./PluginGenerationSettings";
+import { PluginModelRoles } from "./PluginModelRoles";
 import { PluginOptions } from "./PluginOptions";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { pluginActionKey, usePlugins } from "./plugins";
@@ -53,7 +51,6 @@ export function SettingsPluginRouteScreen({
   const label = environment?.label ?? gt`Environment`;
   const serverConfig = environment?.serverConfig ?? null;
   const target = environment && serverConfig ? { ...environment, serverConfig } : null;
-  const hasModelRoles = pluginHasModelRoles(serverConfig, route.params.pluginId);
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
   const plugin = catalog && findCatalogPlugin(catalog, route.params.pluginId, route.params.source);
@@ -133,9 +130,9 @@ export function SettingsPluginRouteScreen({
                   ? {
                       footer: gt`The plugin starts after you restart T3 Code on ${{ environment: label }}.`,
                     }
-                  : hasModelRoles
+                  : plugin.registryId !== undefined || plugin.installed.source?.type === "registry"
                     ? {
-                        footer: gt`Change a plugin's models and sources in Settings → Plugins on web or desktop.`,
+                        footer: gt`Change a plugin's sources in Settings → Plugins on web or desktop.`,
                       }
                     : {})}
               >
@@ -198,6 +195,12 @@ export function SettingsPluginRouteScreen({
             {plugin.installed ? (
               <>
                 {target ? <PluginModelUse environment={target} pluginId={plugin.pluginId} /> : null}
+                <PluginModelRoles
+                  key={`${environmentId}:${plugin.pluginId}`}
+                  environmentId={environmentId}
+                  label={label}
+                  pluginId={plugin.pluginId}
+                />
                 {hostSetting === "externalHistory" ? (
                   <ExternalHistoryPermission environmentId={environmentId} />
                 ) : null}

@@ -20,6 +20,7 @@ import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadCodeIndexRow } from "./ThreadCodeIndexRow";
+import { ThreadProjectPluginRows } from "./ThreadProjectPluginRows";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
@@ -282,6 +283,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 projectId={props.projectId}
                 threadId={props.threadId}
               />
+            ) : null,
+          projectPlugins:
+            visible.projectPlugins && props.isServerThread && !props.draftId && project ? (
+              <ThreadProjectPluginRows project={project} />
             ) : null,
           branch:
             show.branch || show.pullRequests ? (

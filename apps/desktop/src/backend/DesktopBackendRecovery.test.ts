@@ -19,11 +19,15 @@ const loadNative = () =>
     ? loadMacProcessAuditToken()
     : Promise.resolve(linuxProcessIdentity);
 
+// On Linux, isolate the rebind from parallel tests taking ephemeral ports on 127.0.0.1.
 const childCode = `
   import { createServer } from "node:net";
   process.once("message", () => {
     const listener = createServer();
-    listener.listen(0, "127.0.0.1", () => process.send(listener.address().port));
+    const host = process.platform === "linux"
+      ? [127, 1 + (process.pid >>> 16), (process.pid >>> 8) & 255, process.pid & 255].join(".")
+      : "127.0.0.1";
+    listener.listen(0, host, () => process.send(listener.address()));
     setTimeout(() => listener.close(), 30_000).unref();
   });
 `;
@@ -50,8 +54,8 @@ const launcherCode = `
   if (!record) throw new Error("Backend fixture was not recorded");
   const listening = once(backend, "message");
   backend.send("start");
-  const [port] = await listening;
-  process.send({ pid: backend.pid, port });
+  const [endpoint] = await listening;
+  process.send({ pid: backend.pid, endpoint });
   await once(backend, "exit");
   await unlink(record);
 `;
@@ -76,7 +80,7 @@ async function spawnTrackedBackend(
   cleanup.defer(stopLauncher);
   const backend = await Promise.race([
     NodeEvents.EventEmitter.once(launcher, "message").then(
-      ([message]) => message as { pid: number; port: number },
+      ([message]) => message as { pid: number; endpoint: NodeNet.AddressInfo },
     ),
     exited.then(() => {
       throw new Error("Fixture launcher exited before its backend was ready");
@@ -89,9 +93,9 @@ async function spawnTrackedBackend(
   return { ...backend, token, stopLauncher };
 }
 
-async function checkPortIsFree(port: number) {
+async function checkPortIsFree({ address, port }: NodeNet.AddressInfo) {
   const listener = NodeNet.createServer();
-  listener.listen(port, "127.0.0.1");
+  listener.listen(port, address);
   try {
     await NodeEvents.EventEmitter.once(listener, "listening");
   } finally {
@@ -141,7 +145,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
 
       NodeProcess.kill(orphan.pid, "SIGSTOP");
       await orphan.stopLauncher();
-      await expect(checkPortIsFree(orphan.port)).rejects.toMatchObject({ code: "EADDRINUSE" });
+      await expect(checkPortIsFree(orphan.endpoint)).rejects.toMatchObject({ code: "EADDRINUSE" });
 
       const wrongVersion = Buffer.from(live.token, "hex");
       wrongVersion[28] = wrongVersion[28]! ^ 1;
@@ -171,7 +175,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       assert.deepEqual(errors, []);
       assert.deepEqual(recovered, [orphan.pid]);
       assert.isUndefined(native.read(orphan.pid));
-      await checkPortIsFree(orphan.port);
+      await checkPortIsFree(orphan.endpoint);
       assert.equal(native.read(live.pid), live.token);
     });
   },

@@ -27,7 +27,7 @@ import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { mergeEnvironmentSettings } from "../../hooks/useSettings";
-import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { getTextGenerationModelOptionsByInstance } from "../../modelSelection";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { modelEvaluations } from "../../state/modelEvaluations";
@@ -96,7 +96,7 @@ export function ModelEvaluationSettings() {
     selections: [selection],
   });
   const entries = judgeTargets.entries;
-  const modelOptions = getCustomModelOptionsByInstance(
+  const modelOptions = getTextGenerationModelOptionsByInstance(
     settings,
     judgeTargets.providers,
     selection.instanceId,
@@ -141,7 +141,7 @@ export function ModelEvaluationSettings() {
       provider.auth.status === "unauthenticated"
     )
       return [target.label];
-    const models = getCustomModelOptionsByInstance(
+    const models = getTextGenerationModelOptionsByInstance(
       mergeEnvironmentSettings(target.settings, settings),
       [provider],
       judge.instanceId,

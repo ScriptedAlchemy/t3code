@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { pluginWithModelRoles } from "@t3tools/client-runtime/pluginCatalog/modelRoles";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   getProviderPluginClients,
@@ -52,7 +53,6 @@ import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAcce
 import { PluginModelUse } from "./PluginGenerationSettings";
 import { HostDrawnSettingsPage, PluginScreens } from "./PluginScreens";
 import { PluginModelRoles } from "./PluginModelRoles";
-import { pluginWithModelRoles } from "./PluginModelRoles.logic";
 import {
   OfficialBadge,
   PluginIcon,
@@ -564,7 +564,7 @@ function InstalledPluginOptions(
   const { serverConfig, environmentId } = environment;
   const usesModels =
     supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
-  const withModelRoles = pluginWithModelRoles(serverConfig, plugin.pluginId);
+  const hasModelRoles = pluginWithModelRoles(serverConfig, plugin.pluginId) !== undefined;
   const { screens, settingsPages } = pluginHostSurface(serverConfig, plugin.pluginId);
   const places = usePluginPlaces(plugin.pluginId);
   const hostSetting = pluginHostSetting(serverConfig, plugin);
@@ -573,7 +573,7 @@ function InstalledPluginOptions(
     pages.length > 0 ||
     screens.length > 0 ||
     settingsPages.length > 0 ||
-    withModelRoles !== undefined ||
+    hasModelRoles ||
     usesModels ||
     plugin.hasSettings ||
     editors.length > 0 ||
@@ -725,8 +725,8 @@ function InstalledPluginOptions(
             onProblem={(message) => actions.reportError(gt`Could not save this option`, message)}
           />
         ))}
-      {withModelRoles ? (
-        <PluginModelRoles plugin={withModelRoles} environment={environment} />
+      {hasModelRoles ? (
+        <PluginModelRoles pluginId={plugin.pluginId} environment={environment} />
       ) : null}
       {usesModels ? (
         <PluginModelUse pluginId={plugin.pluginId} environmentId={environmentId} />

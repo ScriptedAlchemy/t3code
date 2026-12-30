@@ -702,6 +702,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     if (new Set(release.screens.map((screen) => screen.localId)).size !== release.screens.length)
       throw new Error("A feature declares a screen more than once.");
     for (const screen of release.screens) {
+      if (screen.linkOnly && screen.placements)
+        throw new Error("A link-only plugin screen cannot declare menu placements.");
       const operation = release.operations.find((entry) => entry.localId === screen.operationId);
       if (operation === undefined || operation.scope === "thread")
         throw new Error("A plugin screen requires a declared environment or project operation.");

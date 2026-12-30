@@ -1,5 +1,14 @@
 # Code navigation
 
+Open **Code index** in the thread details on desktop or web, or choose **More actions → Code index**
+in a mobile thread. Search for a symbol or choose **File path** and enter a path relative to
+the checkout. Select a result to explore its callers and callees. **Open source** takes you to
+the declaration. On mobile, tap a related symbol to keep following calls and use Back to return.
+
+Opening the index or refreshing its status reads existing coverage. A search can index files on
+demand. The file count and the **Partial** badge describe different things. Even when every file
+is indexed, some calls may be unresolved.
+
 Open a file from a thread's file browser and expand **Code relationships** below the preview to
 see how it connects to the rest of the project. Results come from the thread's own checkout, its
 worktree when it has one.

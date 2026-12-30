@@ -2,7 +2,6 @@ import type {
   ProjectCodeEdge,
   ProjectCodeQueryResult,
   ProjectCodeSymbol,
-  ProjectCodeSymbolSelector,
 } from "@t3tools/contracts/projectCode";
 
 import { GRADE_RANK } from "../files/codeRelationshipRows";
@@ -42,9 +41,7 @@ export interface ExplorerModel {
   readonly omitted: number;
 }
 
-export function selectorFor(symbol: ProjectCodeSymbol): ProjectCodeSymbolSelector {
-  return { name: symbol.name, filePath: symbol.path, line: symbol.startLine };
-}
+export { codeSymbolSelector as selectorFor } from "@t3tools/client-runtime/projectCode";
 
 function foldEdges(results: ReadonlyArray<ProjectCodeQueryResult>): Map<string, ExplorerEdge> {
   const folded = new Map<string, ExplorerEdge>();

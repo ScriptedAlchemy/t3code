@@ -185,9 +185,11 @@ it("recognises a held message after an edit is undone, and never saves its delet
     expect(missing()).toBeNull();
   }
 
-  await rs.waitFor(() => expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Rotate the key"));
+  await flushComposerDrafts();
+  expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Rotate the key");
   setComposerDraftText("undo", "Never mind");
-  await rs.waitFor(() => expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Never mind"));
+  await flushComposerDrafts();
+  expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Never mind");
   expect(writeDocumentFile.mock.lastCall?.[1]).not.toContain("Rotate the key");
 });
 

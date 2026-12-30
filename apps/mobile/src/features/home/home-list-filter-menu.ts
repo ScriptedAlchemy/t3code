@@ -1,15 +1,19 @@
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
-import { mSource, msg } from "gt-react-native";
+import { mSource, msg, useGT } from "gt-react-native";
 
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { MessageResolver } from "../../i18n/messages";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+import { sortHomeProjectScopes, type HomeProjectScope } from "./homeThreadList";
+import { useProjectPluginActions } from "./useProjectPluginActions";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
@@ -40,19 +44,42 @@ export function homeListFilterEnvironments(
   );
 }
 
-export interface HomeListFilterMenuProject {
-  readonly key: string;
-  readonly label: string;
+export function useHomeProjectMenu(props: {
+  readonly scopes: ReadonlyArray<HomeProjectScope>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly selectedProject: HomeProjectScope | null;
+  readonly onProjectChange: (projectKey: string | null) => void;
+}): AppBarMenuItem[] {
+  const gt = useGT();
+  const { scopes, threads, selectedProject, selectedEnvironmentId, onProjectChange } = props;
+  const actions = useProjectPluginActions(selectedProject, selectedEnvironmentId);
+  const projects = pickableProjectGroups(
+    sortHomeProjectScopes({ scopes, threads, pendingTasks: [], projectSortOrder: "updated_at" }),
+  );
+  return [
+    ...actions,
+    {
+      id: "project:all",
+      title: gt`All projects`,
+      selected: selectedProject === null,
+      onPress: () => onProjectChange(null),
+    },
+    ...projects.map((project) => ({
+      id: `project:${project.key}`,
+      title: project.title,
+      selected: selectedProject?.key === project.key,
+      onPress: () => onProjectChange(project.key),
+    })),
+  ];
 }
 
 export function buildHomeListFilterMenuItems(
   props: {
     readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
-    readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
+    readonly projectMenu: ReadonlyArray<AppBarMenuItem>;
     readonly selectedEnvironmentId: EnvironmentId | null;
-    readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-    readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
   },
   resolve: MessageResolver = mSource,
@@ -89,24 +116,11 @@ export function buildHomeListFilterMenuItems(
     },
   ];
 
-  if (props.projects.length > 0) {
+  if (props.projectMenu.length > 1) {
     items.push({
       id: "project",
       title: resolve(msg({ context: "filter menu heading" })`Project`),
-      items: [
-        {
-          id: "project:all",
-          title: resolve(msg("All projects")),
-          selected: props.selectedProjectKey === null,
-          onPress: () => props.onProjectChange(null),
-        },
-        ...props.projects.map((project) => ({
-          id: `project:${project.key}`,
-          title: project.label,
-          selected: props.selectedProjectKey === project.key,
-          onPress: () => props.onProjectChange(project.key),
-        })),
-      ],
+      items: props.projectMenu,
     });
   }
 

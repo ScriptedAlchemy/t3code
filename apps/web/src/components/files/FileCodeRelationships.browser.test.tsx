@@ -11,6 +11,7 @@ import type {
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { page } from "@rstest/browser";
 import { expect, it, rs } from "@rstest/core";
 import { render } from "../../../test/render";
 
@@ -83,6 +84,7 @@ rs.mock(
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useCommandPaletteMount, useCommandPaletteStore } from "../../commandPaletteStore";
+import { CodeExplorerDialogHost } from "../codeExplorer/CodeExplorerDialogHost";
 import { ThreadCodeIndexRow } from "../chat/ThreadCodeIndexRow";
 import { FileCodeRelationships } from "./FileCodeRelationships";
 import { within } from "@testing-library/dom";
@@ -279,8 +281,16 @@ const renderSection = (registry: AtomRegistry.AtomRegistry, relativePath = "src/
     </RegistryContext.Provider>,
   );
 
-it("shows graph statistics in thread details through the read-only freshness query", async () => {
-  const registry = setup(result("symbols", {}));
+it("reads only freshness until a file search opens the thread's call graph", async () => {
+  const registry = setup(result("symbols", { nodes: [greet] }));
+  state.results.set(
+    "callees",
+    Atom.make(
+      AsyncResult.success(
+        result("callees", { nodes: [greet], selection: { state: "matched", candidates: [greet] } }),
+      ),
+    ),
+  );
   state.results.set(
     "freshness",
     Atom.make(
@@ -303,7 +313,15 @@ it("shows graph statistics in thread details through the read-only freshness que
   );
   function IndexWithPalette() {
     useCommandPaletteMount();
-    return <ThreadCodeIndexRow {...threadRef} projectId={ProjectId.make("project")} />;
+    return (
+      <>
+        <ThreadCodeIndexRow {...threadRef} projectId={ProjectId.make("project")} />
+        <CodeExplorerDialogHost
+          environmentId={threadRef.environmentId}
+          projectId={ProjectId.make("project")}
+        />
+      </>
+    );
   }
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
@@ -312,11 +330,9 @@ it("shows graph statistics in thread details through the read-only freshness que
   );
   await expect.element(screen.getByText("Partial")).toBeVisible();
   await screen.getByText("Code index").click();
-  await expect.element(screen.getByText("94")).toBeVisible();
-  await expect.element(screen.getByText("132")).toBeVisible();
-  await screen.getByRole("button", { name: "Search Conversations and Symbols" }).click();
-  expect(useCommandPaletteStore.getState()).toMatchObject({ open: true, mode: "project" });
-  await expect.element(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
+  await expect.element(page.getByText("94")).toBeVisible();
+  await expect.element(page.getByText("132")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Refresh" })).toBeVisible();
   expect(state.queries.length).toBeGreaterThan(0);
   for (const request of state.queries)
     expect(request.input).toEqual({
@@ -324,6 +340,27 @@ it("shows graph statistics in thread details through the read-only freshness que
       threadId: "thread",
       query: { operation: "freshness" },
     });
+  await page.getByText("File path").click();
+  await page.getByRole("textbox", { name: "File path" }).fill("src/defs.ts");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: /greet.*src\/defs.ts/ }).click();
+  await expect.element(page.getByRole("group", { name: "Call graph around greet" })).toBeVisible();
+  expect(state.queries).toContainEqual({
+    environmentId: threadRef.environmentId,
+    input: {
+      projectId: "project",
+      threadId: "thread",
+      query: { operation: "symbols", filePath: "src/defs.ts", limit: 20 },
+    },
+  });
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect.element(page.getByRole("textbox", { name: "File path" })).toHaveValue("src/defs.ts");
+  await page.getByRole("button", { name: /greet.*src\/defs.ts/ }).click();
+  await page.getByRole("button", { name: "Open source", exact: true }).click();
+  expect(activeSurface()).toMatchObject({ relativePath: "src/defs.ts", revealLine: 4 });
+  await screen.getByRole("button", { name: /^Code index/ }).click();
+  await page.getByRole("button", { name: "Search Conversations and Symbols" }).click();
+  expect(useCommandPaletteStore.getState()).toMatchObject({ open: true, mode: "project" });
 });
 
 it("lists prior work as present at checkpoint and opens the thread", async () => {

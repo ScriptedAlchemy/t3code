@@ -5,6 +5,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import type { PluginModelRoleSeat, ServerSettings } from "@t3tools/contracts/settings";
 import {
   effortOption,
+  resolveModelRoles,
   type ModelRoleEffort,
   type ResolvedModelRole,
 } from "@t3tools/shared/modelRoles";
@@ -21,6 +22,22 @@ export function pluginWithModelRoles(
   return serverConfig.featurePlugins?.find(
     (plugin) => plugin.pluginId === pluginId && plugin.available && plugin.modelRoles?.length,
   );
+}
+
+export function pluginRoleSettings(config: ServerConfig | null, pluginId: string) {
+  if (!config) return undefined;
+  const plugin = pluginWithModelRoles(config, pluginId);
+  if (!plugin) return undefined;
+  const { providers, settings } = config;
+  const roles = resolveModelRoles([plugin], {
+    providers,
+    // Clients don't know which instances lack an adapter. The server checks each task.
+    capableInstanceIds: new Set(providers.map(({ instanceId }) => instanceId)),
+    settings,
+    // Preview a new thread. The server uses the thread's own model.
+    parentSelection: settings.defaultModelSelection ?? undefined,
+  });
+  return { plugin, roles };
 }
 
 type SavedRoles = ServerSettings["pluginModelRoles"];

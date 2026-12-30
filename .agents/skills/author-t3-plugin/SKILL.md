@@ -17,7 +17,7 @@ Compare the target T3 release with the fork, upstream, and the producer. Follow 
 | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Enrich an existing read, supply a selected implementation, or share functionality between plugins   | [Native services and SDK hooks](references/native-integration.md) |
 | Read or change state, react to turns, supply agent context, use models or run a checkout worker     | [Server features](references/server-features.md)                  |
-| Add settings, a screen, a view, a command, a composer action or mobile UI                           | [Client composition](references/client-composition.md)            |
+| Add settings, portable screens, menu entries, views, commands, composer actions or mobile UI        | [Client composition](references/client-composition.md)            |
 | Expose a distinct agent action, deliver a skill pack, route threads or handle a program invocation  | [Agent integration](references/agents.md)                         |
 | Add a model driver, adapt an existing account, read usage limits, supply a vault or extend previews | [Providers, vaults and previews](references/specialized-hosts.md) |
 | Build, install, debug missing behavior, update or roll back                                         | [Release verification](references/verify-features.md)             |

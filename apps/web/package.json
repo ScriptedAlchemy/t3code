@@ -95,6 +95,7 @@
     "@rstest/browser": "1.0.0-rc.1",
     "@rstest/core": "catalog:",
     "@t3tools/plugin-browser-action": "workspace:*",
+    "@t3tools/plugin-demos": "workspace:*",
     "@t3tools/plugin-thread-context": "workspace:*",
     "@t3tools/secret-provider-fixture": "workspace:*",
     "@tanstack/router-plugin": "^1.161.0",

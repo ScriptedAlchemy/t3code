@@ -6,6 +6,7 @@ import {
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { canonicalizeJson } from "@t3tools/contracts/canonicalDigest";
 import { PluginPreviewError } from "@t3tools/contracts/pluginPreview";
+import type { PluginSettingsPageFields } from "@t3tools/contracts/pluginScreens";
 import {
   FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
@@ -455,17 +456,41 @@ function featureTitle({ contributions }: FeaturePluginRelease): { readonly title
   return titled && "title" in titled ? { title: titled.title } : {};
 }
 
-/** Settings fields a client can draw without the page's own code. */
-function declaredSettingsPages({
-  pluginId,
-  contributions,
-}: FeaturePluginRelease): Pick<ServerFeaturePlugin, "settingsPages"> {
-  const settingsPages = contributions.flatMap((page) =>
-    page.kind === "settings.page" && page.fields?.length
-      ? [{ id: uiContributionId(pluginId, page.localId), title: page.title, fields: page.fields }]
-      : [],
-  );
-  return settingsPages.length > 0 ? { settingsPages } : {};
+/** Match the browser registry's order before omitting pages that require their own component. */
+function declaredSettingsPages({ plugins }: FeaturePluginSelection) {
+  const pages = [];
+  for (const { enabled, release } of plugins) {
+    if (!enabled) continue;
+    const { pluginId, contributions } = release;
+    for (const page of contributions) {
+      if (page.kind !== "settings.page") continue;
+      const id = uiContributionId(pluginId, page.localId);
+      pages.push({ id, pluginId, page, after: new Set(page.after) });
+    }
+  }
+  pages.sort((a, b) => a.page.order - b.page.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const pending = new Map(pages.map((entry) => [entry.id, entry]));
+  for (const { id, page } of pages) {
+    for (const next of page.before ?? []) pending.get(next)?.after.add(id);
+  }
+  const byPlugin = new Map<string, PluginSettingsPageFields[]>();
+  while (pending.size > 0) {
+    // A cycle in browser ordering must not prevent the host from starting.
+    const { id, pluginId, page } =
+      pending.values().find(({ after }) => after.isDisjointFrom(pending)) ??
+      pending.values().next().value!;
+    pending.delete(id);
+    if (!page.fields?.length) continue;
+    const settingsPages = byPlugin.get(pluginId) ?? [];
+    settingsPages.push({
+      id,
+      title: page.title,
+      ...(page.searchTerms && { searchTerms: page.searchTerms }),
+      fields: page.fields,
+    });
+    byPlugin.set(pluginId, settingsPages);
+  }
+  return byPlugin;
 }
 
 type StartPhase = NonNullable<ServerFeaturePlugin["startup"]>["phase"];
@@ -653,6 +678,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         (provider.releaseId !== release.releaseId ||
           provider.hostApiVersion !== release.hostApiVersion),
     );
+  const pagesByPlugin = declaredSettingsPages(admitted);
   const advertise = (release: FeaturePluginRelease) => ({
     pluginId: release.pluginId,
     ...featureTitle(release),
@@ -667,8 +693,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     operations: Object.freeze(
       release.operations.map((operation) => Object.freeze({ ...operation })),
     ),
-    ...declaredSettingsPages(release),
-    ...(release.screens && { screens: release.screens }),
     ...(release.domains?.some((domain) =>
       domain.tasks.some((task) => task.resourceClass === "generation"),
     ) && { usesModels: true }),
@@ -1165,10 +1189,19 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         ]);
         pageCount++;
       }
+      const settingsPages = pagesByPlugin.get(release.pluginId);
+      const webInventory = release.screens?.length
+        ? /^\/federation\/installed\/([a-f0-9]{64})\/web\/mf-manifest\.json$/.exec(
+            release.artifacts.web?.entry ?? "",
+          )?.[1]
+        : undefined;
       yield* list({
         ...advertise(release),
         available: true,
         generation: activation.generation,
+        ...(settingsPages && { settingsPages }),
+        ...(release.screens && { screens: release.screens }),
+        ...(webInventory && { webInventory }),
         ...(pageCount > 0 && {
           navigationPageSearchTerms: Object.freeze(navigationPageSearchTerms),
         }),
@@ -1228,8 +1261,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       const {
         threadKinds: _threadKinds,
         usesModels: _usesModels,
-        settingsPages: _settingsPages,
-        screens: _screens,
         ...identity
       } = advertise(release);
       yield* list({ ...identity, operations: Object.freeze([]), available: false });

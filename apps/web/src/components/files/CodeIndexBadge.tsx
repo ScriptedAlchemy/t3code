@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   needsCodePlugin,
+  supportsCodeIndex,
   projectCodeIndexBadge,
   type ProjectCodeIndexBadge,
 } from "@t3tools/client-runtime/projectCode";
@@ -29,10 +30,7 @@ export function useCodeIndex(props: IndexTarget) {
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canQuery = useAtomValue(projectCode.freshness.permissionAtom(props.environmentId));
-  const supported =
-    config?.environment.capabilities.projectCode === true &&
-    config.environment.capabilities.projectCodeFreshness === true &&
-    canQuery;
+  const supported = supportsCodeIndex(config) && canQuery;
   const freshness = useEnvironmentQuery(
     supported
       ? projectCode.freshness({

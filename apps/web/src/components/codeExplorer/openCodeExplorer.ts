@@ -11,7 +11,7 @@ export interface CodeExplorerRequest {
   readonly threadRef: ScopedThreadRef;
   /** Selects the thread's worktree for queries; a draft has no server thread yet. */
   readonly serverThreadId: ThreadId | null;
-  readonly symbol: ProjectCodeSymbol;
+  readonly symbol?: ProjectCodeSymbol;
 }
 
 // Opened from file previews and the command palette, so the open state lives outside both.

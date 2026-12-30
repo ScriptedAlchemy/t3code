@@ -95,6 +95,8 @@ const commands: TextGeneratorCommands = {
   rereadModels: (environmentId, id) => generatorModels.reread(appAtomRegistry, environmentId, id),
 };
 
+export { commands as textGeneratorCommands, generatorModels as textGeneratorModels };
+
 function TextGeneratorIcon({
   config,
 }: {

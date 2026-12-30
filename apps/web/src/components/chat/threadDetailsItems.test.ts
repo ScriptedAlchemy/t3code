@@ -68,6 +68,7 @@ describe("thread details items", () => {
       "workspace",
       "openIn",
       "projectContext",
+      "projectPlugins",
       "scripts",
       "branch",
       "git",

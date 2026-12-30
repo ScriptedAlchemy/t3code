@@ -63,6 +63,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
+import { useThreadPluginActions } from "../thread/useThreadPluginActions.ts";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
@@ -191,6 +192,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     environmentId === null ? NO_CONNECTION_PHASE : shownConnectionPhaseAtom(environmentId),
   );
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
+  const pluginActions = useThreadPluginActions("thread-actions", environmentId, project);
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.
@@ -554,6 +556,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             }
           : {})}
         {...(gitMenu === null ? {} : { menus: [gitMenu] })}
+        {...(pluginActions.length
+          ? { menu: { title: m(msg("More actions")), items: pluginActions } }
+          : {})}
         androidMenuButtons
         // Android lists Open files first; so does the menu the Duo's rail folds both into.
         menusFirst={Platform.OS === "ios" && !posture.startsWith("duo")}
@@ -671,6 +676,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
+          draftProjectId={project.id}
           bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}

@@ -3,7 +3,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { PluginModelRole } from "@t3tools/contracts/plugins";
 import type { ResolvedModelRole } from "@t3tools/shared/modelRoles";
 
-import { rolesAtEffort } from "./PluginModelRoles.logic";
+import { rolesAtEffort } from "./modelRoles.ts";
 
 const selection = (model: string, effort?: string) =>
   ({

@@ -61,6 +61,9 @@ export function defineFeatureScreenOperation<
 }
 
 export type {
+  PluginScreenDeclaration,
+  PluginScreenPlacement,
+  PluginScreenPresentation,
   PluginScreenItem,
   PluginScreenParameters,
   PluginScreenProblem,
