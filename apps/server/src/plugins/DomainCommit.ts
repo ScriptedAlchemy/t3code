@@ -83,6 +83,7 @@ export class DomainCommit extends Context.Service<
         readonly limit?: number;
       },
     ) => Effect.Effect<ReadonlyArray<DomainStore.DomainObservation>, DomainStore.DomainError>;
+    readonly watchTaskSources: DomainStore.DomainStore["Service"]["watchTaskSources"];
     readonly prepareTask: (
       claim: FeatureTaskClaim,
       worker?: { readonly checkout: string; readonly active: Effect.Effect<boolean> },
@@ -937,6 +938,7 @@ export const layer = Layer.effect(
     return DomainCommit.of({
       execute,
       snapshot: readSnapshot,
+      watchTaskSources: store.watchTaskSources,
       prepareTask,
       completeTask,
       readCommitted: Effect.fn("DomainCommit.readCommitted")(function* (input) {

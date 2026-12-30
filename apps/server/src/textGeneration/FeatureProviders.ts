@@ -86,6 +86,19 @@ const InstanceNonces = Context.Reference<WeakMap<ProviderInstance, string>>(
 const isProviderModel = Schema.is(FeatureProviderSelection.fields.model);
 const encodeRevisionInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+export const savedRoute = (config: Settings, instanceId: ProviderInstance["instanceId"]) => {
+  const entry = config.providerInstances[instanceId];
+  // Cosmetic fields and the usage-reading answer do not change who pays or how requests route.
+  return (
+    entry && {
+      ...entry,
+      displayName: undefined,
+      accentColor: undefined,
+      usageAccess: undefined,
+    }
+  );
+};
+
 export const make = Effect.gen(function* () {
   const registry = yield* Registry.ProviderInstanceRegistry;
   const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
@@ -130,22 +143,6 @@ export const make = Effect.gen(function* () {
     }
     return liveInstanceNonces.get(instance)!;
   });
-
-  const savedRoute = (
-    config: Effect.Success<typeof readSettings>,
-    instanceId: ProviderInstance["instanceId"],
-  ) => {
-    const entry = config.providerInstances[instanceId];
-    // Cosmetic fields and the usage-reading answer do not change who pays or how requests route.
-    return (
-      entry && {
-        ...entry,
-        displayName: undefined,
-        accentColor: undefined,
-        usageAccess: undefined,
-      }
-    );
-  };
 
   const eligible = Effect.fn("FeatureProviders.eligible")(function* (
     instance: ProviderInstance,

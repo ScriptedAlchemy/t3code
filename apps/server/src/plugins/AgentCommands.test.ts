@@ -39,12 +39,17 @@ describe("AgentCommands", () => {
         yield* fs.makeDirectory(ownDir);
         yield* fs.writeFileString(path.join(ownDir, "tool"), "#!/bin/sh\necho own\n");
         yield* fs.chmod(path.join(ownDir, "tool"), 0o755);
-        const folder = path.join(stateDir, "agent-commands");
-        yield* fs.makeDirectory(folder);
-        yield* fs.writeFileString(path.join(folder, "tool"), "left by a crashed server");
+        const root = path.join(stateDir, "agent-commands");
+        yield* fs.makeDirectory(root);
+        yield* fs.writeFileString(path.join(root, "tool"), "left by a crashed server");
 
-        const service = yield* AgentCommands.make({ stateDir, selected: true });
+        const lifetime = yield* Scope.fork(yield* Effect.scope);
+        const service = yield* AgentCommands.make({ stateDir, selected: true }).pipe(
+          Scope.provide(lifetime),
+        );
         const env = service.prepareEnvironment({ PATH: `${ownDir}:/usr/bin:/bin` });
+        const folder = env.T3_AGENT_COMMANDS_DIR!;
+        expect(yield* fs.exists(path.join(root, "tool"))).toBe(false);
         const run = (...args: string[]) =>
           Effect.promise(() => exec("tool", args, { env })).pipe(
             Effect.map(({ stdout }) => stdout.trim()),
@@ -104,13 +109,28 @@ describe("AgentCommands", () => {
               running,
             ]),
           );
-          yield* service.install({
+          const late = yield* Scope.fork(yield* Effect.scope);
+          const replacement = {
             commands: { programs: { tool: echoScript } },
             isActive: () => true,
-          });
+          };
+          yield* service.install(replacement).pipe(Scope.provide(late));
           expect(yield* runSaved()).toContain("MODULE_NOT_FOUND");
           yield* Scope.close(older, Exit.void);
           expect(JSON.parse(yield* run(...args))).toEqual({ args, dir: folder, forwarded: "own" });
+          yield* Scope.close(lifetime, Exit.void);
+          expect(yield* fs.exists(folder)).toBe(false);
+          const next = yield* AgentCommands.make({ stateDir, selected: true });
+          const nextEnv = next.prepareEnvironment(env);
+          yield* next.install(replacement);
+          expect(yield* run()).toBe("own");
+          yield* Scope.close(late, Exit.void);
+          const result = yield* Effect.promise(() => exec("tool", args, { env: nextEnv }));
+          expect(JSON.parse(result.stdout)).toEqual({
+            args,
+            dir: nextEnv.T3_AGENT_COMMANDS_DIR,
+            forwarded: "own",
+          });
         }).pipe(Effect.ensuring(Effect.sync(() => running.child.stdin?.end())));
         expect((yield* Effect.promise(() => running)).stdout.trim()).toBe("loaded\nfinished");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -121,9 +141,7 @@ describe("AgentCommands", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
         const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-commands-" });
-        const folder = path.join(stateDir, "agent-commands");
         const service = yield* AgentCommands.make({ stateDir, selected: true }).pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
@@ -138,6 +156,7 @@ describe("AgentCommands", () => {
           }),
         );
         expect(Exit.hasInterrupts(result)).toBe(true);
+        const folder = service.prepareEnvironment({ PATH: "/bin" }).T3_AGENT_COMMANDS_DIR!;
         expect(yield* fs.readDirectory(folder)).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -188,11 +207,11 @@ describe("AgentCommands", () => {
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-commands-" });
       const service = yield* AgentCommands.make({ stateDir, selected: true });
       yield* service.install({ commands: { programs: { tool: "" } }, isActive: () => true });
-      const folder = path.join(stateDir, "agent-commands");
+      const folder = service.prepareEnvironment({ PATH: "C:\\bin" }).T3_AGENT_COMMANDS_DIR!;
       const name = (yield* fs.readDirectory(folder)).find((entry) => entry.endsWith(".mjs"));
       expect(name).toBeDefined();
       const script = path.join(folder, name!);
-      expect(yield* fs.readFileString(path.join(stateDir, "agent-commands", "tool.cmd"))).toContain(
+      expect(yield* fs.readFileString(path.join(folder, "tool.cmd"))).toContain(
         `"C:\\T3 100%%\\t3.exe" "__plugin-node-script" "${script}" %*`,
       );
     }).pipe(

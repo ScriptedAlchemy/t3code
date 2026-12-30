@@ -564,6 +564,7 @@ it.effect("does not release a late response after consent is revoked", () =>
 
 const bindTransport = Effect.fn("test.bindTransport")(function* (
   sourcesCurrent = Effect.succeed(true),
+  sourcesChanged?: Deferred.Deferred<void>,
 ) {
   const port = yield* GenerationPort.GenerationPort;
   const providers = yield* FeatureProviders.FeatureProviders;
@@ -572,6 +573,7 @@ const bindTransport = Effect.fn("test.bindTransport")(function* (
     isCurrent: () => true,
     admitted: Effect.succeed(true),
     sourcesCurrent: () => sourcesCurrent,
+    ...(sourcesChanged && { sourcesChanged }),
   });
   return { generation, rows: providers.listDispatches(claim.taskId, claim.commandId) };
 });
@@ -1236,13 +1238,92 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect.each(["pause", "opt-out", "generator change", "retired", "superseded"] as const)(
+it.effect.each(["native", "configured", "unrelated"] as const)(
+  "checks a temporary change to the %s route during initial admission",
+  (route) => {
+    let sent = 0;
+    return Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const { generation, rows } = yield* bindTransport();
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const entered = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const guarded = yield* (yield* GenerationPort.GenerationPort).forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+          Effect.as(true),
+        ),
+      });
+      const pending = yield* Effect.forkChild(
+        route === "configured"
+          ? guarded.generate(request)
+          : guarded.provider!.generate({ ...providerRequest, modelSelection }),
+      );
+      yield* Deferred.await(entered);
+      const saved = (yield* settings.getSettings).textGenerators[GENERATOR_ID]!;
+      for (const enabled of [false, true]) {
+        yield* settings.updateSettings(
+          route === "native"
+            ? {
+                projectSettingsOverrides: {
+                  [claim.scope.projectId]: {
+                    providerInstances: { [modelSelection.instanceId]: { enabled } },
+                  },
+                },
+              }
+            : { textGenerators: { [GENERATOR_ID]: { ...saved, enabled } } },
+        );
+      }
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Effect.result(Fiber.join(pending));
+      if (route === "unrelated") {
+        assert.strictEqual(result._tag, "Success");
+        assert.strictEqual(sent, 1);
+        return;
+      }
+      assert.strictEqual(sent, 0);
+      assert.isEmpty(yield* rows);
+      assert.strictEqual(result._tag === "Failure" && result.failure.code, "stale");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          native: ({ beforeDispatch }) =>
+            beforeDispatch.pipe(
+              Effect.andThen(Effect.sync(() => void sent++)),
+              Effect.as({ answer: "late" }),
+            ),
+          http: Effect.sync(() => {
+            sent++;
+            return answers();
+          }),
+        }),
+      ),
+    );
+  },
+);
+
+const pendingChanges = [
+  "pause",
+  "opt-out",
+  "generator change",
+  "retired",
+  "superseded",
+  "native source",
+  "configured source",
+] as const;
+
+it.effect.each(pendingChanges)(
   "%s interrupts an outstanding model call without freeing its reservation",
   (reason) =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();
       const removed = yield* Deferred.make<void>();
       const replaced = reason === "retired" || reason === "superseded";
+      const source = reason === "native source" || reason === "configured source";
       const pendingReply = Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
       const transport = layerTransport({
         replaced: () => Deferred.isDoneUnsafe(removed),
@@ -1252,16 +1333,19 @@ it.effect.each(["pause", "opt-out", "generator change", "retired", "superseded"]
       });
       yield* Effect.gen(function* () {
         const settings = yield* ServerSettings.ServerSettingsService;
-        const { generation, rows } = yield* bindTransport();
+        const { generation, rows } = yield* bindTransport(
+          Effect.succeed(true),
+          source ? removed : undefined,
+        );
         const [modelSelection] = yield* generation.provider!.models;
         assert.isDefined(modelSelection);
         const call =
-          reason === "pause" || replaced
+          reason === "pause" || replaced || reason === "native source"
             ? generation.provider!.generate({ ...providerRequest, modelSelection })
             : generation.generate(request);
         const pending = yield* Effect.forkChild(Effect.flip(call));
         yield* Deferred.await(sent);
-        if (replaced) {
+        if (replaced || source) {
           yield* Deferred.succeed(removed, undefined);
         } else if (reason === "generator change") {
           yield* settings.updateSettings({
@@ -1286,7 +1370,7 @@ it.effect.each(["pause", "opt-out", "generator change", "retired", "superseded"]
         const error = yield* Fiber.join(pending);
         assert.strictEqual(
           error.code,
-          reason === "generator change" || replaced ? "stale" : "background-off",
+          reason === "generator change" || replaced || source ? "stale" : "background-off",
         );
         assert.isUndefined(error.notSent);
         const [row] = yield* rows;
@@ -1429,7 +1513,16 @@ it.effect("does not classify a lost HTTP response as model output or allow repla
   ),
 );
 
-it.effect.each(["domain", "generator", "instance", "account", "pause"] as const)(
+const deliveryChanges = [
+  "domain",
+  "domain during validation",
+  "generator",
+  "instance",
+  "account",
+  "pause",
+] as const;
+
+it.effect.each(deliveryChanges)(
   "withholds a paid reply after a change to the %s and keeps its charge",
   (change) => {
     let returned = false;
@@ -1470,6 +1563,7 @@ it.effect.each(["domain", "generator", "instance", "account", "pause"] as const)
         sourcesCurrent: (phase) =>
           Effect.sync(() => {
             delivering = phase === "delivery";
+            if (change === "domain during validation") return !claimRead;
             return !returned || change !== "domain";
           }),
         admitted: Effect.sync(() => {
@@ -1965,6 +2059,50 @@ it.effect.each(["the plugin's check", "the last checks"] as const)(
             sent++;
             return answers();
           }),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "refuses a new credential between file selection and answer, keeping the first receipt",
+  () => {
+    let sent = 0;
+    return Effect.gen(function* () {
+      const { generation, rows } = yield* bindTransport();
+      const result = yield* Effect.result(
+        generation.generate({
+          ...request,
+          policy: { ...policy, workspace: "read-only", tools: "read-only" },
+          workspaceFiles: ["a.md"],
+        }),
+      );
+      assert.strictEqual(sent, 1);
+      assert.strictEqual(result._tag === "Failure" && result.failure.code, "stale");
+      const receipts = yield* rows;
+      assert.lengthOf(receipts, 1);
+      assert.strictEqual(receipts[0]?.outcome, "returned");
+      yield* (yield* taskFor("new-task")).generate(request);
+      assert.strictEqual(sent, 2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          settings: {
+            ...limited(2),
+            textGenerators: {
+              [GENERATOR_ID]: {
+                apiKey: { provider: SecretProviderId.make("fixture"), reference: "generator-key" },
+              },
+            },
+          },
+          readSecrets: () => Effect.sync(() => [sent === 0 ? "first" : "second"]),
+          http: Effect.sync(() =>
+            ++sent === 1
+              ? Response.json({ choices: [{ message: { content: '{"readWorkspaceFiles":[]}' } }] })
+              : answers(),
+          ),
         }),
       ),
     );

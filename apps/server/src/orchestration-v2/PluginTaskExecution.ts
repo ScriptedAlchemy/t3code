@@ -14,6 +14,7 @@ import {
 } from "@t3tools/plugin-api/feature-services";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
@@ -86,7 +87,7 @@ export const layerWithoutPluginTasks = Layer.succeed(PluginTaskExecution, {
 
 export type TaskCommits = Pick<
   DomainCommit.DomainCommit["Service"],
-  "prepareTask" | "completeTask"
+  "prepareTask" | "completeTask" | "watchTaskSources"
 >;
 export interface TaskGeneration {
   readonly forTask: (
@@ -233,14 +234,17 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 yield* outbox.deferFenced(fence);
                 return "settled" as const;
               }
+              const generationPort =
+                request.policy.resourceClass === "generation" ? options?.generation : undefined;
+              const sourcesChanged = generationPort
+                ? yield* commits.watchTaskSources(claim)
+                : undefined;
               const payload = yield* registered.decodePayload(request.task.payload);
               if (!(yield* admission)) {
                 yield* outbox.cancelFenced(fence);
                 return "settled" as const;
               }
               const original = preparation.value;
-              const generationPort =
-                request.policy.resourceClass === "generation" ? options?.generation : undefined;
               const generation =
                 generationPort === undefined
                   ? FeatureGeneration.of({
@@ -273,6 +277,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                         workspaceAccess: registered.domain.workspaceAccess,
                       }),
                       claim,
+                      ...(sourcesChanged && { sourcesChanged }),
                       isCurrent: () => !closed && registered.isCurrent(),
                       admitted: active.pipe(
                         Effect.flatMap((live) => (live ? admission : Effect.succeed(false))),
@@ -428,6 +433,27 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                   ),
                 ),
                 Effect.asSome,
+                // A plugin may translate an interrupted generation into its own failure.
+                // Only a withdrawn declared source cancels the claim. Own writes still conflict.
+                Effect.catchIf(
+                  () =>
+                    !!claim.sources?.length &&
+                    sourcesChanged !== undefined &&
+                    Deferred.isDoneUnsafe(sourcesChanged),
+                  (error) =>
+                    Effect.gen(function* () {
+                      const withdrawn = yield* commits.prepareTask(claim).pipe(
+                        Effect.match({
+                          onFailure: (cause) =>
+                            cause.operation === "task-sources" && cause.reason === "stale",
+                          onSuccess: () => false,
+                        }),
+                      );
+                      if (!withdrawn) return yield* error;
+                      yield* outbox.cancelFenced(fence);
+                      return Option.none();
+                    }),
+                ),
                 // Plugins map the refusal to their own errors, so the failure itself cannot show it.
                 Effect.catchCauseIf(
                   (cause) => generationRefused && !Cause.hasInterrupts(cause),

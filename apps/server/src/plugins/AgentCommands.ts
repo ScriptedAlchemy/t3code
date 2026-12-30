@@ -78,9 +78,11 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const node = yield* resolvePluginNodeProcess();
-  const folder = path.join(input.stateDir, "agent-commands");
-  // A server that crashed leaves its scripts behind.
-  yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore);
+  const root = path.join(input.stateDir, "agent-commands");
+  // Only startup owns the whole tree. Agents can keep their PATH beyond this server's lifetime.
+  yield* fs.remove(root, { recursive: true, force: true }).pipe(Effect.ignore);
+  yield* fs.makeDirectory(root, { recursive: true, mode: 0o700 });
+  const folder = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: "server-" });
   const active = new Set<InstalledCommands>();
 
   const changes = yield* Semaphore.make(1);
@@ -105,7 +107,6 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
       },
     }),
     install: Effect.fn("AgentCommands.install")(function* (installed) {
-      yield* fs.makeDirectory(folder, { recursive: true });
       const parent = yield* Effect.scope;
       const scope = yield* Scope.fork(parent, "sequential");
       const closed = () => parent.state._tag === "Closed" || scope.state._tag === "Closed";

@@ -73,6 +73,7 @@ const preparation: DomainCommit.TaskPreparation = {
   coreRevisions: [],
 };
 const taskCommits = {
+  watchTaskSources: () => Effect.die("Unexpected generation task."),
   prepareTask: () => Effect.succeed(preparation),
   completeTask: () => Effect.die("The task must not reach completion."),
 };
@@ -397,6 +398,7 @@ it.effect.each(finalizationScenarios)("fences finalization admission for $key", 
     const workerLayer = EffectWorker.layerWithTaskCommits(
       { workerId: "admission-worker" },
       {
+        watchTaskSources: taskCommits.watchTaskSources,
         prepareTask: () =>
           Effect.sync(() => {
             if ("revokeBeforeHandler" in scenario) status = "stale";
@@ -434,14 +436,17 @@ it.effect.each(finalizationScenarios)("fences finalization admission for $key", 
   }).pipe(Effect.provide(Layer.merge(layerOutbox, layerRegistries)), Effect.scoped),
 );
 
-it.effect.each(["general", "generation"] as const)(
-  "scopes %s task generation and rechecks admission",
-  (resourceClass) =>
+it.effect.each(["general", "generation", "withdrawn", "own-write"] as const)(
+  "scopes task generation and rechecks admission for %s",
+  (scenario) =>
     Effect.gen(function* () {
       const domains = yield* DomainRegistry.DomainRegistry;
       const tasks = yield* TaskRegistry.TaskRegistry;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const declaration = { ...policy, resourceClass };
+      const resourceClass = scenario === "general" ? "general" : "generation";
+      const declaration = { ...policy, resourceClass, maxAttempts: 1 } as const;
+      const changed = yield* Deferred.make<void>();
+      let watching = false;
       const taskId = "generation-admission";
       let current = true;
       let generationBindings = 0;
@@ -458,14 +463,28 @@ it.effect.each(["general", "generation"] as const)(
           defineFeatureTask({
             ...declaration,
             payload: Schema.Null,
-            error: Schema.Never,
+            error: Schema.String,
             run: () =>
               Effect.gen(function* () {
                 const generationService = yield* FeatureGeneration;
                 const models = generationService.provider!.models;
                 if (resourceClass === "generation") {
                   assert.deepEqual(yield* models, []);
+                  assert.isTrue(watching);
                   assert.isDefined(revalidate);
+                  if (scenario === "withdrawn" || scenario === "own-write") {
+                    latest =
+                      scenario === "withdrawn"
+                        ? Effect.fail(
+                            new DomainError({ operation: "task-sources", reason: "stale" }),
+                          )
+                        : Effect.succeed({
+                            ...preparation,
+                            snapshot: { ...preparation.snapshot, revision: 1 },
+                          });
+                    yield* Deferred.succeed(changed, undefined);
+                    return yield* Effect.fail("Generation interrupted");
+                  }
                   assert.isTrue(yield* revalidate("dispatch"));
                   latest = Effect.succeed({
                     ...preparation,
@@ -506,10 +525,30 @@ it.effect.each(["general", "generation"] as const)(
         ),
       });
       yield* tasks.register(registration);
-      yield* outbox.enqueue([task(taskId, declaration)]);
+      const pending = task(taskId, declaration);
+      if (pending.request.type !== "plugin.task") return yield* Effect.die("Expected a task.");
+      const sources = [{ domainId: "source", stateVersion: 1, revision: 1 }] as const;
+      yield* outbox.enqueue([
+        {
+          ...pending,
+          request: { ...pending.request, task: { ...pending.request.task, sources } },
+        },
+      ]);
       const workerLayer = EffectWorker.layerWithTaskCommits(
         { workerId: "generation-worker" },
         {
+          watchTaskSources: (claim) =>
+            Effect.acquireRelease(
+              Effect.sync(() => {
+                assert.deepEqual(claim.sources, sources);
+                watching = true;
+                return changed;
+              }),
+              () =>
+                Effect.sync(() => {
+                  watching = false;
+                }),
+            ),
           prepareTask: () => latest,
           completeTask: ({ claim }) =>
             outbox.succeedFenced(EffectOutbox.taskClaimFence(claim)).pipe(Effect.orDie),
@@ -517,8 +556,9 @@ it.effect.each(["general", "generation"] as const)(
         {
           admitFinalization: () => Effect.sync(() => (current ? "current" : "stale")),
           generation: {
-            forTask: ({ admitted, sourcesCurrent, workspaceAccess }) =>
+            forTask: ({ admitted, sourcesCurrent, sourcesChanged, workspaceAccess }) =>
               Effect.sync(() => {
+                assert.strictEqual(sourcesChanged, changed);
                 assert.strictEqual(workspaceAccess, readWorkspace);
                 revalidate = sourcesCurrent;
                 generationBindings++;
@@ -561,7 +601,11 @@ it.effect.each(["general", "generation"] as const)(
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         assert.isTrue(yield* worker.runOnce());
       }).pipe(Effect.provide(workerLayer));
-      assert.equal(Option.getOrThrow(yield* outbox.get(taskId)).status, "succeeded");
+      assert.isFalse(watching);
+      assert.equal(
+        Option.getOrThrow(yield* outbox.get(taskId)).status,
+        scenario === "withdrawn" ? "cancelled" : scenario === "own-write" ? "failed" : "succeeded",
+      );
       assert.equal(generationBindings, resourceClass === "generation" ? 1 : 0);
     }).pipe(Effect.provide(Layer.merge(layerOutbox, layerRegistries)), Effect.scoped),
 );

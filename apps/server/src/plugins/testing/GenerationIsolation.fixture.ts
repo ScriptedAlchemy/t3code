@@ -12,6 +12,7 @@ import type { FeatureProviderSelection } from "@t3tools/plugin-api/feature-gener
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -251,6 +252,7 @@ export const layerTransport = ({
     getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),
   }),
   settings = ENABLED,
+  readSecrets,
   onSettingsRead = (snapshot) => snapshot,
   source = {},
   sql,
@@ -274,6 +276,7 @@ export const layerTransport = ({
     snapshot: Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettings"]>,
   ) => Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettings"]>;
   readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
+  readonly readSecrets?: SecretResolver.SecretResolver["Service"]["read"];
   readonly source?: SourceOptions;
   readonly sql?: SqlClient.SqlClient;
 }) => {
@@ -330,7 +333,11 @@ export const layerTransport = ({
     Layer.provideMerge(
       Layer.merge(
         Layer.effect(FeatureProviders.FeatureProviders, FeatureProviders.make),
-        TextGenerators.layer,
+        readSecrets
+          ? Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
+              Layer.provide(Layer.mock(SecretResolver.SecretResolver)({ read: readSecrets })),
+            )
+          : TextGenerators.layer,
       ),
     ),
     Layer.provide(
@@ -377,6 +384,7 @@ export const layerTransport = ({
           [GENERATOR_ID]: {
             kind,
             baseUrl: "https://fixture.invalid/v1",
+            ...settings.textGenerators?.[GENERATOR_ID],
             ...(featureInstructions === undefined ? {} : { featureInstructions }),
           },
         },
