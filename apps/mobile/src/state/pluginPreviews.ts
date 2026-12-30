@@ -35,6 +35,7 @@ export function usePluginPreviewSessionCount(
 
 const encodeBase64 = Schema.encodeSync(Schema.Uint8ArrayFromBase64);
 const viewerAtom = createPluginPreviewViewerAtoms({
+  sessions: threadSessionsAtom,
   access: createPluginPreviewMediaAccessAtom(
     connectionAtomRuntime,
     environmentSession.preparedConnectionValueAtom,

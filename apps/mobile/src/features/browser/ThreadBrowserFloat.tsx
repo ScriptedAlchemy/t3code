@@ -1,5 +1,7 @@
 import { useIsFocused } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { latestAgentPreview } from "@t3tools/client-runtime/state/pluginPreviews";
+import type { PluginPreviewSession } from "@t3tools/contracts/pluginPreview";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
@@ -15,6 +17,8 @@ import { browserTabTitle } from "./browserTabs";
 import { PreviewStreamWebView } from "./PreviewStreamWebView";
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
+import { usePluginPreviewSessions } from "../../state/pluginPreviews";
+import { FloatingPluginFrame } from "../previews/PluginObservation";
 
 const PLAYER_LONG_SIDE = 184;
 const PLAYER_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
@@ -27,6 +31,7 @@ export function ThreadBrowserFloat(props: {
   readonly enabled: boolean;
   readonly top: number;
   readonly onOpen: (tabId: string) => void;
+  readonly onOpenPlugin: () => void;
 }) {
   // Read here rather than by the thread screen, so a list read re-renders only the float.
   const { tabs, loaded } = useThreadServerBrowserTabs(props);
@@ -57,44 +62,52 @@ export function ThreadBrowserFloat(props: {
   }
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
-  const onOpen = props.onOpen;
-  const open = () => {
-    if (tabId === null) return;
-    setTabId(null);
-    onOpen(tabId);
+  const sessions = usePluginPreviewSessions(props.environmentId, props.threadId);
+  const latest = latestAgentPreview(sessions);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const plugin = latest && latest.incarnation !== dismissed ? latest : undefined;
+  const tab = tabs.find((entry) => entry.tabId === tabId);
+  const source = plugin ?? tab;
+  if (!source || !focused) return null;
+  const close = () => {
+    if (plugin) setDismissed(plugin.incarnation);
+    else setTabId(null);
   };
-  const close = () => setTabId(null);
-  if (!tab || !focused) return null;
   return (
-    <FloatingBrowserPlayer
+    <FloatingPlayer
       environmentId={props.environmentId}
       threadId={props.threadId}
-      tab={tab}
+      source={source}
       live={foreground}
       top={props.top}
-      onOpen={open}
+      onOpen={() => {
+        close();
+        if (plugin) props.onOpenPlugin();
+        else if (tab) props.onOpen(tab.tabId);
+      }}
       onClose={close}
     />
   );
 }
 
-function FloatingBrowserPlayer(props: {
+function FloatingPlayer(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly tab: PreviewSessionSnapshot;
+  readonly source: PreviewSessionSnapshot | PluginPreviewSession;
   readonly live: boolean;
   readonly top: number;
   readonly onOpen: () => void;
   readonly onClose: () => void;
 }) {
+  const source = props.source;
   const { themeVariables } = useAppearancePreferences();
   const gt = useGT();
   const resolveMessage = useMessages();
   const prepared = usePreparedConnection(props.environmentId);
   const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
-  const aspect = Math.min(Math.max(viewport ? viewport.width / viewport.height : 16 / 10, 0.5), 2);
+  const size = "tabId" in source ? viewport : source.observation;
+  const aspect = Math.min(Math.max(size ? size.width / size.height : 16 / 10, 0.5), 2);
   const width = aspect >= 1 ? PLAYER_LONG_SIDE : Math.round(PLAYER_LONG_SIDE * aspect);
   const height = Math.round(width / aspect);
   const background = themeVariables["--color-sheet-solid"];
@@ -107,28 +120,36 @@ function FloatingBrowserPlayer(props: {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt`Open browser, ${{ title: browserTabTitle(props.tab, resolveMessage) }}`}
-        accessibilityHint={gt`Opens the browser tab full screen`}
+        accessibilityLabel={
+          "tabId" in source
+            ? gt`Open browser, ${{ title: browserTabTitle(source, resolveMessage) }}`
+            : source.target.title
+        }
+        accessibilityHint={"tabId" in source ? gt`Opens the browser tab full screen` : undefined}
         onPress={props.onOpen}
         className="flex-1"
       >
         <View pointerEvents="none" className="flex-1">
-          <PreviewStreamWebView
-            environmentId={props.environmentId}
-            threadId={props.threadId}
-            tabId={props.tab.tabId}
-            pdfUri={
-              props.tab.navStatus._tag === "Success"
-                ? previewPdfAssetUrl(props.tab.navStatus.url, httpBaseUrl)
-                : null
-            }
-            interactive={false}
-            background={background}
-            compact
-            paused={!props.live}
-            onViewport={setViewport}
-            onGone={props.onClose}
-          />
+          {"tabId" in source ? (
+            <PreviewStreamWebView
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              tabId={source.tabId}
+              pdfUri={
+                source.navStatus._tag === "Success"
+                  ? previewPdfAssetUrl(source.navStatus.url, httpBaseUrl)
+                  : null
+              }
+              interactive={false}
+              background={background}
+              compact
+              paused={!props.live}
+              onViewport={setViewport}
+              onGone={props.onClose}
+            />
+          ) : props.live ? (
+            <FloatingPluginFrame session={source} aspect={(width - 2) / (height - 2)} />
+          ) : null}
         </View>
       </Pressable>
       <Pressable

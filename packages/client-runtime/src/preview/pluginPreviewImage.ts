@@ -66,6 +66,7 @@ async function readFrame(response: Response): Promise<PluginPreviewImageFrame> {
 
 export function createPluginPreviewImageClient(options: {
   readonly access: DeviceHubAccess;
+  readonly followAgent?: boolean;
   readonly input: PluginPreviewSessionInput;
   readonly onFrame: (frame: PluginPreviewImageFrame) => void;
   readonly onStatus: (status: PluginPreviewImageStatus) => void;
@@ -97,6 +98,7 @@ export function createPluginPreviewImageClient(options: {
     pending = controller;
     const epoch = generation;
     const current = () => !stopped && generation === epoch && !controller.signal.aborted;
+    let received = false;
     void (async () => {
       try {
         const response = await (options.fetchFrame ?? fetch)(url, {
@@ -123,13 +125,15 @@ export function createPluginPreviewImageClient(options: {
           return;
         }
         if (!current()) return;
+        received = true;
         options.onFrame(frame);
         options.onStatus("live");
       } catch {
         if (current()) options.onStatus("disconnected");
       } finally {
         if (pending === controller) pending = undefined;
-        if (current() && !terminal && visible()) timer = setTimeout(next, 1000);
+        if (current() && !terminal && visible() && (!options.followAgent || !received))
+          timer = setTimeout(next, 1000);
       }
     })();
   };
@@ -143,6 +147,10 @@ export function createPluginPreviewImageClient(options: {
   options.onStatus("connecting");
   next();
   return {
+    refresh() {
+      cancel();
+      next();
+    },
     stop() {
       if (stopped) return;
       stopped = true;

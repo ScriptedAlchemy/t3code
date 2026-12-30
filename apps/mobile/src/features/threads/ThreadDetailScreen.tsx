@@ -2010,6 +2010,7 @@ function ThreadDetailBody(
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
           top={navigationHeaderHeight + 8}
+          onOpenPlugin={openPluginPreview}
           onOpen={openBrowserPreview}
         />
       ) : null}

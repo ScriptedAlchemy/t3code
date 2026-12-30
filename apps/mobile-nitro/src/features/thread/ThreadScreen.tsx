@@ -1496,11 +1496,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           contentSidesLeft={contentSides.left}
           contentSidesRight={contentSides.right}
         />
-        {inspectorPreview === undefined && serverBrowserEnabled ? (
+        {inspectorPreview === undefined && (serverBrowserEnabled || pluginPreviewCount > 0) ? (
           <ThreadBrowserFloat
             environmentId={environmentId}
             threadId={threadId}
             enabled={serverBrowserEnabled}
+            onOpenPlugin={openPluginPreview}
             onOpen={openBrowserPreview}
           />
         ) : null}

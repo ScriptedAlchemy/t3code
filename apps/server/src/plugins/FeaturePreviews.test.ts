@@ -10,6 +10,7 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/ba
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import {
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
+  PluginPreviewError,
   type PluginPreviewObservation,
 } from "@t3tools/contracts/pluginPreview";
 import {
@@ -565,10 +566,46 @@ describe("shared feature preview sessions", () => {
         yield* TestClock.adjust(10_001);
         yield* f.registry.frame(f.input, reader);
         expect(
-          (yield* Effect.flip(f.registry.click(click(expired.observation.mediaId), authorized)))
-            .code,
-        ).toBe("unavailable");
+          yield* Effect.flip(f.registry.click(click(expired.observation.mediaId), authorized)),
+        ).toMatchObject({ code: "unavailable", reason: "stale-observation" });
+        expect(attempts).toBe(1);
       }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
+  it.effect("distinguishes expiry during native preflight from an unverified dispatch", () =>
+    Effect.gen(function* () {
+      const principal = { scopes: [AuthNativeInputScope] };
+      let attempts = 0;
+      const f = yield* start(undefined, scope, ({ authorize }) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(2_000);
+          yield* authorize;
+          attempts++;
+          return yield* new PluginPreviewError({
+            code: "input-uncertain",
+            reason: "input-dispatched-unverified",
+          });
+        }),
+      );
+      const observe = Effect.gen(function* () {
+        const { observation } = yield* f.bound.observe(f.handle);
+        return { ...f.input, mediaId: observation.mediaId, x: 0, y: 0 };
+      });
+      const expired = yield* observe;
+      yield* TestClock.adjust(8_001);
+      expect(yield* Effect.flip(f.registry.click(expired, principal))).toMatchObject({
+        code: "unavailable",
+        reason: "stale-observation",
+      });
+      expect(attempts).toBe(0);
+      const fresh = yield* observe;
+      expect(yield* Effect.flip(f.registry.click(fresh, principal))).toMatchObject({
+        code: "input-uncertain",
+        reason: "input-dispatched-unverified",
+      });
+      expect((yield* Effect.flip(f.registry.click(fresh, principal))).code).toBe("unavailable");
+      expect(attempts).toBe(1);
+    }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
   it.effect("returns uncertainty after Stop interrupts a dispatched click and fences replay", () =>
@@ -592,6 +629,66 @@ describe("shared feature preview sessions", () => {
       expect((yield* Effect.flip(f.registry.click(request, principal))).code).toBe("unavailable");
       expect(attempts).toBe(1);
     }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
+  it.effect("mirrors only the Peekaboo agent frame while a single-use click is pending", () =>
+    Effect.gen(function* () {
+      const registry = yield* FeaturePreviews.FeaturePreviews;
+      const entered = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let captures = 0;
+      yield* registry.register({
+        pluginId: PEEKABOO_PLUGIN_ID,
+        releaseId: "v1",
+        generation: "generation",
+        isCurrent: () => true,
+        implementation: {
+          declaration: { localId: "window", title: "Peekaboo", version: "1" },
+          capture: ({ authorize }) =>
+            Effect.gen(function* () {
+              yield* authorize;
+              captures++;
+              return {
+                ...captured,
+                geometry: { ...captured.geometry!, logicalSize: { width: 200, height: 100 } },
+              };
+            }),
+          click: ({ authorize }) =>
+            Effect.gen(function* () {
+              yield* authorize;
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(resume);
+            }),
+        },
+      });
+      const bound = yield* peekabooRequest(registry, 1);
+      const handle = yield* bound.open("window", target);
+      const input = { ...handle, environmentId, threadId };
+      expect((yield* Effect.flip(registry.frame(input, reader))).code).toBe("capture");
+      const { observation } = yield* bound.observe(handle);
+      yield* TestClock.adjust(2000);
+      expect((yield* registry.frame(input, reader)).observation).toEqual(observation);
+      const principal = { scopes: [AuthNativeInputScope], peekabooSessionId: "agent" };
+      const request = { ...input, mediaId: observation.mediaId, x: 50, y: 75 };
+      const pending = yield* Effect.forkChild(registry.click(request, principal));
+      yield* Deferred.await(entered);
+      expect((yield* snapshot(registry)).sessions[0]?.agentView?.click).toEqual({
+        x: 0.25,
+        y: 0.75,
+      });
+      expect((yield* registry.frame(input, reader)).observation).toEqual(observation);
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(pending);
+      expect((yield* Effect.flip(registry.click(request, principal))).code).toBe("unavailable");
+      expect(captures).toBe(1);
+      yield* bound.observe(handle);
+      expect((yield* snapshot(registry)).sessions[0]?.agentView?.click).toBeNull();
+      yield* registry.stop(input, operator);
+      expect((yield* Effect.flip(registry.frame(input, reader))).code).toBe("ended");
+    }).pipe(
+      Effect.provide(layer(undefined, undefined, undefined, PeekabooAccess.layerTest("full"))),
+      Effect.scoped,
+    ),
   );
 
   it.effect(

@@ -164,7 +164,15 @@ const decodeReadiness = Schema.decodeUnknownEffect(PluginPreviewReadiness);
 const isPreviewError = Schema.is(PluginPreviewError);
 const adapterFailure = (cause: Cause.Cause<unknown>, code: "capture" | "input-uncertain") => {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
-  const reason = isPreviewError(error) ? error.reason : undefined;
+  if (!isPreviewError(error)) return new PluginPreviewError({ code });
+  const { reason } = error;
+  // Older companions report receipt expiry as a capture error, before invoking the CLI.
+  if (
+    code === "input-uncertain" &&
+    (error.code === "unavailable" || error.code === "capture") &&
+    (reason === "stale-observation" || reason === "background-click-refused")
+  )
+    return new PluginPreviewError({ code: "unavailable", reason });
   return new PluginPreviewError({ code, ...(reason && { reason }) });
 };
 const failAs =
@@ -183,6 +191,7 @@ const MAX_SESSIONS = 128;
 const MAX_CAPTURES = 16;
 const MAX_MEDIA_BYTES = 67_108_864;
 const CAPTURE_INTERVAL_MS = 1000;
+const INPUT_MAX_AGE_MS = 10_000;
 
 const make = Effect.gen(function* () {
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -288,13 +297,25 @@ const make = Effect.gen(function* () {
         ? Effect.void
         : Effect.fail(new PluginPreviewError({ code: "forbidden", reason: "observe-only" }));
     });
+  const setObservation = (
+    session: Session,
+    observation: PluginPreviewObservation | null,
+    status = session.snapshot.status,
+  ) => {
+    session.snapshot = Object.freeze({
+      ...session.snapshot,
+      status,
+      observation,
+      ...(session.peekaboo && { agentView: { click: null } }),
+    });
+  };
   const endSession = Effect.fn("FeaturePreviews.endSession")(function* (
     session: Session,
     status: "ended" | "unavailable",
   ) {
     clearFrames(session);
     session.input = undefined;
-    session.snapshot = Object.freeze({ ...session.snapshot, status, observation: null });
+    setObservation(session, null, status);
     const pending = session.pending;
     yield* Deferred.succeed(session.cancelled, undefined);
     if (pending !== undefined) yield* Deferred.await(pending).pipe(Effect.ignoreCause);
@@ -324,13 +345,17 @@ const make = Effect.gen(function* () {
         if (
           purpose === "viewer" &&
           session.frame !== undefined &&
-          clock.currentTimeMillisUnsafe() - session.capturedAt < CAPTURE_INTERVAL_MS
+          (session.peekaboo ||
+            clock.currentTimeMillisUnsafe() - session.capturedAt < CAPTURE_INTERVAL_MS)
         )
           return session.frame;
         if (session.pending !== undefined) {
           const frame = yield* restore(Deferred.await(session.pending));
           return purpose === "viewer" ? frame : yield* restore(capture(session, agent));
         }
+        // A viewer must never start a second native capture or contend with an agent click.
+        if (session.peekaboo && purpose === "viewer")
+          return yield* new PluginPreviewError({ code: "capture" });
         if (session.clicking) return yield* new PluginPreviewError({ code: "unavailable" });
         if (activeCaptures >= MAX_CAPTURES) return yield* new PluginPreviewError({ code: "limit" });
         const pending = Deferred.makeUnsafe<Frame, PluginPreviewError>();
@@ -433,7 +458,7 @@ const make = Effect.gen(function* () {
                   ? undefined
                   : { mediaId, receipt: image.receipt, capturedAt: session.capturedAt, delivery };
             }
-            session.snapshot = Object.freeze({ ...session.snapshot, observation });
+            setObservation(session, observation);
             yield* publish();
             if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
             return frame;
@@ -623,6 +648,7 @@ const make = Effect.gen(function* () {
             target: Object.freeze(resolved),
             status: "active",
             observation: null,
+            ...(caller && { agentView: { click: null } }),
           });
           sessions.set(handle.sessionId, {
             ...(caller && { peekaboo: caller }),
@@ -683,7 +709,7 @@ const make = Effect.gen(function* () {
     for (const session of affected) {
       clearFrames(session);
       session.input = undefined;
-      session.snapshot = Object.freeze({ ...session.snapshot, status: "ended", observation: null });
+      setObservation(session, null, "ended");
       if (deleted) sessions.delete(session.snapshot.sessionId);
     }
     if (revoked) {
@@ -842,18 +868,34 @@ const make = Effect.gen(function* () {
         session.clicking ||
         session.pending !== undefined ||
         observation?.mediaId !== request.mediaId ||
-        clock.currentTimeMillisUnsafe() - observation.capturedAt > 10_000 ||
         click === undefined
       )
         return yield* new PluginPreviewError({ code: "unavailable" });
+      const expired = () => {
+        const age = clock.currentTimeMillisUnsafe() - observation.capturedAt;
+        return age < 0 || age > INPUT_MAX_AGE_MS;
+      };
+      if (expired()) {
+        session.input = undefined;
+        return yield* new PluginPreviewError({ code: "unavailable", reason: "stale-observation" });
+      }
       const receipt = observation.receipt;
       // Claim synchronously before yielding to adapter code. Reconnects and retries cannot reuse the frame.
-      clearViewerFrame(session);
+      if (!session.peekaboo) clearViewerFrame(session);
       if (observation.delivery) clearDelivery(session, observation.delivery);
       session.input = undefined;
       session.clicking = true;
+      const size = session.frame?.image.geometry?.logicalSize;
+      const showTarget =
+        session.peekaboo && size && request.x < size.width && request.y < size.height;
+      if (showTarget) {
+        session.snapshot = Object.freeze({
+          ...session.snapshot,
+          agentView: { click: { x: request.x / size.width, y: request.y / size.height } },
+        });
+      }
       return yield* Effect.raceFirst(
-        Effect.suspend(() => {
+        Effect.andThen(showTarget ? Effect.suspend(publish) : Effect.void, () => {
           if (!current(session)) return Effect.fail(new PluginPreviewError({ code: "ended" }));
           // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Normalize external adapter failures before crossing the RPC boundary.
           return click({
@@ -865,11 +907,12 @@ const make = Effect.gen(function* () {
               yield* principal.authorizeInput ?? Effect.void;
               if (session.peekaboo && !(yield* session.peekaboo.isCurrent))
                 return yield* new PluginPreviewError({ code: "forbidden" });
-              if (
-                !current(session) ||
-                clock.currentTimeMillisUnsafe() - observation.capturedAt > 10_000
-              )
-                return yield* new PluginPreviewError({ code: "unavailable" });
+              if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
+              if (expired())
+                return yield* new PluginPreviewError({
+                  code: "unavailable",
+                  reason: "stale-observation",
+                });
             }),
             x: request.x,
             y: request.y,
@@ -879,7 +922,13 @@ const make = Effect.gen(function* () {
           Effect.andThen(Effect.fail(new PluginPreviewError({ code: "input-uncertain" }))),
         ),
       ).pipe(
-        Effect.timeout("15 seconds"),
+        Effect.timeoutOrElse({
+          duration: "15 seconds",
+          orElse: () =>
+            Effect.fail(
+              new PluginPreviewError({ code: "input-uncertain", reason: "input-timeout" }),
+            ),
+        }),
         Effect.catchCause((cause) => Effect.fail(adapterFailure(cause, "input-uncertain"))),
         Effect.ensuring(
           Effect.sync(() => {

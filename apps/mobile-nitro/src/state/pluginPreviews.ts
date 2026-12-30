@@ -33,6 +33,7 @@ export function usePluginPreviewSessionCount(
 }
 
 const viewerAtom = createPluginPreviewViewerAtoms({
+  sessions: threadSessionsAtom,
   access: createPluginPreviewMediaAccessAtom(
     connectionAtomRuntime,
     environmentSession.preparedConnectionValueAtom,

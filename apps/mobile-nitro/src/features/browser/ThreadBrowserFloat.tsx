@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { latestAgentPreview } from "@t3tools/client-runtime/state/pluginPreviews";
+import type { PluginPreviewSession } from "@t3tools/contracts/pluginPreview";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useState } from "react";
@@ -13,19 +15,18 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { PreviewStream } from "./PreviewStream.tsx";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
+import { usePluginPreviewSessions } from "../../state/pluginPreviews.ts";
+import { FloatingPluginFrame } from "../previews/PluginObservation.tsx";
 
 const PLAYER_LONG_SIDE = 184;
 
-/**
- * apps/mobile's ThreadBrowserFloat: when the agent reveals a browser tab, a small live player of
- * it floats over the thread; tapping it opens the browser, the x dismisses it.
- */
 export function ThreadBrowserFloat(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   /** Whether the environment serves browser tabs. */
   readonly enabled: boolean;
   readonly onOpen: (tabId: string) => void;
+  readonly onOpenPlugin: () => void;
 }) {
   // Read here rather than by the thread screen, so a list read re-renders only the float.
   const { tabs, loaded } = useThreadServerBrowserTabs(props);
@@ -52,31 +53,42 @@ export function ThreadBrowserFloat(props: {
   }
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
-  if (!tab || !focused) return null;
+  const sessions = usePluginPreviewSessions(props.environmentId, props.threadId);
+  const latest = latestAgentPreview(sessions);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const plugin = latest && latest.incarnation !== dismissed ? latest : undefined;
+  const tab = tabs.find((entry) => entry.tabId === tabId);
+  const source = plugin ?? tab;
+  if (!source || !focused) return null;
+  const close = () => {
+    if (plugin) setDismissed(plugin.incarnation);
+    else setTabId(null);
+  };
   return (
-    <FloatingBrowserPlayer
+    <FloatingPlayer
       environmentId={props.environmentId}
       threadId={props.threadId}
-      tab={tab}
+      source={source}
       live={foreground}
       onOpen={() => {
-        setTabId(null);
-        props.onOpen(tab.tabId);
+        close();
+        if (plugin) props.onOpenPlugin();
+        else if (tab) props.onOpen(tab.tabId);
       }}
-      onClose={() => setTabId(null)}
+      onClose={close}
     />
   );
 }
 
-function FloatingBrowserPlayer(props: {
+function FloatingPlayer(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly tab: PreviewSessionSnapshot;
+  readonly source: PreviewSessionSnapshot | PluginPreviewSession;
   readonly live: boolean;
   readonly onOpen: () => void;
   readonly onClose: () => void;
 }) {
+  const source = props.source;
   const theme = useTheme();
   const insets = useSafeArea("top", "right");
   const prepared = useAtomValue(
@@ -84,7 +96,8 @@ function FloatingBrowserPlayer(props: {
   );
   const httpBaseUrl = prepared._tag === "Some" ? prepared.value.httpBaseUrl : null;
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
-  const aspect = Math.min(Math.max(viewport ? viewport.width / viewport.height : 16 / 10, 0.5), 2);
+  const size = "tabId" in source ? viewport : source.observation;
+  const aspect = Math.min(Math.max(size ? size.width / size.height : 16 / 10, 0.5), 2);
   const width = aspect >= 1 ? PLAYER_LONG_SIDE : Math.round(PLAYER_LONG_SIDE * aspect);
   const height = Math.round(width / aspect);
   return (
@@ -106,22 +119,26 @@ function FloatingBrowserPlayer(props: {
     >
       <Pressable onPress={props.onOpen} layout={{ flex: 1 }}>
         <View layout={{ flex: 1 }} isUserInteractionEnabled={false}>
-          <PreviewStream
-            environmentId={props.environmentId}
-            threadId={props.threadId}
-            tabId={props.tab.tabId}
-            pdfUri={
-              props.tab.navStatus._tag === "Success"
-                ? previewPdfAssetUrl(props.tab.navStatus.url, httpBaseUrl)
-                : null
-            }
-            interactive={false}
-            background={theme.sheet}
-            compact
-            paused={!props.live}
-            onViewport={setViewport}
-            onGone={props.onClose}
-          />
+          {"tabId" in source ? (
+            <PreviewStream
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              tabId={source.tabId}
+              pdfUri={
+                source.navStatus._tag === "Success"
+                  ? previewPdfAssetUrl(source.navStatus.url, httpBaseUrl)
+                  : null
+              }
+              interactive={false}
+              background={theme.sheet}
+              compact
+              paused={!props.live}
+              onViewport={setViewport}
+              onGone={props.onClose}
+            />
+          ) : props.live ? (
+            <FloatingPluginFrame session={source} aspect={(width - 2) / (height - 2)} />
+          ) : null}
         </View>
       </Pressable>
       <Pressable

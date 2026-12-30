@@ -2,11 +2,12 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
+  type PluginPreviewSession,
 } from "@t3tools/contracts/pluginPreview";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { createPluginPreviewViewerAtoms } from "../state/pluginPreviews.ts";
+import { agentPreviewPoint, createPluginPreviewViewerAtoms } from "../state/pluginPreviews.ts";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createPluginPreviewImageClient } from "./pluginPreviewImage.ts";
 
@@ -16,13 +17,13 @@ const observation = {
   capturedAt: "2026-12-01T00:00:00.000Z",
   width: 640,
   height: 360,
-  purpose: "agent",
+  purpose: "agent" as const,
 };
-const imageResponse = (bytes = new Uint8Array([137, 80, 78, 71])) =>
+const imageResponse = (bytes = new Uint8Array([137, 80, 78, 71]), frame = observation) =>
   new Response(bytes, {
     headers: {
       "content-type": "image/png",
-      [PLUGIN_PREVIEW_OBSERVATION_HEADER]: encodeURIComponent(JSON.stringify(observation)),
+      [PLUGIN_PREVIEW_OBSERVATION_HEADER]: encodeURIComponent(JSON.stringify(frame)),
     },
   });
 const options = () => ({
@@ -133,6 +134,52 @@ describe("scoped plugin preview image transport", () => {
 });
 
 describe("plugin preview viewer lifetime", () => {
+  it("fetches a mirrored observation once and never overlays a click on the wrong image", async () => {
+    rs.useFakeTimers();
+    const { access, input } = options();
+    const mediaAccess = Atom.make(AsyncResult.success(access));
+    const session = {
+      ...input,
+      observation,
+      agentView: { click: null },
+    } as unknown as PluginPreviewSession;
+    const sessions = Atom.make<ReadonlyArray<PluginPreviewSession>>([session]);
+    const nextImage = { ...observation, mediaId: "image-2", sequence: 2 };
+    const fetchFrame = rs
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(imageResponse())
+      .mockResolvedValueOnce(imageResponse(undefined, nextImage));
+    const atom = createPluginPreviewViewerAtoms({
+      access: () => mediaAccess,
+      sessions: () => () => sessions,
+      display: () => ({ image: "window" }),
+      fetchFrame,
+    })(input);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(atom);
+    try {
+      await rs.advanceTimersByTimeAsync(2000);
+      const clicked = { ...session, agentView: { click: { x: 0.25, y: 0.75 } } };
+      registry.set(sessions, [clicked]);
+      await rs.advanceTimersByTimeAsync(1000);
+      expect(fetchFrame).toHaveBeenCalledTimes(1);
+      expect(agentPreviewPoint(clicked, registry.get(atom).frame!.observation)).toEqual({
+        left: "25%",
+        top: "75%",
+      });
+      expect(agentPreviewPoint(clicked, observation, 1)).toEqual({ left: "25%", top: "64.0625%" });
+      const next = { ...clicked, observation: nextImage };
+      expect(agentPreviewPoint(next, registry.get(atom).frame!.observation)).toBeNull();
+      registry.set(sessions, [next]);
+      await rs.advanceTimersByTimeAsync(0);
+      expect(fetchFrame).toHaveBeenCalledTimes(2);
+      expect(registry.get(atom).frame?.observation).toEqual(nextImage);
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
+
   it.each([
     [401, "forbidden"],
     [403, "forbidden"],

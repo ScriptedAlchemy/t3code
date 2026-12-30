@@ -1,5 +1,6 @@
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { pluginPreviewInput } from "@t3tools/client-runtime/state/pluginPreviews";
 import type { PluginPreviewSession } from "@t3tools/contracts/pluginPreview";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
@@ -21,7 +22,7 @@ import {
 } from "../../state/pluginPreviews";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { PluginPreviewFrame } from "./PluginPreviewFrame";
+import { PluginObservation } from "./PluginObservation";
 
 type PluginPreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -116,13 +117,10 @@ function PluginPreviewCard(props: {
   const [stopping, setStopping] = useState(false);
   const [failedMediaId, setFailedMediaId] = useState<string | null>(null);
   const { presentation } = useEnvironmentPresentation(environmentId);
-  const input = {
-    environmentId,
-    threadId: session.scope.threadId,
-    sessionId: session.sessionId,
-    incarnation: session.incarnation,
-  };
-  const preview = usePluginPreviewImage(props.visible ? input : null);
+  const input = pluginPreviewInput(session);
+  const preview = usePluginPreviewImage(
+    props.visible && (!session.agentView || session.observation) ? input : null,
+  );
   const image = preview.frame;
   const failed = image !== null && image.observation.mediaId === failedMediaId;
 
@@ -171,10 +169,10 @@ function PluginPreviewCard(props: {
       </View>
       {image !== null && !failed ? (
         <View className="aspect-video w-full overflow-hidden rounded-lg bg-subtle">
-          <PluginPreviewFrame
-            title={session.target.title}
-            uri={image.image}
-            mediaId={image.observation.mediaId}
+          <PluginObservation
+            session={session}
+            frame={image}
+            aspect={16 / 9}
             onError={() => setFailedMediaId(image.observation.mediaId)}
           />
         </View>
