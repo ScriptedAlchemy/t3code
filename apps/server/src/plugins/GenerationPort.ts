@@ -224,18 +224,31 @@ const make = Effect.gen(function* () {
     }) {
       const scope = yield* Effect.scope;
       const fence = EffectOutbox.taskClaimFence(claim);
-      let open = true;
+      const closed = yield* Deferred.make<void>();
+      yield* Scope.addFinalizer(scope, Deferred.succeed(closed, undefined));
       const isCurrent = () =>
-        taskCurrent() && (!sourcesChanged || !Deferred.isDoneUnsafe(sourcesChanged));
-      yield* Scope.addFinalizer(
-        scope,
-        Effect.sync(() => {
-          open = false;
-        }),
-      );
+        !Deferred.isDoneUnsafe(closed) &&
+        taskCurrent() &&
+        (!sourcesChanged || !Deferred.isDoneUnsafe(sourcesChanged));
+      const sourceChanges = sourcesChanged
+        ? [Deferred.await(sourcesChanged).pipe(Effect.andThen(Effect.fail(stale())))]
+        : [];
+
+      const lookup = Effect.fnUntraced(function* <A>(
+        read: Effect.Effect<{ value: A; current: () => boolean }, FeatureGenerationError>,
+      ) {
+        const result = yield* Effect.raceAllFirst([
+          read,
+          Deferred.await(closed).pipe(Effect.andThen(Effect.fail(stale()))),
+          ...sourceChanges,
+        ]);
+        // The race can yield after the last claim check.
+        if (!isCurrent() || !result.current()) return yield* stale();
+        return result.value;
+      });
 
       const assertCurrent = Effect.fn("GenerationPort.assertCurrent")(function* () {
-        if (!open || !isCurrent()) {
+        if (!isCurrent()) {
           return yield* new FeatureGenerationError({ code: "stale", retryable: false });
         }
         const current = yield* outbox.isClaimCurrent(fence).pipe(
@@ -246,7 +259,7 @@ const make = Effect.gen(function* () {
           ),
           Effect.mapError(() => new FeatureGenerationError({ code: "internal", retryable: true })),
         );
-        if (!current || !(yield* admitted) || !open || !isCurrent()) {
+        if (!current || !(yield* admitted) || !isCurrent()) {
           return yield* new FeatureGenerationError({ code: "stale", retryable: false });
         }
       });
@@ -378,7 +391,7 @@ const make = Effect.gen(function* () {
           };
           const initialRefusal = pinRoute(settingsService.currentSettings?.());
           const withdrawn = yield* settingsService.watchForWithdrawal(withdrawal);
-          const current = () => open && isCurrent() && !Deferred.isDoneUnsafe(withdrawn);
+          const current = () => isCurrent() && !Deferred.isDoneUnsafe(withdrawn);
           const run = Effect.gen(function* () {
             const refusal = matchesRoute
               ? initialRefusal
@@ -404,9 +417,7 @@ const make = Effect.gen(function* () {
           const request = Effect.raceAllFirst([
             run,
             Deferred.await(withdrawn),
-            ...(sourcesChanged
-              ? [Deferred.await(sourcesChanged).pipe(Effect.andThen(Effect.fail(stale())))]
-              : []),
+            ...sourceChanges,
           ]).pipe(
             Effect.timeoutOrElse({
               duration: timeoutMs ?? maxTimeoutMs,
@@ -433,7 +444,7 @@ const make = Effect.gen(function* () {
           );
           // Both claim verification and joining the request can yield after route validation.
           if (Deferred.isDoneUnsafe(withdrawn)) return yield* Deferred.await(withdrawn);
-          if (!open || !isCurrent()) return yield* stale();
+          if (!isCurrent()) return yield* stale();
           if (settingsService.currentSettings) {
             const live = settingsService.currentSettings();
             if (!live) return yield* stale();
@@ -463,9 +474,8 @@ const make = Effect.gen(function* () {
             const latest = yield* providers.models(projectId, retainCheck);
             if (!Equal.equals(choices, latest)) return yield* stale();
             yield* assertCurrent();
-            if (!open || !isCurrent() || !checks.every((check) => check())) return yield* stale();
-            return latest;
-          }),
+            return { value: latest, current: () => checks.every((check) => check()) };
+          }).pipe(lookup),
           generate: Effect.fn("FeatureGeneration.provider.generate")(function* <Output>(
             request: FeatureProviderRequest<Output>,
           ) {
@@ -515,9 +525,11 @@ const make = Effect.gen(function* () {
           yield* assertCurrent();
           yield* runner.checkConfig.pipe(Effect.mapError(stale));
           yield* assertCurrent();
-          if (!open || !isCurrent() || runner.isConfigCurrent?.() === false) return yield* stale();
-          return runner.featureInstructions === undefined ? capabilities : withInstructions;
-        }),
+          return {
+            value: runner.featureInstructions === undefined ? capabilities : withInstructions,
+            current: () => runner.isConfigCurrent?.() !== false,
+          };
+        }, lookup),
         generate: Effect.fn("FeatureGeneration.generate")(function* <Output>(
           request: FeatureGenerationRequest<Output>,
         ) {

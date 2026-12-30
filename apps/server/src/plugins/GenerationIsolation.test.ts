@@ -30,6 +30,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -39,6 +40,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
@@ -577,6 +579,45 @@ const bindTransport = Effect.fn("test.bindTransport")(function* (
   });
   return { generation, rows: providers.listDispatches(claim.taskId, claim.commandId) };
 });
+
+it.effect.each([
+  { stop: "source change", phase: "native discovery" },
+  { stop: "source change", phase: "native admission" },
+  { stop: "source change", phase: "configured admission" },
+  { stop: "scope closure", phase: "native discovery" },
+] as const)("$stop interrupts suspended $phase", ({ stop, phase }) =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const changed = yield* Deferred.make<void>();
+    const cleaned = yield* Deferred.make<void>();
+    const block = Deferred.succeed(entered, undefined).pipe(
+      Effect.andThen(Effect.never),
+      Effect.ensuring(Deferred.succeed(cleaned, undefined)),
+    );
+    yield* Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const generation = yield* port
+        .forTask({
+          claim,
+          isCurrent: () => true,
+          admitted: phase === "native discovery" ? Effect.succeed(true) : block,
+          sourcesChanged: changed,
+        })
+        .pipe(Scope.provide(scope));
+      const lookup =
+        phase === "configured admission"
+          ? Effect.asVoid(generation.capabilities(request.modelSelection))
+          : Effect.asVoid(generation.provider!.models);
+      const pending = yield* Effect.forkChild(Effect.flip(lookup));
+      yield* Deferred.await(entered);
+      if (stop === "scope closure") yield* Scope.close(scope, Exit.void);
+      else yield* Deferred.succeed(changed, undefined);
+      assert.include(yield* Fiber.join(pending), { code: "stale", retryable: false });
+      assert.isTrue(Deferred.isDoneUnsafe(cleaned));
+    }).pipe(Effect.scoped, Effect.provide(layerTransport({ account: block })));
+  }),
+);
 
 it.effect.each(["native", "configured"] as const)(
   "%s withholds a lookup replaced during the task check",

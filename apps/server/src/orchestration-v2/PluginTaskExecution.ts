@@ -211,6 +211,11 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 yield* outbox.cancelFenced(fence);
                 return "settled" as const;
               }
+              const generationPort =
+                request.policy.resourceClass === "generation" ? options?.generation : undefined;
+              let sourcesChanged = generationPort
+                ? yield* commits.watchTaskSources(claim)
+                : undefined;
               const preparation = yield* commits
                 .prepareTask(
                   claim,
@@ -234,11 +239,20 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 yield* outbox.deferFenced(fence);
                 return "settled" as const;
               }
-              const generationPort =
-                request.policy.resourceClass === "generation" ? options?.generation : undefined;
-              const sourcesChanged = generationPort
-                ? yield* commits.watchTaskSources(claim)
-                : undefined;
+              // A migration during preparation may already be reflected in the snapshot.
+              // Subscribe again before checking so a later write cannot slip past the check.
+              if (sourcesChanged && Deferred.isDoneUnsafe(sourcesChanged)) {
+                const next = yield* commits.watchTaskSources(claim);
+                const current = yield* commits.prepareTask(claim).pipe(
+                  Effect.map(
+                    ({ snapshot }) =>
+                      snapshot.revision === preparation.value.snapshot.revision &&
+                      snapshot.stateVersion === preparation.value.snapshot.stateVersion,
+                  ),
+                  Effect.orElseSucceed(() => false),
+                );
+                if (current) sourcesChanged = next;
+              }
               const payload = yield* registered.decodePayload(request.task.payload);
               if (!(yield* admission)) {
                 yield* outbox.cancelFenced(fence);
