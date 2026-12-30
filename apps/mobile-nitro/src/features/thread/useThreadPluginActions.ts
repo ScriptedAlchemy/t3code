@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  pluginScreenEntries,
+  pluginThreadMenuEntries,
   pluginScreenProjectId,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -32,7 +32,7 @@ export function useThreadPluginActions(
     () =>
       environmentId === null
         ? []
-        : pluginScreenEntries(config, placement, { environmentId, projectId }).map(
+        : pluginThreadMenuEntries(config, placement, { environmentId, projectId }).map(
             ({ id, title, target }) => ({
               id,
               title,

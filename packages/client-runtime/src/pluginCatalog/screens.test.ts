@@ -33,6 +33,7 @@ import {
   pluginScreenModelOptions,
   pluginScreenReading,
   pluginSurfaceUsesProjects,
+  pluginThreadMenuEntries,
   submittedScreenParameters,
 } from "./screens.ts";
 
@@ -212,6 +213,28 @@ describe("plugin screen entries", () => {
       placement: "sidebar",
     });
     expect(here!.target).toEqual({ ...all!.target, screenId: "notes", projectId });
+    const withProjectView = {
+      ...config,
+      featurePlugins: [
+        {
+          ...placed,
+          screens: [
+            ...placed.screens,
+            { ...notes, localId: "map", placements: ["sidebar"] as const },
+          ],
+        },
+      ],
+    };
+    expect(
+      pluginThreadMenuEntries(withProjectView, "thread-actions", context).map(({ target }) => [
+        target.screenId,
+        target.placement,
+        target.projectId,
+      ]),
+    ).toEqual([
+      ["notes", "thread-actions", projectId],
+      ["map", "sidebar", projectId],
+    ]);
     expect(pluginScreenForTarget(config, all!.target)?.scope).toBe("environment");
     expect(pluginScreenForTarget(config, here!.target)?.scope).toBe("project");
     const detail = linkedPluginScreen(here!.target, pluginScreenForTarget(config, here!.target)!, {

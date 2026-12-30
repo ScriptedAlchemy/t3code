@@ -260,16 +260,15 @@ export function pluginHostSurface(
 const offeredAt = (screen: PluginScreenDeclaration, placement: PluginScreenPlacement) =>
   !screen.linkOnly && screen.placements?.includes(placement) === true;
 
+interface PluginScreenContext {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+}
+
 export function pluginScreenEntries(
   config: PluginScreenConfig,
   placement: PluginScreenPlacement,
-  {
-    environmentId,
-    projectId,
-  }: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId | null;
-  },
+  { environmentId, projectId }: PluginScreenContext,
 ): ReadonlyArray<PluginScreenEntry> {
   if (
     !config?.featurePlugins ||
@@ -306,6 +305,32 @@ export function pluginScreenEntries(
     }
   }
   return entries;
+}
+
+export function pluginProjectShortcuts(config: PluginScreenConfig, context: PluginScreenContext) {
+  return pluginScreenEntries(config, "sidebar", context).filter(
+    ({ target }) => target.projectId !== undefined,
+  );
+}
+
+/** Phones share one menu for the thread's actions and its project's shortcuts. */
+export function pluginThreadMenuEntries(
+  config: PluginScreenConfig,
+  placement: "thread-actions" | "composer-actions",
+  context: PluginScreenContext,
+) {
+  const actions = pluginScreenEntries(config, placement, context);
+  if (placement === "composer-actions" || context.projectId === null) return actions;
+  return actions.concat(
+    pluginProjectShortcuts(config, context).filter(
+      ({ target }) =>
+        !actions.some(
+          (action) =>
+            action.target.pluginId === target.pluginId &&
+            action.target.screenId === target.screenId,
+        ),
+    ),
+  );
 }
 
 export function pluginScreenForTarget(

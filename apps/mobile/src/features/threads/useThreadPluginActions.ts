@@ -1,6 +1,6 @@
 import { StackActions } from "@react-navigation/native";
 import {
-  pluginScreenEntries,
+  pluginThreadMenuEntries,
   pluginScreenProjectId,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -20,7 +20,7 @@ export function useThreadPluginActions(
   const closeInspectorSheet = use(InspectorSheetContext);
   const project = useProject(scope);
   if (!scope) return [];
-  return pluginScreenEntries(config, placement, {
+  return pluginThreadMenuEntries(config, placement, {
     environmentId: scope.environmentId,
     projectId: pluginScreenProjectId(project, config),
   }).map(({ id, title, target }) => ({
