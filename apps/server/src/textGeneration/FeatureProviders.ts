@@ -1,18 +1,27 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts/settings";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 
 import {
   FeatureGenerationError,
@@ -47,20 +56,29 @@ export interface FeatureProviderDispatch {
   readonly outputSchema: Schema.Codec<unknown, unknown>;
   /** Fails when the task claim or the plugin's admission changed since the call began. */
   readonly assertCurrent: () => Effect.Effect<void, FeatureGenerationError>;
+  readonly isCurrent?: () => boolean;
   /** Run the task's evidence check only at the native transport, after discovery. */
   readonly beforeDispatch?: Effect.Effect<void, FeatureGenerationError>;
   /** T3's own reads of the task and its sources, repeated as the last step before sending. */
   readonly stillAllowed?: Effect.Effect<void, FeatureGenerationError>;
 }
 
+export type RetainDeliveryCheck = (
+  matchesRoute: (settings: Settings) => boolean,
+  check: Effect.Effect<void, FeatureGenerationError>,
+  watch?: (withdraw: () => void) => Effect.Effect<void, never, Scope.Scope>,
+) => Effect.Effect<void>;
+
 export class FeatureProviders extends Context.Service<
   FeatureProviders,
   {
     readonly models: (
       projectId: ProjectId,
+      retainCheck?: (current: () => boolean) => void,
     ) => Effect.Effect<ReadonlyArray<FeatureProviderSelection>, FeatureGenerationError>;
     readonly generate: (
       request: FeatureProviderDispatch,
+      retainCheck?: RetainDeliveryCheck,
     ) => Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>;
     readonly listDispatches: Effect.Success<typeof FeatureProviderDispatches.make>["listForTask"];
   }
@@ -73,6 +91,38 @@ const InstanceNonces = Context.Reference<WeakMap<ProviderInstance, string>>(
 );
 const isProviderModel = Schema.is(FeatureProviderSelection.fields.model);
 const encodeRevisionInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const accountIdentity = ({ auth }: ServerProvider) => [
+  auth.type,
+  auth.email,
+  auth.profileId,
+  auth.workspaceId,
+  auth.endpoint,
+  auth.subscriptionSharing,
+];
+
+const available = (snapshot: ServerProvider, instanceId: ProviderInstance["instanceId"]) =>
+  snapshot.instanceId === instanceId &&
+  snapshot.enabled &&
+  snapshot.installed &&
+  snapshot.auth.status !== "unauthenticated" &&
+  snapshot.status !== "error" &&
+  snapshot.status !== "disabled" &&
+  isProviderAvailable(snapshot) &&
+  isProviderTextGenerationCapable(snapshot);
+
+export const savedRoute = (config: Settings, instanceId: ProviderInstance["instanceId"]) => {
+  const entry = config.providerInstances[instanceId];
+  // Cosmetic fields and the usage-reading answer do not change who pays or how requests route.
+  return (
+    entry && {
+      ...entry,
+      displayName: undefined,
+      accentColor: undefined,
+      usageAccess: undefined,
+    }
+  );
+};
 
 export const make = Effect.gen(function* () {
   const registry = yield* Registry.ProviderInstanceRegistry;
@@ -88,6 +138,27 @@ export const make = Effect.gen(function* () {
   const stale = () => new FeatureGenerationError({ code: "stale", retryable: false });
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
 
+  // A restart can replace an instance without changing settings. A catalog replacement
+  // stops new work even while existing chat sessions keep the old adapter alive.
+  const whileLive = <A, E, R>(instance: ProviderInstance, work: Effect.Effect<A, E, R>) => {
+    const { retired, superseded } = instance.orchestrationAdapter;
+    if (!retired && !superseded) return work;
+    const withdrawn = Effect.fail(stale());
+    return Effect.raceAllFirst([
+      work,
+      ...(retired ? [Effect.andThen(retired, withdrawn)] : []),
+      ...(superseded ? [Effect.andThen(superseded, withdrawn)] : []),
+    ]);
+  };
+
+  const currentSettings = (fallback: Effect.Success<typeof readSettings>) =>
+    Object.hasOwn(settings, "currentSettings") && settings.currentSettings
+      ? settings.currentSettings()
+      : fallback;
+
+  const currentInstances = (snapshot: Effect.Success<typeof readSettings>) =>
+    Object.hasOwn(registry, "currentInstances") ? registry.currentInstances?.(snapshot) : undefined;
+
   const liveInstanceNonce = Effect.fn("FeatureProviders.liveInstanceNonce")(function* (
     instance: ProviderInstance,
   ) {
@@ -102,6 +173,8 @@ export const make = Effect.gen(function* () {
     instance: ProviderInstance,
     projectId: ProjectId,
     config: Effect.Success<typeof readSettings>,
+    deliveryModel?: string,
+    retainCatalog?: (current: () => boolean) => void,
   ) {
     const { instanceId } = instance;
     if (
@@ -111,26 +184,14 @@ export const make = Effect.gen(function* () {
     )
       return [];
     const snapshot = yield* instance.snapshot.getSnapshot;
-    if (
-      snapshot.instanceId !== instanceId ||
-      !snapshot.enabled ||
-      !snapshot.installed ||
-      snapshot.auth.status === "unauthenticated" ||
-      snapshot.status === "error" ||
-      snapshot.status === "disabled" ||
-      !isProviderAvailable(snapshot) ||
-      !isProviderTextGenerationCapable(snapshot)
-    )
+    const { currentSnapshot } = instance.snapshot;
+    if (!available(snapshot, instanceId)) {
+      if (currentSnapshot) retainCatalog?.(() => !available(currentSnapshot(), instanceId));
       return [];
+    }
     const { auth } = snapshot;
     const entry = config.providerInstances[instanceId];
-    // Cosmetic fields and the usage-reading answer do not change who pays or how requests route.
-    const route = entry && {
-      ...entry,
-      displayName: undefined,
-      accentColor: undefined,
-      usageAccess: undefined,
-    };
+    const route = savedRoute(config, instanceId);
     const account = auth.email ?? auth.profileId;
     const saved = entry?.driver === instance.driverKind;
     const pinnedRoute = saved ? instance.textGeneration.featureGenerationRoute : undefined;
@@ -139,48 +200,73 @@ export const make = Effect.gen(function* () {
       : undefined;
     // A saved, pinned route can identify its credentials even when the endpoint reports no account.
     // For unproven routes, an absent account still binds consent to this live instance.
+    const identity = accountIdentity(snapshot);
     const binding = [
       "feature-provider-revision/v1",
       instanceId,
       instance.driverKind,
       route,
-      auth.type,
-      auth.email,
-      auth.profileId,
-      auth.workspaceId,
-      auth.endpoint,
-      auth.subscriptionSharing,
+      ...identity,
       account === undefined && pinnedRoute === undefined && !(saved && routes)
         ? yield* liveInstanceNonce(instance)
         : null,
       ...(pinnedRoute === undefined ? [] : [Redacted.value(pinnedRoute)]),
     ];
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    return yield* Effect.forEach(
-      snapshot.models.filter(
-        ({ slug, supportsTextGeneration }) =>
-          supportsTextGeneration !== false &&
-          isProviderModel(slug) &&
-          instance.textGeneration.supportsFeatureGeneration?.(slug, auth) !== false &&
-          routes?.has(slug) !== false &&
-          !exhaustedUsageWindow(snapshot, now, slug),
-      ),
-      ({ slug }) => {
-        const modelRoute = routes?.get(slug);
-        return encodeRevisionInput([
-          ...binding,
-          slug,
-          ...(modelRoute === undefined ? [] : [Redacted.value(modelRoute)]),
-        ]).pipe(
-          Effect.flatMap(signer.sign),
-          Effect.mapError(unavailable),
-          Effect.map((revision) => ({
-            choice: { instanceId, model: slug, revision } satisfies FeatureProviderSelection,
-            route: modelRoute,
-          })),
+    const supports = (provider: ServerProvider, model: ServerProvider["models"][number]) =>
+      model.supportsTextGeneration !== false &&
+      isProviderModel(model.slug) &&
+      instance.textGeneration.supportsFeatureGeneration?.(model.slug, provider.auth) !== false &&
+      routes?.has(model.slug) !== false;
+    const models = (provider: ServerProvider) =>
+      provider.models.filter(
+        (model) =>
+          supports(provider, model) &&
+          // A paid answer can itself exhaust the usage window.
+          (deliveryModel === undefined
+            ? !exhaustedUsageWindow(provider, now, model.slug)
+            : model.slug === deliveryModel),
+      );
+    const offered = models(snapshot);
+    // A provider can publish a new account or model catalog on the same instance
+    // while the task's final claim read is suspended.
+    const matches = (live: ServerProvider) =>
+      available(live, instanceId) && Equal.equals(identity, accountIdentity(live));
+    if (currentSnapshot)
+      retainCatalog?.(() => {
+        const live = currentSnapshot();
+        if (!matches(live)) return false;
+        const current = models(live);
+        return (
+          current.length === offered.length &&
+          current.every(({ slug }, index) => slug === offered[index]?.slug)
         );
-      },
-    );
+      });
+    return yield* Effect.forEach(offered, ({ slug }) => {
+      const modelRoute = routes?.get(slug);
+      const accepts = (live: ServerProvider) =>
+        matches(live) && live.models.some((model) => model.slug === slug && supports(live, model));
+      return encodeRevisionInput([
+        ...binding,
+        slug,
+        ...(modelRoute === undefined ? [] : [Redacted.value(modelRoute)]),
+      ]).pipe(
+        Effect.flatMap(signer.sign),
+        Effect.mapError(unavailable),
+        Effect.map((revision) => ({
+          choice: { instanceId, model: slug, revision } satisfies FeatureProviderSelection,
+          route: modelRoute,
+          accepts,
+          current: (phase: "dispatch" | "delivery") => {
+            if (!currentSnapshot) return true;
+            const live = currentSnapshot();
+            return (
+              accepts(live) && (phase === "delivery" || !exhaustedUsageWindow(live, now, slug))
+            );
+          },
+        })),
+      );
+    });
   });
 
   const choiceFor = Effect.fn("FeatureProviders.choiceFor")(function* (
@@ -188,26 +274,26 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     model: string,
   ) {
-    const offered = yield* eligible(instance, projectId, yield* readSettings);
-    return offered.find(({ choice }) => choice.model === model);
+    const config = yield* readSettings;
+    if (currentInstances(config)?.includes(instance) === false) return yield* stale();
+    const offered = yield* eligible(instance, projectId, config);
+    const selected = offered.find(({ choice }) => choice.model === model);
+    return selected && { ...selected, saved: savedRoute(config, instance.instanceId) };
   });
 
   const dispatch = Effect.fn("FeatureProviders.dispatch")(function* (
+    instance: ProviderInstance,
     request: FeatureProviderDispatch,
+    retainCheck?: RetainDeliveryCheck,
   ) {
     const { claim, modelSelection, revision, prompt, outputSchema, assertCurrent } = request;
     const { projectId } = claim.scope;
-    const instance = yield* registry.getInstance(modelSelection.instanceId);
-    const generateFeature = instance?.textGeneration.generateFeature;
-    if (!instance || instance.instanceId !== modelSelection.instanceId || !generateFeature)
-      return yield* unsupported();
+    const generateFeature = instance.textGeneration.generateFeature;
+    if (!generateFeature) return yield* unsupported();
     const offered = yield* choiceFor(instance, projectId, modelSelection.model);
     if (!offered) return yield* unsupported();
     const { choice, route } = offered;
     if (choice.revision !== revision) return yield* stale();
-    const cwd = yield* fs
-      .makeTempDirectoryScoped({ prefix: "t3-feature-" })
-      .pipe(Effect.mapError(unavailable));
     // Runs immediately before the paid call: the account, config, model and admission must
     // all still match the user's consent, on the same live instance.
     const preflight = Effect.gen(function* () {
@@ -217,9 +303,36 @@ export const make = Effect.gen(function* () {
       if ((yield* registry.getInstance(modelSelection.instanceId)) !== instance)
         return yield* unavailable();
     });
-    return yield* dispatches.run(claim, choice, preflight, (gate) =>
+    const matchesRoute = (config: Effect.Success<typeof readSettings>) =>
+      resolveProjectProviderInstanceEnabled(config, projectId, choice.instanceId) &&
+      Equal.equals(savedRoute(config, choice.instanceId), offered.saved) &&
+      currentInstances(config)?.includes(instance) !== false;
+    const watch = instance.snapshot.watchForWithdrawal;
+    if (retainCheck)
+      yield* retainCheck(
+        (config) => matchesRoute(config) && offered.current("delivery"),
+        Effect.gen(function* () {
+          const config = yield* readSettings;
+          if (!matchesRoute(config)) return yield* stale();
+          const [current] = yield* whileLive(
+            instance,
+            eligible(instance, projectId, config, choice.model),
+          );
+          if (
+            current?.choice.revision !== revision ||
+            (yield* registry.getInstance(choice.instanceId)) !== instance
+          )
+            return yield* stale();
+        }),
+        watch && ((withdraw) => watch(offered.accepts, withdraw)),
+      );
+    const cwd = yield* fs
+      .makeTempDirectoryScoped({ prefix: "t3-feature-" })
+      .pipe(Effect.mapError(unavailable));
+    return yield* dispatches.run(claim, choice, preflight, (gate, isDispatchCurrent) =>
       generateFeature({
         cwd,
+        isDispatchCurrent,
         modelSelection: { instanceId: choice.instanceId, model: choice.model },
         prompt,
         outputSchema,
@@ -228,6 +341,19 @@ export const make = Effect.gen(function* () {
           preflight.pipe(Effect.andThen(request.beforeDispatch ?? Effect.void)),
           // The account can change while the plugin reads storage or the ledger writes.
           (request.stillAllowed ?? Effect.void).pipe(Effect.andThen(preflight)),
+          (config) =>
+            !resolveProjectProviderInstanceEnabled(config, projectId, choice.instanceId) ||
+            !Equal.equals(savedRoute(config, choice.instanceId), offered.saved)
+              ? Effect.fail(stale())
+              : registry
+                  .getInstance(choice.instanceId)
+                  .pipe(
+                    Effect.flatMap((live) =>
+                      live === instance ? Effect.void : Effect.fail(unavailable()),
+                    ),
+                  ),
+          (config) =>
+            request.isCurrent?.() !== false && matchesRoute(config) && offered.current("dispatch"),
         ).pipe(
           Effect.mapError(
             (cause) =>
@@ -244,21 +370,55 @@ export const make = Effect.gen(function* () {
 
   return FeatureProviders.of({
     listDispatches: dispatches.listForTask,
-    models: Effect.fn("FeatureProviders.models")(function* (projectId) {
+    models: Effect.fn("FeatureProviders.models")(function* (
+      projectId: ProjectId,
+      retainCheck?: (current: () => boolean) => void,
+    ) {
       const config = yield* readSettings;
-      const instances = yield* registry.listInstances;
-      return (yield* Effect.forEach(instances, (instance) => {
-        const offered = eligible(instance, projectId, config);
+      const instances = currentInstances(config) ?? (yield* registry.listInstances);
+      const choices = yield* Effect.forEach(instances, (instance) => {
+        const offered = eligible(instance, projectId, config, undefined, retainCheck);
         // One provider's unreadable routes must not hide every other provider.
-        return instance.textGeneration.featureGenerationRoutes
-          ? offered.pipe(Effect.orElseSucceed(() => []))
-          : offered;
-      }))
-        .flat()
-        .map(({ choice }) => choice);
+        return whileLive(
+          instance,
+          instance.textGeneration.featureGenerationRoutes
+            ? offered.pipe(Effect.orElseSucceed(() => []))
+            : offered,
+        );
+      });
+      const current = yield* readSettings;
+      const live = currentInstances(current) ?? (yield* registry.listInstances);
+      const matches = (snapshot: typeof config, providers: typeof instances) =>
+        instances.length === providers.length &&
+        instances.every(
+          (instance, index) =>
+            instance === providers[index] &&
+            Equal.equals(
+              savedRoute(config, instance.instanceId),
+              savedRoute(snapshot, instance.instanceId),
+            ) &&
+            resolveProjectProviderInstanceEnabled(config, projectId, instance.instanceId) ===
+              resolveProjectProviderInstanceEnabled(snapshot, projectId, instance.instanceId),
+        );
+      if (!matches(current, live)) return yield* stale();
+      retainCheck?.(() => {
+        const snapshot = currentSettings(current);
+        return snapshot !== undefined && matches(snapshot, currentInstances(snapshot) ?? live);
+      });
+      return choices.flat().map(({ choice }) => choice);
     }),
-    generate: Effect.fn("FeatureProviders.generate")((request: FeatureProviderDispatch) =>
-      gate.execute(request.modelSelection.instanceId, Effect.scoped(dispatch(request))),
+    generate: Effect.fn("FeatureProviders.generate")(
+      (request: FeatureProviderDispatch, retainCheck?: RetainDeliveryCheck) =>
+        gate.execute(
+          request.modelSelection.instanceId,
+          Effect.gen(function* () {
+            const { instanceId } = request.modelSelection;
+            const instance = yield* registry.getInstance(instanceId);
+            if (!instance || instance.instanceId !== instanceId) return yield* unsupported();
+            const work = Effect.scoped(dispatch(instance, request, retainCheck));
+            return yield* whileLive(instance, work);
+          }),
+        ),
     ),
   });
 });

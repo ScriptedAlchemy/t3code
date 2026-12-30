@@ -54,12 +54,13 @@ export const dependencies = (
   root: string,
   providers: ReadonlyArray<ServerProvider>,
   settingsLayer: ReturnType<typeof ServerSettings.layerTest>,
+  beforeProviders = Effect.void,
 ) =>
   Layer.mergeAll(
     ServerConfig.layerTest(root, root),
     settingsLayer,
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed(providers),
+      getProviders: Effect.as(beforeProviders, providers),
     }),
     Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
       list: () => Effect.succeed(providers.map((provider) => provider.instanceId)),
@@ -166,6 +167,7 @@ const makePlugin = Effect.fn("SkillPacksTest.makePlugin")(function* (files: Map<
 export const makeFixture = Effect.fn("SkillPacksTest.makeFixture")(function* (
   providers: ReadonlyArray<ServerProvider> = [],
   settingsLayer: ReturnType<typeof ServerSettings.layerTest> = ServerSettings.layerTest(),
+  beforeProviders = Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -191,7 +193,7 @@ export const makeFixture = Effect.fn("SkillPacksTest.makeFixture")(function* (
         bind: () => Effect.void,
       }),
     ),
-    Layer.provide(dependencies(root, providers, settingsLayer)),
+    Layer.provide(dependencies(root, providers, settingsLayer, beforeProviders)),
   );
   return { layer, settingsLayer, plugin, stateDir: path.join(root, "userdata") };
 });

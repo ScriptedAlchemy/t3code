@@ -2,6 +2,7 @@ import type { ProviderUsageLimitsUpdate } from "@t3tools/contracts/providerUsage
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { ProviderMaintenanceCapabilities } from "./maintenance.ts";
 
@@ -21,6 +22,13 @@ export interface ManagedServerProvider {
     readonly fresh?: boolean;
   }) => Effect.Effect<ProviderMaintenanceCapabilities>;
   readonly getSnapshot: Effect.Effect<ServerProvider>;
+  /** The same cached snapshot for a final synchronous check before handing off a prompt. */
+  readonly currentSnapshot?: () => ServerProvider;
+  /** Check every cached snapshot, even when enrichment delays publication to streamChanges. */
+  readonly watchForWithdrawal?: (
+    accepts: (snapshot: ServerProvider) => boolean,
+    withdraw: () => void,
+  ) => Effect.Effect<void, never, Scope.Scope>;
   /** True while getSnapshot still returns the placeholder from before the first completed check. */
   readonly isAwaitingFirstCheck?: Effect.Effect<boolean>;
   readonly refresh: Effect.Effect<ServerProvider>;

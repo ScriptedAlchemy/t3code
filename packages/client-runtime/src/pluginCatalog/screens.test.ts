@@ -32,6 +32,7 @@ import {
   pluginScreenForTarget,
   pluginScreenModelOptions,
   pluginScreenReading,
+  pluginScreenRecordKey,
   pluginSurfaceUsesProjects,
   pluginThreadMenuEntries,
   submittedScreenParameters,
@@ -510,6 +511,7 @@ it("runs only a command that fits the screen", () => {
       ProjectId.make("project"),
       { kind: "command", label: "Run", domainId: "notes", commandId },
       { id: "one" },
+      pluginScreenRecordKey(EnvironmentId.make("env"), screens[0]!, null, { id: "one" }),
     );
   expect(changeOf("everywhere")).toMatchObject({
     command: { localId: "everywhere", confirm: command.confirm },

@@ -252,7 +252,9 @@ describe("DomainStore mutable migrations", () => {
         ],
         TotalState,
       );
+      const changed = yield* store.watchTaskSources(identity);
       yield* store.prepare(identity, v2);
+      expect(Deferred.isDoneUnsafe(changed)).toBe(true);
       expect(yield* store.inspect(identity)).toMatchObject({
         stateVersion: 2,
         revision: 3,
@@ -284,7 +286,7 @@ describe("DomainStore mutable migrations", () => {
       expect((yield* store.snapshot(identity, versionedDomain(1)).pipe(Effect.flip)).reason).toBe(
         "incompatible",
       );
-    }).pipe(Effect.provide(hostLayer)),
+    }).pipe(Effect.provide(hostLayer), Effect.scoped),
   );
 
   it.effect("leaves a missing aggregate alone and refuses orphaned history", () =>
@@ -575,8 +577,10 @@ describe("DomainStore thread lifecycle", () => {
       yield* insertTask("c-done", identity.scope.threadId, "succeeded");
       yield* insertTask("d-other", otherThread, "pending");
 
+      const changed = yield* store.watchTaskSources(identity);
       // Archive: only this thread's own relations end.
       const archived = yield* sql.withTransaction(store.cancelThreadWork(identity.scope.threadId));
+      expect(Deferred.isDoneUnsafe(changed)).toBe(false);
       expect([...archived].sort()).toEqual(["a-pending", "b-running"]);
       expect(yield* statuses).toEqual({
         "a-pending": "cancelled",
@@ -612,7 +616,7 @@ describe("DomainStore thread lifecycle", () => {
       expect((yield* store.inspect(replace))?.relations).toEqual([
         { localId: "related", targetThreadId: "thread:related:2" },
       ]);
-    }).pipe(Effect.provide(hostLayer)),
+    }).pipe(Effect.provide(hostLayer), Effect.scoped),
   );
 
   it.effect("cancels only owned work that matches the command's key and root", () =>
@@ -810,7 +814,24 @@ describe("DomainStore derived-state resets", () => {
         ),
       );
 
-      yield* sql.withTransaction(store.persist(plainWrite(1, { resets: [reset(7)] }), 0));
+      const watch = (threadId: ThreadId) =>
+        store.watchTaskSources({
+          ...identity,
+          scope: { ...identity.scope, threadId },
+          sources: [{ domainId: derivedId, stateVersion: 1, revision: 1 }],
+        });
+      const changed = yield* watch(stale);
+      const unchanged = yield* watch(fresh);
+      const released = yield* Effect.scoped(watch(stale));
+      const persist = store.persist(plainWrite(1, { resets: [reset(7)] }), 0);
+      yield* sql
+        .withTransaction(persist.pipe(Effect.andThen(Effect.fail("rollback"))))
+        .pipe(Effect.flip);
+      expect(Deferred.isDoneUnsafe(changed)).toBe(false);
+      yield* sql.withTransaction(persist);
+      expect(Deferred.isDoneUnsafe(changed)).toBe(true);
+      expect(Deferred.isDoneUnsafe(unchanged)).toBe(false);
+      expect(Deferred.isDoneUnsafe(released)).toBe(false);
       const read = (threadId: ThreadId, projectId = identity.scope.projectId) =>
         store.inspect({
           ...identity,
@@ -826,7 +847,7 @@ describe("DomainStore derived-state resets", () => {
         revision: 1,
         state: { text: "summary of 7" },
       });
-    }).pipe(Effect.provide(hostLayer)),
+    }).pipe(Effect.provide(hostLayer), Effect.scoped),
   );
 
   it.effect("refuses a reset over aggregates it cannot interpret and rolls back the command", () =>

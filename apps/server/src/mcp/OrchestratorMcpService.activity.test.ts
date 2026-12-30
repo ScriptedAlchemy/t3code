@@ -908,6 +908,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         let calls = 0;
         let digest = "073171f7f5e1438ae632cb252bda87d19e1bfab1a0ba309e91bdd645886f24ea";
         const pluginId = "example/summary";
+        let generation = "one";
         yield* host.bind({
           environmentId,
           anyProject: Effect.succeed(projectId),
@@ -918,7 +919,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
               {
                 pluginId,
                 releaseId: "test",
-                generation: "one",
+                get generation() {
+                  return generation;
+                },
                 available: true,
                 hostApiVersion: "1",
                 operations: [
@@ -962,9 +965,26 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           ).toBeUndefined();
         }
         expect(calls).toBe(1);
+        for (const change of ["session", "generation"]) {
+          let checks = 0;
+          const page = yield* service.readThread(
+            {
+              ...makeScope(),
+              isSessionCurrent: Effect.sync(() => {
+                if (++checks < 3) return true;
+                if (change === "generation") generation = "two";
+                return change !== "session";
+              }),
+            },
+            input,
+          );
+          expect(checks).toBe(3);
+          expect(page.summaries).toBeUndefined();
+          expect(page.items).toEqual(original.items);
+        }
         digest = "0".repeat(64);
         expect((yield* read()).summaries).toBeUndefined();
-        expect(calls).toBe(2);
+        expect(calls).toBe(4);
       }).pipe(
         Effect.provide(
           layerService({

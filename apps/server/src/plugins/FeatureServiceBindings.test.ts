@@ -11,6 +11,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import {
@@ -41,6 +42,8 @@ const prepare = Effect.fn("test.prepareService")(function* () {
   const scope = yield* Scope.fork(yield* Effect.scope);
   const activations = new Map<string, ServiceProvider>();
   let admitted = true;
+  const callerId = yield* Effect.fiberId;
+  let revokeAtJoin = false;
   const implementation = implementFeatureService({
     localId: "lookup",
     definition: defineFeatureService({
@@ -65,6 +68,7 @@ const prepare = Effect.fn("test.prepareService")(function* () {
               pluginId: provider,
               consumerPluginId: consumer,
             });
+            if (key.startsWith("join")) revokeAtJoin = true;
             if (key.startsWith("revoke")) {
               yield* Effect.addFinalizer(() =>
                 Effect.sync(() => {
@@ -94,7 +98,7 @@ const prepare = Effect.fn("test.prepareService")(function* () {
       pluginId,
       environmentId,
       activations,
-      isCurrent: () => admitted,
+      isCurrent: () => admitted && !(revokeAtJoin && Fiber.getCurrent()?.id === callerId),
       bindings: plan.plugins.find((entry) => entry.pluginId === pluginId)!.services,
     });
   const services = bind(consumer);
@@ -170,12 +174,14 @@ describe("Node feature services", () => {
       });
     }).pipe(Effect.scoped),
   );
-  it.effect.each(["revoke", "revoke-error"])("withholds %s after cleanup revokes access", (key) =>
-    Effect.gen(function* () {
-      const { refusal } = yield* prepare();
-      const rejected = yield* refusal(key);
-      expect(rejected.reason).toBe("unavailable");
-      expect(rejected.encodedError).toBeUndefined();
-    }).pipe(Effect.scoped),
+  it.effect.each(["revoke", "revoke-error", "join", "join-error"])(
+    "withholds %s after access is revoked",
+    (key) =>
+      Effect.gen(function* () {
+        const { refusal } = yield* prepare();
+        const rejected = yield* refusal(key);
+        expect(rejected.reason).toBe("unavailable");
+        expect(rejected.encodedError).toBeUndefined();
+      }).pipe(Effect.scoped),
   );
 });

@@ -12,6 +12,7 @@ import type { FeatureProviderSelection } from "@t3tools/plugin-api/feature-gener
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -51,6 +52,7 @@ export const claim: FeatureTaskClaim = {
   taskId: "generation-task",
   commandId: "generation-command",
   workerId: "generation-worker",
+  claimId: "generation-claim",
   attempt: 1,
   pluginId: "generation-plugin",
   domainId: "generation-domain",
@@ -209,7 +211,7 @@ export const layer = ({
               featureRunner: (id) =>
                 Effect.succeed(
                   id === GENERATOR_ID
-                    ? Object.assign(run, { checkConfig: Effect.void })
+                    ? Object.assign(run, { checkConfig: Effect.void, matchesConfig: () => true })
                     : undefined,
                 ),
             }),
@@ -235,8 +237,10 @@ export const layer = ({
 export const layerTransport = ({
   native = () => Effect.die("Unexpected native request"),
   http = Effect.die("Unexpected HTTP request"),
+  httpClient,
   account = Effect.succeed("fixture@example.invalid"),
   replaced = () => false,
+  lifecycle,
   provider,
   route,
   routes,
@@ -248,14 +252,18 @@ export const layerTransport = ({
     getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),
   }),
   settings = ENABLED,
+  readSecrets,
+  onSettingsRead = (snapshot) => snapshot,
   source = {},
   sql,
 }: {
   readonly native?: (input: FeatureGenerationInput) => Effect.Effect<unknown, TextGenerationError>;
   readonly http?: Effect.Effect<Response>;
-  readonly account?: Effect.Effect<string | undefined>;
+  readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
+  readonly account?: Effect.Effect<string | undefined> | (() => string | undefined);
   /** Swaps in a new live instance with the same ID, as a restart or account switch does. */
   readonly replaced?: () => boolean;
+  readonly lifecycle?: Pick<ProviderInstance["orchestrationAdapter"], "retired" | "superseded">;
   readonly provider?: ProviderInstance;
   readonly route?: { readonly endpoint: string; readonly credential: string };
   readonly routes?: ProviderInstance["textGeneration"]["featureGenerationRoutes"];
@@ -264,27 +272,30 @@ export const layerTransport = ({
   readonly onHttpBody?: (body: string) => void;
   readonly projection?: ProjectionStore.ProjectionStoreV2["Service"];
   readonly secretStore?: Layer.Layer<ServerSecretStore.ServerSecretStore>;
+  readonly onSettingsRead?: (
+    snapshot: Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettings"]>,
+  ) => Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettings"]>;
   readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
+  readonly readSecrets?: SecretResolver.SecretResolver["Service"]["read"];
   readonly source?: SourceOptions;
   readonly sql?: SqlClient.SqlClient;
 }) => {
   const driver = provider?.driverKind ?? ProviderDriverKind.make("fixture");
-  const snapshot = account.pipe(
-    Effect.map((email) => ({
-      instanceId: PROVIDER_ID,
-      driver,
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready" as const,
-      auth: { status: "authenticated" as const, ...(email !== undefined && { email }) },
-      checkedAt: "2026-06-10T00:00:00.000Z",
-      models: [
-        { slug: PROVIDER_CHOICE.model, name: "Fixture", isCustom: false, capabilities: null },
-      ],
-      slashCommands: [],
-      skills: [],
-    })),
+  const snapshotFor = (email: string | undefined) => ({
+    instanceId: PROVIDER_ID,
+    driver,
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready" as const,
+    auth: { status: "authenticated" as const, ...(email !== undefined && { email }) },
+    checkedAt: "2026-06-10T00:00:00.000Z",
+    models: [{ slug: PROVIDER_CHOICE.model, name: "Fixture", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  });
+  const snapshot = (typeof account === "function" ? Effect.sync(account) : account).pipe(
+    Effect.map(snapshotFor),
   );
   const instance: ProviderInstance = provider ?? {
     instanceId: PROVIDER_ID,
@@ -294,12 +305,13 @@ export const layerTransport = ({
     continuationIdentity: { driverKind: driver, continuationKey: "fixture" },
     snapshot: {
       getSnapshot: snapshot,
+      ...(typeof account === "function" && { currentSnapshot: () => snapshotFor(account()) }),
       refresh: snapshot,
       streamChanges: Stream.empty,
       applyUsageLimits: () => Effect.void,
       resolveMaintenance: () => Effect.die("Unexpected maintenance"),
     },
-    orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+    orchestrationAdapter: (lifecycle ?? {}) as ProviderInstance["orchestrationAdapter"],
     textGeneration: {
       ...TextGenerationOperations.fromRunner("fixture", () => Effect.die("Unexpected fallback")),
       generateFeature: native,
@@ -307,13 +319,25 @@ export const layerTransport = ({
       ...(routes && { featureGenerationRoutes: routes }),
     },
   };
-  const replacement = { ...instance };
-  const live = Effect.sync(() => (replaced() ? replacement : instance));
+  const replacement = {
+    ...instance,
+    orchestrationAdapter: {
+      ...instance.orchestrationAdapter,
+      retired: Effect.never,
+      superseded: Effect.never,
+    },
+  };
+  const current = () => (replaced() ? replacement : instance);
+  const live = Effect.sync(current);
   return GenerationPort.layer.pipe(
     Layer.provideMerge(
       Layer.merge(
         Layer.effect(FeatureProviders.FeatureProviders, FeatureProviders.make),
-        TextGenerators.layer,
+        readSecrets
+          ? Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
+              Layer.provide(Layer.mock(SecretResolver.SecretResolver)({ read: readSecrets })),
+            )
+          : TextGenerators.layer,
       ),
     ),
     Layer.provide(
@@ -324,22 +348,32 @@ export const layerTransport = ({
         secretStore,
         ProviderInstallationGate.layer,
         Layer.mock(Registry.ProviderInstanceRegistry)({
+          currentInstances: () => [current()],
           listInstances: Effect.map(live, (instance) => [instance]),
           getInstance: (id) => (id === PROVIDER_ID ? live : Effect.undefined),
         }),
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) => {
-            if (request.body._tag === "Uint8Array") {
-              onHttpBody(new TextDecoder().decode(request.body.body));
-            }
-            return http.pipe(
-              Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
-            );
-          }),
-        ),
+        httpClient ??
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              if (request.body._tag === "Uint8Array") {
+                onHttpBody(new TextDecoder().decode(request.body.body));
+              }
+              return http.pipe(
+                Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+              );
+            }),
+          ),
       ),
     ),
+    Layer.updateService(ServerSettings.ServerSettingsService, (service) => ({
+      ...service,
+      getSettings: Effect.map(service.getSettings, onSettingsRead),
+      currentSettings: () => {
+        const current = service.currentSettings?.();
+        return current && onSettingsRead(current);
+      },
+    })),
     Layer.provideMerge(
       ServerSettings.layerTest({
         ...settings,
@@ -350,6 +384,7 @@ export const layerTransport = ({
           [GENERATOR_ID]: {
             kind,
             baseUrl: "https://fixture.invalid/v1",
+            ...settings.textGenerators?.[GENERATOR_ID],
             ...(featureInstructions === undefined ? {} : { featureInstructions }),
           },
         },

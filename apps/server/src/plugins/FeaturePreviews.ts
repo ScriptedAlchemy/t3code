@@ -490,7 +490,7 @@ const make = Effect.gen(function* () {
   const register = Effect.fn("FeaturePreviews.register")(function* (input: Registration) {
     const key = keyOf(input.pluginId, input.implementation.declaration.localId);
     if (registrations.has(key)) return yield* new PluginPreviewError({ code: "invalid-input" });
-    const registration = Object.freeze(input);
+    const registration = Object.freeze({ ...input });
     registrations.set(key, registration);
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
@@ -733,10 +733,11 @@ const make = Effect.gen(function* () {
     for (const threadId of threads) yield* stopSessions(threadId, false, "peekaboo");
   });
   const readiness = Effect.fn("FeaturePreviews.readiness")(function* (pluginId: string) {
-    const read = [...registrations.values()].find(
-      (registration) => registration.pluginId === pluginId && registration.isCurrent(),
-    )?.implementation.readiness;
-    if (read === undefined)
+    const registration = [...registrations.values()].find(
+      (candidate) => candidate.pluginId === pluginId && candidate.isCurrent(),
+    );
+    const read = registration?.implementation.readiness;
+    if (!registration || read === undefined)
       return yield* new PluginPreviewError({
         code: "unavailable",
         ...(pluginId === PEEKABOO_PLUGIN_ID && {
@@ -744,7 +745,7 @@ const make = Effect.gen(function* () {
         }),
       });
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external adapter's errors and value are normalized here.
-    return yield* Effect.suspend(() => read).pipe(
+    const result = yield* Effect.suspend(() => read).pipe(
       Effect.timeoutOrElse({
         duration: 10_000,
         orElse: () =>
@@ -762,6 +763,10 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    const key = keyOf(pluginId, registration.implementation.declaration.localId);
+    if (!registration.isCurrent() || registrations.get(key) !== registration)
+      return yield* new PluginPreviewError({ code: "unavailable" });
+    return result;
   });
   return FeaturePreviews.of({
     register,

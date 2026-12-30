@@ -99,6 +99,12 @@ const HostedFeaturePluginRelease = Schema.Struct({
 const FeatureToolMetadata = {
   localId: PluginOperationDeclaration.fields.localId.check(Schema.isMaxLength(32)),
   title: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(128)),
+  /** Optional vocabulary for the host's tool search. Never an invocation alias or a grant. */
+  searchTerms: Schema.optionalKey(
+    Schema.NonEmptyArray(
+      Schema.String.check(Schema.isTrimmed(), Schema.isBetweenLength(1, 64)),
+    ).check(Schema.isMaxLength(12)),
+  ),
   description: Schema.String.check(
     Schema.isNonEmpty(),
     Schema.isTrimmed(),

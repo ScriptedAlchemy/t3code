@@ -3615,6 +3615,8 @@
   "1c41c22617f25cf8": "T3 Code oublie aussi ce que vous l’avez autorisé à faire. Les données qu’il a enregistrées sont conservées.",
   "40a88370dc955bd5": "La connexion a été interrompue. Après la reconnexion, vérifiez le plugin avant de réessayer.",
   "447348d01794390d": ["Saisissez un nombre pour ", ["setting"], "."],
+  "a8a200962225965c": "Outils d’agent déclarés",
+  "dbe5da992adadfa8": "Étend un outil natif",
   "7f0b22facfcc1416": "Cette extension n’est pas en cours d’exécution. Réessayez.",
   "cdf620ec6913ba5c": "Cette connexion ne peut pas lire les données de cette extension.",
   "9385f3c43272e00d": "Cet écran n’est pas disponible ici.",

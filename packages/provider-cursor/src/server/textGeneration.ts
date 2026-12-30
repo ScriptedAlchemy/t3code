@@ -54,16 +54,50 @@ function cursorSdkResultDetail(result: RunResult): string {
   }
 }
 
+const acquireTextStore = <E>(
+  sdk: CursorSdk.CursorSdk["Service"],
+  cwd: string,
+  stateRoot: string,
+  openError: (cause: unknown) => E,
+  disposeError?: (cause: unknown) => E,
+) =>
+  Effect.acquireRelease(
+    Effect.tryPromise({
+      try: (signal) => {
+        const opening = sdk
+          .loadSqlite()
+          .SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot });
+        // SQLite has no abort hook. If interrupted before ownership transfers to the scope,
+        // release a late handle without holding withdrawal open.
+        signal.addEventListener(
+          "abort",
+          () => {
+            void opening.then((store) => store.dispose()).catch(() => undefined);
+          },
+          { once: true },
+        );
+        return opening;
+      },
+      catch: openError,
+    }),
+    (store) =>
+      Effect.tryPromise({
+        try: () => store.dispose(),
+        catch: (cause) => disposeError?.(cause),
+      }).pipe(Effect.timeout("5 seconds"), Effect.ignore(disposeError ? { log: true } : undefined)),
+    { interruptible: true },
+  );
+
 const runCursorTextGenerationWithStore = <E>(input: {
   readonly Agent: ReturnType<CursorSdk.CursorSdk["Service"]["load"]>["Agent"];
   readonly store: NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
-  readonly prompt: string;
+  readonly prompt: Effect.Effect<string, E>;
   readonly apiKey: string;
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly blind?: boolean | undefined;
   readonly evaluating?: boolean | undefined;
-  readonly beforeSend?: Effect.Effect<void, E> | undefined;
+  readonly isDispatchCurrent?: (() => boolean) | undefined;
   readonly mapError: (
     step: "create" | "dispose" | "send" | "cancel" | "wait" | "stream" | "toolWork",
     cause: unknown,
@@ -121,21 +155,39 @@ const runCursorTextGenerationWithStore = <E>(input: {
         ),
       { interruptible: true },
     );
-    if (input.beforeSend !== undefined) yield* input.beforeSend;
-    const run = yield* Effect.tryPromise({
-      try: (signal) => agent.send(input.prompt, { signal }),
-      catch: (cause) => input.mapError("send", cause),
-    });
-    yield* Effect.addFinalizer(() =>
-      run.status === "running"
-        ? Effect.tryPromise({
-            try: () => run.cancel(),
-            catch: (cause) => input.mapError("cancel", cause),
-          }).pipe(
-            Effect.timeout("5 seconds"),
-            Effect.ignore(input.logDisposeErrors ? { log: true } : undefined),
-          )
-        : Effect.void,
+    const prompt = yield* input.prompt;
+    const run = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: (signal) => {
+          if (input.isDispatchCurrent?.() === false) {
+            throw new Error("Cursor dispatch is no longer current.");
+          }
+          const sending = agent.send(prompt, { signal });
+          // The SDK can return a running handle after interruption, before the scope owns it.
+          signal.addEventListener(
+            "abort",
+            () => {
+              void sending
+                .then((run) => (run.status === "running" ? run.cancel() : undefined))
+                .catch(() => undefined);
+            },
+            { once: true },
+          );
+          return sending;
+        },
+        catch: (cause) => input.mapError("send", cause),
+      }),
+      (run) =>
+        run.status === "running"
+          ? Effect.tryPromise({
+              try: () => run.cancel(),
+              catch: (cause) => input.mapError("cancel", cause),
+            }).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.ignore(input.logDisposeErrors ? { log: true } : undefined),
+            )
+          : Effect.void,
+      { interruptible: true },
     );
     if (input.blind) {
       const attemptedToolWork = new Error(
@@ -178,8 +230,9 @@ const runCursorTextGenerationWithStore = <E>(input: {
 
 export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.runInProcess")(
   function* (
-    input: CursorAgentSdk.CursorAgentSdkTextGenerateInput,
-    beforeSend?: Effect.Effect<void, CursorAgentSdk.CursorAgentSdkRunnerError>,
+    input: Omit<CursorAgentSdk.CursorAgentSdkTextGenerateInput, "prompt">,
+    prompt: Effect.Effect<string>,
+    isDispatchCurrent: () => boolean,
   ) {
     const sdk = yield* CursorSdk.CursorSdk;
     const { Agent } = yield* Effect.try({
@@ -187,32 +240,23 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
       catch: (cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "textGenerate.load", cause }),
     });
-    const store = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () =>
-          sdk.loadSqlite().SqliteLocalAgentStore.open({
-            workspaceRef: input.cwd,
-            stateRoot: input.stateRoot,
-          }),
-        catch: (cause) =>
-          new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "textGenerate.store", cause }),
-      }),
-      (opened) =>
-        Effect.tryPromise({
-          try: () => opened.dispose(),
-          catch: () => undefined,
-        }).pipe(Effect.ignore),
+    const store = yield* acquireTextStore(
+      sdk,
+      input.cwd,
+      input.stateRoot,
+      (cause) =>
+        new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "textGenerate.store", cause }),
     );
     return yield* runCursorTextGenerationWithStore({
       Agent,
       store: Object.assign(store, { persistRunEvents: false }),
-      prompt: input.prompt,
+      prompt,
       apiKey: input.apiKey,
       model: input.model,
       cwd: input.cwd,
       blind: input.blind,
       evaluating: input.evaluating,
-      beforeSend,
+      isDispatchCurrent,
       mapError: (step, cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: `textGenerate.${step}`, cause }),
     });
@@ -306,6 +350,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           stateRoot,
           blind: evaluating,
           evaluating,
+          isDispatchCurrent: input.isDispatchCurrent,
           beforeDispatch: beforeDispatch?.pipe(
             Effect.mapError(
               (cause) =>
@@ -327,17 +372,12 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           try: sdk.load,
           catch: sdkFailure("Cursor SDK could not be loaded."),
         });
-        const store = yield* Effect.acquireRelease(
-          Effect.tryPromise({
-            try: () =>
-              sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot }),
-            catch: sdkFailure("Cursor SDK agent store could not be opened."),
-          }),
-          (store) =>
-            Effect.tryPromise({
-              try: () => store.dispose(),
-              catch: sdkFailure("Cursor SDK agent store could not be disposed."),
-            }).pipe(Effect.ignore({ log: true })),
+        const store = yield* acquireTextStore(
+          sdk,
+          cwd,
+          stateRoot,
+          sdkFailure("Cursor SDK agent store could not be opened."),
+          sdkFailure("Cursor SDK agent store could not be disposed."),
         );
         const textGenerationErrorDetail = {
           create: "Cursor SDK agent could not be created.",
@@ -351,13 +391,13 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         executePrompt = runCursorTextGenerationWithStore({
           Agent,
           store: Object.assign(store, { persistRunEvents: false }),
-          prompt,
+          prompt: beforeDispatch ? Effect.as(beforeDispatch, prompt) : Effect.succeed(prompt),
           apiKey,
           model: resolvedModel,
           cwd,
           blind: evaluating,
           evaluating,
-          beforeSend: beforeDispatch,
+          isDispatchCurrent: input.isDispatchCurrent,
           mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
           logDisposeErrors: true,
         });

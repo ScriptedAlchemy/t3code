@@ -179,7 +179,7 @@ function compose(
       },
       isCurrent: isCurrent ?? (() => true),
       open: () => true,
-      back: () => {},
+      back: () => close(),
     });
     const close = () => {
       for (const listener of closing) listener();

@@ -196,7 +196,7 @@ export function bindFeatureServices(input: {
           const current = Effect.gen(function* () {
             if (!isCurrent()) return false;
             if (worker !== undefined && !(yield* worker.isCurrent)) return false;
-            return isCurrent();
+            return worker?.scope.state._tag !== "Closed" && isCurrent();
           }).pipe(serviceFailure("unavailable"));
           if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
           if (
@@ -302,12 +302,18 @@ export function bindFeatureServices(input: {
             Fiber.join,
             Fiber.interrupt,
           );
-          if (worker === undefined) return yield* call;
-          return yield* Effect.acquireUseRelease(
-            Effect.forkIn(call, worker.scope),
-            Fiber.join,
-            Fiber.interrupt,
-          );
+          const joined =
+            worker === undefined
+              ? call
+              : Effect.acquireUseRelease(
+                  Effect.forkIn(call, worker.scope),
+                  Fiber.join,
+                  Fiber.interrupt,
+                );
+          // A completed child can outlive its registration while the caller waits to resume.
+          const delivery = yield* Effect.result(joined);
+          yield* verifyDelivery;
+          return yield* Effect.fromResult(delivery);
         }),
       });
     }),

@@ -9,6 +9,7 @@ import {
   TrimmedNonEmptyString,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { LinkedWorkReadEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { GitCommandError, GitManagerError } from "@t3tools/contracts/git";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
@@ -75,6 +76,7 @@ import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import { FeatureRuntime } from "../../../plugins/FeatureRuntime.ts";
+import { workspaceReviewPaths } from "./reviewPaths.ts";
 import { linkedWork } from "../../ReadEvidence.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -1554,30 +1556,64 @@ const make = Effect.gen(function* () {
           visibleThreadPullRequests(threadPullRequestsOf(thread)).some((link) =>
             threadPullRequestKeysEqual(link, target),
           );
-        const evidence = linked
-          ? yield* linkedWork(
-              runtime,
-              yield* McpInvocationContext.McpInvocationContext,
-              thread,
-              {
-                kind: "pull-request",
-                host: target.host,
-                repository: target.repository,
-                number: target.number,
-                headSha: read.headSha,
-                checks: {
-                  passed: read.checks.passed,
-                  pending: read.checks.pending,
-                  failed: read.checks.failed.length,
-                  incomplete: read.checks.incomplete === true,
-                },
-              },
-              read.conversation?.reviewThreads
-                ?.filter((review) => !review.isResolved && !review.isOutdated)
-                .map((review) => review.path),
+        const result = { ...identityOf(target), ...read };
+        if (!linked) return result;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (
+          scope.thread?.threadId !== thread.id ||
+          !scope.capabilities.has("project-code") ||
+          !scope.capabilities.has("orchestration") ||
+          !runtime.catalog.some(
+            ({ available, operations }) =>
+              available &&
+              operations.some(({ localId }) => localId === LinkedWorkReadEvidence.localId),
+          )
+        )
+          return result;
+        const paths = read.conversation?.reviewThreads
+          ?.filter((review) => !review.isResolved && !review.isOutdated)
+          .map((review) => review.path);
+        const reviewPaths = paths?.length
+          ? yield* Effect.gen(function* () {
+              const { repositories } = yield* pullRequests.repositoryFolders(project.id);
+              const { folders } = yield* workspaceFolders.forThread({
+                projectId: project.id,
+                worktreePath: thread.worktreePath,
+              });
+              return workspaceReviewPaths(
+                path,
+                target,
+                repositories,
+                project.workspaceRoot,
+                thread.worktreePath,
+                folders,
+                paths,
+              );
+            }).pipe(
+              Effect.timeout("1 second"),
+              Effect.orElseSucceed(() => []),
             )
-          : {};
-        return { ...identityOf(target), ...read, ...evidence };
+          : [];
+        const evidence = yield* linkedWork(
+          runtime,
+          scope,
+          thread,
+          {
+            kind: "pull-request",
+            host: target.host,
+            repository: target.repository,
+            number: target.number,
+            headSha: read.headSha,
+            checks: {
+              passed: read.checks.passed,
+              pending: read.checks.pending,
+              failed: read.checks.failed.length,
+              incomplete: read.checks.incomplete === true,
+            },
+          },
+          reviewPaths,
+        );
+        return { ...result, ...evidence };
       }).pipe(pullRequests.withSharedProjectReads),
     ),
     pull_request_list: McpToolAccess.reads((input) =>

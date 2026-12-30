@@ -13,6 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { expect } from "@rstest/core";
 
 import * as ServerConfig from "../config.ts";
@@ -627,6 +629,59 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         }),
     ),
   );
+  it.effect.each(["admission", "startup"] as const)(
+    "withholds the feature prompt when permission changes during %s",
+    (withdrawal) =>
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let admitted = false;
+        let started = false;
+        let written = 0;
+        const observed = ChildProcessSpawner.make((command) =>
+          spawner.spawn(command).pipe(
+            Effect.map((child) => {
+              if (!admitted) return child;
+              started = true;
+              return ChildProcessSpawner.makeHandle({
+                ...child,
+                stdin: child.stdin.pipe(
+                  Sink.mapInputEffect((bytes: Uint8Array) =>
+                    Effect.sync(() => {
+                      written += bytes.byteLength;
+                      return bytes;
+                    }),
+                  ),
+                ),
+              });
+            }),
+          ),
+        );
+        const error = yield* withFakeClaudeEnv({ output: "" }, (textGeneration) =>
+          Effect.gen(function* () {
+            const generate = (textGeneration as ProviderTextGenerationRuntime).generateFeature;
+            if (generate === undefined) return yield* Effect.die("feature generation missing");
+            return yield* generate({
+              cwd: process.cwd(),
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+              },
+              prompt: "Private prompt",
+              outputSchema: Schema.Struct({ answer: Schema.String }),
+              beforeDispatch: Effect.sync(() => {
+                admitted = true;
+              }),
+              isDispatchCurrent: () => admitted && withdrawal === "startup" && !started,
+            }).pipe(Effect.asVoid, Effect.flip);
+          }),
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observed));
+        expect(error.detail).toContain("changed before dispatch");
+        expect(admitted).toBe(true);
+        expect(started).toBe(withdrawal === "startup");
+        expect(written).toBe(0);
+      }),
+  );
+
   it.effect.each([
     {
       name: "a returned call",
@@ -674,6 +729,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
                 },
                 prompt: "Answer.",
                 outputSchema: Schema.Struct({ answer: Schema.String }),
+                isDispatchCurrent: () => true,
                 beforeDispatch: Effect.void,
               });
             }),

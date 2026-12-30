@@ -782,6 +782,7 @@ describe("makeManagedServerProvider", () => {
           yield* provider.refreshUsage!();
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");
+          assert.strictEqual(provider.currentSnapshot?.().auth.email, "b@example.com");
           assert.deepStrictEqual(switched.usageLimits, switchedFailure);
           yield* (yield* Deferred.await(staleEnrichment))();
           assert.strictEqual((yield* provider.getSnapshot).auth.email, "b@example.com");

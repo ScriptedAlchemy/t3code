@@ -8,7 +8,6 @@ import { NativePageHost, type NativePageController } from "@t3tools/plugin-api/n
 import type { NativePageEntry } from "@t3tools/plugin-api/native-registry";
 import {
   decodeNativePageRouteParams,
-  NATIVE_SERVER_READ_CAPABILITY,
   nativePageRouteParams,
   type NativePageRouteParams,
   type NativePageTarget,
@@ -29,7 +28,7 @@ import {
   useNativePluginPages,
 } from "./nativePlugins";
 import { openNativePage } from "./navigation";
-import { createNativePageSession } from "./pageController";
+import { createNativePageSession, type SubscribePageClose } from "./pageController";
 import { bindNativeServerRead } from "./serverReads";
 
 export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageRouteParams>) {
@@ -50,13 +49,22 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
           (page) =>
             page.release.pluginId === target.pluginId && page.declaration.localId === target.pageId,
         );
-  const isSheet = useRoute().name === "NativePluginSheet";
+  const { key: routeKey, name } = useRoute();
+  const isSheet = name === "NativePluginSheet";
   const back = () => {
     // A cold deep link can be the first route; there is nothing to pop, so land on Home.
     if (navigation.canGoBack()) navigation.goBack();
     else navigation.dispatch(StackActions.replace("Home"));
   };
-  const subscribeClose = (listener: () => void) => navigation.addListener("beforeRemove", listener);
+  const subscribeClose: SubscribePageClose = (listener) =>
+    navigation.addListener("beforeRemove", (event) => {
+      if (event.defaultPrevented) return;
+      // A different route can veto a multi-route pop after our own listeners run.
+      listener(
+        () =>
+          navigation.getState()?.routes.some((candidate) => candidate.key === routeKey) ?? false,
+      );
+    });
   const targetKey = target ? JSON.stringify(nativePageRouteParams(target)) : "invalid";
   const fallback = (
     <EmptyState
@@ -102,25 +110,11 @@ type NativePageSession = ReturnType<typeof createNativePageSession> & {
 const subscribeNever = () => () => {};
 const getUnavailable = () => false;
 
-function subscribeServerReadClose(
-  session: ReturnType<typeof createNativePageSession>,
-  entry: NativePageEntry,
-  subscribe: (listener: () => void) => () => void,
-) {
-  const unsubscribe = entry.release.requiredCapabilities.includes(NATIVE_SERVER_READ_CAPABILITY)
-    ? subscribe(session.closeServerRead)
-    : undefined;
-  return () => {
-    unsubscribe?.();
-    session.dispose();
-  };
-}
-
 function NativePageBody(props: {
   readonly entry: NativePageEntry;
   readonly target: NativePageTarget;
   readonly back: () => void;
-  readonly subscribeClose: (listener: () => void) => () => void;
+  readonly subscribeClose: SubscribePageClose;
   readonly fallback: ReactNode;
 }) {
   // The route/release key owns this activation. Parent renders must not renew a revoked draft lease.
@@ -150,7 +144,7 @@ function NativePageBody(props: {
       });
       // oxlint-disable-next-line react/set-state-in-effect -- Acquiring subscribed draft/page resources must happen after mount, with cleanup for each mounted lifetime.
       setSession({ ...mounted, composer });
-      return subscribeServerReadClose(mounted, entry, subscribeClose);
+      return mounted.dispose;
     } catch {
       composer?.dispose();
       setFailed(true);

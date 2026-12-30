@@ -1,5 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
+import { agentToolAccess, declaredAgentTools } from "@t3tools/client-runtime/pluginCatalog";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -36,7 +37,9 @@ import { Keyboard } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListInputRow } from "../../components/ui/ListInputRow";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -61,12 +64,16 @@ export function PluginOptions(props: {
 }) {
   const { environmentId, plugin } = props;
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const projects = useProjects().filter(
     (project) =>
       project.environmentId === environmentId && !project.isScratch && project.archivedAt == null,
   );
+  const locale = useFormattingLocale();
+  const tools = plugin.agentTools ?? [];
+  const [expanded, setExpanded] = useState(false);
   const [picked, setPicked] = useState<ProjectId | null>(null);
   const project = projects.find(({ id }) => id === picked);
   const projectId = project?.id ?? null;
@@ -78,6 +85,26 @@ export function PluginOptions(props: {
   );
   return (
     <>
+      {tools.length > 0 ? (
+        <SettingsSection separated>
+          <ListActionRow
+            icon={expanded ? "chevron.up" : "chevron.down"}
+            label={m(declaredAgentTools)}
+            detail={tools.length.toLocaleString(locale)}
+            expanded={expanded}
+            onPress={() => setExpanded(!expanded)}
+          />
+          {expanded
+            ? tools.map((tool) => (
+                <ListRowLayout
+                  key={tool.name}
+                  label={tool.title}
+                  description={`${tool.name}\n${agentToolAccess(tool, m)}`}
+                />
+              ))
+            : null}
+        </SettingsSection>
+      ) : null}
       {byProject && projects.length > 0 ? (
         <SettingsSection footer={gt`Choose a project to see what this plugin keeps for it.`}>
           <SettingsSelectRow

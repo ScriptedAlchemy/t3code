@@ -691,6 +691,40 @@ describe("shared feature preview sessions", () => {
     ),
   );
 
+  it.effect("discards readiness when the preview is replaced during the read", () =>
+    Effect.gen(function* () {
+      const registry = yield* FeaturePreviews.FeaturePreviews;
+      const activation = yield* Scope.make();
+      yield* Effect.addFinalizer(() => Scope.close(activation, Exit.void));
+      const started = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const registration = {
+        pluginId: PEEKABOO_PLUGIN_ID,
+        releaseId: "v1",
+        generation: "generation",
+        isCurrent: () => true,
+        implementation: {
+          declaration: { localId: "window", title: "Peekaboo", version: "1" },
+          capture: () => Effect.succeed(captured),
+          readiness: Effect.gen(function* () {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(resume);
+            return [{ permission: "screen-recording", granted: true }] as const;
+          }),
+        },
+      } as const;
+      yield* registry.register(registration).pipe(Scope.provide(activation));
+      const read = registry.readiness(PEEKABOO_PLUGIN_ID);
+      const pending = yield* read.pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* Scope.close(activation, Exit.void);
+      yield* registry.register(registration);
+      yield* Deferred.succeed(resume, undefined);
+      expect((yield* Fiber.join(pending)).code).toBe("unavailable");
+      expect(yield* read).toEqual([{ permission: "screen-recording", granted: true }]);
+    }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
   it.effect(
     "checks the saved Peekaboo grant at open, capture and final input, and retires frames on any change",
     () =>

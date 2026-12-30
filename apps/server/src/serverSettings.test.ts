@@ -602,6 +602,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("a rapid resume cannot revive a withdrawn call or notify a closed scope", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const watch = service.watchForWithdrawal((settings) =>
+        settings.pausePluginGeneration ? "paused" : undefined,
+      );
+      const closed = yield* Effect.scoped(watch);
+      const active = yield* watch;
+      yield* service.updateSettings({ pausePluginGeneration: false });
+      assert.isFalse(Deferred.isDoneUnsafe(active));
+      yield* service.updateSettings({ pausePluginGeneration: true });
+      assert.isTrue(Deferred.isDoneUnsafe(active));
+      yield* service.updateSettings({ pausePluginGeneration: false });
+      assert.strictEqual(yield* Effect.flip(Deferred.await(active)), "paused");
+      assert.isFalse(Deferred.isDoneUnsafe(closed));
+    }).pipe(Effect.scoped, Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {

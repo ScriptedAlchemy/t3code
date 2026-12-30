@@ -238,6 +238,8 @@ export const FeatureTaskClaim = Schema.Struct({
   /** The command that enqueued this run. A task key may be reused after its outbox row is pruned. */
   commandId: Schema.String.check(Schema.isNonEmpty()),
   workerId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)),
+  /** A fresh lease even when deferral refunds an attempt to the same worker. */
+  claimId: FeatureDomainIdentifier,
   attempt: Version,
   pluginId: FeatureDomainIdentifier,
   domainId: FeatureDomainIdentifier,

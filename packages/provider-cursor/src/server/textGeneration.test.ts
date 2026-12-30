@@ -6,13 +6,20 @@ import * as TextGenerationOperations from "@t3tools/provider-core/server/textGen
 import { CursorSettings } from "../settings.ts";
 import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Sink from "effect/Sink";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, rs } from "@rstest/core";
 
+import { runCursorSdkWorkerWithStdio } from "./CursorAgentSdkWorker.ts";
+import { encodeWorkerFrame, type CursorWorkerMessage } from "./CursorAgentSdkWorkerProtocol.ts";
 import { makeCursorTextGeneration } from "./textGeneration.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import type { CursorAgentSdkTextGenerateInput } from "./CursorAgentSdk.ts";
@@ -20,7 +27,7 @@ import type { CursorAgentSdkTextGenerateInput } from "./CursorAgentSdk.ts";
 const cursorSdkMock = rs.hoisted(() => ({
   messages: [] as SDKMessage[],
   create: rs.fn<(options: AgentOptions) => Promise<unknown>>(),
-  send: rs.fn<(prompt: string) => Promise<unknown>>(),
+  send: rs.fn<(prompt: string, options: { signal: AbortSignal }) => Promise<unknown>>(),
   close: rs.fn(),
   cancel: rs.fn(async () => {}),
   storeOpen: rs.fn<(options: unknown) => Promise<unknown>>(),
@@ -470,6 +477,141 @@ describe("CursorTextGeneration", () => {
     },
   };
 
+  it.effect("interrupts a stalled Cursor store open and disposes the late handle", () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<void>();
+      const opening = Promise.withResolvers<unknown>();
+      const disposed = Promise.withResolvers<void>();
+      cursorSdkMock.storeOpen.mockImplementationOnce(() => {
+        started.resolve();
+        return opening.promise;
+      });
+      cursorSdkMock.storeDispose.mockImplementationOnce(async () => disposed.resolve());
+      const generation = yield* makeCursorTextGeneration(cursorSettings, { CURSOR_API_KEY: "key" });
+      const pending = yield* Effect.forkChild(generation.generateFeature(featureInput));
+      yield* Effect.promise(() => started.promise);
+      yield* Fiber.interrupt(pending);
+      opening.resolve({ dispose: cursorSdkMock.storeDispose });
+      yield* Effect.promise(() => disposed.promise);
+      expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
+      expect(cursorSdkMock.create).not.toHaveBeenCalled();
+      expect(cursorSdkMock.send).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("cancels a running handle returned after interruption during send", () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<AbortSignal>();
+      const sending = Promise.withResolvers<unknown>();
+      cursorSdkMock.send.mockImplementationOnce((_prompt, { signal }) => {
+        started.resolve(signal);
+        return sending.promise;
+      });
+      const generation = yield* makeCursorTextGeneration(cursorSettings, { CURSOR_API_KEY: "key" });
+      const pending = yield* Effect.forkChild(generation.generateFeature(featureInput));
+      const signal = yield* Effect.promise(() => started.promise);
+      yield* Fiber.interrupt(pending);
+      expect(signal.aborted).toBe(true);
+      expect(cursorSdkMock.close).toHaveBeenCalledOnce();
+      expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
+
+      cursorSdkMock.cancel.mockRejectedValueOnce(new Error("Agent already closed"));
+      sending.resolve({ status: "running", cancel: cursorSdkMock.cancel });
+      yield* Effect.promise(() => sending.promise);
+      expect(cursorSdkMock.cancel).toHaveBeenCalledOnce();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not send when the worker receives cancellation with approval", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<string>();
+      const replies = yield* Queue.unbounded<CursorWorkerMessage>();
+      const stdio = Stdio.make({
+        args: Effect.succeed([]),
+        stdin: Stream.fromQueue(requests).pipe(Stream.encodeText),
+        stdout: () => Sink.forEach((frame) => Queue.offer(replies, JSON.parse(String(frame)))),
+        stderr: () => Sink.drain,
+      });
+      const worker = yield* runCursorSdkWorkerWithStdio().pipe(
+        Effect.provideService(Stdio.Stdio, stdio),
+        Effect.forkScoped,
+      );
+      const start = (id: number) =>
+        Queue.offer(
+          requests,
+          encodeWorkerFrame({
+            id,
+            type: "textGenerate",
+            awaitDispatch: true,
+            evaluating: true,
+            apiKey: "key",
+            model: { id: "composer-2" },
+            cwd: "/tmp",
+            stateRoot: "/tmp",
+          }),
+        );
+      const approve = (id: number, textGenerateId: number, prompt: string) =>
+        encodeWorkerFrame({ id, type: "approveTextGenerate", textGenerateId, prompt });
+
+      yield* start(1);
+      expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 1 });
+      yield* Queue.offer(
+        requests,
+        approve(2, 1, "cancelled") +
+          encodeWorkerFrame({ id: 3, type: "cancelTextGenerate", textGenerateId: 1 }),
+      );
+      const responses = yield* Queue.takeN(replies, 3);
+      expect(cursorSdkMock.send).not.toHaveBeenCalled();
+      expect(responses).toContainEqual(expect.objectContaining({ id: 1, ok: false }));
+      expect(cursorSdkMock.close).toHaveBeenCalledTimes(1);
+
+      const cancel = (id: number, textGenerateId: number) =>
+        encodeWorkerFrame({ id, type: "cancelTextGenerate", textGenerateId }).slice(0, -1);
+      yield* start(4);
+      expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 4 });
+      yield* start(7);
+      expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 7 });
+
+      // Drain a peer through SDK completion before finishing the cancellation line.
+      cursorSdkMock.prompt.mockResolvedValueOnce(featureResult);
+      yield* Queue.offer(
+        requests,
+        approve(8, 7, "split") +
+          approve(5, 4, "approved") +
+          approve(6, 4, "duplicate") +
+          cancel(9, 7),
+      );
+      const peer = yield* Queue.takeN(replies, 4);
+      expect(peer).toContainEqual(expect.objectContaining({ id: 8, ok: true }));
+      expect(peer).toContainEqual({
+        type: "response",
+        id: 4,
+        ok: true,
+        result: featureResult,
+      });
+      expect(cursorSdkMock.send).toHaveBeenCalledTimes(1);
+      expect(cursorSdkMock.send.mock.calls[0]?.[0]).toBe("approved");
+      yield* Queue.offer(requests, "\n");
+      const cancelled = yield* Queue.takeN(replies, 2);
+      expect(cancelled).toContainEqual(expect.objectContaining({ id: 7, ok: false }));
+      expect(cancelled).toContainEqual(expect.objectContaining({ id: 9, ok: true }));
+      expect(cursorSdkMock.send).toHaveBeenCalledTimes(1);
+
+      // A malformed continuation invalidates the tentative cancellation.
+      yield* start(11);
+      expect(yield* Queue.take(replies)).toEqual({ type: "textGenerateReady", id: 11 });
+      yield* Queue.offer(requests, approve(12, 11, "intact") + cancel(13, 11));
+      expect(yield* Queue.take(replies)).toMatchObject({ id: 12, ok: true });
+      yield* Queue.offer(requests, "invalid\n");
+      expect(yield* Queue.take(replies)).toMatchObject({ id: 11, ok: true });
+      expect(cursorSdkMock.send.mock.calls[1]?.[0]).toBe("intact");
+
+      yield* Queue.offer(requests, encodeWorkerFrame({ id: 10, type: "close" }));
+      expect(yield* Queue.take(replies)).toMatchObject({ id: 10, ok: true });
+      yield* Fiber.join(worker);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("checks a feature request right before its only send and reports usage", () =>
     Effect.gen(function* () {
       cursorSdkMock.prompt.mockResolvedValueOnce(featureResult);
@@ -516,6 +658,25 @@ describe("CursorTextGeneration", () => {
         .generateFeature({ ...featureInput, beforeDispatch: Effect.fail(refused) })
         .pipe(Effect.asVoid, Effect.flip);
       expect(error).toBe(refused);
+      expect(cursorSdkMock.send).not.toHaveBeenCalled();
+      expect(cursorSdkMock.close).toHaveBeenCalledOnce();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("closes the agent without sending when the route changes during authorization", () =>
+    Effect.gen(function* () {
+      let current = true;
+      const generation = yield* makeCursorTextGeneration(cursorSettings, { CURSOR_API_KEY: "key" });
+      const error = yield* generation
+        .generateFeature({
+          ...featureInput,
+          beforeDispatch: Effect.sync(() => {
+            current = false;
+          }),
+          isDispatchCurrent: () => current,
+        })
+        .pipe(Effect.asVoid, Effect.flip);
+      expect(error.operation).toBe("generateFeature");
       expect(cursorSdkMock.send).not.toHaveBeenCalled();
       expect(cursorSdkMock.close).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layerTest)),

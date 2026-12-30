@@ -61,6 +61,7 @@ import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
 import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
 import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
 import * as IntelligencePlugins from "../plugins/IntelligencePlugins.ts";
+import { featureSearchTerms, usesNativeQuery } from "../plugins/FeatureAgentTools.ts";
 import type { ToolDispatch } from "../plugins/FeatureToolDispatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
@@ -1781,17 +1782,7 @@ const registerFeatures = (
 ) => {
   if (!runtime) return Layer.empty;
   const tools = FeatureToolkit.servedBindings(runtime, previews).filter(
-    ({ pluginId, declaration, version, scope }) =>
-      !(
-        pluginId === codePlugin &&
-        declaration.access === "read" &&
-        IntelligencePlugins.isCodeQuery({
-          localId: declaration.operationId,
-          access: declaration.access,
-          scope,
-          version,
-        })
-      ),
+    (binding) => binding.pluginId !== codePlugin || !usesNativeQuery(binding.declaration, binding),
   );
   if (!tools.length) return Layer.empty;
   const { toolkit, handlers, content } = FeatureToolkit.make(
@@ -2045,14 +2036,21 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const runtime = Option.getOrUndefined(
+      yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime),
+    );
+    const codePlugin = yield* IntelligencePlugins.codePlugin;
     return McpToolExposure.make(
-      () =>
-        server.tools.map(({ tool, annotations }) => ({
+      () => {
+        const terms = runtime && featureSearchTerms(runtime, codePlugin);
+        return server.tools.map(({ tool, annotations }) => ({
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
+          searchTerms: terms?.get(tool.name),
           isEnabled: () => isToolRegistrationEnabled(annotations),
-        })),
+        }));
+      },
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),

@@ -604,6 +604,7 @@ const claimTask = (workerId = "domain-worker") =>
       taskId: task.id,
       commandId: task.commandId,
       workerId,
+      claimId: task.claimId,
       attempt: task.attemptCount,
       pluginId: task.request.pluginId,
       domainId: task.request.domainId,
@@ -1750,6 +1751,7 @@ describe("durable domain tasks", () => {
       yield* commits.execute(command("pending"), principal);
       const claim = yield* claimTask();
       const preparation = yield* commits.prepareTask(claim);
+      const changed = yield* commits.watchTaskSources(claim);
       const run = (commandName: string) =>
         commits.execute(command(commandName, {}, { commandName, input: {} }), principal);
       for (const name of ["mutate", "notify"]) {
@@ -1757,6 +1759,7 @@ describe("durable domain tasks", () => {
       }
       expect(yield* run("queue")).toMatchObject({ revision: 1, replayed: false });
       expect(yield* run("queue")).toMatchObject({ revision: 1, replayed: true });
+      expect(Deferred.isDoneUnsafe(changed)).toBe(false);
       expect((yield* readOutcome("queue")).commands[0]?.jobs).toHaveLength(1);
       expect(
         yield* commits.completeTask({
@@ -1765,6 +1768,7 @@ describe("durable domain tasks", () => {
           plan: completionPlan(preparation.snapshot, "done"),
         }),
       ).toBe(true);
+      expect(Deferred.isDoneUnsafe(changed)).toBe(true);
       const next = yield* claimTask();
       expect(next.attempt).toBe(1);
       expect((yield* commits.prepareTask(next)).snapshot).toMatchObject({

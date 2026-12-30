@@ -88,6 +88,17 @@ export const PluginCatalogEntry = Schema.Struct({
   update: Schema.Literals(["none", "available", "digest-changed"]),
   usedBy: Schema.Array(Schema.Struct({ instanceId: ProviderInstanceId, name: Schema.String })),
   hasSettings: Schema.Boolean,
+  /** Installed declarations, including native reads this release can enrich after activation. */
+  agentTools: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: TrimmedNonEmptyString,
+        title: TrimmedNonEmptyString,
+        access: Schema.Literals(["read", "command"]),
+        native: Schema.optionalKey(Schema.Literal(true)),
+      }),
+    ),
+  ),
   intelligence: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

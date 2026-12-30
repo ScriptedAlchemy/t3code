@@ -30,10 +30,14 @@ const AmbiguousNameDetailSchema = Schema.Struct({
 });
 
 const AuditFindingSchema = Schema.Struct({
-  ref: Schema.String,
+  ref: Schema.optional(Schema.String),
   kind: Schema.String,
   severity: Schema.optional(Schema.String),
-  role: Schema.String,
+  role: Schema.optional(Schema.String),
+  source: Schema.optional(Schema.String),
+  platform: Schema.optional(Schema.String),
+  auditType: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
   label: Schema.optional(Schema.String),
   identifier: Schema.optional(Schema.String),
   rect: Schema.optional(AuditRectSchema),
@@ -201,10 +205,13 @@ export function findingSignature(finding: AuditFinding): string {
   )
     .trim()
     .toLowerCase();
-  if (name) return `${finding.kind}|${finding.role}|${name}`;
+  const key = [finding.kind, finding.role ?? "", finding.auditType ?? finding.description]
+    .filter((part) => part !== undefined)
+    .join("|");
+  if (name) return `${key}|${name}`;
   const rx = finding.rect ? Math.round(finding.rect.x / 20) * 20 : -1;
   const ry = finding.rect ? Math.round(finding.rect.y / 20) * 20 : -1;
-  return `${finding.kind}|${finding.role}|@${rx},${ry}`;
+  return `${key}|@${rx},${ry}`;
 }
 
 function roleMatchesNode(role: string, node: RawSnapshotNode): boolean {
@@ -231,13 +238,14 @@ function findMatchingAfterNode(
   finding: AuditFinding,
   afterRaw?: RawSnapshotData,
 ): RawSnapshotNode | undefined {
-  if (!afterRaw) return undefined;
+  const { role, ref } = finding;
+  if (!afterRaw || !role || !ref) return undefined;
   const targetLabel = (
     finding.label ?? (isAmbiguousNameDetail(finding.detail) ? finding.detail.name : undefined)
   )?.trim();
   const candidates = afterRaw.nodes.filter((node) => {
     if (!node.rect || node.rect.width <= 0 || node.rect.height <= 0) return false;
-    if (!roleMatchesNode(finding.role, node)) return false;
+    if (!roleMatchesNode(role, node)) return false;
     if (targetLabel) {
       return (
         node.label?.trim() === targetLabel ||
@@ -407,6 +415,11 @@ export function buildOverlayBoxes(
   };
 }
 
+function describeFinding(finding: AuditFinding): string {
+  const name = finding.label ? `\`${finding.label}\`` : (finding.description ?? "(unnamed)");
+  return `\`${finding.kind}\` (${finding.role ?? "unmatched"}) ${name}`;
+}
+
 export function renderMarkdownReport(
   diffs: ReadonlyArray<ScreenDiff & { readonly imagePath?: string }>,
 ): string {
@@ -434,16 +447,14 @@ export function renderMarkdownReport(
       lines.push("", "**Regressions:**");
       for (const r of d.regressions) {
         lines.push(
-          `- \`${r.kind}\` (${r.role}) ${r.label ? `\`${r.label}\`` : "(unnamed)"} — ${findingTag(r, d.pixelDensity || 1, unitForPlatform(d.platform))}`,
+          `- ${describeFinding(r)} — ${findingTag(r, d.pixelDensity || 1, unitForPlatform(d.platform))}`,
         );
       }
     }
     if (d.fixed.length > 0) {
       lines.push("", "**Fixed:**");
       for (const f of d.fixed) {
-        lines.push(
-          `- \`${f.before.kind}\` (${f.before.role}) ${f.before.label ? `\`${f.before.label}\`` : "(unnamed)"} → ${f.afterMeasurement ?? "fixed"}`,
-        );
+        lines.push(`- ${describeFinding(f.before)} → ${f.afterMeasurement ?? "fixed"}`);
       }
     }
     if (d.imagePath) {

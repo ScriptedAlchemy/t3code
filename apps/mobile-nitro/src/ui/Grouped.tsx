@@ -159,6 +159,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
   /** Lines the subtitle may take, 2 by default; 0 shows all of it. */
   readonly subtitleLines?: number;
   readonly detail?: string;
+  readonly accessibilityActionLabel?: string;
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
   readonly accessory?: ReactNode;
@@ -174,7 +175,9 @@ export const GroupedRow = memo(function GroupedRow(props: {
   const disabled = props.disabled === true;
   const tint = disabled ? theme.tertiary : props.tint;
   const button = useButtonLabel(
-    [props.title, props.subtitle, props.detail].filter(Boolean).join(", "),
+    [props.title, props.subtitle, props.detail, props.accessibilityActionLabel]
+      .filter(Boolean)
+      .join(", "),
     disabled,
   );
   // An accessory can be a control of its own, which a row read as one button would hide.

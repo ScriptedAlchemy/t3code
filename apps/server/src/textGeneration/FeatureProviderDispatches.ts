@@ -1,8 +1,12 @@
 import { PluginGenerationUsageError, type PluginGenerationUsage } from "@t3tools/contracts/plugins";
 import { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
-import { resolvePluginGeneration } from "@t3tools/contracts/settings";
+import {
+  resolvePluginGeneration,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts/settings";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -13,7 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ServerSettings from "../serverSettings.ts";
-import { mayHaveBeenSent, startOfToday } from "./dailyCallCount.ts";
+import { localDayStart, mayHaveBeenSent, startOfToday } from "./dailyCallCount.ts";
 
 export interface DispatchClaim {
   readonly taskId: string;
@@ -83,6 +87,8 @@ const refused = (code: "background-off" | "daily-limit") =>
 export type DispatchGate = <E>(
   checks: Effect.Effect<void, E>,
   recheck: Effect.Effect<void, E>,
+  verifyRoute?: (settings: Settings) => Effect.Effect<void, E>,
+  isCurrent?: (settings: Settings) => boolean,
 ) => Effect.Effect<void, E | FeatureGenerationError>;
 
 export const usageToday = Effect.fn("FeatureProviderDispatches.usageToday")(
@@ -104,12 +110,14 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
 
   /** Gates every call: the host cannot tell a click from a plugin page sending the same command. */
-  const admit = Effect.fn("FeatureProviderDispatches.admit")(function* (pluginId: string) {
+  const admission = Effect.fn("FeatureProviderDispatches.admit")(function* (pluginId: string) {
     const current = yield* settings.getSettings.pipe(Effect.mapError(internal));
     const policy = resolvePluginGeneration(current, pluginId);
     if (current.pausePluginGeneration || !policy.enabled) return yield* refused("background-off");
-    return policy;
+    return { policy, current };
   });
+
+  const admit = (pluginId: string) => admission(pluginId).pipe(Effect.map(({ policy }) => policy));
 
   const listForTask = Effect.fn("FeatureProviderDispatches.listForTask")(function* (
     taskId: string,
@@ -190,11 +198,11 @@ export const make = Effect.gen(function* () {
             AND ${mayHaveBeenSent(sql)}
             AND dispatch_id NOT IN ${sql.in(ids)}) + ${ids.length} <= ${dailyCallLimit}
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
-    if (counted.length > 0) return today;
+    if (counted.length === ids.length) return { today, dailyCallLimit };
     const reserved = yield* sql`SELECT 1 FROM t3_feature_provider_dispatches
       WHERE dispatch_id IN ${sql.in(ids)}`.pipe(Effect.mapError(internal));
     // Its reservation went with its project.
-    return yield* reserved.length === 0 ? stale() : refused("daily-limit");
+    return yield* reserved.length !== ids.length ? stale() : refused("daily-limit");
   });
 
   const settle = Effect.fn("FeatureProviderDispatches.settle")(
@@ -254,35 +262,58 @@ export const make = Effect.gen(function* () {
       ),
     );
     return <A, E, R>(
-      generate: (gate: DispatchGate) => Effect.Effect<A, E, R>,
+      generate: (gate: DispatchGate, isDispatchCurrent: () => boolean) => Effect.Effect<A, E, R>,
       step?: DispatchStep,
     ): Effect.Effect<A, E | FeatureGenerationError, R> => {
       const id = dispatchKey(claim.taskId, claim.commandId, step);
       const ids = step === undefined ? [id] : [id, answerId];
-      let passed = false;
+      let started = false;
+      let active = true;
+      let approved: (() => boolean) | undefined;
       let notSent = true;
-      const gate: DispatchGate = (checks, recheck) =>
-        checks.pipe(
-          Effect.andThen(
-            Effect.gen(function* () {
-              let day = yield* confirm(ids, claim.pluginId);
-              while (true) {
-                yield* recheck;
-                // Last, so a pause saved during any step above still stops the call.
-                yield* admit(claim.pluginId);
-                if ((yield* startOfToday) === day) return;
-                // Midnight passed during the checks, so the call belongs to the new day's limit.
-                day = yield* confirm(ids, claim.pluginId);
-              }
-            }),
-          ),
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              passed ||= Exit.isSuccess(exit);
-              notSent = !passed;
-            }),
-          ),
-        );
+      const gate: DispatchGate = (checks, recheck, verifyRoute, isCurrent) =>
+        Effect.suspend(() => {
+          // A driver can retry the same Effect. Never repeat the plugin admission or undo a charge.
+          if (started || !active) return Effect.fail(alreadyClaimed());
+          started = true;
+          return Effect.gen(function* () {
+            yield* checks;
+            while (true) {
+              const { today, dailyCallLimit } = yield* confirm(ids, claim.pluginId);
+              yield* recheck;
+              const { current } = yield* admission(claim.pluginId);
+              if (verifyRoute) yield* verifyRoute(current);
+              // Route verification can suspend while the claim is withdrawn.
+              yield* preflight;
+              const clock = yield* Clock.Clock;
+              const day = () => localDayStart(DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()));
+              if (day() !== today) continue;
+
+              // Reuse the same live checks at the transport, even when setup yielded after admission.
+              const refusal = () => {
+                const live =
+                  Object.hasOwn(settings, "currentSettings") && settings.currentSettings
+                    ? settings.currentSettings()
+                    : current;
+                if (!active || !live) return stale();
+                const policy = resolvePluginGeneration(live, claim.pluginId);
+                if (live.pausePluginGeneration || !policy.enabled) return refused("background-off");
+                if (policy.dailyCallLimit < dailyCallLimit) return refused("daily-limit");
+                return isCurrent?.(live) === false ? stale() : undefined;
+              };
+              const error = refusal();
+              if (error) return yield* error;
+              approved = () => day() === today && refusal() === undefined;
+              return;
+            }
+          }).pipe(
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                notSent = Exit.isFailure(exit);
+              }),
+            ),
+          );
+        });
       return preflight.pipe(
         Effect.andThen(
           Effect.uninterruptibleMask((restore) =>
@@ -296,12 +327,13 @@ export const make = Effect.gen(function* () {
                       Effect.suspend(() => {
                         // A provider that never asks the gate may have sent the call.
                         notSent = false;
-                        return generate(gate);
+                        return generate(gate, () => active && approved?.() === true);
                       }),
                     ),
                   ),
                 ).pipe(Effect.provideService(ReportUsage, report(id))),
               );
+              active = false;
               yield* settle(id, exit, notSent);
               return yield* exit;
             }),
@@ -316,7 +348,7 @@ export const make = Effect.gen(function* () {
     claim: DispatchClaim,
     route: DispatchRoute,
     preflight: Effect.Effect<void, FeatureGenerationError>,
-    generate: (gate: DispatchGate) => Effect.Effect<A, E, R>,
+    generate: (gate: DispatchGate, isDispatchCurrent: () => boolean) => Effect.Effect<A, E, R>,
   ) => Effect.scoped(Effect.flatMap(open(claim, route, preflight), (send) => send(generate)));
 
   return { admit, listForTask, nothingSent, open, run };

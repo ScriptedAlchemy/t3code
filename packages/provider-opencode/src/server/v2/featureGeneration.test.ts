@@ -74,6 +74,7 @@ const generate = (
   baseURL: string,
   beforeDispatch: Effect.Effect<void, TextGenerationError>,
   approved = "route",
+  isDispatchCurrent = () => true,
 ) =>
   generateFeature(
     {
@@ -94,6 +95,7 @@ const generate = (
       prompt: "Synthetic prompt.",
       outputSchema: Schema.Struct({ answer: Schema.String }),
       beforeDispatch,
+      isDispatchCurrent,
     },
   );
 
@@ -200,6 +202,47 @@ it.live("rejects a changed account before reserving or sending a request", () =>
     expect(error.message).toContain("route changed");
     expect(reserved).toBe(false);
     expect(received).toHaveLength(0);
+  }).pipe(Effect.scoped),
+);
+
+it.live("rejects withdrawal during asynchronous SDK request preparation", () =>
+  Effect.gen(function* () {
+    const { baseURL, received } = yield* startGateway((response) => response.end());
+    let current = true;
+    const checks: boolean[] = [];
+    yield* generate(
+      baseURL,
+      Effect.sync(() => {
+        queueMicrotask(() => {
+          current = false;
+        });
+      }),
+      "route",
+      () => {
+        checks.push(current);
+        return current;
+      },
+    ).pipe(Effect.asVoid, Effect.flip);
+    expect(checks).toEqual([false]);
+    expect(received).toHaveLength(0);
+  }).pipe(Effect.scoped),
+);
+
+it.live("withholds the prompt when the route changes after fetch starts", () =>
+  Effect.gen(function* () {
+    const { baseURL, received } = yield* startGateway((response) =>
+      response.writeHead(200, sse).end(reply()),
+    );
+    let current = true;
+    const result = yield* generate(baseURL, Effect.void, "route", () => {
+      queueMicrotask(() => {
+        current = false;
+      });
+      return current;
+    }).pipe(Effect.option);
+    expect(current).toBe(false);
+    expect(received).toHaveLength(0);
+    expect(result._tag).toBe("None");
   }).pipe(Effect.scoped),
 );
 

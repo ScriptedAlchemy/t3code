@@ -240,37 +240,6 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
   }, Effect.uninterruptible);
   let document: Document = { values: {}, rows: [], imported: false };
   let importProblem: string | undefined;
-  const saved = yield* store
-    .get(name)
-    .pipe(Effect.mapError(() => "Could not read plugin settings."));
-  if (Option.isSome(saved)) {
-    const decoded = decodeDocument(new TextDecoder().decode(saved.value));
-    if (Option.isNone(decoded)) return yield* Effect.fail("Invalid saved settings.");
-    document = decoded.value;
-    const published = presets(document);
-    if (Option.isSome(published)) choices.push(...published.value);
-  } else if (hooks?.importRows && lists[0]) {
-    const list = lists[0];
-    // An unreadable file must not block setup here. Nothing is saved, so the next start tries again.
-    yield* hooks.importRows(stateDir).pipe(
-      Effect.flatMap(
-        Effect.forEach(({ id, values }) =>
-          editValues(list.fields, {}, values, true).pipe(
-            Effect.map((values) => ({ list: list.key, id, values })),
-          ),
-        ),
-      ),
-      Effect.flatMap((rows) =>
-        rows.length > 0 ? save({ values: {}, rows, imported: true }) : Effect.void,
-      ),
-      Effect.catch((problem) =>
-        Effect.sync(() => {
-          importProblem = problem;
-        }),
-      ),
-    );
-  }
-
   const importMessage = () => {
     if (document.imported) return hooks?.importNotice;
     return document.rows.length === 0 ? importProblem : undefined;
@@ -323,6 +292,51 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
     return message.slice(0, 512);
   }
 
+  const validate = Effect.fn("ProviderPluginSettings.validate")(function* (
+    next: Document,
+    rowId: string | undefined,
+  ) {
+    if (!hooks?.validate) return;
+    const resolved = yield* resolve(rowId, next);
+    const problem = hooks.validate(resolved);
+    if (problem) return yield* Effect.fail(safeMessage(problem, resolved));
+  });
+
+  const saved = yield* store
+    .get(name)
+    .pipe(Effect.mapError(() => "Could not read plugin settings."));
+  if (Option.isSome(saved)) {
+    const decoded = decodeDocument(new TextDecoder().decode(saved.value));
+    if (Option.isNone(decoded)) return yield* Effect.fail("Invalid saved settings.");
+    document = decoded.value;
+    const published = presets(document);
+    if (Option.isSome(published)) choices.push(...published.value);
+  } else if (hooks?.importRows && lists[0]) {
+    const list = lists[0];
+    // An unreadable file must not block setup here. Nothing is saved, so the next start tries again.
+    yield* hooks.importRows(stateDir).pipe(
+      Effect.flatMap(
+        Effect.forEach(({ id, values }) =>
+          editValues(list.fields, {}, values, true).pipe(
+            Effect.map((values) => ({ list: list.key, id, values })),
+          ),
+        ),
+      ),
+      Effect.flatMap((rows) => {
+        if (rows.length === 0) return Effect.void;
+        const next = { values: {}, rows, imported: true };
+        return Effect.forEach(rows, ({ id }) => validate(next, id), { discard: true }).pipe(
+          Effect.andThen(save(next)),
+        );
+      }),
+      Effect.catch((problem) =>
+        Effect.sync(() => {
+          importProblem = problem;
+        }),
+      ),
+    );
+  }
+
   function testableChoice(rowId: string) {
     const row = document.rows.find((row) => row.id === rowId);
     return row && listFor(row.list)?.testable && hooks?.test
@@ -373,11 +387,7 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
         };
       }
     }
-    if (hooks?.validate && input.action !== "removeRow") {
-      const resolved = yield* resolve(rowId, next);
-      const problem = hooks.validate(resolved);
-      if (problem) return yield* Effect.fail(safeMessage(problem, resolved));
-    }
+    if (input.action !== "removeRow") yield* validate(next, rowId);
     const settings = yield* (yield* Settings.ServerSettingsService).getSettings.pipe(
       Effect.mapError(() => "Could not read provider accounts."),
     );

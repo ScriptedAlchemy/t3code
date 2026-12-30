@@ -1480,7 +1480,7 @@ export const make = Effect.gen(function* () {
       )
         return native;
       const extra = yield* Effect.gen(function* () {
-        const hits = yield* evidence(projectId, input.query, limit);
+        const { hits, current } = yield* evidence(projectId, input.query, limit);
         if (!hits.length) return [];
         const rows = yield* read(relatedRows({ projectId, hits }));
         const seen = new Set(native.matches.map(({ threadId }) => threadId));
@@ -1496,7 +1496,10 @@ export const make = Effect.gen(function* () {
           verified.push(row);
           if (verified.length === limit) break;
         }
-        return yield* citedMatches(verified, input.query);
+        const matches = yield* citedMatches(verified, input.query);
+        if (!matches.length) return [];
+        const allowed = yield* current(sql);
+        return matches.filter((row) => row.relatedBy !== undefined && allowed.has(row.relatedBy));
       }).pipe(Effect.orElseSucceed(() => []));
       return extra.length ? { ...native, matches: [...native.matches, ...extra] } : native;
     },

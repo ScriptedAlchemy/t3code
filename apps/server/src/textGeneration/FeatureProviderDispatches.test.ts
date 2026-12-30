@@ -1,4 +1,5 @@
 import { assert, it } from "effect-rstest";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as DateTime from "effect/DateTime";
@@ -281,5 +282,102 @@ it.effect.each(["purged", "kept"] as const)(
         assert.strictEqual(refused.code, reservation === "purged" ? "stale" : "daily-limit");
         assert.strictEqual(yield* fake.calls, 0);
       }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open), Effect.scoped);
+    }).pipe(Effect.scoped, Effect.provide(layerSettings(1))),
+);
+
+it.effect.each(["route", "instance", "claim", "pause", "interrupt"] as const)(
+  "withdrawal during final route verification (%s) frees the budget but blocks replay",
+  (change) =>
+    Effect.gen(function* () {
+      const db = yield* makeScratchLedgerDatabase;
+      const sql = yield* db.open;
+      const ledger = yield* Effect.provideService(Dispatches.make, SqlClient.SqlClient, sql);
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const fake = yield* makeFakeProvider;
+      const verifying = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let current = true;
+      let sameInstance = true;
+      const preflight = Effect.suspend(() => (current ? Effect.void : Effect.fail(stale)));
+      const attempt = ledger.run(claim, route, preflight, (gate) =>
+        gate(
+          Effect.void,
+          Effect.void,
+          () => Deferred.succeed(verifying, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+          (live) => sameInstance && !Object.hasOwn(live.providerInstances, route.instanceId),
+        ).pipe(Effect.andThen(fake.returns("reply"))),
+      );
+      const pending = yield* Effect.forkChild(Effect.flip(attempt));
+      yield* Deferred.await(verifying);
+      if (change === "interrupt") {
+        yield* Fiber.interrupt(pending);
+      } else {
+        if (change === "claim") current = false;
+        if (change === "instance") sameInstance = false;
+        if (change === "pause") yield* settings.updateSettings({ pausePluginGeneration: true });
+        if (change === "route") {
+          yield* settings.updateSettings({
+            providerInstances: {
+              [route.instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+            },
+          });
+        }
+        yield* Deferred.succeed(resume, undefined);
+        const refusal = yield* Fiber.join(pending);
+        assert.strictEqual(refusal.code, change === "pause" ? "background-off" : "stale");
+      }
+      assert.strictEqual(yield* fake.calls, 0);
+      assert.isTrue(yield* ledger.nothingSent(claim));
+      assert.isEmpty((yield* Dispatches.usageToday(sql)).plugins);
+      current = true;
+      yield* settings.updateSettings({ pausePluginGeneration: false });
+      assert.strictEqual((yield* Effect.flip(attempt)).code, "dispatch-already-claimed");
+    }).pipe(Effect.scoped, Effect.provide(layerSettings(1))),
+);
+
+it.effect("a reused transport gate cannot send twice or erase the first charge", () =>
+  Effect.gen(function* () {
+    const sql = yield* (yield* makeScratchLedgerDatabase).open;
+    const ledger = yield* Effect.provideService(Dispatches.make, SqlClient.SqlClient, sql);
+    const fake = yield* makeFakeProvider;
+    const failure = yield* Effect.flip(
+      ledger.run(claim, route, Effect.void, (gate) => {
+        const send = gate(Effect.void, Effect.void).pipe(Effect.andThen(fake.returns("reply")));
+        return send.pipe(Effect.andThen(send));
+      }),
+    );
+    assert.strictEqual(failure.code, "dispatch-already-claimed");
+    assert.strictEqual(yield* fake.calls, 1);
+    assert.isFalse(yield* ledger.nothingSent(claim));
+    assert.deepStrictEqual((yield* Dispatches.usageToday(sql)).plugins, [
+      { pluginId: claim.pluginId, calls: 1, tokens: null },
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerSettings(1))),
+);
+
+it.effect(
+  "midnight during verification reconfirms the budget without repeating paid admission",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* (yield* makeScratchLedgerDatabase).open;
+      const ledger = yield* Effect.provideService(Dispatches.make, SqlClient.SqlClient, sql);
+      const fake = yield* makeFakeProvider;
+      let admissions = 0;
+      let checks = 0;
+      yield* ledger.run(claim, route, Effect.void, (gate) =>
+        gate(
+          Effect.sync(() => {
+            admissions++;
+          }),
+          Effect.void,
+          () => (++checks === 1 ? TestClock.adjust("1 day") : Effect.void),
+        ).pipe(Effect.andThen(fake.returns("reply"))),
+      );
+      assert.strictEqual(admissions, 1);
+      assert.strictEqual(checks, 2);
+      assert.strictEqual(yield* fake.calls, 1);
+      assert.deepStrictEqual((yield* Dispatches.usageToday(sql)).plugins, [
+        { pluginId: claim.pluginId, calls: 1, tokens: null },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerSettings(1))),
 );

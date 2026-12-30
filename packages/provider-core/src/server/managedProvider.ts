@@ -155,6 +155,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     checked: false,
     published: true,
   });
+  const observers = new Set<(snapshot: ServerProvider) => void>();
+  // Check the proposed snapshot in the same synchronous operation as the write.
+  // An account can switch back before a stream subscriber runs.
+  const modifySnapshot = <A>(
+    update: (state: ProviderSnapshotState) => readonly [A, ProviderSnapshotState],
+  ) =>
+    Ref.modify(snapshotStateRef, (state) => {
+      const [result, next] = update(state);
+      if (next.snapshot !== state.snapshot) {
+        for (const observe of observers) observe(next.snapshot);
+      }
+      return [result, next] as const;
+    });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
@@ -169,7 +182,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     input.enrichSnapshot !== undefined && input.awaitEnrichmentOnRefresh === true;
 
   const publishPendingSnapshot = (generation: number) =>
-    Ref.modify(snapshotStateRef, (state) =>
+    modifySnapshot((state) =>
       state.enrichmentGeneration === generation && !state.published
         ? ([state.snapshot, { ...state, published: true }] as const)
         : ([null, state] as const),
@@ -183,7 +196,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     generation: number,
     nextSnapshot: ServerProvider,
   ) {
-    const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+    const snapshotToPublish = yield* modifySnapshot((state) => {
       if (state.enrichmentGeneration !== generation) {
         return [null, state] as const;
       }
@@ -308,7 +321,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ) {
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const { snapshot, generation } = yield* Ref.modify(snapshotStateRef, (state) => {
+          const { snapshot, generation } = yield* modifySnapshot((state) => {
             const nextGeneration = state.enrichmentGeneration + 1;
             return [
               { snapshot: state.snapshot, generation: nextGeneration },
@@ -347,7 +360,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       probedSnapshot.enabled;
     const nextSnapshot = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const { snapshot, generation } = yield* Ref.modify(snapshotStateRef, (state) => {
+        const { snapshot, generation } = yield* modifySnapshot((state) => {
           const nextGeneration = input.enrichSnapshot
             ? state.enrichmentGeneration + 1
             : state.enrichmentGeneration;
@@ -433,7 +446,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   // Providers call this on every token-usage tick, usually without changing the snapshot.
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
-      const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+      const snapshotToPublish = yield* modifySnapshot((state) => {
         const complete = update.complete && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
         const usageLimits = update.needsUsageAccess
@@ -522,7 +535,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       yield* checkUsageLimits,
     );
     if (probed === undefined) return;
-    const next = yield* Ref.modify(snapshotStateRef, (state) => {
+    const next = yield* modifySnapshot((state) => {
       if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
         return [null, state] as const;
       }
@@ -765,6 +778,25 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   return {
     resolveMaintenance: input.resolveMaintenance,
     getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
+    currentSnapshot: () => Ref.getUnsafe(snapshotStateRef).snapshot,
+    watchForWithdrawal: (accepts, withdraw) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const observe = (snapshot: ServerProvider) => {
+            try {
+              if (accepts(snapshot)) return;
+            } catch {
+              // A failing driver check invalidates only this request.
+            }
+            observers.delete(observe);
+            withdraw();
+          };
+          observers.add(observe);
+          observe(Ref.getUnsafe(snapshotStateRef).snapshot);
+          return observe;
+        }),
+        (observe) => Effect.sync(() => observers.delete(observe)),
+      ).pipe(Effect.asVoid),
     isAwaitingFirstCheck: Ref.get(snapshotStateRef).pipe(Effect.map((state) => !state.checked)),
     refresh: Ref.get(snapshotStateRef).pipe(
       // Resolving can contact the vendor or spawn its CLI, which a disabled instance must not do.

@@ -684,7 +684,10 @@ const make = Effect.gen(function* () {
                               .pipe(Effect.mapError(unavailable))
                           : undefined;
                       const verify = Effect.andThen(
-                        verifyCheckout ?? Effect.fail(unavailable()),
+                        verifyCheckout ??
+                          (useBytes
+                            ? Effect.fail(unavailable())
+                            : (gitScope?.verify ?? Effect.void)),
                         grant?.verify ?? Effect.void,
                       ).pipe(
                         Effect.andThen(
@@ -751,6 +754,7 @@ const make = Effect.gen(function* () {
                             }),
                         },
                         readExclusions,
+                        verify,
                       ).pipe(Effect.provideService(CheckoutGit.BoundRead, gitRead));
                       if (gitRead && !(yield* gitRead.verify))
                         return yield* new FeatureResourceError({ code: "stale" });

@@ -6,6 +6,7 @@ import {
   modelEvaluationJudgeReady,
   modelEvaluationSelectionLabel,
 } from "@t3tools/client-runtime/modelEvaluations";
+import { agentToolAccess, declaredAgentTools } from "@t3tools/client-runtime/pluginCatalog";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
   draftSecret,
@@ -55,7 +56,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState, type ReactNode } from "react";
 import { View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -93,6 +94,9 @@ export function PluginOptions(props: {
     (project) =>
       project.environmentId === environmentId && !project.isScratch && project.archivedAt == null,
   );
+  const locale = useFormattingLocale();
+  const tools = plugin.agentTools ?? [];
+  const [expanded, setExpanded] = useState(false);
   const [picked, setPicked] = useState<ProjectId | null>(null);
   const project = projects.find(({ id }) => id === picked);
   const projectId = project?.id ?? null;
@@ -112,6 +116,7 @@ export function PluginOptions(props: {
     plugin.hasSettings && !plugin.accountRequest && !plugin.startsAfterRestart;
   // An empty child would still take the page's gap.
   if (
+    tools.length === 0 &&
     !hostSetting &&
     shown.length === 0 &&
     pages.length === 0 &&
@@ -122,6 +127,28 @@ export function PluginOptions(props: {
   return (
     // One child of the page, so it spaces its own sections.
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
+      {tools.length > 0 ? (
+        <GroupedSection separated>
+          <GroupedRow
+            icon={expanded ? "chevron.up" : "chevron.down"}
+            title={m(declaredAgentTools)}
+            detail={tools.length.toLocaleString(locale)}
+            accessibilityActionLabel={expanded ? m(msg("Show less")) : m(msg("Show more"))}
+            onPress={() => setExpanded(!expanded)}
+          />
+          {expanded
+            ? tools.map((tool) => (
+                <GroupedRow
+                  key={tool.name}
+                  title={tool.title}
+                  subtitle={`${tool.name}\n${agentToolAccess(tool, m)}`}
+                  titleLines={0}
+                  subtitleLines={0}
+                />
+              ))
+            : null}
+        </GroupedSection>
+      ) : null}
       {byProject && projects.length > 0 ? (
         <GroupedSection footer={m(msg("Choose a project to see what this plugin keeps for it."))}>
           <SelectRow

@@ -1471,7 +1471,7 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
 const maskVersionFolders = (commandPath: string) =>
   commandPath
     .split("/")
-    .map((segment) => (/\d+\.\d+/.test(segment) ? "*" : segment))
+    .map((segment) => (/(?:^|[-_@])v?\d+\.\d+(?:$|[._+-])/.test(segment) ? "*" : segment))
     .join("/");
 
 /**

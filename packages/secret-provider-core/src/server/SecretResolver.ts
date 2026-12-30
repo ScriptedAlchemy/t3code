@@ -4,6 +4,7 @@
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import type { SecretProviderKind, ServerSettings } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -11,6 +12,11 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import type { SecretProviderDriver, SecretProviderDriverServices } from "./driver.ts";
+
+export interface SecretGuard {
+  readonly isCurrent: () => boolean;
+  readonly revoked: Effect.Effect<void>;
+}
 
 export class SecretResolver extends Context.Service<
   SecretResolver,
@@ -22,7 +28,11 @@ export class SecretResolver extends Context.Service<
      */
     readonly read: (
       references: ReadonlyArray<SecretReference>,
-      options?: { readonly fresh?: boolean },
+      options?: {
+        readonly fresh?: boolean;
+        /** Pins each cached answer at the point of read. Fresh probes can bypass the cache. */
+        readonly onGuard?: (guard: SecretGuard) => void;
+      },
     ) => Effect.Effect<ReadonlyArray<string | undefined>>;
     /** Forgets the given references, or every reference, so the next read asks the provider again. */
     readonly invalidate: (references?: ReadonlyArray<SecretReference>) => Effect.Effect<void>;
@@ -38,6 +48,7 @@ interface CachedSecret {
   // A provider whose config changed, such as another account, reads again.
   readonly config: string;
   readonly value: string | undefined;
+  revoked?: Deferred.Deferred<void>;
 }
 
 const decodeConfigWith = Schema.decodeUnknownOption<Schema.Codec<unknown, unknown>>;
@@ -97,15 +108,29 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     options.isAvailable?.(plan.driver.kind) !== false &&
     cache.get(cacheKey(reference))?.config === plan.configKey;
 
+  const evict = (key: string) => {
+    const revoked = cache.get(key)?.revoked;
+    cache.delete(key);
+    if (revoked) Deferred.doneUnsafe(revoked, Effect.void);
+  };
+
   const answer = (
     references: ReadonlyArray<SecretReference>,
     plans: ReadonlyArray<ReadablePlan | undefined>,
+    onGuard?: (guard: SecretGuard) => void,
   ) =>
     references.map((reference, index) => {
       const plan = plans[index];
-      return plan !== undefined && isCached(reference, plan)
-        ? cache.get(cacheKey(reference))?.value
-        : undefined;
+      if (!plan || !isCached(reference, plan)) return undefined;
+      const entry = cache.get(cacheKey(reference));
+      if (entry && onGuard) {
+        const revoked = (entry.revoked ??= Deferred.makeUnsafe<void>());
+        onGuard({
+          isCurrent: () => !Deferred.isDoneUnsafe(revoked),
+          revoked: Deferred.await(revoked),
+        });
+      }
+      return entry?.value;
     });
 
   // Cache hits answer without the lock, so a read waiting on an unlock never stalls a cached one.
@@ -122,7 +147,8 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
       };
     const initialProviders = yield* options.secretProviders;
     const initialPlans = references.map((reference) => planFor(initialProviders, reference));
-    if (!references.some(isMissingFor(initialPlans))) return answer(references, initialPlans);
+    if (!references.some(isMissingFor(initialPlans)))
+      return answer(references, initialPlans, readOptions?.onGuard);
 
     return yield* semaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -155,13 +181,17 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
             const readable = value !== undefined && value.trim() !== "";
             answered.set(cacheKey(reference), value);
             if (!fresh || readable || !isCached(reference, plan)) {
-              cache.set(cacheKey(reference), { config: plan.configKey, value });
+              const key = cacheKey(reference);
+              const previous = cache.get(key);
+              if (previous?.config === plan.configKey && previous.value === value) return;
+              evict(key);
+              cache.set(key, { config: plan.configKey, value });
             }
           });
         }
         return fresh
           ? references.map((reference) => answered.get(cacheKey(reference)))
-          : answer(references, plans);
+          : answer(references, plans, readOptions?.onGuard);
       }),
     );
   }, Effect.provideContext(context));
@@ -169,8 +199,11 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
   const invalidate: SecretResolver["Service"]["invalidate"] = (references) =>
     semaphore.withPermits(1)(
       Effect.sync(() => {
-        if (references === undefined) cache.clear();
-        else for (const reference of references) cache.delete(cacheKey(reference));
+        if (references === undefined) {
+          for (const key of cache.keys()) evict(key);
+        } else {
+          for (const reference of references) evict(cacheKey(reference));
+        }
       }),
     );
 

@@ -1,3 +1,4 @@
+import * as ClientServices from "@t3tools/client-runtime/client-feature-services";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import * as Rpc from "@t3tools/client-runtime/rpc";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
@@ -12,6 +13,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { defineFeatureCommand } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureReadScope } from "@t3tools/plugin-api/feature-client";
+import { defineFeatureService } from "@t3tools/plugin-api/feature-services";
 import { defineFeatureSubscription } from "@t3tools/plugin-api/feature-subscription";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,8 +24,9 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
-import { createHostFeatureClient } from "./featureClient";
+import { createHostFeatureClient, createWebServiceClient } from "./featureClient";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
+import { createWebServiceContainer } from "./webServices";
 
 const provideAtomRuntime = Runtime.provideAtomRuntime;
 
@@ -623,4 +626,33 @@ describe("host feature client", () => {
     await interrupted.promise;
     await expect(abandoned).resolves.toBeNull();
   });
+});
+
+it("cancels a settled service reply when the client is disposed before its await resumes", async () => {
+  using _invoke = rs.spyOn(ClientServices, "invokeClientService").mockResolvedValue(success);
+  const lifetime = createFeatureClientLifetime();
+  const service = createWebServiceClient(
+    createWebServiceContainer([]),
+    {
+      environmentId: EnvironmentId.make(projectScope.environmentId),
+      projectId: null,
+      threadId: null,
+      session: {} as RpcSession,
+    },
+    lifetime,
+  );
+  const definition = defineFeatureService({
+    id: "test/echo",
+    version: "1",
+    scope: "environment",
+    target: "web",
+    input: Schema.String,
+    output: Schema.String,
+    error: Schema.Never,
+  });
+  const pending = service(identity.pluginId, "echo", definition, "probe");
+  lifetime.dispose();
+  lifetime.resume();
+  expect(await pending).toEqual(cancelled);
+  expect(await service(identity.pluginId, "echo", definition, "live")).toEqual(success);
 });

@@ -23,6 +23,7 @@ import {
 import { FeatureStateJson } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
@@ -208,6 +209,9 @@ export class DomainStore extends Context.Service<
       domain: FeatureDomainImplementation,
       after?: DomainFeedPosition,
     ) => Effect.Effect<DomainFeedRead, DomainError>;
+    readonly watchTaskSources: (
+      claim: DomainIdentity & { readonly sources?: ReadonlyArray<FeatureTaskSourceReference> },
+    ) => Effect.Effect<Deferred.Deferred<void>, never, Scope.Scope>;
     readonly watchChanges: (
       identity: DomainIdentity,
     ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
@@ -315,13 +319,15 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       string,
       { readonly threadId: ThreadId; readonly queues: Set<Queue.Queue<void>> }
     >();
+    const taskWatches = new Map<string, Set<Deferred.Deferred<void>>>();
     const watchKey = ({ pluginId, domainId, scope }: DomainIdentity) =>
       JSON.stringify([pluginId, domainId, scope.environmentId, scope.projectId, scope.threadId]);
     // Wakeups coalesce; consumers recover every durable observation from the journal.
     const notify = Effect.fnUntraced(function* (identity: DomainIdentity) {
       yield* Effect.sync(() => {
-        for (const queue of watches.get(watchKey(identity))?.queues ?? [])
-          Queue.offerUnsafe(queue, undefined);
+        const key = watchKey(identity);
+        for (const changed of taskWatches.get(key) ?? []) Deferred.doneUnsafe(changed, Effect.void);
+        for (const queue of watches.get(key)?.queues ?? []) Queue.offerUnsafe(queue, undefined);
       });
     });
     const notifyThreads = Effect.fnUntraced(function* (threadIds: ReadonlySet<ThreadId>) {
@@ -742,6 +748,29 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
         },
         Effect.mapError(storageError("task-sources")),
       ),
+      watchTaskSources: Effect.fn("DomainStore.watchTaskSources")(function* (claim) {
+        const keys = new Set([watchKey(claim)]);
+        for (const { domainId } of claim.sources ?? []) keys.add(watchKey({ ...claim, domainId }));
+        return yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const changed = Deferred.makeUnsafe<void>();
+            for (const key of keys) {
+              const listeners = taskWatches.get(key) ?? new Set<Deferred.Deferred<void>>();
+              listeners.add(changed);
+              taskWatches.set(key, listeners);
+            }
+            return changed;
+          }),
+          (changed) =>
+            Effect.sync(() => {
+              for (const key of keys) {
+                const listeners = taskWatches.get(key);
+                listeners?.delete(changed);
+                if (listeners?.size === 0) taskWatches.delete(key);
+              }
+            }),
+        );
+      }),
       watchChanges: Effect.fn("DomainStore.watchChanges")(function* (identity) {
         const key = watchKey(identity);
         const queue = yield* Queue.sliding<void>(1);

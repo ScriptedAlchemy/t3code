@@ -1216,9 +1216,7 @@ const layerWorkerWithOptions = (
                   ...launchSlot,
                   setResendWaiting: (waiting: boolean) =>
                     // Holds a launch slot, so it does not wait for disk space.
-                    retryWhileLocked(
-                      outbox.setResendWaiting({ effectId: effect.id, workerId, waiting }),
-                    ),
+                    retryWhileLocked(outbox.setResendWaiting({ ...fence, waiting })),
                 }
               : launchSlot;
           const execution = executor

@@ -3825,11 +3825,13 @@ const layerWsRpc = (
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
+        const sessions = yield* SessionStore.SessionStore;
         const evidence = currentSession.scopes.includes(AuthOrchestrationReadScope)
           ? bindThreadSearch(
               featureRuntime,
               yield* serverEnvironment.getEnvironmentId,
               currentSessionId,
+              Effect.isSuccess(sessions.verifyActive(currentSessionId)),
             )
           : undefined;
 

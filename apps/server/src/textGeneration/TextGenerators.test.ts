@@ -1,14 +1,23 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node can replay a request inside fetch
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "effect-rstest";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import { TextGeneratorConfig } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { expect, rs } from "@rstest/core";
 
@@ -18,7 +27,11 @@ import * as TextGenerators from "./TextGenerators.ts";
 
 const ID = ProviderInstanceId.make("router");
 
-const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
+const layer = (
+  generator: Partial<TextGeneratorConfig>,
+  policy?: ManagedPolicySummary,
+  middleware: (client: HttpClient.HttpClient) => HttpClient.HttpClient = (client) => client,
+) =>
   TextGenerators.layer.pipe(
     Layer.provideMerge(
       ServerSettings.layerTest(
@@ -30,6 +43,7 @@ const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySu
         policy,
       ),
     ),
+    Layer.updateService(HttpClient.HttpClient, middleware),
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(NodeServices.layer),
     Layer.provide(NodeCrypto.layer),
@@ -122,6 +136,157 @@ it.effect("refuses a stale feature task immediately before sending a model reque
     expect(failure).toBe(rejected);
     expect(upstream).not.toHaveBeenCalled();
   }),
+);
+
+it.effect("rejects a revoked named key after preflight and interrupts a pending feature", () =>
+  Effect.gen(function* () {
+    const revoked = yield* Deferred.make<void>();
+    const generators = yield* TextGenerators.make.pipe(
+      Effect.provideService(
+        SecretResolver.SecretResolver,
+        SecretResolver.SecretResolver.of({
+          read: (_, options) =>
+            Effect.sync(() => {
+              options?.onGuard?.({
+                isCurrent: () => !Deferred.isDoneUnsafe(revoked),
+                revoked: Deferred.await(revoked),
+              });
+              return ["fixture"];
+            }),
+          invalidate: () => Deferred.succeed(revoked, undefined).pipe(Effect.asVoid),
+          label: () => Effect.succeed("fixture"),
+        }),
+      ),
+    );
+    const run = (yield* generators.featureRunner(ID))!;
+    const received = Promise.withResolvers<AbortSignal>();
+    const response = Promise.withResolvers<Response>();
+    const upstream = rs.fn<typeof fetch>(async (_, init) => {
+      await new Response(init?.body).text();
+      received.resolve(init!.signal!);
+      return response.promise;
+    });
+    const generate = (beforeDispatch: typeof run.checkConfig) =>
+      run({
+        ...request,
+        operation: "generateFeature",
+        beforeDispatch,
+        isDispatchCurrent: run.isConfigCurrent!,
+      }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    const pending = yield* Effect.forkChild(generate(run.checkConfig));
+    const signal = yield* Effect.promise(() => received.promise);
+    yield* Deferred.succeed(revoked, undefined);
+    expect(run.isConfigCurrent!()).toBe(false);
+    yield* Effect.flip(Fiber.join(pending));
+    expect(signal.aborted).toBe(true);
+    response.resolve(Response.json({}));
+    yield* Effect.flip(generate(Effect.void));
+    expect(upstream).toHaveBeenCalledTimes(1);
+    yield* Effect.flip(run.checkConfig);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ServerSettings.layerTest({
+          textGenerators: {
+            [ID]: {
+              kind: "anthropic",
+              baseUrl: "https://fixture.invalid/v1",
+              apiKey: { provider: SecretProviderId.make("fixture"), reference: "key" },
+            },
+          },
+        }),
+        FetchHttpClient.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect("checks a feature after HTTP middleware and immediately before fetch", () =>
+  Effect.gen(function* () {
+    let prepared = false;
+    let current = false;
+    let checked = false;
+    const upstream = rs.fn<typeof fetch>(async (_url, init) => {
+      expect(checked).toBe(true);
+      expect(init?.body).toBeInstanceOf(ReadableStream);
+      expect(await new Response(init?.body).json()).toMatchObject({ model: "some/model" });
+      return Response.json({ content: [{ type: "text", text: '{"title":"ok"}' }] });
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(
+        layer(
+          { kind: "anthropic", apiKey: "secret" },
+          undefined,
+          HttpClient.mapRequest((req) => {
+            prepared = true;
+            return req;
+          }),
+        ),
+      ),
+    );
+    const run = yield* generators.featureRunner(ID);
+    const generate = () =>
+      run!({
+        ...request,
+        operation: "generateFeature",
+        beforeDispatch: Effect.void,
+        isDispatchCurrent: () => {
+          checked = prepared;
+          queueMicrotask(() => {
+            checked = false;
+          });
+          return current;
+        },
+      }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    yield* generate().pipe(Effect.flip);
+    expect(upstream).not.toHaveBeenCalled();
+    current = true;
+    prepared = false;
+    expect(yield* generate()).toEqual({ title: "ok" });
+    expect(upstream).toHaveBeenCalledTimes(1);
+
+    let released = false;
+    upstream.mockImplementationOnce(async (_url, init) => {
+      current = false;
+      await new Response(init?.body).text();
+      released = true;
+      return Response.json({ content: [{ type: "text", text: '{"title":"ok"}' }] });
+    });
+    const result = yield* generate().pipe(Effect.result);
+    expect(released).toBe(false);
+    expect(Result.isFailure(result)).toBe(true);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  }),
+);
+
+it.live("never replays a configured feature request on HTTP 421", () =>
+  Effect.gen(function* () {
+    let received = 0;
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        const server = NodeHttp.createServer((req, res) => {
+          received++;
+          req.resume();
+          req.on("end", () => res.writeHead(421).end("{}"));
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        return server;
+      }),
+      (server) =>
+        Effect.promise(async () => {
+          server.closeAllConnections();
+          await new Promise((resolve) => server.close(resolve));
+        }),
+    );
+    const { port } = server.address() as NodeNet.AddressInfo;
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "secret" })),
+    );
+    const run = yield* generators.featureRunner(ID);
+    const failure = yield* run!({ ...request, operation: "generateFeature" }).pipe(Effect.flip);
+    expect(failure.detail).toContain("HTTP 421");
+    expect(received).toBe(1);
+  }).pipe(Effect.scoped),
 );
 
 it.effect("decodes a feature's whole JSON reply, never one element of an array", () =>

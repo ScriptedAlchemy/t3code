@@ -40,6 +40,7 @@ export type WorkerQuery = (
   readExclusions?: (
     query: FeatureCheckoutExclusionsQuery,
   ) => Effect.Effect<FeatureCheckoutExclusionsPage>,
+  verifyPages?: ReadCheckoutBytes["verify"],
 ) => Effect.Effect<Json, FeatureResourceError>;
 
 /** Reads the host's file index of the checkout that a request was authorized for. */
@@ -267,6 +268,7 @@ export const makeWorkerQueryChannel = ({
     repositoryRoot,
     readBytes,
     readExclusions,
+    verifyPages,
   ) {
     const limit = limitFor(resourceId);
     if (limit === undefined || owner.state._tag === "Closed") {
@@ -359,7 +361,7 @@ export const makeWorkerQueryChannel = ({
               return [...lines, searchLine({ state: "ready" })];
             };
             const search = readBytes?.search;
-            const verify = readBytes?.verify ?? Effect.void;
+            const verify = readBytes?.verify ?? verifyPages ?? Effect.void;
             // The proof after one read is also the proof before the next, so everything the worker
             // receives was still read between two proofs. See tla/plugin-read-proof.tla.ts.
             let proven = false;
@@ -451,7 +453,12 @@ export const makeWorkerQueryChannel = ({
                                 request.checkoutFiles,
                                 pageLimit,
                               ));
-                  return response?.pipe(Effect.map(encodeRead));
+                  if (!response) return undefined;
+                  if ("checkoutGit" in request) return response.pipe(Effect.map(encodeRead));
+                  return proved(response).pipe(
+                    Effect.map(encodeRead),
+                    Effect.orElseSucceed(() => unavailable),
+                  );
                 },
               }),
             };

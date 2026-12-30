@@ -1,5 +1,6 @@
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
+  defaultInstanceIdForDriver,
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
@@ -12,6 +13,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
+  type ServerSettings,
 } from "@t3tools/contracts/settings";
 import {
   secretReferencesInSettings,
@@ -49,6 +51,8 @@ export class ProviderInstanceRegistry extends Context.Service<
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<ProviderInstance | undefined>;
     readonly listInstances: Effect.Effect<ReadonlyArray<ProviderInstance>>;
+    /** Exclude an old instance while a settings change is waiting for reconciliation. */
+    readonly currentInstances?: (settings: ServerSettings) => ReadonlyArray<ProviderInstance>;
     readonly listUnavailable: Effect.Effect<ReadonlyArray<ServerProvider>>;
     /** streamChanges subscribes on consumption; use subscribeChanges before forking to avoid missing the next publish. */
     readonly streamChanges: Stream.Stream<void>;
@@ -78,6 +82,41 @@ interface RegistryState {
   readonly secretsUnreadable: Ref.Ref<ReadonlyMap<ProviderInstanceId, ProviderInstanceConfig>>;
   readonly changes: PubSub.PubSub<void>;
 }
+
+export const deriveRuntimeConfigs = <R>(
+  settings: ServerSettings,
+  drivers: ReadonlyArray<AnyProviderDriver<R>>,
+): ProviderInstanceConfigMap => {
+  const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
+
+  for (const driver of drivers) {
+    if (driver.metadata.hasDefaultInstance === false) continue;
+    const instanceId = defaultInstanceIdForDriver(driver.driverKind);
+    if (instanceId in merged) continue;
+    merged[instanceId] = { driver: driver.driverKind };
+  }
+
+  // Probe project-enabled instances even if disabled machine-wide; project threads can still route to them.
+  for (const overrides of Object.values(settings.projectSettingsOverrides)) {
+    for (const [rawInstanceId, projectOverride] of Object.entries(
+      overrides?.providerInstances ?? {},
+    )) {
+      if (projectOverride.enabled !== true) continue;
+      const instanceId = rawInstanceId as ProviderInstanceId;
+      const existing = merged[instanceId];
+      if (existing === undefined || resolveProviderInstanceEnabled(existing)) continue;
+      merged[instanceId] = {
+        ...existing,
+        enabled: true,
+        ...(providerInstanceConfigEnabledFlag(existing.config) === false
+          ? { config: { ...(existing.config as Record<string, unknown>), enabled: true } }
+          : {}),
+      };
+    }
+  }
+
+  return merged as ProviderInstanceConfigMap;
+};
 
 const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(a, b);
@@ -135,6 +174,7 @@ const withLivePresentation = (
     return next;
   };
   const { snapshot, snapshotForCwd } = instance;
+  const currentSnapshot = snapshot?.currentSnapshot;
   const wrapped: ProviderInstance = {
     ...instance,
     get displayName() {
@@ -146,6 +186,7 @@ const withLivePresentation = (
     snapshot: {
       ...snapshot,
       getSnapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.map(restamp)),
+      ...(currentSnapshot && { currentSnapshot: () => restamp(currentSnapshot()) }),
       refresh: Effect.suspend(() => snapshot.refresh).pipe(Effect.map(restamp)),
       streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(restamp)),
     },
@@ -308,7 +349,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   readonly driversById: ReadonlyMap<ProviderDriverKind, AnyProviderDriver<R>>;
   readonly blockedReason: BlockedReason;
   readonly lockedFields: LockedFields;
-  readonly parentScope: Scope.Scope;
+  readonly acquireScope: Effect.Effect<Scope.Closeable, never, Scope.Scope>;
   readonly instanceId: ProviderInstanceId;
   readonly rawInstanceId: string;
   readonly entry: ProviderInstanceConfig;
@@ -323,11 +364,11 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       readonly secrets?: InstanceSecrets;
     },
   never,
-  R | SecretResolver.SecretResolver
+  R | SecretResolver.SecretResolver | Scope.Scope
 > {
   const {
     driversById,
-    parentScope,
+    acquireScope,
     instanceId,
     rawInstanceId,
     entry,
@@ -435,7 +476,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     };
   }
 
-  const childScope = yield* Scope.fork(parentScope);
+  const childScope = yield* acquireScope;
   let usageAccess = entry.usageAccess === "allowed";
 
   const createResult = yield* driver
@@ -571,8 +612,8 @@ const makeReconcile = <R>(input: {
         const id = live.instance.instanceId;
         const next = configMap[id];
         if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
-        draining.delete(live);
         yield* Scope.close(live.scope, Exit.void);
+        draining.delete(live);
       }
 
       // New sessions see the replacement while open sessions finish on the old catalog.
@@ -600,13 +641,13 @@ const makeReconcile = <R>(input: {
       if (retiredIds.length > 0) {
         const remaining = new Map(previousEntries);
         for (const id of retiredIds) remaining.delete(id);
-        yield* Ref.set(state.entries, remaining);
-      }
-      for (const id of retiredIds) {
-        const live = previousEntries.get(id);
-        if (live) {
-          yield* Scope.close(live.scope, Exit.void).pipe(Effect.ignore);
-        }
+        yield* Effect.gen(function* () {
+          yield* Ref.set(state.entries, remaining);
+          for (const id of retiredIds) {
+            const live = previousEntries.get(id);
+            if (live) yield* Scope.close(live.scope, Exit.void);
+          }
+        }).pipe(Effect.uninterruptible);
       }
 
       const parkedSnapshot = (instanceId: ProviderInstanceId, entry: ProviderInstanceConfig) => {
@@ -633,6 +674,11 @@ const makeReconcile = <R>(input: {
         yield* (yield* SecretResolver.SecretResolver).read(references);
       }
 
+      // The batch owns every new scope until the registry publishes all of them together.
+      let published = false;
+      const acquireScope = Effect.acquireRelease(Scope.fork(parentScope), (scope, exit) =>
+        published ? Effect.void : Scope.close(scope, exit),
+      );
       const builtEntries = new Map<ProviderInstanceId, LiveEntry>();
       const builtUnavailable = new Map<ProviderInstanceId, ServerProvider>();
       const builtSecretsUnreadable = new Map<ProviderInstanceId, ProviderInstanceConfig>();
@@ -676,7 +722,7 @@ const makeReconcile = <R>(input: {
           driversById,
           blockedReason,
           lockedFields,
-          parentScope,
+          acquireScope,
           instanceId,
           rawInstanceId,
           entry,
@@ -719,6 +765,7 @@ const makeReconcile = <R>(input: {
 
       yield* Effect.gen(function* () {
         yield* Ref.set(state.entries, builtEntries);
+        published = true;
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
         for (const live of catalogChanges.values()) {
@@ -734,14 +781,14 @@ const makeReconcile = <R>(input: {
           closing.push(live.scope);
         }
         for (const scope of closing) yield* Scope.close(scope, Exit.void);
-      }).pipe(Effect.uninterruptible);
-      yield* Ref.set(state.unavailable, builtUnavailable);
-      yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
+        yield* Ref.set(state.unavailable, builtUnavailable);
+        yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
 
-      if (entriesChanged || unavailableChanged) {
-        yield* PubSub.publish(state.changes, undefined);
-      }
-    });
+        if (entriesChanged || unavailableChanged) {
+          yield* PubSub.publish(state.changes, undefined);
+        }
+      }).pipe(Effect.uninterruptible);
+    }).pipe(Effect.scoped);
 };
 
 export const makeProviderInstanceRegistry = Effect.fn(
@@ -920,14 +967,19 @@ export const makeProviderInstanceRegistry = Effect.fn(
     }).pipe(Effect.provideContext(driverContext), Effect.forkScoped);
   }
 
+  const currentInstances = (settings?: ServerSettings) => {
+    const expected = settings && deriveRuntimeConfigs(settings, input.drivers);
+    const instances: ProviderInstance[] = [];
+    for (const [id, live] of Ref.getUnsafe(entries)) {
+      const next = expected?.[id];
+      if (!expected || (next && runtimeEqual(live.entry, next))) instances.push(live.instance);
+    }
+    return instances;
+  };
   const registry: ProviderInstanceRegistry["Service"] = {
     getInstance: (id) => Ref.get(entries).pipe(Effect.map((map) => map.get(id)?.instance)),
-    listInstances: Ref.get(entries).pipe(
-      Effect.map(
-        (map) =>
-          Array.from(map.values(), (live) => live.instance) as ReadonlyArray<ProviderInstance>,
-      ),
-    ),
+    listInstances: Effect.sync(() => currentInstances()),
+    currentInstances,
     listUnavailable: Ref.get(unavailable).pipe(
       Effect.map((map) => Array.from(map.values()) as ReadonlyArray<ServerProvider>),
     ),

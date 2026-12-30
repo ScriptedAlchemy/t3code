@@ -485,7 +485,7 @@ export function createHostFeatureClient(
 }
 
 /** Calls the mounted owner's web services. Every call ends with the client's lifetime. */
-function createWebServiceClient(
+export function createWebServiceClient(
   container: WebServiceContainer,
   owner: WebServiceOwner | null,
   lifetime: FeatureClientLifetime,
@@ -500,7 +500,7 @@ function createWebServiceClient(
     const admission = lifetime.begin();
     if (admission === null) return { ok: false, code: "cancelled", retryable: false };
     try {
-      return await invokeClientService(
+      const result = await invokeClientService(
         container,
         // The browser holds no session identity. Server data stays behind the operation RPC.
         { owner, pluginId, principal: { sessionId: "web-client" }, signal: admission.signal },
@@ -508,6 +508,9 @@ function createWebServiceClient(
         definition,
         input,
       );
+      if (admission.signal.aborted || !lifetime.isActive())
+        return { ok: false, code: "cancelled", retryable: false };
+      return result;
     } finally {
       admission.release();
     }

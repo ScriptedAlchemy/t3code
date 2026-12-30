@@ -5391,6 +5391,7 @@ const make = Effect.gen(function* () {
         shell.id,
         items,
         digest,
+        sql,
       );
       if (!summaries.length) return result;
       const extended = { ...result, summaries };

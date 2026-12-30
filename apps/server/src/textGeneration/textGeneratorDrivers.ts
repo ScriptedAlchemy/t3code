@@ -29,6 +29,10 @@ export class TextGeneratorRequestError extends Schema.TaggedError<TextGeneratorR
   },
 ) {}
 
+interface FeatureDispatch {
+  readonly isDispatchCurrent: (() => boolean) | undefined;
+}
+
 export interface TextGeneratorDriver {
   readonly kind: TextGeneratorKind;
   readonly generate: (
@@ -36,7 +40,7 @@ export interface TextGeneratorDriver {
     model: string,
     prompt: string,
     maxOutputTokens?: number,
-    feature?: boolean,
+    feature?: FeatureDispatch,
   ) => Effect.Effect<string, TextGeneratorRequestError, HttpClient.HttpClient>;
   readonly listModels: (
     connection: TextGeneratorConnection,
@@ -134,15 +138,41 @@ const reportFeatureUsage = Effect.fn("TextGenerator.reportFeatureUsage")(functio
   );
 });
 
+// Apply the live check after client middleware, even if a client tries to retry.
+const featureFetch = (
+  upstream: typeof globalThis.fetch,
+  { isDispatchCurrent }: FeatureDispatch,
+): typeof globalThis.fetch => {
+  let attempted = false;
+  return async (url, init) => {
+    if (attempted || !init?.body) throw new Error("Expected one feature request.");
+    attempted = true;
+    const once: RequestInit & { readonly duplex: "half" } = {
+      ...init,
+      body: TextGenerationOperations.featureRequestBody(init.body, init.signal, isDispatchCurrent),
+      duplex: "half",
+    };
+    return upstream(url, once);
+  };
+};
+
 /** Sends a request and decodes a 2xx JSON body; anything else becomes a readable error. */
 const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema.Top>(
   label: string,
   request: HttpClientRequest.HttpClientRequest,
   schema: S,
-  featureKind?: TextGeneratorKind,
+  feature?: FeatureDispatch & { readonly kind: TextGeneratorKind },
 ) {
   const http = yield* HttpClient.HttpClient;
-  const response: HttpClientResponse.HttpClientResponse = yield* http.execute(request).pipe(
+  const execute = http.execute(request);
+  const send = feature
+    ? Effect.provideService(
+        execute,
+        FetchHttpClient.Fetch,
+        featureFetch(yield* FetchHttpClient.Fetch, feature),
+      )
+    : execute;
+  const response: HttpClientResponse.HttpClientResponse = yield* send.pipe(
     // A redirect could carry the key to another origin.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
@@ -156,7 +186,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
   );
   const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
   const success = response.status >= 200 && response.status < 300;
-  if (featureKind) yield* reportFeatureUsage(featureKind, body, success);
+  if (feature) yield* reportFeatureUsage(feature.kind, body, success);
   if (!success) {
     const message = decodeApiErrorBody(body).pipe((option) =>
       option._tag === "Some" ? option.value.error.message : undefined,
@@ -171,7 +201,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
         new TextGeneratorRequestError({
           detail: `${label} returned a reply T3 Code couldn't read.`,
           // A missing or broken transport envelope cannot prove the model returned an answer.
-          ...(featureKind === undefined ? { kind: "invalid-output" as const } : {}),
+          ...(feature === undefined ? { kind: "invalid-output" as const } : {}),
           cause,
         }),
     ),
@@ -225,7 +255,12 @@ const openAICompatible: TextGeneratorDriver = {
       }),
     );
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
-    return sendJson(label, request, ChatCompletion, feature ? "openaiCompatible" : undefined).pipe(
+    return sendJson(
+      label,
+      request,
+      ChatCompletion,
+      feature && { ...feature, kind: "openaiCompatible" },
+    ).pipe(
       Effect.flatMap((completion) => {
         const choice = completion.choices[0];
         const text = choice?.message.content?.trim();
@@ -298,7 +333,12 @@ const anthropic: TextGeneratorDriver = {
       ),
       connection.apiKey,
     );
-    return sendJson(label, request, AnthropicMessage, feature ? "anthropic" : undefined).pipe(
+    return sendJson(
+      label,
+      request,
+      AnthropicMessage,
+      feature && { ...feature, kind: "anthropic" },
+    ).pipe(
       Effect.flatMap((message) => {
         if (message.stop_reason === "max_tokens") {
           return Effect.fail(

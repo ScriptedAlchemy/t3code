@@ -303,6 +303,9 @@ const PREFLIGHT_PRIMARY_STATES = [
   "disabled",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
+  "disabled, project withdraws fallback during title links",
+  "disabled, installation replaces transcription fallback",
+  "disabled, interrupted during installation",
 ] as const;
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
@@ -397,6 +400,31 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           }
         : {}),
     });
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.provide(settingsLayer),
+    );
+    const gate = ProviderInstallationGate.make({
+      isInstalling: () => Effect.succeed(false),
+      hold: () => Effect.void,
+    });
+    const waiting = yield* Deferred.make<void>();
+    yield* gate.setInstallationResolver((id) =>
+      Effect.gen(function* () {
+        if (primaryState === "disabled, interrupted during installation") {
+          yield* Deferred.succeed(waiting, undefined);
+          return yield* Effect.never;
+        }
+        if (primaryState === "disabled, installation replaces transcription fallback") {
+          expect(id).toBe(fallback);
+          const previous = instances.find((instance) => instance.instanceId === id);
+          if (!previous) return yield* Effect.die("missing fallback");
+          instances[instances.indexOf(previous)] = { ...previous, enabled: false };
+        }
+        return null;
+      }),
+    );
+    const resolvingLinks =
+      primaryState === "disabled, project withdraws fallback during title links";
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -408,19 +436,57 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                 HttpClient.make(() => Effect.die("unexpected http request")),
               ),
             ),
+            Layer.provide(Layer.succeed(ServerSettings.ServerSettingsService, settings)),
             Layer.provide(NodeServices.layer),
             Layer.provide(NodeCrypto.layer),
           ),
-          layerEmptySourceControlRegistry,
-          ProviderInstallationGate.layer,
-        ).pipe(Layer.provideMerge(settingsLayer)),
+          Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+            resolveLink: () =>
+              settings
+                .updateSettings({
+                  projectSettingsOverrides: {
+                    [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
+                  },
+                })
+                .pipe(Effect.orDie, Effect.as(undefined)),
+          }),
+          Layer.succeed(ProviderInstallationGate.ProviderInstallationGate, gate),
+          Layer.succeed(ServerSettings.ServerSettingsService, settings),
+        ),
       ),
     );
+    if (primaryState === "disabled, installation replaces transcription fallback") {
+      const failure = yield* Effect.flip(
+        service.generateTranscriptionPostProcessing({
+          cwd: "/tmp",
+          modelSelection: selection,
+          prompt: "hello",
+        }),
+      );
+      expect(failure.operation).toBe("generateTranscriptionPostProcessing");
+      expect(calls).toEqual([]);
+      return;
+    }
+    if (primaryState === "disabled, interrupted during installation") {
+      const fiber = yield* service
+        .generateThreadTitle({
+          cwd: "/tmp",
+          message: "hello",
+          modelSelection: selection,
+          projectId,
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      yield* Fiber.interrupt(fiber);
+      expect(Exit.hasInterrupts(yield* Fiber.await(fiber))).toBe(true);
+      expect(calls).toEqual([]);
+      return;
+    }
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",
-        message: "hello",
-        linkedContext: "",
+        message: resolvingLinks ? "https://example.test/issue/1" : "hello",
+        linkedContext: resolvingLinks ? undefined : "",
         modelSelection:
           primaryState === "disabled, thread default model cannot generate text"
             ? threadDefault
@@ -428,7 +494,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         projectId,
       })
       .pipe(Effect.exit);
-    if (primaryState === "disabled, fallback disabled for project") {
+    if (resolvingLinks || primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;

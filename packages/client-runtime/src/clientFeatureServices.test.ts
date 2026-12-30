@@ -560,6 +560,47 @@ describe("client service startup", () => {
     expect(events).toEqual(["start:slow", "ready:slow"]);
   });
 
+  it.each(["during", "after"])(
+    "withdraws required consumers transitively %s acquisition and keeps optional consumers",
+    async (when) => {
+      const middle = gate();
+      const { container, events, withdraw, call, answer } = compose({
+        root: {},
+        middle: { requires: "root", start: middle.start },
+        leaf: { requires: "middle" },
+        optional: { optional: "middle" },
+      });
+      await advance();
+      expect(events).toContain("start:middle");
+      if (when === "after") {
+        middle.open();
+        await advance();
+        expect(events).toContain("ready:leaf");
+      }
+      const bound = container.bind(owner, "leaf");
+      if (when === "after") expect(bound.isCurrent("middle")).toBe(true);
+      withdraw("root");
+      expect(bound.isCurrent("middle")).toBe(false);
+      for (const id of ["middle", "leaf", "leaf-user"]) {
+        expect(container.blocked(owner)).toContain(id);
+        expect(container.withheld(owner)).toContain(id);
+      }
+      middle.open();
+      const direct = call("middle", "leaf");
+      const indirect = call("leaf");
+      const optional = call("optional");
+      await advance();
+      expect(direct.result).toEqual(unavailable);
+      expect(indirect.result).toEqual(unavailable);
+      expect(optional.result).toEqual(answer("optional"));
+      if (when === "during") {
+        expect(events).toContain("stop:middle");
+        expect(events).not.toContain("start:leaf");
+      }
+      await container.dispose();
+    },
+  );
+
   it("never starts a dependent whose other provider was withdrawn meanwhile", async () => {
     const slow = gate();
     const { container, events, withdraw, call } = compose({
@@ -632,7 +673,7 @@ describe("client service startup", () => {
       const { withdraw, call } = compose({
         slow: { reply: Effect.andThen(reply.start, end) },
         asking: {
-          requires: "slow",
+          optional: "slow",
           // The bare binding, as a plugin built with an SDK that does not check again itself.
           start: ask(
             results,
@@ -695,7 +736,7 @@ describe("client service startup", () => {
     const { withdraw } = compose({
       slow: {},
       asking: {
-        requires: "slow",
+        optional: "slow",
         start: ask(
           results,
           resolveFeatureService("slow", definition).pipe(

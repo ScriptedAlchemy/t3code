@@ -145,6 +145,7 @@ export type CursorWorkerRequest =
   | {
       readonly id: number;
       readonly type: "approveTextGenerate";
+      readonly prompt: string;
       readonly textGenerateId: number;
     }
   | {
@@ -155,7 +156,11 @@ export type CursorWorkerRequest =
   | ({
       readonly id: number;
       readonly type: "textGenerate";
-    } & CursorAgentSdkTextGenerateInput);
+    } & Omit<CursorAgentSdkTextGenerateInput, "prompt"> &
+      (
+        | { readonly awaitDispatch: true; readonly prompt?: never }
+        | { readonly awaitDispatch?: false; readonly prompt: string }
+      ));
 
 export type CursorWorkerResponsePayload =
   | { readonly agentId: string }

@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   EventId,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -16,6 +17,9 @@ import {
   defineFeatureDomainCommand,
   validateFeatureDomainImplementation,
 } from "@t3tools/plugin-api/feature-domain";
+import { ThreadReadEvidence } from "@t3tools/plugin-api/feature-evidence";
+import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
+import { implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -30,6 +34,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
@@ -51,6 +56,7 @@ import * as DomainStore from "./DomainStore.ts";
 import * as ProjectStorage from "./FeatureProjectStorageStore.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { FeatureRuntime, layerFromSelection } from "./FeatureRuntime.ts";
+import { contributions, currentContributors } from "./NativeEvidence.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 
 const environmentId = EnvironmentId.make("environment:subscriptions");
@@ -142,7 +148,9 @@ const release = {
   artifacts: {
     node: { entry: "https://plugins.example.test/progress/mf-manifest.json", expose: "./feature" },
   },
-  operations: [],
+  operations: [
+    { localId: ThreadReadEvidence.localId, version: "1", scope: "thread", access: "read" },
+  ],
   contributions: [],
   domains: [declaration],
   subscriptions: [subscription],
@@ -157,7 +165,14 @@ const module = {
     target: "node",
     domains: [domain],
     projectStorage: collections,
-    activate: Effect.succeed([]),
+    activate: Effect.succeed([
+      implementFeatureOperation(ThreadReadEvidence, () =>
+        FeatureProjectStorage.use((storage) => storage.read("facts", "private-key")).pipe(
+          Effect.orDie,
+          Effect.as({ summaries: [] }),
+        ),
+      ),
+    ]),
   },
 };
 
@@ -368,7 +383,28 @@ describe("FeatureRuntime subscriptions", () => {
             },
             operator,
           );
-        expect(yield* save("save", 0)).toMatchObject({ replayed: false });
+        // A native read must retain its original collection revision across a remote invocation.
+        const sql = yield* SqlClient.SqlClient;
+        const replies = yield* contributions(
+          runtime,
+          ThreadReadEvidence,
+          scope,
+          { runIds: [RunId.make("run:read")] },
+          reader,
+        );
+        expect(replies[0]?.reads).toEqual([
+          { pluginId, projectId, collectionId: "facts", revision: 0 },
+        ]);
+        expect((yield* currentContributors(runtime, replies, sql)).has(pluginId)).toBe(true);
+        // The writer can revoke consent while the host awaits its final session check.
+        const checkSession = save("save", 0).pipe(
+          Effect.tap((result) => Effect.sync(() => expect(result.replayed).toBe(false))),
+          Effect.as(true),
+          Effect.orDie,
+        );
+        expect(
+          (yield* currentContributors(runtime, replies, sql, checkSession)).has(pluginId),
+        ).toBe(false);
         const committed = (yield* pull)[0];
         expect(committed).toEqual({
           type: "update",

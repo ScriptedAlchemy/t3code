@@ -1,6 +1,7 @@
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectStorageObservation } from "../plugins/FeatureProjectStorageStore.ts";
 import { bindThreadSearch } from "../plugins/ThreadSearchEvidence.ts";
 import { assert, it } from "effect-rstest";
 import {
@@ -257,7 +258,17 @@ it.layer(layerTest)("ThreadSearch", (it) => {
               projectId,
             });
             assert.deepEqual(principal.scopes, [AuthOrchestrationReadScope]);
-            return Effect.succeed({ requestId: input.requestId, value: { matches: candidates } });
+            return Effect.gen(function* () {
+              const observer = yield* Effect.serviceOption(ProjectStorageObservation);
+              if (observer._tag === "Some")
+                observer.value.record({
+                  pluginId: input.pluginId,
+                  projectId,
+                  collectionId: "recall",
+                  revision: 0,
+                });
+              return { requestId: input.requestId, value: { matches: candidates } };
+            });
           },
         } satisfies Parameters<typeof bindThreadSearch>[0];
         const evidence = bindThreadSearch(runtime, EnvironmentId.make("here"), "session");
@@ -295,6 +306,35 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           Effect.succeed(false),
         );
         assert.deepEqual(yield* search.search(request, revoked), native);
+
+        const sql = yield* SqlClient.SqlClient;
+        for (const change of ["session", "generation", "consent"]) {
+          let live = true;
+          const bound = bindThreadSearch(
+            runtime,
+            EnvironmentId.make("here"),
+            "session",
+            Effect.sync(() => live),
+          );
+          const afterReply: typeof bound = (...args) =>
+            bound(...args).pipe(
+              Effect.tap(({ hits }) =>
+                Effect.gen(function* () {
+                  assert.isNotEmpty(hits);
+                  if (change === "session") live = false;
+                  if (change === "generation") runtime.catalog[0]!.generation = "two";
+                  if (change === "consent") {
+                    yield* sql`INSERT INTO plugin_project_collections
+                  (plugin_id, collection_id, project_id, revision, schema_version, minimum_reader_version, migrations_json)
+                  VALUES ('example/recall', 'recall', ${projectId}, 1, 1, 1, '[]')`.pipe(
+                      Effect.orDie,
+                    );
+                  }
+                }),
+              ),
+            );
+          assert.deepEqual(yield* search.search(request, afterReply), native, change);
+        }
       }).pipe(Effect.provide(NodeCrypto.layerDigest)),
   );
 

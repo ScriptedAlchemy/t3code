@@ -34,7 +34,7 @@ const completion = (choices: string[] = ["keep", "drop"], model = "candidate-und
   });
 
 describe("IncomingDecisionShadow", () => {
-  it.live("uses the local HTTP runtime and refuses redirects", () =>
+  it.effect("uses the local HTTP runtime and refuses redirects", () =>
     Effect.gen(function* () {
       const requests: string[] = [];
       const server = NodeHttp.createServer((request, response) => {

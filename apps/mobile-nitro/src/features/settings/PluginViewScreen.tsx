@@ -15,6 +15,7 @@ import {
   pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenReading,
+  pluginScreenRecordKey,
   scheduleVisualRefresh,
   type PluginScreen,
   type PluginScreenChange,
@@ -24,6 +25,7 @@ import {
   pluginScreenModelOptions,
   type PluginScreenOutcome,
   unansweredChangeText,
+  settlePluginScreenNavigation,
   submittedScreenParameters,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -41,7 +43,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
@@ -147,12 +149,27 @@ function ScreenBody(props: {
     });
     if (!typing) setInputs({});
   }
+  const recordKey = pluginScreenRecordKey(
+    params.environmentId,
+    screen,
+    params.projectId ?? null,
+    parameters,
+  );
+  const currentRecord = useRef<string | null>(null);
+  // Native confirmations and replies can arrive after the route changes.
+  useLayoutEffect(() => {
+    currentRecord.current = recordKey;
+    return () => {
+      currentRecord.current = null;
+    };
+  }, [recordKey]);
   const canChange = useAtomValue(pluginScreenChange.permissionAtom(params.environmentId));
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<PluginScreenOutcome | null>(null);
   /** The section whose button ran the last command. */
   const [ranIn, setRanIn] = useState<number | null>(null);
   const run = async (change: PluginScreenChange, section: number | null = null) => {
+    if (change.recordKey !== currentRecord.current) return;
     setRunning(true);
     const settled = await runAtomCommand(
       appAtomRegistry,
@@ -162,14 +179,19 @@ function ScreenBody(props: {
     );
     setRunning(false);
     if (settled._tag === "Failure") return;
-    setOutcome(settled.value);
+    const completed = settlePluginScreenNavigation(
+      change,
+      settled.value,
+      currentRecord.current,
+      navigation,
+    );
+    if (!completed) return;
+    setOutcome(completed);
     setRanIn(section);
-    if (settled.value.status === "failed") return;
+    if (completed.status === "failed") return;
     // New inputs even when the plugin answers as before, since these keep what was typed.
     setAnswered((current) => current && { ...current, answer: current.answer + 1 });
     setInputs({});
-    if (settled.value.close && navigation.isFocused() && navigation.canGoBack())
-      navigation.goBack();
   };
   const failure = outcome?.status === "failed" ? outcome : null;
   const correction = answered?.correction === true ? answered : null;
@@ -177,7 +199,7 @@ function ScreenBody(props: {
   useEffect(() => {
     if (failure !== null || correction !== null) revealFocusedInput();
   }, [failure, correction]);
-  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(params.environmentId, screen));
+  const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(recordKey));
   // A screen that closes itself reads again on the way out, when what it showed may be gone.
   const closing = outcome?.status === "done" && outcome.close === true;
   const problem =
@@ -340,6 +362,7 @@ function ScreenBody(props: {
           params.projectId ?? null,
           entry,
           submittedScreenParameters(view, inputs, entry.parameters),
+          recordKey,
         );
         const confirm = change?.command.confirm;
         const press = async () => {

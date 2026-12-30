@@ -632,7 +632,26 @@ type CommandItem = Extract<PluginScreenItem, { readonly kind: "command" }>;
 export const pluginScreenHasCommands = ({ sections }: PluginScreenView): boolean =>
   sections.some(({ items }) => items.some(({ kind }) => kind === "command"));
 
+/** Identify the read that owns a command independently of edits submitted with it. */
+export function pluginScreenRecordKey(
+  environmentId: EnvironmentId,
+  screen: Pick<PluginScreen, "source" | "localId" | "scope">,
+  projectId: ProjectId | null,
+  parameters: PluginScreenParameters,
+): string {
+  return JSON.stringify([
+    environmentId,
+    screen.source.pluginId,
+    screen.localId,
+    screen.scope === "project" ? projectId : null,
+    Object.keys(parameters)
+      .sort()
+      .map((key) => [key, parameters[key]]),
+  ]);
+}
+
 export interface PluginScreenChange {
+  readonly recordKey: string;
   /** Names it once its screen has closed: the button, then what it acts on. */
   readonly title: string;
   readonly screen: Pick<PluginScreen, "localId" | "source">;
@@ -650,12 +669,14 @@ export function pluginScreenChangeOf(
   projectId: ProjectId | null,
   item: CommandItem,
   parameters: PluginScreenParameters,
+  recordKey: string,
 ): PluginScreenChange | undefined {
   const command = screen.commands.find(
     ({ domainId, localId }) => domainId === item.domainId && localId === item.commandId,
   );
   return (
     command && {
+      recordKey,
       title: [item.label, item.subject].filter((part) => part !== undefined).join(" · "),
       screen: { localId: screen.localId, source: screen.source },
       command,
@@ -693,13 +714,40 @@ export const unansweredChangeText: Marked = msg(
 );
 
 /** A lost connection closes the screen, so what it was waiting for is kept here. */
-const unansweredChanges = Atom.family((_screenOnEnvironment: string) =>
-  Atom.keepAlive(Atom.make<UnansweredPluginScreenChange | null>(null)),
+const unansweredChanges = Atom.keepAlive(
+  Atom.make(new Map<string, UnansweredPluginScreenChange>()),
 );
-const unansweredAtom = (
-  environmentId: EnvironmentId,
-  { localId, source }: PluginScreenChange["screen"],
-) => unansweredChanges(JSON.stringify([environmentId, source.pluginId, localId]));
+export const unansweredAtom = Atom.family((recordKey: string) =>
+  Atom.writable(
+    (get) => get(unansweredChanges).get(recordKey) ?? null,
+    (context, retry: UnansweredPluginScreenChange | null) => {
+      const current = context.get(unansweredChanges);
+      if (!retry && !current.has(recordKey)) return;
+      const next = new Map(current);
+      if (retry) next.set(recordKey, retry);
+      else next.delete(recordKey);
+      context.set(unansweredChanges, next);
+    },
+  ),
+);
+
+/** A linked screen may cover the caller while its command is in flight. */
+export function settlePluginScreenNavigation(
+  change: PluginScreenChange,
+  outcome: PluginScreenOutcome,
+  currentRecord: string | null,
+  navigation: { isFocused(): boolean; canGoBack(): boolean; goBack(): void },
+): PluginScreenOutcome | null {
+  if (change.recordKey !== currentRecord) return null;
+  if (outcome.status === "failed" || !outcome.close) return outcome;
+  if (navigation.isFocused() && navigation.canGoBack()) {
+    navigation.goBack();
+    return outcome;
+  }
+  // The caller stays mounted and must still report refresh failures.
+  const { close: _, ...remaining } = outcome;
+  return remaining;
+}
 
 const changeFailureText = (code: FeatureFailure["code"], uncertain: boolean): Marked => {
   if (uncertain) return unansweredChangeText;
@@ -718,6 +766,17 @@ type FeatureFailure = Extract<FeatureCommandResult<never, never>, { readonly ok:
 
 /** Sends one change and tells what came of it, without ever failing. */
 export const applyPluginScreenChange = Effect.fn("PluginScreens.change")(function* (
+  change: PluginScreenChange,
+  registry: AtomRegistry.AtomRegistry,
+  createId: () => string,
+) {
+  const waiting = unansweredAtom(change.recordKey);
+  const outcome = yield* sendPluginScreenChange(change, registry.get(waiting), createId);
+  registry.set(waiting, (outcome.status === "failed" && outcome.unanswered) || null);
+  return outcome;
+});
+
+const sendPluginScreenChange = Effect.fnUntraced(function* (
   change: PluginScreenChange,
   unanswered: UnansweredPluginScreenChange | null,
   createId: () => string,
@@ -788,13 +847,9 @@ export function createPluginScreenChange<R, E>(
         }) => JSON.stringify([environmentId, changeIdentity(input)]),
       },
       execute: Effect.fnUntraced(function* (change: PluginScreenChange, registry, environmentId) {
-        const waiting = unansweredAtom(environmentId, change.screen);
-        const outcome = yield* applyPluginScreenChange(
-          change,
-          registry.get(waiting),
-          createId,
-        ).pipe(withEnvironmentRpcPermissions(runtime, registry));
-        registry.set(waiting, (outcome.status === "failed" && outcome.unanswered) || null);
+        const outcome = yield* applyPluginScreenChange(change, registry, createId).pipe(
+          withEnvironmentRpcPermissions(runtime, registry),
+        );
         if (outcome.status === "done")
           registry.update(changesOf(environmentId, change.screen.source), (count) => count + 1);
         return outcome;

@@ -708,11 +708,12 @@ function createComposerContributionLease(
   id: string,
   instanceId: number,
 ) {
-  let revoked = false;
+  // A suspended render can expose actions and be discarded without ever running cleanup.
+  let active = false;
   const matches = (entry: RegisteredUiComponent | null) =>
     entry?.id === id && entry.instanceId === instanceId;
   const isCurrent = () => {
-    if (revoked) return false;
+    if (!active) return false;
     const { toolbar, decorators, replacement, editor } = registry.getSnapshot();
     return (
       matches(replacement) || matches(editor) || toolbar.some(matches) || decorators.some(matches)
@@ -741,10 +742,10 @@ function createComposerContributionLease(
       }),
     }) satisfies ComposerController,
     resume: () => {
-      revoked = false;
+      active = true;
     },
     revoke: () => {
-      revoked = true;
+      active = false;
     },
   };
 }

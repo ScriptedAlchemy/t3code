@@ -1,6 +1,12 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderOptionSelections } from "@t3tools/contracts/model";
 import { PluginOperationJson } from "@t3tools/contracts/plugins";
+import {
+  resolvePluginGeneration,
+  resolveProjectProviderInstanceEnabled,
+  textGeneratorForSelection,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts/settings";
 import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
@@ -15,6 +21,7 @@ import {
 import * as Context from "effect/Context";
 import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
@@ -27,6 +34,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviderDispatches from "../textGeneration/FeatureProviderDispatches.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
@@ -39,6 +47,7 @@ export interface GenerationTaskBinding {
   readonly isCurrent: () => boolean;
   readonly admitted: Effect.Effect<boolean>;
   readonly sourcesCurrent?: (phase: "dispatch" | "delivery") => Effect.Effect<boolean>;
+  readonly sourcesChanged?: Deferred.Deferred<void>;
   /** The user's settings refused a call, so another attempt at this task would be refused too. */
   readonly onRefused?: () => void;
   /** A decoded answer whose input did not include the host's live thread history. */
@@ -193,6 +202,7 @@ const formatPrompt = Effect.fn("GenerationPort.formatPrompt")(function* (
 
 const make = Effect.gen(function* () {
   const providers = yield* FeatureProviders.FeatureProviders;
+  const settingsService = yield* ServerSettings.ServerSettingsService;
   const generators = yield* TextGenerators.TextGenerators;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
   const dispatches = yield* FeatureProviderDispatches.make;
@@ -205,24 +215,40 @@ const make = Effect.gen(function* () {
     forTask: Effect.fn("GenerationPort.forTask")(function* ({
       claim,
       workspaceAccess,
-      isCurrent,
+      isCurrent: taskCurrent,
       admitted,
       sourcesCurrent,
+      sourcesChanged,
       onRefused,
       onDelivered,
     }) {
       const scope = yield* Effect.scope;
       const fence = EffectOutbox.taskClaimFence(claim);
-      let open = true;
-      yield* Scope.addFinalizer(
-        scope,
-        Effect.sync(() => {
-          open = false;
-        }),
-      );
+      const closed = yield* Deferred.make<void>();
+      yield* Scope.addFinalizer(scope, Deferred.succeed(closed, undefined));
+      const isCurrent = () =>
+        !Deferred.isDoneUnsafe(closed) &&
+        taskCurrent() &&
+        (!sourcesChanged || !Deferred.isDoneUnsafe(sourcesChanged));
+      const sourceChanges = sourcesChanged
+        ? [Deferred.await(sourcesChanged).pipe(Effect.andThen(Effect.fail(stale())))]
+        : [];
+
+      const lookup = Effect.fnUntraced(function* <A>(
+        read: Effect.Effect<{ value: A; current: () => boolean }, FeatureGenerationError>,
+      ) {
+        const result = yield* Effect.raceAllFirst([
+          read,
+          Deferred.await(closed).pipe(Effect.andThen(Effect.fail(stale()))),
+          ...sourceChanges,
+        ]);
+        // The race can yield after the last claim check.
+        if (!isCurrent() || !result.current()) return yield* stale();
+        return result.value;
+      });
 
       const assertCurrent = Effect.fn("GenerationPort.assertCurrent")(function* () {
-        if (!open || !isCurrent()) {
+        if (!isCurrent()) {
           return yield* new FeatureGenerationError({ code: "stale", retryable: false });
         }
         const current = yield* outbox.isClaimCurrent(fence).pipe(
@@ -233,7 +259,7 @@ const make = Effect.gen(function* () {
           ),
           Effect.mapError(() => new FeatureGenerationError({ code: "internal", retryable: true })),
         );
-        if (!current || !(yield* admitted) || !open || !isCurrent()) {
+        if (!current || !(yield* admitted) || !isCurrent()) {
           return yield* new FeatureGenerationError({ code: "stale", retryable: false });
         }
       });
@@ -333,65 +359,144 @@ const make = Effect.gen(function* () {
         projections.getTimelineRevision(threadId),
       ).pipe(Effect.mapError(internal));
 
-      const execute = Effect.fn("GenerationPort.execute")(function* <Output>(
-        effect: Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
-        output: Schema.Codec<Output, unknown>,
-        timeoutMs: number | undefined,
-        usesThreadHistory: boolean,
-      ) {
-        const request = Effect.gen(function* () {
-          yield* assertCurrent();
-          const received = yield* effect.pipe(Effect.mapError(generationError));
-          yield* assertCurrent();
-          yield* checkSources("delivery");
-          const json = yield* decodeJson(received).pipe(Effect.mapError(invalidOutput));
-          const value = yield* Schema.decodeEffect(output, { onExcessProperty: "error" })(
-            json,
-          ).pipe(Effect.mapError(invalidOutput));
-          yield* assertCurrent();
-          return value;
-        }).pipe(
-          Effect.timeoutOrElse({
-            duration: timeoutMs ?? maxTimeoutMs,
-            orElse: () => new FeatureGenerationError({ code: "deadline", retryable: false }),
-          }),
-          Effect.tapError(({ code }) =>
-            Effect.sync(() => {
-              if (code === "background-off" || code === "daily-limit") onRefused?.();
+      const execute = Effect.fn("GenerationPort.execute")(
+        function* <Output>(
+          selectRoute: (settings: Settings) => unknown,
+          generate: (
+            retainCheck: FeatureProviders.RetainDeliveryCheck,
+            current: () => boolean,
+          ) => Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
+          output: Schema.Codec<Output, unknown>,
+          timeoutMs: number | undefined,
+          usesThreadHistory: boolean,
+        ) {
+          // A project override can disappear and return while admission or discovery waits.
+          // Until a cold settings read finishes, a concurrent publication cannot be verified.
+          let matchesRoute: ((settings: Settings) => boolean) | undefined;
+          let verify: Effect.Effect<void, FeatureGenerationError> = Effect.void;
+          const withdrawal = (snapshot: Settings) => {
+            if (
+              snapshot.pausePluginGeneration ||
+              !resolvePluginGeneration(snapshot, claim.pluginId).enabled
+            ) {
+              return new FeatureGenerationError({ code: "background-off", retryable: false });
+            }
+            return matchesRoute?.(snapshot) ? undefined : stale();
+          };
+          const pinRoute = (initial: Settings | undefined) => {
+            if (!initial) return;
+            const selected = selectRoute(initial);
+            matchesRoute = (settings) => Equal.equals(selectRoute(settings), selected);
+            return withdrawal(initial);
+          };
+          const initialRefusal = pinRoute(settingsService.currentSettings?.());
+          const withdrawn = yield* settingsService.watchForWithdrawal(withdrawal);
+          const deliveryScope = yield* Effect.scope;
+          const current = () => isCurrent() && !Deferred.isDoneUnsafe(withdrawn);
+          const run = Effect.gen(function* () {
+            const refusal = matchesRoute
+              ? initialRefusal
+              : pinRoute(yield* settingsService.getSettings.pipe(Effect.mapError(internal)));
+            yield* assertCurrent();
+            if (refusal) return yield* refusal;
+            if (Deferred.isDoneUnsafe(withdrawn)) return yield* Deferred.await(withdrawn);
+            const received = yield* generate((matches, check, watch) => {
+              matchesRoute = matches;
+              verify = check;
+              // Keep the observer through final validation and the join, beyond the driver scope.
+              return watch
+                ? Scope.provide(
+                    watch(() => Deferred.doneUnsafe(withdrawn, Effect.fail(stale()))),
+                    deliveryScope,
+                  )
+                : Effect.void;
+            }, current).pipe(Effect.mapError(generationError));
+            yield* assertCurrent();
+            yield* checkSources("delivery");
+            const json = yield* decodeJson(received).pipe(Effect.mapError(invalidOutput));
+            const value = yield* Schema.decodeEffect(output, { onExcessProperty: "error" })(
+              json,
+            ).pipe(Effect.mapError(invalidOutput));
+            yield* verify;
+            yield* assertCurrent();
+            yield* checkSources("delivery");
+            return value;
+          });
+          const request = Effect.raceAllFirst([
+            run,
+            Deferred.await(withdrawn),
+            ...sourceChanges,
+          ]).pipe(
+            Effect.timeoutOrElse({
+              duration: timeoutMs ?? maxTimeoutMs,
+              orElse: () => new FeatureGenerationError({ code: "deadline", retryable: false }),
             }),
-          ),
-          Effect.catch((error) =>
-            Effect.flatMap(dispatches.nothingSent(claim), (notSent) =>
-              Effect.fail(
-                notSent
-                  ? new FeatureGenerationError({
-                      code: error.code,
-                      retryable: error.retryable,
-                      notSent,
-                    })
-                  : error,
+            Effect.catch((error) =>
+              Effect.flatMap(dispatches.nothingSent(claim), (notSent) =>
+                Effect.fail(
+                  notSent
+                    ? new FeatureGenerationError({
+                        code: error.code,
+                        retryable: error.retryable,
+                        notSent,
+                      })
+                    : error,
+                ),
               ),
             ),
-          ),
-        );
-        const answer = yield* Effect.acquireUseRelease(
-          Effect.forkIn(request, scope),
-          Fiber.join,
-          Fiber.interrupt,
-        );
-        if (!usesThreadHistory) onDelivered?.();
-        return answer;
-      });
+          );
+          const value = yield* Effect.acquireUseRelease(
+            Effect.forkIn(request, scope),
+            Fiber.join,
+            Fiber.interrupt,
+          );
+          // Both claim verification and joining the request can yield after route validation.
+          if (Deferred.isDoneUnsafe(withdrawn)) return yield* Deferred.await(withdrawn);
+          if (!isCurrent()) return yield* stale();
+          if (settingsService.currentSettings) {
+            const live = settingsService.currentSettings();
+            if (!live) return yield* stale();
+            const error = withdrawal(live);
+            if (error) return yield* error;
+          }
+          if (!usesThreadHistory) onDelivered?.();
+          return value;
+        },
+        Effect.scoped,
+        Effect.catchIf(
+          ({ code }) => code === "background-off" || code === "daily-limit",
+          (error) => {
+            // Withdrawal can interrupt a pending claim check. A revoked task must not
+            // turn a settings change into a permanent refusal in the worker.
+            if (!isCurrent()) {
+              return Effect.fail(
+                new FeatureGenerationError({
+                  code: "stale",
+                  retryable: false,
+                  ...(error.notSent && { notSent: error.notSent }),
+                }),
+              );
+            }
+            onRefused?.();
+            return Effect.fail(error);
+          },
+        ),
+      );
 
       return {
         withDispatchAdmission,
         provider: {
           models: Effect.gen(function* () {
             yield* assertCurrent();
-            const choices = yield* providers.models(claim.scope.projectId);
+            const checks: Array<() => boolean> = [];
+            const retainCheck = (check: () => boolean) => checks.push(check);
+            const choices = yield* providers.models(projectId, retainCheck);
             yield* assertCurrent();
-            return choices;
-          }),
+            const latest = yield* providers.models(projectId, retainCheck);
+            if (!Equal.equals(choices, latest)) return yield* stale();
+            yield* assertCurrent();
+            return { value: latest, current: () => checks.every((check) => check()) };
+          }).pipe(lookup),
           generate: Effect.fn("FeatureGeneration.provider.generate")(function* <Output>(
             request: FeatureProviderRequest<Output>,
           ) {
@@ -399,16 +504,29 @@ const make = Effect.gen(function* () {
             const prompt = yield* formatPrompt(input.prompt, request.output);
             const { revision, ...modelSelection } = input.modelSelection;
             return yield* execute(
-              providers.generate({
-                claim,
-                modelSelection,
-                revision,
-                prompt,
-                outputSchema: Schema.toEncoded(request.output),
-                assertCurrent,
-                beforeDispatch,
-                stillAllowed,
+              (settings) => ({
+                enabled: resolveProjectProviderInstanceEnabled(
+                  settings,
+                  projectId,
+                  modelSelection.instanceId,
+                ),
+                route: FeatureProviders.savedRoute(settings, modelSelection.instanceId),
               }),
+              (retainCheck, current) =>
+                providers.generate(
+                  {
+                    claim,
+                    modelSelection,
+                    revision,
+                    prompt,
+                    outputSchema: Schema.toEncoded(request.output),
+                    assertCurrent,
+                    isCurrent: current,
+                    beforeDispatch,
+                    stillAllowed,
+                  },
+                  retainCheck,
+                ),
               request.output,
               input.timeoutMs,
               false,
@@ -426,8 +544,13 @@ const make = Effect.gen(function* () {
               : undefined;
           if (runner === undefined) return yield* unsupported();
           yield* assertCurrent();
-          return runner.featureInstructions === undefined ? capabilities : withInstructions;
-        }),
+          yield* runner.checkConfig.pipe(Effect.mapError(stale));
+          yield* assertCurrent();
+          return {
+            value: runner.featureInstructions === undefined ? capabilities : withInstructions,
+            current: () => runner.isConfigCurrent?.() !== false,
+          };
+        }, lookup),
         generate: Effect.fn("FeatureGeneration.generate")(function* <Output>(
           request: FeatureGenerationRequest<Output>,
         ) {
@@ -451,20 +574,25 @@ const make = Effect.gen(function* () {
             model: modelSelection.model,
             revision: "configured-http",
           };
-          const operation = Effect.gen(function* () {
+          const operation = Effect.fnUntraced(function* (
+            retainCheck: FeatureProviders.RetainDeliveryCheck,
+            current: () => boolean,
+          ) {
             let source: Source | undefined;
             let grant: Effect.Success<ReturnType<WorkspaceAccess>> | undefined;
             let historyRevision: number | undefined;
             const runner = yield* generators.featureRunner(modelSelection.instanceId);
             if (runner === undefined) return yield* unsupported();
+            const checkConfig = runner.checkConfig.pipe(Effect.mapError(stale));
+            yield* retainCheck(runner.matchesConfig, checkConfig);
             const checks = Effect.gen(function* () {
-              yield* runner.checkConfig;
+              yield* checkConfig;
               yield* assertCurrent();
               yield* beforeDispatch;
             });
             const recheck = Effect.gen(function* () {
               yield* stillAllowed;
-              yield* runner.checkConfig;
+              yield* checkConfig;
               if (source !== undefined)
                 yield* sourceUnchanged(source, policy.history, historyRevision);
               if (grant) {
@@ -480,22 +608,28 @@ const make = Effect.gen(function* () {
               step?: FeatureProviderDispatches.DispatchStep,
             ) =>
               dispatch(
-                (gate) =>
+                (gate, isDispatchCurrent) =>
                   runner({
+                    isDispatchCurrent,
                     operation: "generateFeature",
                     cwd: "",
                     modelSelection,
                     prompt,
                     outputSchema,
                     maxOutputTokens,
-                    beforeDispatch: gate(checks, recheck).pipe(
-                      Effect.mapError((error) =>
-                        error._tag === "FeatureGenerationError"
-                          ? generationAdmissionError(error)
-                          : error,
-                      ),
+                    beforeDispatch: gate(
+                      checks,
+                      recheck,
+                      undefined,
+                      (settings) => current() && runner.matchesConfig(settings),
+                    ).pipe(Effect.mapError(generationAdmissionError)),
+                  }).pipe(
+                    Effect.mapError((error) =>
+                      !isFeatureGenerationError(error.cause) && runner.isConfigCurrent?.() === false
+                        ? generationAdmissionError(stale())
+                        : error,
                     ),
-                  }),
+                  ),
                 step,
               );
 
@@ -534,6 +668,7 @@ const make = Effect.gen(function* () {
                 if (selection.readWorkspaceFiles.some((index) => index >= files.length)) {
                   return yield* invalidOutput();
                 }
+                yield* checkConfig;
                 files = Array.from(new Set(selection.readWorkspaceFiles), (index) => files[index]!);
               }
               if (files.length > 0) {
@@ -557,8 +692,9 @@ const make = Effect.gen(function* () {
             if (grant) yield* grant.verify.pipe(Effect.mapError(stale));
             yield* assertCurrent();
             return result;
-          }).pipe(Effect.scoped);
+          }, Effect.scoped);
           return yield* execute(
+            (settings) => textGeneratorForSelection(settings, modelSelection.instanceId),
             operation,
             request.output,
             input.timeoutMs,

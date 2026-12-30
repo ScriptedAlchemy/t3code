@@ -524,6 +524,36 @@ describe("composer intent validation", () => {
     registry.dispose();
   });
 
+  it.each(["unregister", "replace", "dispose"])(
+    "rejects when an earlier validator changes a required registration via %s",
+    (action) => {
+      const first = policyRelease();
+      const later = { ...first, pluginId: "example/later" };
+      const registry = createComposerUiRegistry(selection([first, later]));
+      const remove = registry.register(later, moduleFor(later));
+      registry.register(
+        first,
+        moduleFor(first, {
+          contributions: [
+            {
+              localId: "policy",
+              kind: "composer.intent.validate",
+              validate: () => {
+                if (action === "dispose") registry.dispose();
+                else remove();
+                if (action === "replace") registry.register(later, moduleFor(later));
+                return { decision: "allow" };
+              },
+            },
+          ],
+        }),
+      );
+
+      expect(registry.validate(intent()).decision).toBe("reject");
+      registry.dispose();
+    },
+  );
+
   it.each([
     () => {
       throw new Error("policy failed");

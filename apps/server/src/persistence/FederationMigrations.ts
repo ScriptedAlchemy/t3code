@@ -180,6 +180,7 @@ export const federationEntries = [
     ["plugin_thread_policy_stop_exceptions"],
   ],
   [159, "RestoreThreadPolicySummaries", migrationProgram("federation", 159), []],
+  [160, "EffectClaimId", migrationProgram("federation", 160), []],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

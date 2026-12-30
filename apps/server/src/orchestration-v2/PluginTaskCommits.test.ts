@@ -88,6 +88,7 @@ const services = Layer.mergeAll(
   EffectWorker.layerWithTaskCommits(
     { workerId: "task-commits" },
     {
+      watchTaskSources: () => Effect.die("Unexpected generation task."),
       prepareTask: () => Effect.succeed(preparation),
       completeTask: () => Effect.die("The task must not reach completion."),
     },

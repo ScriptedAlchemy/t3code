@@ -28,8 +28,11 @@ const failure = (detail: string, kind?: TextGenerationError["kind"]) =>
     ...(kind === undefined ? {} : { kind }),
   });
 
-// Node can resend a byte body after HTTP 421. A stream cannot be replayed.
-const makeSingleSendFetch = (url: string, model: string): typeof globalThis.fetch => {
+const makeSingleSendFetch = (
+  url: string,
+  model: string,
+  isDispatchCurrent: FeatureGenerationInput["isDispatchCurrent"],
+): typeof globalThis.fetch => {
   let sent = false;
   return async (input, init) => {
     const request = new Request(input, init);
@@ -43,7 +46,7 @@ const makeSingleSendFetch = (url: string, model: string): typeof globalThis.fetc
     const once: RequestInit & { readonly duplex: "half" } = {
       method: "POST",
       headers,
-      body: new Response(text).body,
+      body: TextGenerationOperations.featureRequestBody(text, request.signal, isDispatchCurrent),
       duplex: "half",
       redirect: "error",
       signal: request.signal,
@@ -78,7 +81,9 @@ export const generateFeature = Effect.fn("OpenCode2FeatureGeneration.generateFea
     includeRaw: true,
   };
   const send = async (signal: AbortSignal) => {
-    const ai = AI.make({ fetch: makeSingleSendFetch(url, route.wireModel) });
+    const ai = AI.make({
+      fetch: makeSingleSendFetch(url, route.wireModel, input.isDispatchCurrent),
+    });
     try {
       const models = new Set<string>();
       let usedTool = false;

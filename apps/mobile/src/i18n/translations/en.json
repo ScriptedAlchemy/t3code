@@ -3617,6 +3617,8 @@
   "1c41c22617f25cf8": "T3 Code also forgets what you allowed it to do. Data it saved stays.",
   "40a88370dc955bd5": "The connection was interrupted. After reconnecting, check the plugin before trying again.",
   "447348d01794390d": ["Enter a number for ", ["setting"], "."],
+  "a8a200962225965c": "Declared agent tools",
+  "dbe5da992adadfa8": "Extends a native tool",
   "7f0b22facfcc1416": "This plugin isn't running right now. Try again.",
   "cdf620ec6913ba5c": "This connection can't read from this plugin.",
   "9385f3c43272e00d": "This screen isn't available here.",
