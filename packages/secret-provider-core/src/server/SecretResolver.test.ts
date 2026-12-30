@@ -73,6 +73,38 @@ describe("SecretResolver", () => {
     }).pipe(Effect.provide(resolverLayer(driver)));
   });
 
+  it.effect("revokes only replaced or evicted secret reads, even if the value returns", () => {
+    let value: string | undefined = "first";
+    const { driver } = fakeDriver(() => value);
+    return Effect.gen(function* () {
+      const resolver = yield* SecretResolver.SecretResolver;
+      const token = ref("fake://token");
+      const guards: Array<SecretResolver.SecretGuard> = [];
+      const pin = resolver.read([token], { onGuard: (guard) => guards.push(guard) });
+      const refresh = resolver.read([token], { fresh: true });
+
+      yield* pin;
+      yield* resolver.invalidate([ref("fake://other")]);
+      yield* refresh;
+      value = undefined;
+      yield* refresh;
+      assert.isTrue(guards[0]!.isCurrent());
+      value = "second";
+      yield* refresh;
+      value = "first";
+      yield* refresh;
+      assert.isFalse(guards[0]!.isCurrent());
+
+      yield* pin;
+      yield* resolver.invalidate([token]);
+      yield* pin;
+      assert.isFalse(guards[1]!.isCurrent());
+      assert.isTrue(guards[2]!.isCurrent());
+      yield* resolver.invalidate();
+      assert.isFalse(guards[2]!.isCurrent());
+    }).pipe(Effect.provide(resolverLayer(driver)));
+  });
+
   it.effect("holds a failed read until invalidated, then reads again", () => {
     let locked = true;
     const { driver, reads } = fakeDriver(() => (locked ? undefined : "sk-live"));

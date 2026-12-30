@@ -93,9 +93,12 @@ export const make = Effect.gen(function* () {
     return textGeneratorForSelection(settings, id);
   });
 
-  const connect = Effect.fn("TextGenerators.connect")(function* (config: TextGeneratorConfig) {
+  const connect = Effect.fn("TextGenerators.connect")(function* (
+    config: TextGeneratorConfig,
+    onGuard?: (guard: SecretResolver.SecretGuard) => void,
+  ) {
     const label = generatorLabel(config);
-    const apiKey = yield* requireSettingsSecret(secrets, config.apiKey).pipe(
+    const apiKey = yield* requireSettingsSecret(secrets, config.apiKey, onGuard).pipe(
       Effect.mapError((cause) => new TextGeneratorRequestError({ detail: cause.message, cause })),
     );
     return { baseUrl: config.baseUrl, apiKey, label } satisfies TextGeneratorConnection;
@@ -105,28 +108,43 @@ export const make = Effect.gen(function* () {
     (
       config: TextGeneratorConfig,
       connectionForRequest = connect(config),
+      getGuard?: () => SecretResolver.SecretGuard | undefined,
     ): TextGenerationOperations.Runner<TextGenerationOperations.Operation> =>
     (request) => {
       const driver = TEXT_GENERATOR_DRIVERS[config.kind];
       const label = generatorLabel(config);
       return connectionForRequest.pipe(
-        Effect.flatMap((connection) =>
-          (request.beforeDispatch ?? Effect.void).pipe(
+        Effect.flatMap((connection) => {
+          const guard = getGuard?.();
+          const changed = () =>
+            new TextGeneratorRequestError({ detail: "The model API key changed." });
+          const generate = (request.beforeDispatch ?? Effect.void).pipe(
             Effect.andThen(
-              Effect.suspend(() =>
-                driver.generate(
+              Effect.suspend(() => {
+                if (guard && !guard.isCurrent()) return Effect.fail(changed());
+                return driver.generate(
                   connection,
                   request.modelSelection.model,
                   request.prompt,
                   request.maxOutputTokens,
                   request.operation === "generateFeature"
-                    ? { isDispatchCurrent: request.isDispatchCurrent }
+                    ? {
+                        isDispatchCurrent: guard
+                          ? () => guard.isCurrent() && request.isDispatchCurrent?.() !== false
+                          : request.isDispatchCurrent,
+                      }
                     : undefined,
-                ),
-              ),
+                );
+              }),
             ),
-          ),
-        ),
+          );
+          return guard
+            ? Effect.raceFirst(
+                generate,
+                guard.revoked.pipe(Effect.andThen(() => Effect.fail(changed()))),
+              )
+            : generate;
+        }),
         Effect.provideService(HttpClient.HttpClient, http),
         Effect.mapError((error) =>
           error._tag === "TextGenerationError"
@@ -169,8 +187,12 @@ export const make = Effect.gen(function* () {
     // File selection and its answer share a runner. Refreshing a named secret must
     // never send the selected files under a different account.
     let connected = false;
+    let guard: SecretResolver.SecretGuard | undefined;
+    const keyCurrent = () => guard?.isCurrent() !== false;
     const connection = yield* Effect.cached(
-      connect(config).pipe(
+      connect(config, (current) => {
+        guard = current;
+      }).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             connected = true;
@@ -180,28 +202,35 @@ export const make = Effect.gen(function* () {
     );
     const checkConfig = Effect.gen(function* () {
       const current = yield* readConfig(id).pipe(Effect.mapError(changed));
-      if (!Equal.equals(current, config)) return yield* changed();
+      if (!keyCurrent() || !Equal.equals(current, config)) return yield* changed();
       if (connected && isSecretReference(config.apiKey)) {
         const first = yield* connection.pipe(Effect.mapError(changed));
         const latest = yield* connect(config).pipe(Effect.mapError(changed));
-        if (latest.apiKey !== first.apiKey) return yield* changed();
+        if (!keyCurrent() || latest.apiKey !== first.apiKey) return yield* changed();
       }
     });
     const matchesConfig = (settings: Settings) =>
-      Equal.equals(textGeneratorForSelection(settings, id), config);
-    return Object.assign(runnerFor(config, connection), {
-      checkConfig,
-      matchesConfig,
-      isConfigCurrent: () => {
-        if (!Object.hasOwn(settingsService, "currentSettings") || !settingsService.currentSettings)
-          return true;
-        const current = settingsService.currentSettings();
-        return current !== undefined && matchesConfig(current);
+      keyCurrent() && Equal.equals(textGeneratorForSelection(settings, id), config);
+    return Object.assign(
+      runnerFor(config, connection, () => guard),
+      {
+        checkConfig,
+        matchesConfig,
+        isConfigCurrent: () => {
+          if (!keyCurrent()) return false;
+          if (
+            !Object.hasOwn(settingsService, "currentSettings") ||
+            !settingsService.currentSettings
+          )
+            return true;
+          const current = settingsService.currentSettings();
+          return current !== undefined && matchesConfig(current);
+        },
+        ...(config.featureInstructions !== undefined && {
+          featureInstructions: config.featureInstructions,
+        }),
       },
-      ...(config.featureInstructions !== undefined && {
-        featureInstructions: config.featureInstructions,
-      }),
-    });
+    );
   });
 
   const listModels = Effect.fn("TextGenerators.listModels")(

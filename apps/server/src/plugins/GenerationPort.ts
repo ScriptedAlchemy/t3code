@@ -615,7 +615,13 @@ const make = Effect.gen(function* () {
                       undefined,
                       (settings) => current() && runner.matchesConfig(settings),
                     ).pipe(Effect.mapError(generationAdmissionError)),
-                  }),
+                  }).pipe(
+                    Effect.mapError((error) =>
+                      !isFeatureGenerationError(error.cause) && runner.isConfigCurrent?.() === false
+                        ? generationAdmissionError(stale())
+                        : error,
+                    ),
+                  ),
                 step,
               );
 

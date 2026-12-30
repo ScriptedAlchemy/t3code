@@ -8,6 +8,10 @@ import { it } from "effect-rstest";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import { TextGeneratorConfig } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -132,6 +136,69 @@ it.effect("refuses a stale feature task immediately before sending a model reque
     expect(failure).toBe(rejected);
     expect(upstream).not.toHaveBeenCalled();
   }),
+);
+
+it.effect("rejects a revoked named key after preflight and interrupts a pending feature", () =>
+  Effect.gen(function* () {
+    const revoked = yield* Deferred.make<void>();
+    const generators = yield* TextGenerators.make.pipe(
+      Effect.provideService(
+        SecretResolver.SecretResolver,
+        SecretResolver.SecretResolver.of({
+          read: (_, options) =>
+            Effect.sync(() => {
+              options?.onGuard?.({
+                isCurrent: () => !Deferred.isDoneUnsafe(revoked),
+                revoked: Deferred.await(revoked),
+              });
+              return ["fixture"];
+            }),
+          invalidate: () => Deferred.succeed(revoked, undefined).pipe(Effect.asVoid),
+          label: () => Effect.succeed("fixture"),
+        }),
+      ),
+    );
+    const run = (yield* generators.featureRunner(ID))!;
+    const received = Promise.withResolvers<AbortSignal>();
+    const response = Promise.withResolvers<Response>();
+    const upstream = rs.fn<typeof fetch>(async (_, init) => {
+      await new Response(init?.body).text();
+      received.resolve(init!.signal!);
+      return response.promise;
+    });
+    const generate = (beforeDispatch: typeof run.checkConfig) =>
+      run({
+        ...request,
+        operation: "generateFeature",
+        beforeDispatch,
+        isDispatchCurrent: run.isConfigCurrent!,
+      }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    const pending = yield* Effect.forkChild(generate(run.checkConfig));
+    const signal = yield* Effect.promise(() => received.promise);
+    yield* Deferred.succeed(revoked, undefined);
+    expect(run.isConfigCurrent!()).toBe(false);
+    yield* Effect.flip(Fiber.join(pending));
+    expect(signal.aborted).toBe(true);
+    response.resolve(Response.json({}));
+    yield* Effect.flip(generate(Effect.void));
+    expect(upstream).toHaveBeenCalledTimes(1);
+    yield* Effect.flip(run.checkConfig);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ServerSettings.layerTest({
+          textGenerators: {
+            [ID]: {
+              kind: "anthropic",
+              baseUrl: "https://fixture.invalid/v1",
+              apiKey: { provider: SecretProviderId.make("fixture"), reference: "key" },
+            },
+          },
+        }),
+        FetchHttpClient.layer,
+      ),
+    ),
+  ),
 );
 
 it.effect("checks a feature after HTTP middleware and immediately before fetch", () =>

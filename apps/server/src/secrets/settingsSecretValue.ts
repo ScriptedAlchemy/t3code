@@ -37,9 +37,10 @@ export const resolveSettingsSecrets = Effect.fn("SettingsSecrets.resolve")(funct
 export const requireSettingsSecret = Effect.fn("SettingsSecrets.require")(function* (
   resolver: SecretResolver.SecretResolver["Service"],
   value: SettingsSecretValue,
+  onGuard?: (guard: SecretResolver.SecretGuard) => void,
 ) {
   if (!isSecretReference(value)) return value;
-  const [secret] = yield* resolver.read([value]);
+  const [secret] = yield* resolver.read([value], onGuard && { onGuard });
   if (secret === undefined || secret.trim() === "") {
     return yield* new SettingsSecretUnresolvedError({
       provider: yield* resolver.label(value.provider),
