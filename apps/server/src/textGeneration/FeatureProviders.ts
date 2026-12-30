@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 
 import {
   FeatureGenerationError,
@@ -65,7 +66,8 @@ export interface FeatureProviderDispatch {
 export type RetainDeliveryCheck = (
   matchesRoute: (settings: Settings) => boolean,
   check: Effect.Effect<void, FeatureGenerationError>,
-) => void;
+  watch?: (withdraw: () => void) => Effect.Effect<void, never, Scope.Scope>,
+) => Effect.Effect<void>;
 
 export class FeatureProviders extends Context.Service<
   FeatureProviders,
@@ -242,6 +244,8 @@ export const make = Effect.gen(function* () {
       });
     return yield* Effect.forEach(offered, ({ slug }) => {
       const modelRoute = routes?.get(slug);
+      const accepts = (live: ServerProvider) =>
+        matches(live) && live.models.some((model) => model.slug === slug && supports(live, model));
       return encodeRevisionInput([
         ...binding,
         slug,
@@ -252,13 +256,12 @@ export const make = Effect.gen(function* () {
         Effect.map((revision) => ({
           choice: { instanceId, model: slug, revision } satisfies FeatureProviderSelection,
           route: modelRoute,
+          accepts,
           current: (phase: "dispatch" | "delivery") => {
             if (!currentSnapshot) return true;
             const live = currentSnapshot();
             return (
-              matches(live) &&
-              live.models.some((model) => model.slug === slug && supports(live, model)) &&
-              (phase === "delivery" || !exhaustedUsageWindow(live, now, slug))
+              accepts(live) && (phase === "delivery" || !exhaustedUsageWindow(live, now, slug))
             );
           },
         })),
@@ -291,9 +294,6 @@ export const make = Effect.gen(function* () {
     if (!offered) return yield* unsupported();
     const { choice, route } = offered;
     if (choice.revision !== revision) return yield* stale();
-    const cwd = yield* fs
-      .makeTempDirectoryScoped({ prefix: "t3-feature-" })
-      .pipe(Effect.mapError(unavailable));
     // Runs immediately before the paid call: the account, config, model and admission must
     // all still match the user's consent, on the same live instance.
     const preflight = Effect.gen(function* () {
@@ -307,22 +307,28 @@ export const make = Effect.gen(function* () {
       resolveProjectProviderInstanceEnabled(config, projectId, choice.instanceId) &&
       Equal.equals(savedRoute(config, choice.instanceId), offered.saved) &&
       currentInstances(config)?.includes(instance) !== false;
-    retainCheck?.(
-      (config) => matchesRoute(config) && offered.current("delivery"),
-      Effect.gen(function* () {
-        const config = yield* readSettings;
-        if (!matchesRoute(config)) return yield* stale();
-        const [current] = yield* whileLive(
-          instance,
-          eligible(instance, projectId, config, choice.model),
-        );
-        if (
-          current?.choice.revision !== revision ||
-          (yield* registry.getInstance(choice.instanceId)) !== instance
-        )
-          return yield* stale();
-      }),
-    );
+    const watch = instance.snapshot.watchForWithdrawal;
+    if (retainCheck)
+      yield* retainCheck(
+        (config) => matchesRoute(config) && offered.current("delivery"),
+        Effect.gen(function* () {
+          const config = yield* readSettings;
+          if (!matchesRoute(config)) return yield* stale();
+          const [current] = yield* whileLive(
+            instance,
+            eligible(instance, projectId, config, choice.model),
+          );
+          if (
+            current?.choice.revision !== revision ||
+            (yield* registry.getInstance(choice.instanceId)) !== instance
+          )
+            return yield* stale();
+        }),
+        watch && ((withdraw) => watch(offered.accepts, withdraw)),
+      );
+    const cwd = yield* fs
+      .makeTempDirectoryScoped({ prefix: "t3-feature-" })
+      .pipe(Effect.mapError(unavailable));
     return yield* dispatches.run(claim, choice, preflight, (gate, isDispatchCurrent) =>
       generateFeature({
         cwd,

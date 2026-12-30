@@ -391,6 +391,7 @@ const make = Effect.gen(function* () {
           };
           const initialRefusal = pinRoute(settingsService.currentSettings?.());
           const withdrawn = yield* settingsService.watchForWithdrawal(withdrawal);
+          const deliveryScope = yield* Effect.scope;
           const current = () => isCurrent() && !Deferred.isDoneUnsafe(withdrawn);
           const run = Effect.gen(function* () {
             const refusal = matchesRoute
@@ -399,9 +400,16 @@ const make = Effect.gen(function* () {
             yield* assertCurrent();
             if (refusal) return yield* refusal;
             if (Deferred.isDoneUnsafe(withdrawn)) return yield* Deferred.await(withdrawn);
-            const received = yield* generate((matches, check) => {
+            const received = yield* generate((matches, check, watch) => {
               matchesRoute = matches;
               verify = check;
+              // Keep the observer through final validation and the join, beyond the driver scope.
+              return watch
+                ? Scope.provide(
+                    watch(() => Deferred.doneUnsafe(withdrawn, Effect.fail(stale()))),
+                    deliveryScope,
+                  )
+                : Effect.void;
             }, current).pipe(Effect.mapError(generationError));
             yield* assertCurrent();
             yield* checkSources("delivery");
@@ -576,7 +584,7 @@ const make = Effect.gen(function* () {
             const runner = yield* generators.featureRunner(modelSelection.instanceId);
             if (runner === undefined) return yield* unsupported();
             const checkConfig = runner.checkConfig.pipe(Effect.mapError(stale));
-            retainCheck(runner.matchesConfig, checkConfig);
+            yield* retainCheck(runner.matchesConfig, checkConfig);
             const checks = Effect.gen(function* () {
               yield* checkConfig;
               yield* assertCurrent();

@@ -1166,6 +1166,8 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
     const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const { instanceId, model } = PROVIDER_CHOICE;
     const sends: Array<{ apiKey: string; model: string }> = [];
+    const approved = yield* Deferred.make<void>();
+    let switchDuringCall = false;
     const run = <A, E, R>(
       use: Effect.Effect<A, E, R>,
       apiKey = "fixture-cursor-key",
@@ -1184,7 +1186,7 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
         const snapshot = yield* provider.snapshot.refresh;
         assert.strictEqual(snapshot.auth.type, "api-key");
         assert.strictEqual(snapshot.auth.email, email);
-        return yield* use.pipe(
+        const operation = use.pipe(
           Effect.provide(
             layerTransport({
               provider,
@@ -1209,6 +1211,14 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
             }).pipe(Layer.orDie),
           ),
         );
+        if (!switchDuringCall) return yield* operation;
+        const pending = yield* Effect.forkChild(operation);
+        yield* Deferred.await(approved);
+        for (const account of ["other@example.invalid", undefined]) {
+          email = account;
+          assert.strictEqual((yield* provider.snapshot.refresh).auth.email, account);
+        }
+        return yield* Fiber.join(pending);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -1230,6 +1240,11 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
           open: () => Effect.die("Unexpected Cursor chat"),
           textGenerate: (input) =>
             (input.beforeDispatch ?? Effect.void).pipe(
+              Effect.andThen(
+                switchDuringCall
+                  ? Deferred.succeed(approved, undefined).pipe(Effect.andThen(Effect.never))
+                  : Effect.void,
+              ),
               Effect.andThen(
                 Effect.sync(() => {
                   sends.push({ apiKey: input.apiKey, model: input.model.id });
@@ -1280,6 +1295,10 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
     ] as const) {
       assert.strictEqual((yield* run(generate, ...changed).pipe(Effect.flip)).code, "stale");
     }
+    switchDuringCall = true;
+    const withdrawn = yield* run(generate).pipe(Effect.flip);
+    assert.strictEqual(withdrawn.code, "stale");
+    assert.isUndefined(withdrawn.notSent);
     assert.deepEqual(sends, [{ apiKey: "fixture-cursor-key", model }]);
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
