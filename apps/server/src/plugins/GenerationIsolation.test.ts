@@ -1367,29 +1367,71 @@ it.effect("does not classify a lost HTTP response as model output or allow repla
   ),
 );
 
-it.effect("withholds a paid reply after domain opt-out and keeps its reported usage", () => {
-  let current = true;
-  const transport = layerTransport({
-    http: Effect.sync(() => {
-      current = false;
-      return Response.json({
-        choices: [{ message: { content: '{"answer":"late"}' } }],
-        usage: { prompt_tokens: 9, completion_tokens: 3 },
+it.effect.each(["domain", "generator", "instance", "account"] as const)(
+  "withholds a paid reply after a change to the %s and keeps its charge",
+  (change) => {
+    let returned = false;
+    let generatorRemoved = false;
+    const transport = layerTransport({
+      replaced: () => returned && change === "instance",
+      account: Effect.sync(() =>
+        returned && change === "account" ? "other@example.invalid" : "fixture@example.invalid",
+      ),
+      onSettingsRead: (settings) =>
+        generatorRemoved ? { ...settings, textGenerators: {} } : settings,
+      native: ({ beforeDispatch }) =>
+        Effect.gen(function* () {
+          yield* beforeDispatch;
+          returned = true;
+          return { answer: "late" };
+        }),
+      http: Effect.sync(() => {
+        returned = true;
+        return Response.json({
+          choices: [{ message: { content: '{"answer":"late"}' } }],
+          usage: { prompt_tokens: 9, completion_tokens: 3 },
+        });
+      }),
+    });
+    return Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const providers = yield* FeatureProviders.FeatureProviders;
+      const rows = providers.listDispatches(claim.taskId, claim.commandId);
+      let delivering = false;
+      let delivered = false;
+      const generation = yield* port.forTask({
+        claim,
+        isCurrent: () => true,
+        sourcesCurrent: (phase) =>
+          Effect.sync(() => {
+            delivering = phase === "delivery";
+            return !returned || change !== "domain";
+          }),
+        admitted: Effect.sync(() => {
+          // Settings can change during the claim read after decoding and route validation.
+          if (delivering && change === "generator") generatorRemoved = true;
+          return true;
+        }),
+        onDelivered: () => {
+          delivered = true;
+        },
       });
-    }),
-  });
-  return Effect.gen(function* () {
-    const { generation, rows } = yield* bindTransport(Effect.sync(() => current));
-    const error = yield* generation
-      .withDispatchAdmission(Effect.void, generation.generate(request))
-      .pipe(Effect.flip);
-    assert.strictEqual(error.code, "stale");
-    const [row] = yield* rows;
-    assert.strictEqual(row?.outcome, "returned");
-    assert.strictEqual(row?.usage_json?.outputTokens, 3);
-    assert.isUndefined(error.notSent);
-  }).pipe(Effect.scoped, Effect.provide(transport));
-});
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const native = change === "instance" || change === "account";
+      const call = native
+        ? generation.provider!.generate({ ...providerRequest, modelSelection })
+        : generation.generate(request);
+      const error = yield* generation.withDispatchAdmission(Effect.void, call).pipe(Effect.flip);
+      assert.isFalse(delivered);
+      assert.strictEqual(error.code, "stale");
+      const [row] = yield* rows;
+      assert.strictEqual(row?.outcome, "returned");
+      if (!native) assert.strictEqual(row?.usage_json?.outputTokens, 3);
+      assert.isUndefined(error.notSent);
+    }).pipe(Effect.scoped, Effect.provide(transport));
+  },
+);
 
 it.effect("refuses a configured endpoint changed while checking citations", () =>
   Effect.gen(function* () {

@@ -55,6 +55,10 @@ export interface FeatureProviderDispatch {
   readonly stillAllowed?: Effect.Effect<void, FeatureGenerationError>;
 }
 
+export type RetainDeliveryCheck = (
+  check: Effect.Effect<() => boolean, FeatureGenerationError>,
+) => void;
+
 export class FeatureProviders extends Context.Service<
   FeatureProviders,
   {
@@ -64,6 +68,7 @@ export class FeatureProviders extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<FeatureProviderSelection>, FeatureGenerationError>;
     readonly generate: (
       request: FeatureProviderDispatch,
+      retainCheck?: RetainDeliveryCheck,
     ) => Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>;
     readonly listDispatches: Effect.Success<typeof FeatureProviderDispatches.make>["listForTask"];
   }
@@ -90,6 +95,11 @@ export const make = Effect.gen(function* () {
   const unsupported = () => new FeatureGenerationError({ code: "unsupported", retryable: false });
   const stale = () => new FeatureGenerationError({ code: "stale", retryable: false });
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
+
+  const currentSettings = (fallback: Effect.Success<typeof readSettings>) =>
+    Object.hasOwn(settings, "currentSettings") && settings.currentSettings
+      ? settings.currentSettings()
+      : fallback;
 
   const currentInstances = (snapshot: Effect.Success<typeof readSettings>) =>
     Object.hasOwn(registry, "currentInstances") ? registry.currentInstances?.(snapshot) : undefined;
@@ -124,6 +134,7 @@ export const make = Effect.gen(function* () {
     instance: ProviderInstance,
     projectId: ProjectId,
     config: Effect.Success<typeof readSettings>,
+    deliveryModel?: string,
   ) {
     const { instanceId } = instance;
     if (
@@ -179,7 +190,10 @@ export const make = Effect.gen(function* () {
           isProviderModel(slug) &&
           instance.textGeneration.supportsFeatureGeneration?.(slug, auth) !== false &&
           routes?.has(slug) !== false &&
-          !exhaustedUsageWindow(snapshot, now, slug),
+          // A paid answer can itself exhaust the usage window.
+          (deliveryModel === undefined
+            ? !exhaustedUsageWindow(snapshot, now, slug)
+            : slug === deliveryModel),
       ),
       ({ slug }) => {
         const modelRoute = routes?.get(slug);
@@ -213,6 +227,7 @@ export const make = Effect.gen(function* () {
 
   const dispatch = Effect.fn("FeatureProviders.dispatch")(function* (
     request: FeatureProviderDispatch,
+    retainCheck?: RetainDeliveryCheck,
   ) {
     const { claim, modelSelection, revision, prompt, outputSchema, assertCurrent } = request;
     const { projectId } = claim.scope;
@@ -236,6 +251,26 @@ export const make = Effect.gen(function* () {
       if ((yield* registry.getInstance(modelSelection.instanceId)) !== instance)
         return yield* unavailable();
     });
+    const matchesRoute = (config: Effect.Success<typeof readSettings>) =>
+      resolveProjectProviderInstanceEnabled(config, projectId, choice.instanceId) &&
+      Equal.equals(savedRoute(config, choice.instanceId), offered.saved) &&
+      currentInstances(config)?.includes(instance) !== false;
+    retainCheck?.(
+      Effect.gen(function* () {
+        const config = yield* readSettings;
+        if (!matchesRoute(config)) return yield* stale();
+        const [current] = yield* eligible(instance, projectId, config, choice.model);
+        if (
+          current?.choice.revision !== revision ||
+          (yield* registry.getInstance(choice.instanceId)) !== instance
+        )
+          return yield* stale();
+        return () => {
+          const live = currentSettings(config);
+          return live !== undefined && matchesRoute(live);
+        };
+      }),
+    );
     return yield* dispatches.run(claim, choice, preflight, (gate, isDispatchCurrent) =>
       generateFeature({
         cwd,
@@ -259,11 +294,7 @@ export const make = Effect.gen(function* () {
                       live === instance ? Effect.void : Effect.fail(unavailable()),
                     ),
                   ),
-          (config) =>
-            request.isCurrent?.() !== false &&
-            resolveProjectProviderInstanceEnabled(config, projectId, choice.instanceId) &&
-            Equal.equals(savedRoute(config, choice.instanceId), offered.saved) &&
-            currentInstances(config)?.includes(instance) !== false,
+          (config) => request.isCurrent?.() !== false && matchesRoute(config),
         ).pipe(
           Effect.mapError(
             (cause) =>
@@ -309,16 +340,17 @@ export const make = Effect.gen(function* () {
         );
       if (!matches(current, live)) return yield* stale();
       retainCheck?.(() => {
-        const snapshot =
-          Object.hasOwn(settings, "currentSettings") && settings.currentSettings
-            ? settings.currentSettings()
-            : current;
+        const snapshot = currentSettings(current);
         return snapshot !== undefined && matches(snapshot, currentInstances(snapshot) ?? live);
       });
       return choices.flat().map(({ choice }) => choice);
     }),
-    generate: Effect.fn("FeatureProviders.generate")((request: FeatureProviderDispatch) =>
-      gate.execute(request.modelSelection.instanceId, Effect.scoped(dispatch(request))),
+    generate: Effect.fn("FeatureProviders.generate")(
+      (request: FeatureProviderDispatch, retainCheck?: RetainDeliveryCheck) =>
+        gate.execute(
+          request.modelSelection.instanceId,
+          Effect.scoped(dispatch(request, retainCheck)),
+        ),
     ),
   });
 });

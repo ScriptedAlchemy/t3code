@@ -334,22 +334,28 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.mapError(internal));
 
       const execute = Effect.fn("GenerationPort.execute")(function* <Output>(
-        effect: Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
+        generate: (
+          retainCheck: FeatureProviders.RetainDeliveryCheck,
+        ) => Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
         output: Schema.Codec<Output, unknown>,
         timeoutMs: number | undefined,
         usesThreadHistory: boolean,
       ) {
         const request = Effect.gen(function* () {
           yield* assertCurrent();
-          const received = yield* effect.pipe(Effect.mapError(generationError));
+          let verify: Effect.Effect<() => boolean, FeatureGenerationError> | undefined;
+          const received = yield* generate((check) => {
+            verify = check;
+          }).pipe(Effect.mapError(generationError));
           yield* assertCurrent();
           yield* checkSources("delivery");
           const json = yield* decodeJson(received).pipe(Effect.mapError(invalidOutput));
           const value = yield* Schema.decodeEffect(output, { onExcessProperty: "error" })(
             json,
           ).pipe(Effect.mapError(invalidOutput));
+          const routeCurrent = verify && (yield* verify);
           yield* assertCurrent();
-          return value;
+          return { value, routeCurrent };
         }).pipe(
           Effect.timeoutOrElse({
             duration: timeoutMs ?? maxTimeoutMs,
@@ -374,13 +380,15 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-        const answer = yield* Effect.acquireUseRelease(
+        const { value, routeCurrent } = yield* Effect.acquireUseRelease(
           Effect.forkIn(request, scope),
           Fiber.join,
           Fiber.interrupt,
         );
+        // Both claim verification and joining the request can yield after route validation.
+        if (!open || !isCurrent() || routeCurrent?.() === false) return yield* stale();
         if (!usesThreadHistory) onDelivered?.();
-        return answer;
+        return value;
       });
 
       return {
@@ -405,17 +413,21 @@ const make = Effect.gen(function* () {
             const prompt = yield* formatPrompt(input.prompt, request.output);
             const { revision, ...modelSelection } = input.modelSelection;
             return yield* execute(
-              providers.generate({
-                claim,
-                modelSelection,
-                revision,
-                prompt,
-                outputSchema: Schema.toEncoded(request.output),
-                assertCurrent,
-                isCurrent: () => open && isCurrent(),
-                beforeDispatch,
-                stillAllowed,
-              }),
+              (retainCheck) =>
+                providers.generate(
+                  {
+                    claim,
+                    modelSelection,
+                    revision,
+                    prompt,
+                    outputSchema: Schema.toEncoded(request.output),
+                    assertCurrent,
+                    isCurrent: () => open && isCurrent(),
+                    beforeDispatch,
+                    stillAllowed,
+                  },
+                  retainCheck,
+                ),
               request.output,
               input.timeoutMs,
               false,
@@ -461,12 +473,20 @@ const make = Effect.gen(function* () {
             model: modelSelection.model,
             revision: "configured-http",
           };
-          const operation = Effect.gen(function* () {
+          const operation = Effect.fnUntraced(function* (
+            retainCheck: FeatureProviders.RetainDeliveryCheck,
+          ) {
             let source: Source | undefined;
             let grant: Effect.Success<ReturnType<WorkspaceAccess>> | undefined;
             let historyRevision: number | undefined;
             const runner = yield* generators.featureRunner(modelSelection.instanceId);
             if (runner === undefined) return yield* unsupported();
+            retainCheck(
+              runner.checkConfig.pipe(
+                Effect.mapError(stale),
+                Effect.as(() => runner.isConfigCurrent?.() !== false),
+              ),
+            );
             const checks = Effect.gen(function* () {
               yield* runner.checkConfig;
               yield* assertCurrent();
@@ -573,7 +593,7 @@ const make = Effect.gen(function* () {
             if (grant) yield* grant.verify.pipe(Effect.mapError(stale));
             yield* assertCurrent();
             return result;
-          }).pipe(Effect.scoped);
+          }, Effect.scoped);
           return yield* execute(
             operation,
             request.output,
