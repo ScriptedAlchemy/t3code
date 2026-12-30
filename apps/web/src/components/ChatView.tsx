@@ -5027,6 +5027,7 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <CodeExplorerDialogHost
+                  key={activeThreadKey}
                   environmentId={activeThread.environmentId}
                   projectId={activeThread.projectId}
                 />

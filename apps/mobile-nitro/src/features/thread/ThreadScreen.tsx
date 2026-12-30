@@ -178,6 +178,9 @@ import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Comp
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+import { codeIndexLabels, supportsCodeIndex } from "@t3tools/client-runtime/projectCode";
+import { projectCode } from "../../state/projectCode.ts";
+import type { MenuItem as ThreadMenuItem } from "../../ui/NavigationBar.tsx";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
@@ -818,7 +821,21 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
   const pluginActions = useThreadPluginActions("thread-actions", environmentId, project);
-  const moreItems = inspectorPreview ? [...activityMenuItems, ...pluginActions] : pluginActions;
+  const hasIndex = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    supportsCodeIndex,
+  );
+  const canQuery = useAtomValue(projectCode.query.permissionAtom(environmentId));
+  const moreItems: ThreadMenuItem[] = inspectorPreview ? [...activityMenuItems] : [];
+  if (hasIndex && canQuery && projectId !== null) {
+    moreItems.push({
+      id: "thread-code-index",
+      title: m(codeIndexLabels.title),
+      icon: "chevron.left.forwardslash.chevron.right",
+      onPress: () => navigation.push("CodeIndex", { environmentId, projectId, threadId }),
+    });
+  }
+  moreItems.push(...pluginActions);
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [

@@ -1,5 +1,9 @@
 import { part, plural } from "gt-i18n";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  ProjectCodeQuery,
+  ProjectCodeQueryResult,
+  ProjectCodeSymbol,
   ProjectCodeError,
   ProjectCodeIndexInfo,
   ProjectCodePluginFailure,
@@ -9,6 +13,9 @@ import type {
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import type * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -93,20 +100,39 @@ const queryProjectCode = Effect.fn("ProjectCode.request")(function* (input: Proj
 export function createProjectCodeAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const freshness = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "project-code:freshness",
+    tag: WS_METHODS.projectCodeQuery,
+    staleTimeMs: 30_000,
+    execute: queryProjectCode,
+  });
   return {
+    freshness,
     query: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "project-code:query",
       tag: WS_METHODS.projectCodeQuery,
       staleTimeMs: 0,
-      execute: queryProjectCode,
-    }),
-    // Badges read freshness without indexing; a short stale window keeps remounts from
-    // asking the plugin again each time a panel reopens.
-    freshness: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
-      label: "project-code:freshness",
-      tag: WS_METHODS.projectCodeQuery,
-      staleTimeMs: 30_000,
-      execute: queryProjectCode,
+      execute: Effect.fn("ProjectCode.query")(function* (input: ProjectCodeQueryInput) {
+        const result = yield* queryProjectCode(input);
+        if (result.index && input.query.operation !== "freshness") {
+          const registry = yield* AtomRegistry.AtomRegistry;
+          const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          const badge = freshness({
+            environmentId: target.environmentId,
+            input: { ...input, query: { operation: "freshness" } },
+          });
+          // A query can index a single file. Only freshness measures the whole checkout.
+          if (registry.getNodes().has(badge)) {
+            const previous = registry.get(badge);
+            if (
+              !AsyncResult.isSuccess(previous) ||
+              previous.value.index?.generation !== result.index.generation
+            )
+              registry.refresh(badge);
+          }
+        }
+        return result;
+      }),
     }),
     fileHistory: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "project-code:file-history",
@@ -212,4 +238,141 @@ export function projectCodeIndexBadge(
         ),
       };
   }
+}
+
+export type CodeIndexTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly threadId: ThreadId;
+};
+
+export type CodeIndexRoute = CodeIndexTarget & { readonly symbol?: ProjectCodeSymbol };
+
+export function supportsCodeIndex(config: ServerConfig | null | undefined) {
+  const capabilities = config?.environment.capabilities;
+  return capabilities?.projectCode === true && capabilities.projectCodeFreshness === true;
+}
+
+type CodeIndexMode = "search" | "symbols";
+export type CodeIndexDirection = "callers" | "callees";
+
+export const codeIndexLabels = {
+  title: msg("Code index"),
+  search: msg("Search symbols"),
+  submit: msg("Search"),
+  refresh: msg("Refresh"),
+  loading: msg("Loading…"),
+  limited: msg("Only the first matches are shown. Try a narrower search."),
+  missing: msg("This symbol is no longer in the index. Refresh after saving the file."),
+  ambiguous: msg("Several declarations match this symbol. Check the source."),
+  symbols: msg("File path"),
+  nodes: msg("Symbols"),
+  edges: msg("Code relationships"),
+  files: msg("Files"),
+  callers: msg("Callers"),
+  callees: msg("Callees"),
+  open: msg("Open source"),
+  empty: msg("No matching symbols."),
+  noCalls: msg("No calls found in the indexed code."),
+  hint: msg("Find a symbol or enter a file path to explore callers and callees."),
+  unavailable: msg("Code search is not available on this server."),
+};
+
+export function codeIndexSearch(mode: CodeIndexMode = "search", text = "", submit = false) {
+  const lookup = codeIndexLookup(mode, text);
+  return { mode, text, lookup, submitted: submit ? lookup : null };
+}
+
+function codeIndexLookup(mode: CodeIndexMode, value: string): ProjectCodeQuery | null {
+  const text = value.trim();
+  if (!text || text.length > 2048) return null;
+  return mode === "search"
+    ? { operation: "search", text, limit: 20 }
+    : { operation: "symbols", filePath: text, limit: 20 };
+}
+
+export function codeIndexRequest(
+  { environmentId, projectId, threadId }: CodeIndexTarget,
+  query: ProjectCodeQuery,
+) {
+  return { environmentId, input: { projectId, threadId, query } };
+}
+
+export function codeIndexSummary(data: ProjectCodeQueryResult, resolve: M) {
+  const { coverage, stats, index } = data;
+  const badge = projectCodeIndexBadge(index, resolve);
+  const listed = coverage.filesListed;
+  const indexed = coverage.filesIndexed;
+  const metrics = [
+    {
+      label: resolve(codeIndexLabels.files),
+      value: [indexed, listed].map((n) => n.toLocaleString()).join(" / "),
+    },
+    ...(stats && index?.state !== "unindexed"
+      ? [
+          { label: resolve(codeIndexLabels.nodes), value: stats.nodes.toLocaleString() },
+          { label: resolve(codeIndexLabels.edges), value: stats.edges.toLocaleString() },
+        ]
+      : []),
+  ];
+  return {
+    badge,
+    metrics,
+    languages: coverage.indexedLanguages?.join(", "),
+    commit: index?.indexedCommit?.slice(0, 7),
+    changedPaths: index?.changedPaths.slice(0, 5) ?? [],
+  };
+}
+
+export function codeIndexResults(data: ProjectCodeQueryResult, resolve: M) {
+  const symbols = codeIndexSymbols(data);
+  let note: string | undefined;
+  if (data.selection.state === "ambiguous") note = resolve(codeIndexLabels.ambiguous);
+  else if (data.selection.state === "not-found") note = resolve(codeIndexLabels.missing);
+  else if (data.coverage.resultLimitReached) note = resolve(codeIndexLabels.limited);
+  else if (!symbols.length)
+    note = resolve(
+      data.operation === "callers" || data.operation === "callees"
+        ? codeIndexLabels.noCalls
+        : codeIndexLabels.empty,
+    );
+  return { symbols, note };
+}
+
+function codeIndexSymbols(data: ProjectCodeQueryResult) {
+  if (data.operation === "search") return data.matches.map(({ symbol }) => symbol);
+  if (data.operation === "symbols") return data.nodes;
+  // A call query also returns the selected declaration. Only show direct neighbours.
+  const focus = data.selection.candidates[0];
+  if (data.selection.state !== "matched" || !focus) return [];
+  const ids = new Set<string>();
+  for (const { source, target } of data.edges) {
+    if (data.operation === "callers" && target === focus.id) ids.add(source);
+    if (data.operation === "callees" && source === focus.id) ids.add(target);
+  }
+  return data.nodes.filter((node) => ids.has(node.id));
+}
+
+export function codeSymbolSelector(symbol: ProjectCodeSymbol) {
+  return { name: symbol.name, filePath: symbol.path, line: symbol.startLine };
+}
+
+export function codeIndexControls(resolve: M) {
+  return {
+    modes: [
+      { value: "search", label: resolve(codeIndexLabels.nodes) },
+      { value: "symbols", label: resolve(codeIndexLabels.symbols) },
+    ],
+    directions: [
+      { value: "callers", label: resolve(codeIndexLabels.callers) },
+      { value: "callees", label: resolve(codeIndexLabels.callees) },
+    ],
+  } as const;
+}
+
+export function codeIndexRelations(
+  symbol: ProjectCodeSymbol,
+  direction: CodeIndexDirection,
+): ProjectCodeQuery {
+  return { operation: direction, symbol: codeSymbolSelector(symbol), depth: 1, limit: 20 };
 }

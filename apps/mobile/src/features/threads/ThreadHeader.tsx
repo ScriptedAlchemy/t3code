@@ -25,6 +25,7 @@ import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
+import { useCodeIndexAction } from "../files/useCodeIndexAction";
 import { useThreadPluginActions } from "./useThreadPluginActions";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -66,6 +67,7 @@ export function ThreadHeader(props: {
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const indexAction = useCodeIndexAction(serverConfig, props.draft ? null : props.thread);
   const pluginActions = useThreadPluginActions(serverConfig, "thread-actions", {
     environmentId,
     projectId: props.projectId,
@@ -176,6 +178,7 @@ export function ThreadHeader(props: {
     moreItems.push(...props.activityMenu.items);
   }
   if (terminalMenu) menus.push(terminalMenu);
+  if (indexAction) moreItems.push(indexAction);
   moreItems.push(...pluginActions);
   if (moreItems.length) menus.push({ title: gt`More actions`, icon: "ellipsis", items: moreItems });
 

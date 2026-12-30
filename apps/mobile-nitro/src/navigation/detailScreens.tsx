@@ -10,6 +10,7 @@ import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
+import { CodeIndexScreen } from "../features/files/CodeIndexScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
 import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
@@ -236,6 +237,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadReviewComment"
         component={ReviewCommentScreen}
         options={{ title: m(msg("Add comment")) }}
+      />
+      <DetailStack.Screen
+        name="CodeIndex"
+        component={CodeIndexScreen}
+        options={{ title: m(msg("Code index")) }}
       />
       <DetailStack.Screen
         name="ThreadFiles"

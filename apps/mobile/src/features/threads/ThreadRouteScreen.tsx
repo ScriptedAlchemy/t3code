@@ -161,6 +161,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { useCodeIndexAction } from "../files/useCodeIndexAction";
 import { useThreadPluginActions } from "./useThreadPluginActions";
 import { continueThread, resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
@@ -1638,6 +1639,11 @@ function ThreadRouteContent(
       onPress: () => toggleActivity("background"),
     });
   }
+  const indexAction = useCodeIndexAction(
+    routeEnvironmentRuntime?.serverConfig,
+    props.inspectorPresentation ? selectedThread : null,
+  );
+  if (indexAction) activityItems.push(indexAction);
   const inspectorActions = useThreadPluginActions(
     routeEnvironmentRuntime?.serverConfig,
     "thread-actions",

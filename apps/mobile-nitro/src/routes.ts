@@ -1,3 +1,4 @@
+import type { CodeIndexRoute } from "@t3tools/client-runtime/projectCode";
 import type { PluginScreenRoute } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
@@ -194,6 +195,7 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadLocalPreview: { readonly environmentId: EnvironmentId; readonly url: string };
   /** apps/mobile's review comment sheet for the line selection the review screen holds. */
   ThreadReviewComment: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  CodeIndex: CodeIndexRoute;
   /** A folder of the thread's workspace; `directory` is relative to it, the root when absent. */
   ThreadFiles: {
     readonly environmentId: EnvironmentId;

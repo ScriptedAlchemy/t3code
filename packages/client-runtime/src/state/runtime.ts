@@ -1180,7 +1180,9 @@ export function createEnvironmentGuardedRpcQueryAtomFamily<
     ) => Effect.Effect<
       EnvironmentRpcSuccess<TTag>,
       E,
-      EnvironmentSupervisor.EnvironmentSupervisor | EnvironmentRegistry.EnvironmentRegistry
+      | EnvironmentSupervisor.EnvironmentSupervisor
+      | EnvironmentRegistry.EnvironmentRegistry
+      | AtomRegistry.AtomRegistry
     >;
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
