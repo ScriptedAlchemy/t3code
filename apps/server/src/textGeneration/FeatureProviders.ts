@@ -1,7 +1,11 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
 import {
   resolveProjectProviderInstanceEnabled,
   type ServerSettings as Settings,
@@ -86,6 +90,25 @@ const InstanceNonces = Context.Reference<WeakMap<ProviderInstance, string>>(
 const isProviderModel = Schema.is(FeatureProviderSelection.fields.model);
 const encodeRevisionInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+const accountIdentity = ({ auth }: ServerProvider) => [
+  auth.type,
+  auth.email,
+  auth.profileId,
+  auth.workspaceId,
+  auth.endpoint,
+  auth.subscriptionSharing,
+];
+
+const available = (snapshot: ServerProvider, instanceId: ProviderInstance["instanceId"]) =>
+  snapshot.instanceId === instanceId &&
+  snapshot.enabled &&
+  snapshot.installed &&
+  snapshot.auth.status !== "unauthenticated" &&
+  snapshot.status !== "error" &&
+  snapshot.status !== "disabled" &&
+  isProviderAvailable(snapshot) &&
+  isProviderTextGenerationCapable(snapshot);
+
 export const savedRoute = (config: Settings, instanceId: ProviderInstance["instanceId"]) => {
   const entry = config.providerInstances[instanceId];
   // Cosmetic fields and the usage-reading answer do not change who pays or how requests route.
@@ -149,6 +172,7 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     config: Effect.Success<typeof readSettings>,
     deliveryModel?: string,
+    retainCatalog?: (current: () => boolean) => void,
   ) {
     const { instanceId } = instance;
     if (
@@ -158,17 +182,11 @@ export const make = Effect.gen(function* () {
     )
       return [];
     const snapshot = yield* instance.snapshot.getSnapshot;
-    if (
-      snapshot.instanceId !== instanceId ||
-      !snapshot.enabled ||
-      !snapshot.installed ||
-      snapshot.auth.status === "unauthenticated" ||
-      snapshot.status === "error" ||
-      snapshot.status === "disabled" ||
-      !isProviderAvailable(snapshot) ||
-      !isProviderTextGenerationCapable(snapshot)
-    )
+    const { currentSnapshot } = instance.snapshot;
+    if (!available(snapshot, instanceId)) {
+      if (currentSnapshot) retainCatalog?.(() => !available(currentSnapshot(), instanceId));
       return [];
+    }
     const { auth } = snapshot;
     const entry = config.providerInstances[instanceId];
     const route = savedRoute(config, instanceId);
@@ -180,51 +198,72 @@ export const make = Effect.gen(function* () {
       : undefined;
     // A saved, pinned route can identify its credentials even when the endpoint reports no account.
     // For unproven routes, an absent account still binds consent to this live instance.
+    const identity = accountIdentity(snapshot);
     const binding = [
       "feature-provider-revision/v1",
       instanceId,
       instance.driverKind,
       route,
-      auth.type,
-      auth.email,
-      auth.profileId,
-      auth.workspaceId,
-      auth.endpoint,
-      auth.subscriptionSharing,
+      ...identity,
       account === undefined && pinnedRoute === undefined && !(saved && routes)
         ? yield* liveInstanceNonce(instance)
         : null,
       ...(pinnedRoute === undefined ? [] : [Redacted.value(pinnedRoute)]),
     ];
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    return yield* Effect.forEach(
-      snapshot.models.filter(
-        ({ slug, supportsTextGeneration }) =>
-          supportsTextGeneration !== false &&
-          isProviderModel(slug) &&
-          instance.textGeneration.supportsFeatureGeneration?.(slug, auth) !== false &&
-          routes?.has(slug) !== false &&
+    const supports = (provider: ServerProvider, model: ServerProvider["models"][number]) =>
+      model.supportsTextGeneration !== false &&
+      isProviderModel(model.slug) &&
+      instance.textGeneration.supportsFeatureGeneration?.(model.slug, provider.auth) !== false &&
+      routes?.has(model.slug) !== false;
+    const models = (provider: ServerProvider) =>
+      provider.models.filter(
+        (model) =>
+          supports(provider, model) &&
           // A paid answer can itself exhaust the usage window.
           (deliveryModel === undefined
-            ? !exhaustedUsageWindow(snapshot, now, slug)
-            : slug === deliveryModel),
-      ),
-      ({ slug }) => {
-        const modelRoute = routes?.get(slug);
-        return encodeRevisionInput([
-          ...binding,
-          slug,
-          ...(modelRoute === undefined ? [] : [Redacted.value(modelRoute)]),
-        ]).pipe(
-          Effect.flatMap(signer.sign),
-          Effect.mapError(unavailable),
-          Effect.map((revision) => ({
-            choice: { instanceId, model: slug, revision } satisfies FeatureProviderSelection,
-            route: modelRoute,
-          })),
+            ? !exhaustedUsageWindow(provider, now, model.slug)
+            : model.slug === deliveryModel),
+      );
+    const offered = models(snapshot);
+    // A provider can publish a new account or model catalog on the same instance
+    // while the task's final claim read is suspended.
+    const matches = (live: ServerProvider) =>
+      available(live, instanceId) && Equal.equals(identity, accountIdentity(live));
+    if (currentSnapshot)
+      retainCatalog?.(() => {
+        const live = currentSnapshot();
+        if (!matches(live)) return false;
+        const current = models(live);
+        return (
+          current.length === offered.length &&
+          current.every(({ slug }, index) => slug === offered[index]?.slug)
         );
-      },
-    );
+      });
+    return yield* Effect.forEach(offered, ({ slug }) => {
+      const modelRoute = routes?.get(slug);
+      return encodeRevisionInput([
+        ...binding,
+        slug,
+        ...(modelRoute === undefined ? [] : [Redacted.value(modelRoute)]),
+      ]).pipe(
+        Effect.flatMap(signer.sign),
+        Effect.mapError(unavailable),
+        Effect.map((revision) => ({
+          choice: { instanceId, model: slug, revision } satisfies FeatureProviderSelection,
+          route: modelRoute,
+          current: (phase: "dispatch" | "delivery") => {
+            if (!currentSnapshot) return true;
+            const live = currentSnapshot();
+            return (
+              matches(live) &&
+              live.models.some((model) => model.slug === slug && supports(live, model)) &&
+              (phase === "delivery" || !exhaustedUsageWindow(live, now, slug))
+            );
+          },
+        })),
+      );
+    });
   });
 
   const choiceFor = Effect.fn("FeatureProviders.choiceFor")(function* (
@@ -269,7 +308,7 @@ export const make = Effect.gen(function* () {
       Equal.equals(savedRoute(config, choice.instanceId), offered.saved) &&
       currentInstances(config)?.includes(instance) !== false;
     retainCheck?.(
-      matchesRoute,
+      (config) => matchesRoute(config) && offered.current("delivery"),
       Effect.gen(function* () {
         const config = yield* readSettings;
         if (!matchesRoute(config)) return yield* stale();
@@ -307,7 +346,8 @@ export const make = Effect.gen(function* () {
                       live === instance ? Effect.void : Effect.fail(unavailable()),
                     ),
                   ),
-          (config) => request.isCurrent?.() !== false && matchesRoute(config),
+          (config) =>
+            request.isCurrent?.() !== false && matchesRoute(config) && offered.current("dispatch"),
         ).pipe(
           Effect.mapError(
             (cause) =>
@@ -331,7 +371,7 @@ export const make = Effect.gen(function* () {
       const config = yield* readSettings;
       const instances = currentInstances(config) ?? (yield* registry.listInstances);
       const choices = yield* Effect.forEach(instances, (instance) => {
-        const offered = eligible(instance, projectId, config);
+        const offered = eligible(instance, projectId, config, undefined, retainCheck);
         // One provider's unreadable routes must not hide every other provider.
         return whileLive(
           instance,

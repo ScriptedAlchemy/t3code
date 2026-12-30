@@ -260,7 +260,7 @@ export const layerTransport = ({
   readonly native?: (input: FeatureGenerationInput) => Effect.Effect<unknown, TextGenerationError>;
   readonly http?: Effect.Effect<Response>;
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
-  readonly account?: Effect.Effect<string | undefined>;
+  readonly account?: Effect.Effect<string | undefined> | (() => string | undefined);
   /** Swaps in a new live instance with the same ID, as a restart or account switch does. */
   readonly replaced?: () => boolean;
   readonly lifecycle?: Pick<ProviderInstance["orchestrationAdapter"], "retired" | "superseded">;
@@ -281,22 +281,21 @@ export const layerTransport = ({
   readonly sql?: SqlClient.SqlClient;
 }) => {
   const driver = provider?.driverKind ?? ProviderDriverKind.make("fixture");
-  const snapshot = account.pipe(
-    Effect.map((email) => ({
-      instanceId: PROVIDER_ID,
-      driver,
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready" as const,
-      auth: { status: "authenticated" as const, ...(email !== undefined && { email }) },
-      checkedAt: "2026-06-10T00:00:00.000Z",
-      models: [
-        { slug: PROVIDER_CHOICE.model, name: "Fixture", isCustom: false, capabilities: null },
-      ],
-      slashCommands: [],
-      skills: [],
-    })),
+  const snapshotFor = (email: string | undefined) => ({
+    instanceId: PROVIDER_ID,
+    driver,
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready" as const,
+    auth: { status: "authenticated" as const, ...(email !== undefined && { email }) },
+    checkedAt: "2026-06-10T00:00:00.000Z",
+    models: [{ slug: PROVIDER_CHOICE.model, name: "Fixture", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  });
+  const snapshot = (typeof account === "function" ? Effect.sync(account) : account).pipe(
+    Effect.map(snapshotFor),
   );
   const instance: ProviderInstance = provider ?? {
     instanceId: PROVIDER_ID,
@@ -306,6 +305,7 @@ export const layerTransport = ({
     continuationIdentity: { driverKind: driver, continuationKey: "fixture" },
     snapshot: {
       getSnapshot: snapshot,
+      ...(typeof account === "function" && { currentSnapshot: () => snapshotFor(account()) }),
       refresh: snapshot,
       streamChanges: Stream.empty,
       applyUsageLimits: () => Effect.void,

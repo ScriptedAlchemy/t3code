@@ -653,6 +653,7 @@ it.effect.each(["native", "configured"] as const)(
 
 it.effect.each([
   { route: "native", change: "replacement" },
+  { route: "native", change: "account" },
   { route: "configured", change: "replacement" },
   { route: "native", change: "withdrawal" },
   { route: "configured", change: "withdrawal" },
@@ -665,7 +666,7 @@ it.effect.each([
     const generation = yield* port.forTask({
       claim,
       isCurrent: () => {
-        if (validated && change === "replacement") replaced = true;
+        if (validated && change !== "withdrawal") replaced = true;
         return true;
       },
       admitted: Effect.sync(() => !validated || change !== "withdrawal"),
@@ -675,13 +676,15 @@ it.effect.each([
         ? yield* Effect.flip(generation.provider!.models)
         : yield* Effect.flip(generation.capabilities(request.modelSelection));
     assert.isTrue(validated);
-    assert.strictEqual(replaced, change === "replacement");
+    assert.strictEqual(replaced, change !== "withdrawal");
     assert.strictEqual(failure.code, "stale");
   }).pipe(
     Effect.scoped,
     Effect.provide(
       layerTransport({
-        replaced: () => replaced,
+        replaced: () => replaced && change === "replacement",
+        account: () =>
+          replaced && change === "account" ? "other@example.invalid" : "first@example.invalid",
         onSettingsRead: (snapshot) => {
           // Each native discovery reads settings before and after probing the instance.
           if (++reads === (route === "native" ? 4 : 2)) validated = true;
@@ -923,13 +926,15 @@ it.effect.each(["native", "configured"] as const)(
   },
 );
 
-it.effect.each(["native", "configured"] as const)(
+it.effect.each(["native", "configured", "account"] as const)(
   "%s refuses replacement between successful admission and transport handoff",
   (route) => {
     let replaced = false;
     let sent = false;
     const transport = layerTransport({
-      replaced: () => replaced,
+      replaced: () => replaced && route === "native",
+      account: () =>
+        replaced && route === "account" ? "other@example.invalid" : "first@example.invalid",
       onSettingsRead: (snapshot) =>
         replaced && route === "configured" ? { ...snapshot, textGenerators: {} } : snapshot,
       native: ({ beforeDispatch, isDispatchCurrent }) =>
