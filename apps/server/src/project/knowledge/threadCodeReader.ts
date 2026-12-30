@@ -7,6 +7,7 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import {
   fitsPluginOperation,
   PLUGIN_OPERATION_MAX_BYTES,
+  PLUGIN_OPERATION_MAX_DEADLINE_MS,
   type PluginOperationError,
   PluginOperationJson,
 } from "@t3tools/contracts/plugins";
@@ -380,7 +381,13 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
           }),
         );
     return {
-      read: (input) => read(input).pipe(withDeadline(input.checkoutPath, CODE_QUERY_DEADLINE_MS)),
+      read: (input) =>
+        read(input).pipe(
+          withDeadline(
+            input.checkoutPath,
+            input.worktreeId ? PLUGIN_OPERATION_MAX_DEADLINE_MS : CODE_QUERY_DEADLINE_MS,
+          ),
+        ),
       repositories: {
         worktrees: (scope) =>
           bindRepositories(scope).pipe(
@@ -390,13 +397,13 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
                 Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
             ),
             Effect.tap(() => authorize),
-            withDeadline("", CODE_QUERY_DEADLINE_MS),
+            withDeadline("", PLUGIN_OPERATION_MAX_DEADLINE_MS),
           ),
         resolveWorktree: (scope, id) =>
           bindRepositories(scope).pipe(
             Effect.flatMap(({ resolveWorktree }) => resolveWorktree?.(id) ?? Effect.undefined),
             Effect.tap(() => authorize),
-            withDeadline("", REPOSITORY_DEADLINE_MS),
+            withDeadline("", PLUGIN_OPERATION_MAX_DEADLINE_MS),
           ),
         list: (scope, repositoryId) =>
           bindRepositories(scope).pipe(

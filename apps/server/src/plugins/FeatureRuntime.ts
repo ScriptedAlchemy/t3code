@@ -11,6 +11,7 @@ import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
+  PLUGIN_OPERATION_MAX_DEADLINE_MS,
   fitsPluginOperation,
   PluginCommandError,
   PluginOperationError,
@@ -2475,6 +2476,19 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         return { requestId: request.requestId, value: encoded };
       });
     };
+    // Linked checkout admission alone can take 20s. Leave other tools and caller deadlines intact.
+    const worktreeRead =
+      activation.projectWorktrees &&
+      tool &&
+      !descendant &&
+      peer?.mode !== "incoming" &&
+      typeof request.input === "object" &&
+      request.input !== null &&
+      ((request.operationId === IntelligencePlugins.codeQuery.localId &&
+        "worktreeId" in request.input) ||
+        (request.operationId === "code-repositories" &&
+          "worktrees" in request.input &&
+          request.input.worktrees === true));
     const execute = (
       requestScope.type === "project"
         ? projectExecution(requestScope)
@@ -2484,7 +2498,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
     ).pipe(
       Effect.scoped,
       Effect.timeoutOrElse({
-        duration: request.deadlineMs ?? PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
+        duration:
+          request.deadlineMs ??
+          (worktreeRead ? PLUGIN_OPERATION_MAX_DEADLINE_MS : PLUGIN_OPERATION_DEFAULT_DEADLINE_MS),
         orElse: () => Effect.fail(failure("deadline", true)),
       }),
       Effect.catchCause((cause) => {

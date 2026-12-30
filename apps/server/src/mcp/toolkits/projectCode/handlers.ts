@@ -1,5 +1,6 @@
 import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PLUGIN_OPERATION_MAX_DEADLINE_MS } from "@t3tools/contracts/plugins";
 import * as Effect from "effect/Effect";
 import * as CodeIntelligence from "../../../project/knowledge/CodeIntelligence.ts";
 import {
@@ -153,17 +154,33 @@ const handlers = (
             nextOffset: next < listing.worktrees.length ? next : null,
           };
         }
-        const result = yield* code
+        const read = code
           .query({ ...input, query, projectId, threadId, includeCheckout: true }, codeReader)
           .pipe(Effect.mapError(queryFailure));
+        const result = yield* worktreeId
+          ? read.pipe(
+              Effect.timeoutOrElse({
+                duration: PLUGIN_OPERATION_MAX_DEADLINE_MS,
+                orElse: () =>
+                  Effect.fail(
+                    new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message:
+                        "The linked checkout query timed out. Check freshness or narrow the query.",
+                    }),
+                  ),
+              }),
+            )
+          : read;
         // Digests are most of a large answer and agents never compare them. The empty string keeps
         // the result valid for a linked server that decodes it with the full schema.
         return {
           ...result,
           ...(worktreeId && { worktreeId }),
           ...(result.index?.headCommit &&
-            result.index.indexedCommit && {
-              revisionMismatch: result.index.headCommit !== result.index.indexedCommit,
+            result.index.indexedCommit &&
+            result.index.headCommit !== result.index.indexedCommit && {
+              revisionMismatch: true,
             }),
           sourceDigests: result.sourceDigests
             .filter(({ verified }) => !verified)

@@ -399,6 +399,7 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
     text: string,
     scopes: ReadonlyArray<AuthEnvironmentScope> = bothScopes,
     args: Record<string, unknown> = {},
+    linkedSession?: Effect.Effect<boolean>,
   ) =>
     Context.get(context, McpServer.McpServer)
       .callTool({
@@ -416,7 +417,13 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
           environmentId,
           requestNamespace: "client:code",
           thread: undefined,
-          client: { sessionId: "code", label: "Agent", access: "full-access" },
+          client: {
+            sessionId: "code",
+            label: "Agent",
+            access: "full-access",
+            ...(linkedSession && { linked: true }),
+          },
+          ...(linkedSession && { isSessionCurrent: linkedSession }),
           capabilities: new Set(
             scopes.includes(AuthOrchestrationReadScope)
               ? (["orchestration", "project-code"] as const)
@@ -960,6 +967,13 @@ describe("a project folder that only holds repositories", () => {
       ]);
       expect(JSON.stringify(page)).not.toContain(tmp);
       const worktreeId = page.worktrees[0].id;
+      // Native linked clients carry filesystem scopes. Incoming plugin peers do not.
+      expect(
+        JSON.parse(yield* code.mcp("test", bothScopes, list, Effect.succeed(true))).worktrees,
+      ).toEqual(page.worktrees);
+      expect(yield* code.mcp("test", bothScopes, { worktreeId }, Effect.succeed(false))).toContain(
+        "capability_denied",
+      );
       expect(yield* code.mcp("test", [AuthFilesystemReadScope], list)).toContain(
         "capability_denied",
       );

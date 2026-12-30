@@ -44,7 +44,7 @@ export const ProjectCodeToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "Query code graph before broad reads. Omit IDs for this checkout. List linked checkouts with query.operation worktrees, then pass worktreeId. For registered folders use repositoryId instead. Never pass paths as IDs. Check coverage and freshness (no indexing).",
+      "Query graph before broad reads. External/remote: give projectId. Branch labels do not select checkouts. List via query.operation worktrees (nextOffset to offset), then pass worktreeId or use repositoryId for folders. Static edges are candidates. Check index.state and changedFiles. dead-code needs filePath.",
     parameters: Schema.Struct({
       ...ProjectCodeQueryInput.fields,
       projectId: Schema.optional(ProjectCodeQueryInput.fields.projectId),
