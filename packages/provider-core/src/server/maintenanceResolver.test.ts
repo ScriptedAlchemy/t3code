@@ -1196,7 +1196,7 @@ it.layer(
       ? []
       : [
           { name: "its latest link", via: "latest" },
-          { name: "a latest link in a custom data dir", via: "latest", dataDir: "data" },
+          { name: "a latest link in a custom data dir", via: "latest", dataDir: "work89.7data" },
           { name: "a shim", via: "shim" },
           // `mise upgrade package-tool` skips a tool configured by its backend name.
           {
