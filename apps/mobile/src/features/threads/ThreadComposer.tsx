@@ -80,6 +80,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import { useThreadPluginActions } from "./useThreadPluginActions";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -293,7 +294,9 @@ function SendActionButton(props: {
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const gt = useGT();
   const messages = useMessages();
-  const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
+  const projectRef = scopeProjectRef(props.environmentId, props.selectedThread.projectId);
+  const project = useProject(projectRef);
+  const pluginActions = useThreadPluginActions(props.serverConfig, "composer-actions", projectRef);
   const projects = useProjects();
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
@@ -1139,6 +1142,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               <ComposerAttachmentButton
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isEditorLocked}
+                pluginActions={pluginActions}
                 supportsFiles={
                   props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                 }

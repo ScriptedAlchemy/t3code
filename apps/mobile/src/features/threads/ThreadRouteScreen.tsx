@@ -161,6 +161,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { useThreadPluginActions } from "./useThreadPluginActions";
 import { continueThread, resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -1637,6 +1638,12 @@ function ThreadRouteContent(
       onPress: () => toggleActivity("background"),
     });
   }
+  const inspectorActions = useThreadPluginActions(
+    routeEnvironmentRuntime?.serverConfig,
+    "thread-actions",
+    props.inspectorPresentation ? selectedThread : null,
+  );
+  activityItems.push(...inspectorActions);
   const activityMenu: AppBarMenu | null = activityItems.length
     ? { title: gt`More actions`, icon: "ellipsis", items: activityItems }
     : null;
@@ -1687,6 +1694,7 @@ function ThreadRouteContent(
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
+              projectId={selectedThread.projectId}
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}

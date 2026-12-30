@@ -8,12 +8,14 @@ import {
 } from "@t3tools/client-runtime/externalHistory";
 import {
   externalHistoryNeedsUpdate,
-  pluginHostSurface,
+  linkedPluginScreen,
+  pluginScreenForTarget,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
   pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenReading,
+  scheduleVisualRefresh,
   type PluginScreen,
   type PluginScreenChange,
   pluginScreenChangeOf,
@@ -33,6 +35,7 @@ import type {
 } from "@t3tools/contracts/pluginScreens";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -42,15 +45,18 @@ import { useEffect, useState } from "react";
 import { View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { confirmAlert, revealFocusedInput } from "../../ui/uikit.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
+import { PluginPresentedRow } from "./PluginPresentedRow.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
+import { PluginVisual } from "./PluginVisual.tsx";
 
 const NOT_READING = Atom.make(AsyncResult.initial<PluginScreenView, never>());
 
@@ -59,9 +65,7 @@ export function PluginViewScreen() {
   const m = useMessages();
   const params = useRoute().params as SettingsRoutes["PluginView"];
   const config = useAtomValue(serverEnvironment.configValueAtom(params.environmentId));
-  const screen = pluginHostSurface(config, params.pluginId).screens.find(
-    ({ localId }) => localId === params.screenId,
-  );
+  const screen = pluginScreenForTarget(config, params);
   if (screen)
     return (
       <ScreenBody
@@ -107,6 +111,7 @@ function ScreenBody(props: {
     : pluginScreenView({
         environmentId: params.environmentId,
         input: {
+          canShowVisual: true,
           screen: {
             localId: screen.localId,
             operationId: screen.operationId,
@@ -191,6 +196,25 @@ function ScreenBody(props: {
     stopped,
     failed: result._tag === "Failure",
   });
+  const connection = Option.getOrNull(
+    useAtomValue(environmentSession.preparedConnectionValueAtom(params.environmentId)),
+  );
+  const [prefersList, setPrefersList] = useState(false);
+  // Only the list can show a problem or a change to try again.
+  const visual =
+    connection !== null &&
+    screen.source.webInventory !== undefined &&
+    problem === null &&
+    unanswered === null
+      ? shown?.view.visual
+      : undefined;
+  const foreground = useAppForeground();
+  const focused = useIsFocused();
+  const visible = focused && foreground && !prefersList && visual !== undefined;
+  useEffect(() => {
+    if (visible && result._tag === "Success" && !result.waiting)
+      return scheduleVisualRefresh(refresh);
+  }, [visible, result, refresh]);
   const submit = (view: PluginScreenView, fixed: PluginScreenParameters | undefined) => {
     const next = submittedScreenParameters(view, inputs, fixed);
     if (JSON.stringify(next) !== JSON.stringify(parameters)) setParameters(next);
@@ -218,32 +242,43 @@ function ScreenBody(props: {
   ) => {
     switch (entry.kind) {
       case "text":
-        return (
+        return entry.presentation ? (
+          <PluginPresentedRow
+            key={index}
+            title={entry.text}
+            tone={entry.tone}
+            detail={entry.presentation.detail}
+            presentation={entry.presentation}
+          />
+        ) : (
           <TextBlock
             key={index}
             lines={[entry.text]}
             {...(entry.tone === "danger" ? { tone: "danger" as const } : {})}
           />
         );
-      case "link":
-        return (
+      case "link": {
+        const open = () => navigation.push("PluginView", linkedPluginScreen(params, screen, entry));
+        return entry.presentation ? (
+          <PluginPresentedRow
+            key={index}
+            title={entry.label}
+            detail={entry.detail ?? entry.presentation.detail}
+            presentation={entry.presentation}
+            fallbackIcon="doc.text"
+            onPress={open}
+          />
+        ) : (
           <GroupedRow
             key={index}
             icon="doc.text"
             title={entry.label}
             {...(entry.detail === undefined ? {} : { subtitle: entry.detail })}
             chevron
-            onPress={() =>
-              navigation.push("PluginView", {
-                environmentId: params.environmentId,
-                pluginId: params.pluginId,
-                screenId: entry.screenId,
-                ...(params.projectId ? { projectId: params.projectId } : {}),
-                ...(entry.parameters ? { parameters: entry.parameters } : {}),
-              })
-            }
+            onPress={open}
           />
         );
+      }
       case "text-input":
         return (
           <FieldRow
@@ -338,67 +373,100 @@ function ScreenBody(props: {
   };
   return (
     <View layout={{ flex: 1 }}>
-      <NavigationBar itemStyle="standard" title={{ text: shown?.view.title ?? screen.title }} />
-      <SettingsPage lazy>
-        {unanswered !== null ? (
-          <GroupedSection
-            key="unanswered"
-            title={unanswered.change.title}
-            problem={m(unansweredChangeText)}
-          >
-            <ActionRow
-              icon="arrow.clockwise"
-              title={m(msg("Try again"))}
-              busy={running}
-              onPress={() => void run(unanswered.change)}
-            />
-          </GroupedSection>
-        ) : outcome === null ? null : outcome.status === "done" ? (
-          <Note key="outcome">{outcome.message ?? m(msg("Saved."))}</Note>
-        ) : failedSection === null ? (
-          failureNote
-        ) : null}
-        {problem === null ? null : (
-          <GroupedSection key="problem" problem={problem}>
-            <ActionRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
-          </GroupedSection>
-        )}
-        {shown === undefined ? (
-          problem === null && !stopped ? (
-            <Note key="loading">{m(msg("Loading…"))}</Note>
-          ) : null
-        ) : (
-          shown.view.sections.flatMap((section, index) => [
-            index === failedSection ? failureNote : null,
+      <NavigationBar
+        itemStyle="standard"
+        title={{ text: shown?.view.title ?? screen.title }}
+        {...(visual === undefined
+          ? {}
+          : {
+              actions: {
+                items: [
+                  prefersList
+                    ? {
+                        id: "view",
+                        title: m(msg({ context: "menu section, display options" })`View`),
+                        systemImage: "globe",
+                      }
+                    : {
+                        id: "list",
+                        title: m(msg({ context: "menu section, pull requests or issues" })`List`),
+                        systemImage: "list.bullet",
+                      },
+                ],
+                onSelect: (id) => setPrefersList(id === "list"),
+              },
+            })}
+      />
+      {visual !== undefined && connection !== null && !prefersList ? (
+        <PluginVisual
+          key={visual.sha256}
+          httpBaseUrl={connection.httpBaseUrl}
+          screen={screen}
+          visual={visual}
+          onFailed={() => setPrefersList(true)}
+        />
+      ) : (
+        <SettingsPage lazy>
+          {unanswered !== null ? (
             <GroupedSection
-              // oxlint-disable-next-line react/no-array-index-key -- A new answer replaces every section; none moves.
-              key={`${shown.answer}:${index}`}
-              separated
-              {...(section.title === undefined ? {} : { title: section.title })}
-              {...(section.footer === undefined ? {} : { footer: section.footer })}
+              key="unanswered"
+              title={unanswered.change.title}
+              problem={m(unansweredChangeText)}
             >
-              {section.items.map((entry, position) => item(shown.view, entry, position, index))}
-            </GroupedSection>,
-          ])
-        )}
-        {reading ? (
-          <GroupedSection key="reading">
-            <ActionRow
-              icon={reading.action === "stop" ? "stop.fill" : "play.fill"}
-              title={reading.action === "stop" ? m(msg("Stop")) : m(msg("Resume"))}
-              onPress={() => {
-                if (reading.action === "resume") setParameters(reading.from);
-                setStopped(reading.action === "stop");
-              }}
-            />
-          </GroupedSection>
-        ) : null}
-        {shown && !canChange && pluginScreenHasCommands(shown.view) ? (
-          <Note key="read-only">
-            {m(msg("This connection can't make changes with this plugin."))}
-          </Note>
-        ) : null}
-      </SettingsPage>
+              <ActionRow
+                icon="arrow.clockwise"
+                title={m(msg("Try again"))}
+                busy={running}
+                onPress={() => void run(unanswered.change)}
+              />
+            </GroupedSection>
+          ) : outcome === null ? null : outcome.status === "done" ? (
+            <Note key="outcome">{outcome.message ?? m(msg("Saved."))}</Note>
+          ) : failedSection === null ? (
+            failureNote
+          ) : null}
+          {problem === null ? null : (
+            <GroupedSection key="problem" problem={problem}>
+              <ActionRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
+            </GroupedSection>
+          )}
+          {shown === undefined ? (
+            problem === null && !stopped ? (
+              <Note key="loading">{m(msg("Loading…"))}</Note>
+            ) : null
+          ) : (
+            shown.view.sections.flatMap((section, index) => [
+              index === failedSection ? failureNote : null,
+              <GroupedSection
+                // oxlint-disable-next-line react/no-array-index-key -- A new answer replaces every section; none moves.
+                key={`${shown.answer}:${index}`}
+                separated
+                {...(section.title === undefined ? {} : { title: section.title })}
+                {...(section.footer === undefined ? {} : { footer: section.footer })}
+              >
+                {section.items.map((entry, position) => item(shown.view, entry, position, index))}
+              </GroupedSection>,
+            ])
+          )}
+          {reading ? (
+            <GroupedSection key="reading">
+              <ActionRow
+                icon={reading.action === "stop" ? "stop.fill" : "play.fill"}
+                title={reading.action === "stop" ? m(msg("Stop")) : m(msg("Resume"))}
+                onPress={() => {
+                  if (reading.action === "resume") setParameters(reading.from);
+                  setStopped(reading.action === "stop");
+                }}
+              />
+            </GroupedSection>
+          ) : null}
+          {shown && !canChange && pluginScreenHasCommands(shown.view) ? (
+            <Note key="read-only">
+              {m(msg("This connection can't make changes with this plugin."))}
+            </Note>
+          ) : null}
+        </SettingsPage>
+      )}
     </View>
   );
 }

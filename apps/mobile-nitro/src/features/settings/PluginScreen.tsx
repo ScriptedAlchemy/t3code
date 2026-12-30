@@ -6,7 +6,6 @@ import {
   pluginCodeSearch,
   pluginNotes,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
-import { pluginHasModelRoles } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -16,7 +15,6 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -24,6 +22,7 @@ import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
 import { pluginActionKey, usePlugins } from "./plugins.ts";
 import { PluginModelUse } from "./PluginGenerationSettings.tsx";
+import { PluginModelRoles } from "./PluginModelRoles.tsx";
 import { PluginOptions } from "./PluginOptions.tsx";
 import { RestartingSection, RestartSection } from "./PluginsScreen.tsx";
 
@@ -40,9 +39,6 @@ export function PluginScreen() {
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
   const theme = useTheme();
-  const hasModelRoles = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
-    pluginHasModelRoles(config, pluginId),
-  );
   const plugin = catalog && findCatalogPlugin(catalog, pluginId, source);
   // Keeps the title while the page slides away after Uninstall.
   const [title, setTitle] = useState(plugin?.title);
@@ -123,15 +119,7 @@ export function PluginScreen() {
                         msg`The plugin starts after you restart T3 Code on ${{ environment: label }}.`,
                       ),
                     }
-                  : hasModelRoles
-                    ? {
-                        footer: m(
-                          msg(
-                            "Change a plugin's models and sources in Settings → Plugins on web or desktop.",
-                          ),
-                        ),
-                      }
-                    : {})}
+                  : {})}
               >
                 {plugin.installed ? (
                   <ToggleRow
@@ -195,6 +183,13 @@ export function PluginScreen() {
             {plugin.installed ? (
               <PluginModelUse
                 key="model-use"
+                environmentId={environmentId}
+                pluginId={plugin.pluginId}
+              />
+            ) : null}
+            {plugin.installed ? (
+              <PluginModelRoles
+                key="model-roles"
                 environmentId={environmentId}
                 pluginId={plugin.pluginId}
               />

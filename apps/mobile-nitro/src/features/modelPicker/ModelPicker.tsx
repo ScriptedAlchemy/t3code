@@ -132,7 +132,7 @@ const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
  * The model and permissions the composer's text runs with: an edited queued message's own model,
  * else the composer's picks, else the thread's.
  */
-export function useThreadPicks(ref: ThreadRef | null) {
+export function useThreadPicks(ref: ThreadRef | null, resolvedDraftProjectId?: ProjectId) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
   const queuedEdit = useQueuedRunEdit(ref);
@@ -141,7 +141,9 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const draft = useAtomValue(newChatDraftAtom);
   const lastModel = useAtomValue(preferencesAtom, lastModelSelectionOf);
   const draftProjectId =
-    shell === null && draft !== null && draft.threadId === ref?.threadId ? draft.projectId : null;
+    shell === null && draft !== null && draft.threadId === ref?.threadId
+      ? (resolvedDraftProjectId ?? draft.projectId)
+      : null;
   const projectId = shell?.projectId ?? draftProjectId;
   const project = useAtomValue(
     ref && projectId

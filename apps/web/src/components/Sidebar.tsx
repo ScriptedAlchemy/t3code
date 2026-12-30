@@ -1,11 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  pluginScreenEntries,
+  type PluginScreenTarget,
+} from "@t3tools/client-runtime/pluginCatalog/screens";
+import { openPluginScreen } from "~/components/plugins/pluginScreenNavigation";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   dropThreadContext,
@@ -155,6 +160,8 @@ import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
+  readEnvironment,
+  useEnvironment,
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
   useOfflineEnvironmentIds,
@@ -289,6 +296,7 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
+import { settingsScopeEnvironmentLabel } from "./settings/settingsScopeAxis";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -1040,6 +1048,65 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
   };
 }
 
+function ProjectScreenShortcut({ project }: { project: SidebarProjectSnapshot }) {
+  const router = useRouter();
+  const member = project.memberProjects.length === 1 ? project.memberProjects[0] : undefined;
+  const environment = useEnvironment(member?.environmentId ?? null);
+  if (!member || environment?.connection.phase !== "connected") return null;
+  const entries = pluginScreenEntries(environment.serverConfig, "sidebar", {
+    environmentId: member.environmentId,
+    projectId: member.id,
+  });
+  const entry = entries.length === 1 ? entries[0] : undefined;
+  if (!entry) return null;
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className="max-w-1/2"
+      onClick={() => openPluginScreen(entry.target, router)}
+    >
+      <span className="truncate" dir="auto">
+        {entry.title}
+      </span>
+    </Button>
+  );
+}
+
+function readProjectScreenMenu(group: SidebarProjectSnapshot) {
+  const items: ContextMenuItem[] = [];
+  const targets = new Map<string, PluginScreenTarget>();
+  const byEnvironment = Map.groupBy(group.memberProjects, (member) => member.environmentId);
+  const environments = Array.from(byEnvironment.keys(), readEnvironment).filter(
+    (env) => env !== null,
+  );
+  for (const environment of environments) {
+    if (environment.connection.phase !== "connected") continue;
+    const { environmentId, serverConfig } = environment;
+    const members = byEnvironment.get(environmentId)!;
+    const machine = settingsScopeEnvironmentLabel(environment, environments);
+    for (const member of members) {
+      const entries = pluginScreenEntries(serverConfig, "sidebar", {
+        environmentId,
+        projectId: member.id,
+      });
+      for (const entry of entries) {
+        if (targets.has(entry.id)) continue;
+        targets.set(entry.id, entry.target);
+        const showPath = members.length > 1 && entry.target.projectId !== undefined;
+        items.push({
+          id: entry.id,
+          label: entry.title,
+          ...(group.memberProjects.length > 1 && {
+            detail: showPath ? `${machine} · ${member.workspaceRoot}` : machine,
+          }),
+        });
+      }
+    }
+  }
+  return { items, targets };
+}
+
 function canOperateThreads(
   threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId">>,
   triage = false,
@@ -1545,18 +1612,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(readNewThreadProjectRef(scopeProjectRef(target.environmentId, target.id)));
   });
-  const handleProjectFolderContextMenu = useStableCallback(
+  const handleProjectContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
       position: { x: number; y: number },
       source: ContextMenuSource,
+      origin: "folder" | "picker" = "folder",
     ) => {
+      const screens = readProjectScreenMenu(group);
+      if (origin === "picker") {
+        if (screens.items.length === 0) {
+          openProjectSettings(group);
+          return;
+        }
+        projectScopeTriggerRef.current?.focus({ preventScroll: true });
+      }
       const api = readLocalApi();
       if (!api) return;
-      void (async () => {
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            [
+      const settings = { id: "project-settings", label: gt`Project settings`, icon: "settings" };
+      const actions =
+        origin === "picker"
+          ? [settings]
+          : [
               { id: "new-thread", label: gt`New thread` },
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
@@ -1566,13 +1643,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt`Pin project`, icon: "pin" },
                   ]
                 : []),
-              { id: "project-settings", label: gt`Project settings`, icon: "settings" },
-            ],
-            position,
-            source,
-          ),
+              settings,
+            ];
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(joinMenuGroups([actions, screens.items]), position, source),
         );
-        if (clicked._tag === "Failure") return;
+        if (clicked._tag === "Failure" || clicked.value === null) return;
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
@@ -1587,6 +1664,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "project-settings":
             openProjectSettings(group);
             return;
+        }
+        const target = screens.targets.get(clicked.value);
+        if (target) {
+          if (isMobile) setOpenMobile(false);
+          openPluginScreen(target, router);
         }
       })();
     },
@@ -3985,6 +4067,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onSetProjectScopeKeys={setProjectScopeKeys}
                   onToggleProjectScopeKey={toggleProjectScopeKey}
                   onOpenProjectSettings={openProjectSettings}
+                  onProjectContextMenu={(group, position, source) =>
+                    handleProjectContextMenu(group, position, source, "picker")
+                  }
                   onOpenAddProject={openAddProjectCommandPalette}
                   hideOfflineEnvironments={hideOfflineEnvironments}
                   offlineHidesThreads={offlineHidesThreads}
@@ -4010,7 +4095,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearSearch={clearThreadSearch}
             />
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
-              <div className="mt-1 flex px-2">
+              <div className="mt-1 flex gap-1 px-2">
                 <SharedTooltipTrigger
                   label={<T>Show all projects</T>}
                   render={
@@ -4035,6 +4120,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </span>
                   <XIcon aria-hidden />
                 </SharedTooltipTrigger>
+                {scopedProjectGroups.length === 1 && scopedProjectGroups[0] ? (
+                  <ProjectScreenShortcut project={scopedProjectGroups[0]} />
+                ) : null}
               </div>
             ) : null}
           </SidebarGroup>
@@ -4474,7 +4562,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onDropProject={dropProject}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
-                              onContextMenu={handleProjectFolderContextMenu}
+                              onContextMenu={handleProjectContextMenu}
                             />,
                           );
                           for (const thread of folder.threads) {

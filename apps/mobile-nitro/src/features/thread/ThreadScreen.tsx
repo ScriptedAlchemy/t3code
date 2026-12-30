@@ -178,6 +178,7 @@ import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Comp
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+import { useThreadPluginActions } from "./useThreadPluginActions.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
@@ -816,6 +817,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ]
       : []),
   ];
+  const pluginActions = useThreadPluginActions("thread-actions", environmentId, project);
+  const moreItems = inspectorPreview ? [...activityMenuItems, ...pluginActions] : pluginActions;
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
@@ -1290,7 +1293,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title,
           subtitle,
           contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
+          headerActions.length +
+            1 +
+            Number(terminalMenuItems.length > 0) +
+            Number(moreItems.length > 0),
         )
       : { title, subtitle };
 
@@ -1423,8 +1429,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             subtitle: header.subtitle,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
+          {...(moreItems.length > 0
+            ? { menu: { title: m(msg("More actions")), items: moreItems } }
+            : {})}
           {...(inspectorPreview !== undefined
-            ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
+            ? {}
             : {
                 menus: [
                   {

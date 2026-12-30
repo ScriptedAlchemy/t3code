@@ -7,7 +7,11 @@ import {
   extensionSettingsPatch,
 } from "@t3tools/client-runtime/pluginCatalog/forms";
 import {
+  linkedPluginScreen,
   pluginHostSurface,
+  pluginScreenForTarget,
+  pluginSettingsTarget,
+  type PluginScreenTarget,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
   pluginScreenBesideError,
@@ -44,7 +48,9 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { pluginControls } from "../plugins/PluginControls";
+import { openPluginScreen } from "../plugins/pluginScreenNavigation";
 import { pluginPageLink } from "../plugins/pluginPageNavigation";
+import { workspaceRuntimeRequestGeneration } from "../plugins/workspaceRuntimeRequests";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -59,6 +65,7 @@ import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
+import { PluginPresentedItem } from "./PluginPresentedItem";
 import { ScalarControl } from "./PluginSettingsForm";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -86,16 +93,23 @@ export function PluginScreens({
   const gt = useGT();
   const { environmentId, serverConfig } = environment;
   const projectId = useScopedProject(environmentId);
-  const pages = useUiCompositionValue((snapshot) => snapshot.pages).filter(
-    (page) => page.pluginId === pluginId,
-  );
   const { screens } = pluginHostSurface(serverConfig, pluginId);
-  const listed = screens.filter(({ linkOnly }) => !linkOnly);
-  const [stack, setStack] = useState<ReadonlyArray<OpenScreen>>([]);
-  const [open, setOpen] = useState(false);
+  const pages = useUiCompositionValue((snapshot) => snapshot.pages).filter(
+    (page) =>
+      page.pluginId === pluginId &&
+      !screens.some(
+        (screen) =>
+          page.id === `${pluginId}/${screen.localId}` &&
+          (screen.linkOnly || (screen.scope === "project" && projectId === null)),
+      ) &&
+      environment.connection.phase === "connected" &&
+      workspaceRuntimeRequestGeneration(serverConfig, environment, page) !== null,
+  );
+  const listed = screens.filter(
+    ({ linkOnly, localId }) =>
+      !linkOnly && !pages.some((page) => page.id === `${pluginId}/${localId}`),
+  );
   if (pages.length === 0 && listed.length === 0) return null;
-  const current = stack.at(-1);
-  const screen = screens.find(({ localId }) => localId === current?.screenId);
   return (
     <SettingsSection id="plugin-screens" title={gt`Screens`}>
       {pages.map((page) => (
@@ -135,10 +149,9 @@ export function PluginScreens({
                 variant="outline"
                 disabled={needsProject}
                 aria-label={gt`Open ${{ screen: entry.title }}`}
-                onClick={() => {
-                  setStack([{ screenId: entry.localId, parameters: {} }]);
-                  setOpen(true);
-                }}
+                onClick={() =>
+                  openPluginScreen(pluginSettingsTarget(entry, environmentId, projectId))
+                }
               >
                 <T context="verb, opens a screen">Open</T>
               </Button>
@@ -146,33 +159,54 @@ export function PluginScreens({
           />
         );
       })}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="max-w-2xl">
-          {current && screen ? (
-            <ScreenPanel
-              // A link can open the same screen again with other parameters.
-              key={`${stack.length}:${pluginScreenAccessKey(screen)}`}
-              environmentId={environmentId}
-              projectId={projectId}
-              screen={screen}
-              parameters={current.parameters}
-              onParameters={(parameters) =>
-                setStack([...stack.slice(0, -1), { ...current, parameters }])
-              }
-              onBack={stack.length > 1 ? () => setStack(stack.slice(0, -1)) : undefined}
-              onClose={() => (stack.length > 1 ? setStack(stack.slice(0, -1)) : setOpen(false))}
-              onLink={(next) => setStack([...stack, next])}
-            />
-          ) : (
-            <DialogHeader>
-              <DialogTitle>
-                <T>This screen isn't available. Check that the plugin is running.</T>
-              </DialogTitle>
-            </DialogHeader>
-          )}
-        </DialogPopup>
-      </Dialog>
     </SettingsSection>
+  );
+}
+
+export function PluginScreenDialog({
+  target,
+  onClose,
+}: {
+  readonly target: PluginScreenTarget;
+  readonly onClose: () => void;
+}) {
+  const config = useAtomValue(serverEnvironment.configValueAtom(target.environmentId));
+  const [stack, setStack] = useState<ReadonlyArray<PluginScreenTarget>>([target]);
+  const current = stack.at(-1)!;
+  const screen = pluginScreenForTarget(config, current);
+  const back = stack.length > 1 ? () => setStack(stack.slice(0, -1)) : undefined;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-2xl">
+        {screen ? (
+          <ScreenPanel
+            // A link can open the same screen again with other parameters.
+            key={`${stack.length}:${pluginScreenAccessKey(screen)}`}
+            environmentId={current.environmentId}
+            projectId={current.projectId ?? null}
+            screen={screen}
+            parameters={current.parameters ?? {}}
+            onParameters={(parameters) =>
+              setStack([...stack.slice(0, -1), { ...current, parameters }])
+            }
+            onBack={back}
+            onClose={back ?? onClose}
+            onLink={(next) => setStack([...stack, linkedPluginScreen(current, screen, next)])}
+          />
+        ) : (
+          <DialogHeader>
+            <DialogTitle>
+              <T>This screen isn't available. Check that the plugin is running.</T>
+            </DialogTitle>
+          </DialogHeader>
+        )}
+      </DialogPopup>
+    </Dialog>
   );
 }
 
@@ -455,6 +489,9 @@ function ScreenItem({
   readonly onCommand: (() => void) | undefined;
 }) {
   const id = useId();
+  if ((item.kind === "text" || item.kind === "link") && item.presentation) {
+    return <PluginPresentedItem item={item} presentation={item.presentation} onLink={onLink} />;
+  }
   switch (item.kind) {
     case "text":
       return (

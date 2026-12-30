@@ -11,7 +11,11 @@ import {
 } from "@t3tools/contracts/plugins";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { BUILTIN_CHAT_POLICY_BINDING } from "@t3tools/contracts/threadPolicy";
-import { defineFeatureOperation, type FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import {
+  defineFeatureOperation,
+  defineFeatureScreenOperation,
+  type FeaturePluginIdentity,
+} from "@t3tools/plugin-api/feature";
 import {
   FEATURE_PLUGIN_API_VERSION,
   type FeaturePluginRelease,
@@ -753,11 +757,36 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
   );
 
-  it.effect("advertises only the active release's declared navigation keywords", () =>
+  it.effect("publishes ordered settings, screen placements and active navigation keywords", () =>
     Effect.gen(function* () {
+      const read = {
+        localId: "read-details",
+        version: "1",
+        scope: "environment",
+        access: "read",
+      } as const;
+      const fields = [
+        { kind: "boolean", id: "on", label: "On", default: false, scopes: ["environment"] },
+      ];
       const pages = {
         ...release,
         format: 29,
+        artifacts: {
+          node: release.artifacts.node,
+          web: {
+            entry: `/federation/installed/${"a".repeat(64)}/web/mf-manifest.json`,
+            expose: "./feature",
+          },
+        },
+        operations: [read],
+        screens: [
+          {
+            localId: "details",
+            title: "Details",
+            operationId: read.localId,
+            placements: ["sidebar", "thread-actions", "composer-actions"],
+          },
+        ],
         contributions: [
           {
             kind: "navigation.page",
@@ -773,14 +802,28 @@ describe("feature activation and operations", () => {
             title: "Preferences",
             order: 3,
             searchTerms: ["options"],
-            fields: [
-              { kind: "boolean", id: "on", label: "On", default: false, scopes: ["environment"] },
-            ],
+            fields,
+          },
+          { kind: "settings.page", localId: "more", title: "More", order: 4, fields },
+          { kind: "settings.page", localId: "basic", title: "Basic", order: 4, fields },
+          {
+            kind: "settings.page",
+            localId: "web",
+            title: "Web",
+            order: 1,
+            after: ["example/context/basic"],
+            before: ["example/context/prefs"],
+            searchTerms: ["web only"],
           },
         ],
       };
       const runtime = yield* build(
         fixture({
+          activate: Effect.succeed([
+            implementFeatureOperation(defineFeatureScreenOperation(read), () =>
+              Effect.succeed({ sections: [] }),
+            ),
+          ]),
           selected: {
             format: 1,
             plugins: [
@@ -791,19 +834,29 @@ describe("feature activation and operations", () => {
           },
         }),
       );
-      const [active, disabled, failed] = runtime.catalog;
+      const codec = Schema.fromJsonString(Schema.Array(ServerFeaturePlugin));
+      const wire = yield* Schema.encodeEffect(codec)(runtime.catalog);
+      const [active, disabled, failed] = yield* Schema.decodeEffect(codec)(wire);
       expect(active?.available).toBe(true);
       expect(active?.navigationPageSearchTerms).toEqual({ "example/context/guide": ["tutorial"] });
+      expect(active?.screens).toEqual(pages.screens);
+      expect(active?.webInventory).toBe("a".repeat(64));
       expect(active?.settingsPages).toEqual([
+        { id: "example/context/basic", title: "Basic", fields },
         {
           id: "example/context/prefs",
           title: "Preferences",
-          fields: pages.contributions[2]!.fields,
+          searchTerms: ["options"],
+          fields,
         },
+        { id: "example/context/more", title: "More", fields },
       ]);
       for (const plugin of [disabled, failed]) {
         expect(plugin?.available).toBe(false);
         expect(plugin).not.toHaveProperty("navigationPageSearchTerms");
+        expect(plugin).not.toHaveProperty("settingsPages");
+        expect(plugin).not.toHaveProperty("screens");
+        expect(plugin).not.toHaveProperty("webInventory");
       }
     }),
   );

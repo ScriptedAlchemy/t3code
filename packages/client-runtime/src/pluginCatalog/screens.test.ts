@@ -1,8 +1,9 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import { PluginScreenView } from "@t3tools/contracts/pluginScreens";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { describe, expect, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -19,11 +20,16 @@ import {
 } from "./forms.ts";
 import {
   followPluginScreen,
+  loadPluginVisual,
+  pluginVisualUpdate,
   pluginHostSurface,
+  linkedPluginScreen,
   pluginScreenAccessKey,
   pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenChangeOf,
+  pluginScreenEntries,
+  pluginScreenForTarget,
   pluginScreenModelOptions,
   pluginScreenReading,
   pluginSurfaceUsesProjects,
@@ -65,6 +71,83 @@ const plugin = Schema.decodeUnknownSync(ServerFeaturePlugin)({
 
 const decodeView = Schema.decodeUnknownSync(PluginScreenView);
 
+it("only loads a visual from the running installation, with verified bytes and inert JSON", async () => {
+  const webInventory = "a".repeat(64);
+  const { screens } = pluginHostSurface(
+    { featurePlugins: [{ ...plugin, webInventory }] },
+    plugin.pluginId,
+  );
+  const screen = screens[0]!;
+  const sha256 = "3caa5a334172a7c462db6228b0039a93794c86a0465fa06c6efa085a15677c89";
+  const data = JSON.stringify({ name: "</script><script>bad()</script>" });
+  const visual = { sha256, data };
+  expect(
+    decodeView({ sections: [], visual: { ...visual, url: "https://elsewhere/" } }).visual,
+  ).toEqual(visual);
+  for (const invalid of [
+    { ...visual, sha256: "a" },
+    { sha256, data: "0".repeat(32_769) },
+  ]) {
+    expect(() => decodeView({ sections: [], visual: invalid })).toThrow();
+  }
+  const signal = new AbortController().signal;
+  const fetchScript = rs.fn(async () => new Response("window.render()"));
+  rs.stubGlobal("fetch", fetchScript);
+  try {
+    const host = "https://paired.test";
+    await expect(
+      loadPluginVisual(host, { ...screen, localId: "../other" }, visual, signal),
+    ).rejects.toThrow();
+    await expect(
+      loadPluginVisual(
+        host,
+        { ...screen, source: { ...screen.source, webInventory: "bad" } },
+        visual,
+        signal,
+      ),
+    ).rejects.toThrow();
+    expect(fetchScript).not.toHaveBeenCalled();
+    const page = await loadPluginVisual(host, screen, visual, signal);
+    expect(fetchScript).toHaveBeenCalledWith(
+      `${host}/federation/installed/${webInventory}/web/search.visual.js`,
+      { signal, credentials: "omit", redirect: "error" },
+    );
+    expect(page).toContain("default-src 'none'");
+    expect(page).toContain("window.render()");
+    expect(page).not.toContain("<script>bad()");
+    expect(pluginVisualUpdate(data)).not.toContain("</script>");
+    await expect(
+      loadPluginVisual(host, screen, { ...visual, sha256: webInventory }, signal),
+    ).rejects.toThrow();
+  } finally {
+    rs.unstubAllGlobals();
+  }
+});
+
+it("keeps the readable fallback with bounded plugin status and metrics", () => {
+  const metric = { label: "Open", value: "12" };
+  const presentation = { icon: "group", status: "active", badge: "Working", metrics: [metric] };
+  const view = (metadata: unknown) => ({
+    sections: [
+      {
+        items: [
+          { kind: "text", text: "12 tasks open", presentation: metadata },
+          { kind: "link", label: "Details", screenId: "tasks", presentation: metadata },
+        ],
+      },
+    ],
+  });
+  expect(decodeView(view(presentation))).toEqual(view(presentation));
+  for (const invalid of [
+    { metrics: [] },
+    { metrics: Array.from({ length: 5 }, () => ({ ...metric })) },
+    { badge: "x".repeat(49) },
+    { icon: "unknown" },
+  ]) {
+    expect(() => decodeView(view(invalid))).toThrow();
+  }
+});
+
 it("offers a running plugin's screens and leaves out what a phone cannot open", () => {
   const { screens, settingsPages } = pluginHostSurface(
     { featurePlugins: [plugin] },
@@ -81,6 +164,119 @@ it("offers a running plugin's screens and leaves out what a phone cannot open", 
   expect(
     pluginHostSurface({ featurePlugins: [{ ...plugin, available: false }] }, plugin.pluginId),
   ).toEqual({ settingsPages: [], screens: [] });
+});
+
+describe("plugin screen entries", () => {
+  const environmentId = EnvironmentId.make("remote");
+  const projectId = ProjectId.make("checkout");
+  const context = { environmentId, projectId };
+  const search = {
+    localId: "search",
+    title: "Search",
+    operationId: "all",
+    placements: ["sidebar", "composer-actions"],
+  } as const;
+  const notes = {
+    localId: "notes",
+    title: "Notes",
+    operationId: "here",
+    placements: ["sidebar", "thread-actions"],
+  } as const;
+  const placed = {
+    ...plugin,
+    operations: [
+      ...plugin.operations,
+      { localId: "here", version: "1", scope: "project", access: "read" },
+    ],
+    screens: [
+      search,
+      notes,
+      { ...search, localId: "detail", linkOnly: true },
+      { ...search, localId: "missing", operationId: "gone" },
+      { ...search, localId: "thread", operationId: "thread" },
+      { localId: "settings", title: "Settings", operationId: "all" },
+    ],
+  } as const;
+  const config = { environment: { environmentId }, featurePlugins: [placed] };
+
+  it("offers each declared read in its own scope and keeps the selected checkout", () => {
+    const entries = pluginScreenEntries(config, "sidebar", context);
+    expect(entries.map(({ title }) => title)).toEqual(["Search", "Notes"]);
+    const [all, here] = entries;
+    expect(all!.target).toEqual({
+      environmentId,
+      pluginId: plugin.pluginId,
+      screenId: "search",
+      releaseId: "v1",
+      generation: "one",
+      placement: "sidebar",
+    });
+    expect(here!.target).toEqual({ ...all!.target, screenId: "notes", projectId });
+    expect(pluginScreenForTarget(config, all!.target)?.scope).toBe("environment");
+    expect(pluginScreenForTarget(config, here!.target)?.scope).toBe("project");
+    const detail = linkedPluginScreen(here!.target, pluginScreenForTarget(config, here!.target)!, {
+      screenId: "detail",
+      parameters: { item: "one" },
+    });
+    expect(pluginScreenForTarget(config, detail)?.localId).toBe("detail");
+    expect(
+      pluginScreenForTarget({ featurePlugins: [{ ...placed, generation: "two" }] }, detail),
+    ).toBeUndefined();
+    expect(pluginScreenEntries(config, "sidebar", { environmentId, projectId: null })).toEqual([
+      all,
+    ]);
+    expect(
+      pluginScreenEntries(config, "thread-actions", { environmentId, projectId: null }),
+    ).toEqual([]);
+    expect(
+      pluginScreenEntries(config, "composer-actions", context).map((entry) => entry.title),
+    ).toEqual(["Search"]);
+    const other = ProjectId.make("other");
+    const [otherAll, otherHere] = pluginScreenEntries(config, "sidebar", {
+      environmentId,
+      projectId: other,
+    });
+    expect(otherAll).toEqual(all);
+    expect(otherHere!.target.projectId).toBe(other);
+    expect(otherHere!.id).not.toBe(here!.id);
+  });
+
+  it("rejects stale destinations when a plugin leaves, restarts or changes what it offers", () => {
+    const [entry] = pluginScreenEntries(config, "thread-actions", context);
+    const { target } = entry!;
+    const { generation: _, ...starting } = placed;
+    for (const featurePlugins of [
+      [],
+      [starting],
+      [{ ...placed, available: false }],
+      [placed, placed],
+      [{ ...placed, screens: [notes, notes] }],
+      [{ ...placed, operations: [...placed.operations, ...placed.operations] }],
+      [{ ...placed, screens: [{ ...notes, linkOnly: true }] }],
+      [{ ...placed, screens: [search] }],
+    ] as const) {
+      expect(pluginScreenEntries({ featurePlugins }, "thread-actions", context)).toEqual([]);
+      expect(pluginScreenForTarget({ featurePlugins }, target)).toBeUndefined();
+    }
+    for (const update of [{ generation: "two" }, { releaseId: "v2" }]) {
+      const restarted = { featurePlugins: [{ ...placed, ...update }] };
+      const [fresh] = pluginScreenEntries(restarted, "thread-actions", context);
+      expect(fresh!.id).toBe(entry!.id);
+      expect(pluginScreenForTarget(restarted, target)).toBeUndefined();
+      expect(pluginScreenForTarget(restarted, fresh!.target)?.localId).toBe("notes");
+    }
+    const { projectId: _project, ...withoutProject } = target;
+    expect(pluginScreenForTarget(config, withoutProject)).toBeUndefined();
+    expect(
+      pluginScreenForTarget(config, { ...target, screenId: "search", placement: "sidebar" }),
+    ).toBeUndefined();
+    expect(
+      pluginScreenForTarget(config, { ...target, placement: "composer-actions" }),
+    ).toBeUndefined();
+    const other = EnvironmentId.make("other");
+    expect(pluginScreenEntries(config, "sidebar", { environmentId: other, projectId })).toEqual([]);
+    expect(pluginScreenForTarget(config, { ...target, environmentId: other })).toBeUndefined();
+  });
 });
 
 it("asks again and starts empty when the history permission changes", () => {

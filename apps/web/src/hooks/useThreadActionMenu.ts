@@ -6,6 +6,11 @@ import {
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  pluginScreenEntries,
+  pluginScreenProjectId,
+} from "@t3tools/client-runtime/pluginCatalog/screens";
+import { openPluginScreen } from "~/components/plugins/pluginScreenNavigation";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -47,10 +52,11 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readProject,
   readProjects,
   readThreadShell,
 } from "../state/entities";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { readEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -146,11 +152,20 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const groups = joinableGroups([thread]);
+    const environment = readEnvironment(threadRef.environmentId);
+    const pluginConfig =
+      environment?.connection.phase === "connected" ? environment.serverConfig : null;
+    const pluginProject = readProject(scopeProjectRef(threadRef.environmentId, thread.projectId));
+    const pluginScreens = pluginScreenEntries(pluginConfig, "thread-actions", {
+      environmentId: threadRef.environmentId,
+      projectId: pluginScreenProjectId(pluginProject, pluginConfig),
+    });
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        pluginScreens,
         canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
         // With Labs off, an open window still offers its way back.
@@ -192,6 +207,11 @@ export function useThreadActionMenu(input: {
           new Error(m(msg("This connection cannot change threads."))),
           m,
         );
+        return;
+      }
+      if (action.startsWith("plugin-screen:")) {
+        const entry = pluginScreens.find((screen) => `plugin-screen:${screen.id}` === action);
+        if (entry) openPluginScreen(entry.target, router);
         return;
       }
       if (action.startsWith("snooze:")) {

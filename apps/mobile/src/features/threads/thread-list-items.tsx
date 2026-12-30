@@ -88,6 +88,10 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import {
+  findAppBarMenuItem,
+  menuActionsFromAppBarItems,
+} from "../../components/ui/menuActionItems";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -100,6 +104,7 @@ import type {
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
+import { useProjectPluginActions } from "../home/useProjectPluginActions";
 import {
   ProviderIcon,
   ProviderInstanceIcon,
@@ -611,6 +616,7 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
 }) {
   const gt = useGT();
   const { scope, targetProject, onNewThreadInProject } = props;
+  const pluginActions = useProjectPluginActions(scope);
   const project = scope.representative;
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
@@ -663,6 +669,30 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           </Text>
         ) : null}
       </Pressable>
+      {pluginActions.length > 0 ? (
+        <Menu
+          accessible
+          accessibilityLabel={`${gt`Plugins`} · ${scope.title}`}
+          accessibilityRole="button"
+          actions={menuActionsFromAppBarItems(pluginActions)}
+          onPressAction={({ nativeEvent }) =>
+            findAppBarMenuItem(pluginActions, nativeEvent.event)?.onPress()
+          }
+        >
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            className="size-[44px] items-center justify-center android:size-[48px]"
+          >
+            <SymbolView
+              name="puzzlepiece.extension"
+              size={16}
+              tintColorClassName={mutedTint}
+              type="monochrome"
+            />
+          </View>
+        </Menu>
+      ) : null}
       {targetProject && onNewThreadInProject ? (
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}

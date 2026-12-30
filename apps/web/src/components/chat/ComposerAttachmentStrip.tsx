@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useRouter } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
@@ -7,6 +8,7 @@ import type {
 } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { addedOrderIndex, formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { PluginScreenEntry } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -18,6 +20,8 @@ import {
   KeyRoundIcon,
   PaperclipIcon,
   PlayIcon,
+  PlugIcon,
+  PlusIcon,
   XIcon,
 } from "lucide-react";
 import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
@@ -51,7 +55,8 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { openPluginScreen } from "~/components/plugins/pluginScreenNavigation";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { isQueuedFileAttachment } from "./queuedMessageEdit";
 import { fileFitsUploadLimit } from "./composerAttachmentFiles";
@@ -865,17 +870,21 @@ export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
   onAddSecret,
+  pluginScreens,
 }: {
-  readonly onOpenPicker: () => void;
+  readonly onOpenPicker: (() => void) | undefined;
+  readonly pluginScreens: ReadonlyArray<PluginScreenEntry>;
   /** Present when a folder can be attached; the button then opens a menu. */
   readonly onPickFolder?: (() => void) | undefined;
   /** Present when the environment can keep a key out of chat; the button then opens a menu. */
   readonly onAddSecret?: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const router = useRouter();
+  const hasScreens = pluginScreens.length > 0;
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
-  const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined && onAddSecret === undefined) {
+  const icon = hasScreens ? <PlusIcon /> : <PaperclipIcon className="translate-y-px" />;
+  if (!hasScreens && onPickFolder === undefined && onAddSecret === undefined) {
     return (
       <SharedTooltipTrigger
         render={
@@ -898,8 +907,9 @@ export function ComposerAttachButton({
       </SharedTooltipTrigger>
     );
   }
-  const label =
-    onAddSecret === undefined
+  const label = hasScreens
+    ? gt`More actions`
+    : onAddSecret === undefined
       ? gt`Attach files or a folder`
       : onPickFolder === undefined
         ? gt`Attach files or a secret`
@@ -917,17 +927,19 @@ export function ComposerAttachButton({
         {icon}
       </SharedTooltipTrigger>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
-        <MenuItem onClick={onOpenPicker}>
-          <FileIcon />
-          <T context="attach menu item, opens a file picker">Files…</T>
-        </MenuItem>
-        {onPickFolder ? (
+        {onOpenPicker ? (
+          <MenuItem onClick={onOpenPicker}>
+            <FileIcon />
+            <T context="attach menu item, opens a file picker">Files…</T>
+          </MenuItem>
+        ) : null}
+        {onOpenPicker && onPickFolder ? (
           <MenuItem onClick={onPickFolder}>
             <FolderIcon />
             <T context="attach menu item, opens a folder picker">Folder…</T>
           </MenuItem>
         ) : null}
-        {onAddSecret ? (
+        {onOpenPicker && onAddSecret ? (
           <MenuItem onClick={onAddSecret}>
             <KeyRoundIcon />
             <T context="attach menu item, opens a dialog to add an API key or password to the message">
@@ -935,6 +947,15 @@ export function ComposerAttachButton({
             </T>
           </MenuItem>
         ) : null}
+        {onOpenPicker && hasScreens ? <MenuSeparator /> : null}
+        {pluginScreens.map((entry) => (
+          <MenuItem key={entry.id} onClick={() => openPluginScreen(entry.target, router)}>
+            <PlugIcon />
+            <MenuItemLabel dir="auto" title={entry.title}>
+              {entry.title}
+            </MenuItemLabel>
+          </MenuItem>
+        ))}
       </MenuPopup>
     </Menu>
   );

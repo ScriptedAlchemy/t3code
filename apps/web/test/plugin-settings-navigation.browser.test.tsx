@@ -46,6 +46,7 @@ import {
   threadWithHistory,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
+import { pressKeys } from "./browserActions";
 import { act, render } from "./render";
 import { useCommandPaletteSettingsItems } from "~/components/CommandPaletteSettingsItems";
 import { usePluginPaletteItems } from "~/components/plugins/usePluginPaletteItems";
@@ -797,6 +798,101 @@ it("opens two paginated results from the emitted search source on the same proje
       operationId: "thread-context",
     });
   }
+});
+
+it("opens the matching federated page from the composer and lists it once in the palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router, release } = await mountEmittedPages(stack);
+  await act(() =>
+    publishFeaturePlugins([
+      {
+        ...featurePlugin(release),
+        operations: [{ localId: "read", version: "1", scope: "project", access: "read" }],
+        screens: [
+          {
+            localId: "guide",
+            title: "Context guide",
+            operationId: "read",
+            placements: ["composer-actions", "thread-actions"],
+          },
+        ],
+      },
+    ]),
+  );
+  openCommandPalette({ query: "Context guide" });
+  await expect.element(page.getByRole("option", { name: /^Context guide/ })).toBeVisible();
+  await pressKeys("{Escape}");
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Context guide" }).click();
+  await expect.element(page.getByRole("button", { name: "Open preferences" })).toBeVisible();
+  expect(router.state.location.search).toEqual({
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+  });
+});
+
+it("opens a project page from the composer and drops the old page on replacement", async () => {
+  await using stack = new AsyncDisposableStack();
+  const active: ServerFeaturePlugin = {
+    ...featurePlugin({ pluginId: "example/notes", releaseId: "v1" }),
+    operations: [{ localId: "read", version: "1", scope: "project", access: "read" }],
+    screens: [
+      {
+        localId: "notes",
+        title: "Project notes",
+        operationId: "read",
+        placements: ["composer-actions"],
+      },
+      { localId: "detail", title: "Note", operationId: "read", linkOnly: true },
+    ],
+  };
+  const reads: PluginOperationInput[] = [];
+  using _reads = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) => {
+    reads.push(input);
+    const { screenId } = input.input as { screenId: string };
+    const value: PluginScreenView = {
+      sections: [
+        {
+          items: [
+            screenId === "notes"
+              ? {
+                  kind: "link",
+                  label: "Read note",
+                  screenId: "detail",
+                  parameters: { note: "1" },
+                  presentation: {
+                    icon: "person",
+                    status: "active",
+                    badge: "In review",
+                    detail: "Team notebook",
+                    metrics: [{ label: "Comments", value: "12" }],
+                  },
+                }
+              : { kind: "text", text: "Original note" },
+          ],
+        },
+      ],
+    };
+    return Effect.succeed({ requestId: input.requestId, value });
+  });
+  await mountHost(stack, [active]);
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Project notes" }).click();
+  await expect.element(page.getByText("In review", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Team notebook")).toBeVisible();
+  await expect.element(page.getByText("Comments", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Read note/ }).click();
+  await expect.element(page.getByText("Original note")).toBeVisible();
+  expect(reads.at(-1)).toMatchObject({
+    scope: { type: "project", environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+    generation: "active",
+    input: { screenId: "detail", parameters: { note: "1" } },
+  });
+  await act(() => publishFeaturePlugins([{ ...active, generation: "next" }]));
+  await expect.element(page.getByText(/This screen isn't available/)).toBeVisible();
+  await expect.element(page.getByText("Original note")).not.toBeAttached();
+  expect(reads.every((read) => read.generation === "active")).toBe(true);
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
 });
 
 it("reviews a plugin screen's model and switch and keeps Review focused after validation", async () => {

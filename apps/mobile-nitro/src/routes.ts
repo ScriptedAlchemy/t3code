@@ -1,4 +1,4 @@
-import type { PluginScreenParameters } from "@t3tools/contracts/pluginScreens";
+import type { PluginScreenRoute } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
@@ -63,6 +63,7 @@ export type AddProjectRoutes = {
 
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
+  PluginView: SettingsRoutes["PluginView"];
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
@@ -411,13 +412,7 @@ export type SettingsRoutes = {
     readonly source?: string;
   };
   /** A screen the plugin declares. */
-  PluginView: {
-    readonly environmentId: EnvironmentId;
-    readonly pluginId: string;
-    readonly screenId: string;
-    readonly projectId?: ProjectId;
-    readonly parameters?: PluginScreenParameters;
-  };
+  PluginView: PluginScreenRoute;
   Tools: undefined;
   /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
   ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };

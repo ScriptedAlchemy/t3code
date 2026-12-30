@@ -268,7 +268,12 @@ describe("format 29 feature declarations", () => {
 
   it("admits environment reads and the screens they fill, without a thread", () => {
     const operation = { ...release.operations[0]!, scope: "environment" } as const;
-    const screen = { localId: "search", title: "Search", operationId: operation.localId };
+    const screen = {
+      localId: "search",
+      title: "Search",
+      operationId: operation.localId,
+      placements: ["sidebar", "thread-actions", "composer-actions"],
+    };
     const declares = {
       ...release,
       format: 29,
@@ -280,6 +285,11 @@ describe("format 29 feature declarations", () => {
       "Environment operations require manifest format 29",
     );
     expect(() => decode({ ...declares, screens: [screen, screen] })).toThrow("more than once");
+    expect(() => decode({ ...declares, screens: [{ ...screen, linkOnly: true }] })).toThrow(
+      "link-only",
+    );
+    for (const placements of [["sidebar", "sidebar"], ["unknown"], []])
+      expect(() => decode({ ...declares, screens: [{ ...screen, placements }] })).toThrow();
     for (const operations of [release.operations, [{ ...operation, localId: "other" }]])
       expect(() => decode({ ...declares, operations })).toThrow(
         "requires a declared environment or project operation",

@@ -16,6 +16,10 @@ import { ComposerContextActions } from "./ComposerContextActions";
 import { resolveComposerContext, resolveInlineComposerContexts } from "./composerContextAction";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
+import {
+  pluginScreenEntries,
+  pluginScreenProjectId,
+} from "@t3tools/client-runtime/pluginCatalog/screens";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
@@ -111,7 +115,11 @@ import {
   secretRequestFailureMessage,
   type PastedSecretSource,
 } from "@t3tools/client-runtime/secret-request";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
@@ -297,7 +305,7 @@ import {
 import { copyComposerDraftFragment } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
-import { readThreadShell } from "~/state/entities";
+import { readThreadShell, useProject } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
@@ -5585,10 +5593,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
+  const pluginConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const pluginProject = useProject(
+    activeProjectId ? scopeProjectRef(environmentId, activeProjectId) : null,
+  );
+  const composerScreens = pluginScreenEntries(
+    environmentUnavailable ? null : pluginConfig,
+    "composer-actions",
+    {
+      environmentId,
+      projectId: pluginScreenProjectId(pluginProject, pluginConfig),
+    },
+  );
   const composerAttachButton =
-    showComposerAttachAction && !speechInput.freezesEditor ? (
+    (showComposerAttachAction || composerScreens.length > 0) && !speechInput.freezesEditor ? (
       <ComposerAttachButton
-        onOpenPicker={() => composerAttachInputRef.current?.click()}
+        pluginScreens={composerScreens}
+        onOpenPicker={
+          showComposerAttachAction ? () => composerAttachInputRef.current?.click() : undefined
+        }
         onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
         onAddSecret={
           canStorePastedSecrets && !requiresSelections ? () => openAddSecret() : undefined
@@ -5922,14 +5945,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     ) : null;
   const selectedLayout = useUiCompositionValue((snapshot) => snapshot.layout);
-  const layoutConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const layoutGeneration = selectedLayout
-    ? composerReleaseGeneration(layoutConfig, environmentId, selectedLayout)
+    ? composerReleaseGeneration(pluginConfig, environmentId, selectedLayout)
     : null;
   const layoutSnapshot =
     layoutGeneration !== null && !isComposerCollapsedMobile && pendingUserInputs.length === 0
       ? extensionSnapshot
       : null;
+  // A model download reports in the footer, and its failure opens the setup dialog from it.
+  const showComposerFooter =
+    !isComposerCollapsedMobile ||
+    speechInput.state.phase !== "idle" ||
+    speechDownload !== null ||
+    speechInput.setup.open;
   const composerForm = (
     <form
       ref={composerFormRef}
@@ -6105,6 +6133,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             >
               {showCollapsedMobilePromptRow ? (
                 <div className="flex items-center justify-between gap-2 px-3 py-2">
+                  {!showComposerFooter && composerScreens.length > 0 ? (
+                    <div data-composer-context-control>{composerAttachButton}</div>
+                  ) : null}
                   <button
                     type="button"
                     data-chat-composer-transition-prompt="true"
@@ -6194,11 +6225,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
               {composerFooter}
 
-              {isComposerCollapsedMobile &&
-              speechInput.state.phase === "idle" &&
-              // A model download reports in this footer, and its failure opens the setup dialog from it.
-              speechDownload === null &&
-              !speechInput.setup.open ? null : (
+              {showComposerFooter ? (
                 <div
                   data-chat-composer-footer="true"
                   className={cn(
@@ -6244,7 +6271,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     )}
                   </div>
                 </div>
-              )}
+              ) : null}
               {showInlineRestingControls ? (
                 <div className="h-8">
                   <div

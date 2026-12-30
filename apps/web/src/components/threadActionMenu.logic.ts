@@ -1,6 +1,7 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { PluginScreenEntry } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
@@ -12,6 +13,7 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "turn-into-project"
   | "project-settings"
+  | `plugin-screen:${string}`
   | "pin"
   | "unpin"
   | "settle"
@@ -105,6 +107,7 @@ export function buildDraftActionMenuItems(
 
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
+  readonly pluginScreens?: ReadonlyArray<Pick<PluginScreenEntry, "id" | "title">>;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
@@ -164,6 +167,7 @@ export type SidebarThreadMenuState = Omit<
  * Hand off are only submenus; their children decide.
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  if (action.startsWith("plugin-screen:")) return false;
   return ![
     "find",
     "organize",
@@ -695,6 +699,11 @@ export function buildThreadActionMenuItems(
       children: copyChildren(state.branch, resolve),
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
+    ...(state.pluginScreens ?? []).map((entry, index) => ({
+      id: `plugin-screen:${entry.id}` as const,
+      label: entry.title,
+      separatorBefore: index === 0,
+    })),
     {
       id: "archive",
       label: resolve(msg("Archive thread")),

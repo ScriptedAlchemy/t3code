@@ -34,6 +34,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -213,6 +214,7 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
+import { useThreadPluginActions } from "./useThreadPluginActions.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
@@ -647,6 +649,7 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export const Composer = memo(function Composer(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly draftProjectId?: ProjectId;
   readonly bottomInset: number;
   /**
    * Sends somewhere other than the thread (a new-thread draft); resolves an error or null. The
@@ -757,7 +760,7 @@ export const Composer = memo(function Composer(props: {
   });
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
-  const picks = useThreadPicks(props.threadRef);
+  const picks = useThreadPicks(props.threadRef, props.draftProjectId);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
   const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
   // What the draft's `$skill` and `model:` mentions chip as.
@@ -933,6 +936,7 @@ export const Composer = memo(function Composer(props: {
     latestReplaceDraft.current(readComposerDraft(draftKey).text);
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
+  const pluginActions = useThreadPluginActions("composer-actions", environmentId, project);
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(
@@ -1830,6 +1834,7 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
+      pluginActions={pluginActions}
       {...(canAddSecret ? { onAddSecret: addSecret } : {})}
       onPick={(source) =>
         void pickDraftAttachments({

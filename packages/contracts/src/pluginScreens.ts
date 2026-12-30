@@ -48,9 +48,17 @@ export const PluginSettingsPageFields = Schema.Struct({
   /** The contribution ID that keys its saved values. */
   id: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(257)),
   title: Label,
+  searchTerms: commonSetting.searchTerms,
   fields: ForwardCompatibleArray(PluginSettingField),
 });
 export type PluginSettingsPageFields = typeof PluginSettingsPageFields.Type;
+
+export const PluginScreenPlacement = Schema.Literals([
+  "sidebar",
+  "thread-actions",
+  "composer-actions",
+]);
+export type PluginScreenPlacement = typeof PluginScreenPlacement.Type;
 
 /** A screen the host draws from data, so it needs no plugin code on the client. */
 export const PluginScreenDeclaration = Schema.Struct({
@@ -59,6 +67,10 @@ export const PluginScreenDeclaration = Schema.Struct({
   description: Schema.optionalKey(Line),
   /** An environment or project read that takes a `PluginScreenRequest` and returns a `PluginScreenView`. */
   operationId: LocalId,
+  /** Additional places to open the same screen outside the plugin's Settings page. */
+  placements: Schema.optionalKey(
+    Schema.NonEmptyArray(PluginScreenPlacement).check(Schema.isUnique()),
+  ),
   /** Opened only by a link that carries its parameters, so the plugin's page does not list it. */
   linkOnly: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -79,6 +91,8 @@ export const PluginScreenRequest = Schema.Struct({
    * link to the rest, since an older client or server drops `continues`.
    */
   canContinue: Schema.optionalKey(Schema.Literal(true)),
+  /** This client can show the installed release's isolated visual alongside the native list. */
+  canShowVisual: Schema.optionalKey(Schema.Literal(true)),
   /**
    * The language the client's app is in, such as "pt-BR". Answer in it, or in English when the
    * plugin does not have it. An older client or server leaves it out.
@@ -91,7 +105,9 @@ export type PluginScreenRequest = typeof PluginScreenRequest.Type;
  * What a screen's command takes. It has no language: a retry must send the same input, and the
  * user can change the language in between.
  */
-export const PluginScreenCommandRequest = PluginScreenRequest.mapFields(Struct.omit(["locale"]));
+export const PluginScreenCommandRequest = PluginScreenRequest.mapFields(
+  Struct.omit(["locale", "canShowVisual"]),
+);
 
 /**
  * What the host asks before a command runs. It is declared with the command, so no answer from the
@@ -106,16 +122,50 @@ export const PluginCommandConfirmation = Schema.Struct({
 });
 export type PluginCommandConfirmation = typeof PluginCommandConfirmation.Type;
 
+const Caption = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(48),
+);
+export const PluginScreenPresentation = Schema.Struct({
+  icon: Schema.optionalKey(
+    Schema.Literals([
+      "person",
+      "group",
+      "activity",
+      "clock",
+      "branch",
+      "message",
+      "check",
+      "warning",
+      "refresh",
+    ]),
+  ),
+  badge: Schema.optionalKey(Caption),
+  status: Schema.optionalKey(
+    Schema.Literals(["neutral", "positive", "warning", "negative", "active"]),
+  ),
+  detail: Schema.optionalKey(Line),
+  metrics: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.Struct({ label: Caption, value: Caption })).check(
+      Schema.isMaxLength(4),
+    ),
+  ),
+});
+export type PluginScreenPresentation = typeof PluginScreenPresentation.Type;
+
 export const PluginScreenItem = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("text"),
     text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(32_768)),
     tone: Schema.optionalKey(Schema.Literals(["muted", "danger"])),
+    presentation: Schema.optionalKey(PluginScreenPresentation),
   }),
   /** Opens a screen of the same plugin, in the same environment and project. */
   Schema.Struct({
     kind: Schema.Literal("link"),
     label: Line,
+    presentation: Schema.optionalKey(PluginScreenPresentation),
     detail: Schema.optionalKey(Line),
     screenId: LocalId,
     parameters: Schema.optionalKey(PluginScreenParameters),
@@ -180,6 +230,13 @@ export const PluginScreenItem = Schema.Union([
 export type PluginScreenItem = typeof PluginScreenItem.Type;
 
 export const PluginScreenView = Schema.Struct({
+  /** Optional presentation of the same data, using web/<screenId>.visual.js from this release. */
+  visual: Schema.optionalKey(
+    Schema.Struct({
+      sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+      data: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(32_768)),
+    }),
+  ),
   /** Replaces the declared title. */
   title: Schema.optionalKey(Label),
   sections: Schema.Array(
