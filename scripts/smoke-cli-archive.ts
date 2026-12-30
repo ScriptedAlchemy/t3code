@@ -51,7 +51,14 @@ const runExecutable = Effect.fn("runExecutable")(function* (
     ChildProcess.make(executable, args, {
       cwd,
       // Isolate system Node and inherited launcher context from the archive smoke check.
-      env: { PATH: "", HOME: cwd, USERPROFILE: cwd, TMPDIR: cwd, TEMP: cwd },
+      env: {
+        PATH: "",
+        HOME: cwd,
+        USERPROFILE: cwd,
+        TMPDIR: cwd,
+        TEMP: cwd,
+        T3CODE_TELEMETRY_ENABLED: "false",
+      },
       extendEnv: false,
     }),
   );
@@ -152,6 +159,15 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   const net = yield* NetService.NetService;
   const port = yield* net.findAvailablePort(47700);
   const home = path.join(scratch, "home");
+  // The server can come up even if the bundle fails to load every workflow file.
+  const state = path.join(home, "userdata");
+  yield* fs.makeDirectory(state, { recursive: true });
+  yield* fs.makeDirectory(path.join(home, "workflows"));
+  yield* fs.writeFileString(path.join(state, "settings.json"), '{"workflowsEnabled":true}');
+  yield* fs.writeFileString(
+    path.join(home, "workflows", "smoke.ts"),
+    'T3.workflow("archive-smoke", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);',
+  );
   const server = yield* spawner.spawn(
     ChildProcess.make(
       executable,
@@ -179,7 +195,11 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   const httpClient = yield* HttpClient.HttpClient;
   // Probes can hang during server initialization; bound each request as SSH readiness does.
   const probe = httpClient.execute(HttpClientRequest.get(`http://127.0.0.1:${String(port)}/`)).pipe(
-    Effect.map((response) => response.status === 200),
+    Effect.flatMap((response) =>
+      response.status === 200
+        ? fs.exists(path.join(state, "server-runtime.json"))
+        : Effect.succeed(false),
+    ),
     Effect.timeout(Duration.seconds(2)),
     Effect.orElseSucceed(() => false),
   );
@@ -193,6 +213,13 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     Effect.timeout(Duration.seconds(30)),
     Effect.orElseSucceed(() => false),
   );
+  const workflow = ready
+    ? yield* runExecutable(
+        executable,
+        ["workflow", "start", "archive-smoke", "--key", "smoke", "--base-dir", home],
+        contentDir,
+      ).pipe(Effect.timeout(Duration.seconds(20)))
+    : undefined;
   yield* server.kill({ killSignal: "SIGTERM" }).pipe(Effect.ignore);
   yield* server.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
   const [stdout, stderr] = yield* Fiber.join(output).pipe(
@@ -202,11 +229,17 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   if (!ready) {
     return yield* new CliArchiveSmokeError({
       step: "serving from the extracted archive",
-      detail: `no 200 from / within 30s\n${stdout}${stderr}`,
+      detail: `no 200 from / or missing server-runtime.json within 30s\n${stdout}${stderr}`,
+    });
+  }
+  if (workflow && (workflow.exitCode !== 0 || !workflow.stdout.includes("archive-smoke"))) {
+    return yield* new CliArchiveSmokeError({
+      step: "starting a workflow from the extracted archive",
+      detail: `exit ${String(workflow.exitCode)}\n${workflow.stdout}${workflow.stderr}`,
     });
   }
   yield* Effect.log(
-    `[cli-smoke] ${root}: --version and __service-launcher passed, and serve answered on ${String(port)}.`,
+    `[cli-smoke] ${root}: --version and __service-launcher passed, serve answered on ${String(port)}, and archive-smoke started.`,
   );
 });
 

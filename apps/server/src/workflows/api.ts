@@ -1,17 +1,14 @@
-// Everything a definitions module is handed. A workflow file imports nothing: an installed server
-// is one bundle, with no package for it to import these from, and its own copy of `effect` would
-// not be the one the engine runs.
-export * as Duration from "effect/Duration";
-export * as Effect from "effect/Effect";
-export * as Option from "effect/Option";
-export * as Schedule from "effect/Schedule";
-export * as Schema from "effect/Schema";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 
-export { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
-export { issues, pullRequests } from "./forgeApi.ts";
-export { cancel, runs, signal, signalAll, start, store, withdraw } from "./stepServices.ts";
-export { Issue, IssueDetail, PullRequest, PullRequestStanding } from "./WorkflowForge.ts";
-export {
+import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
+import { issues, pullRequests } from "./forgeApi.ts";
+import { cancel, runs, signal, signalAll, start, store, withdraw } from "./stepServices.ts";
+import { Issue, IssueDetail, PullRequest, PullRequestStanding } from "./WorkflowForge.ts";
+import {
   invoke,
   skip,
   sleep,
@@ -24,4 +21,46 @@ export {
   within,
   workflow,
 } from "./workflow.ts";
-export { agent, ask } from "./workflowAgent.ts";
+import { agent, ask } from "./workflowAgent.ts";
+
+// Workflow files receive the engine's own Effect modules as globals. Export one
+// object so Rspack links every binding across chunks. A namespace of re-exports
+// can leave getters pointing at missing imports in the installed server.
+export const api = {
+  Duration,
+  Effect,
+  Option,
+  Schedule,
+  Schema,
+  daily,
+  every,
+  Tick,
+  webhook,
+  WebhookRequest,
+  issues,
+  pullRequests,
+  cancel,
+  runs,
+  signal,
+  signalAll,
+  start,
+  store,
+  withdraw,
+  Issue,
+  IssueDetail,
+  PullRequest,
+  PullRequestStanding,
+  invoke,
+  skip,
+  sleep,
+  step,
+  stop,
+  subject,
+  tags,
+  title,
+  wait,
+  within,
+  workflow,
+  agent,
+  ask,
+};
