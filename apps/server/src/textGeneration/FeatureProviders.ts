@@ -100,6 +100,19 @@ export const make = Effect.gen(function* () {
   const stale = () => new FeatureGenerationError({ code: "stale", retryable: false });
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
 
+  // A restart can replace an instance without changing settings. A catalog replacement
+  // stops new work even while existing chat sessions keep the old adapter alive.
+  const whileLive = <A, E, R>(instance: ProviderInstance, work: Effect.Effect<A, E, R>) => {
+    const { retired, superseded } = instance.orchestrationAdapter;
+    if (!retired && !superseded) return work;
+    const withdrawn = Effect.fail(stale());
+    return Effect.raceAllFirst([
+      work,
+      ...(retired ? [Effect.andThen(retired, withdrawn)] : []),
+      ...(superseded ? [Effect.andThen(superseded, withdrawn)] : []),
+    ]);
+  };
+
   const currentSettings = (fallback: Effect.Success<typeof readSettings>) =>
     Object.hasOwn(settings, "currentSettings") && settings.currentSettings
       ? settings.currentSettings()
@@ -230,15 +243,14 @@ export const make = Effect.gen(function* () {
   });
 
   const dispatch = Effect.fn("FeatureProviders.dispatch")(function* (
+    instance: ProviderInstance,
     request: FeatureProviderDispatch,
     retainCheck?: RetainDeliveryCheck,
   ) {
     const { claim, modelSelection, revision, prompt, outputSchema, assertCurrent } = request;
     const { projectId } = claim.scope;
-    const instance = yield* registry.getInstance(modelSelection.instanceId);
-    const generateFeature = instance?.textGeneration.generateFeature;
-    if (!instance || instance.instanceId !== modelSelection.instanceId || !generateFeature)
-      return yield* unsupported();
+    const generateFeature = instance.textGeneration.generateFeature;
+    if (!generateFeature) return yield* unsupported();
     const offered = yield* choiceFor(instance, projectId, modelSelection.model);
     if (!offered) return yield* unsupported();
     const { choice, route } = offered;
@@ -264,7 +276,10 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const config = yield* readSettings;
         if (!matchesRoute(config)) return yield* stale();
-        const [current] = yield* eligible(instance, projectId, config, choice.model);
+        const [current] = yield* whileLive(
+          instance,
+          eligible(instance, projectId, config, choice.model),
+        );
         if (
           current?.choice.revision !== revision ||
           (yield* registry.getInstance(choice.instanceId)) !== instance
@@ -321,9 +336,12 @@ export const make = Effect.gen(function* () {
       const choices = yield* Effect.forEach(instances, (instance) => {
         const offered = eligible(instance, projectId, config);
         // One provider's unreadable routes must not hide every other provider.
-        return instance.textGeneration.featureGenerationRoutes
-          ? offered.pipe(Effect.orElseSucceed(() => []))
-          : offered;
+        return whileLive(
+          instance,
+          instance.textGeneration.featureGenerationRoutes
+            ? offered.pipe(Effect.orElseSucceed(() => []))
+            : offered,
+        );
       });
       const current = yield* readSettings;
       const live = currentInstances(current) ?? (yield* registry.listInstances);
@@ -350,7 +368,13 @@ export const make = Effect.gen(function* () {
       (request: FeatureProviderDispatch, retainCheck?: RetainDeliveryCheck) =>
         gate.execute(
           request.modelSelection.instanceId,
-          Effect.scoped(dispatch(request, retainCheck)),
+          Effect.gen(function* () {
+            const { instanceId } = request.modelSelection;
+            const instance = yield* registry.getInstance(instanceId);
+            if (!instance || instance.instanceId !== instanceId) return yield* unsupported();
+            const work = Effect.scoped(dispatch(instance, request, retainCheck));
+            return yield* whileLive(instance, work);
+          }),
         ),
     ),
   });

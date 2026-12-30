@@ -1236,13 +1236,17 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect.each(["pause", "opt-out", "generator change"] as const)(
-  "a %s interrupts an outstanding model call without freeing its reservation",
+it.effect.each(["pause", "opt-out", "generator change", "retired", "superseded"] as const)(
+  "%s interrupts an outstanding model call without freeing its reservation",
   (reason) =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();
+      const removed = yield* Deferred.make<void>();
+      const replaced = reason === "retired" || reason === "superseded";
       const pendingReply = Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
       const transport = layerTransport({
+        replaced: () => Deferred.isDoneUnsafe(removed),
+        lifecycle: replaced ? { [reason]: Deferred.await(removed) } : {},
         native: ({ beforeDispatch }) => beforeDispatch.pipe(Effect.andThen(pendingReply)),
         http: pendingReply,
       });
@@ -1252,12 +1256,14 @@ it.effect.each(["pause", "opt-out", "generator change"] as const)(
         const [modelSelection] = yield* generation.provider!.models;
         assert.isDefined(modelSelection);
         const call =
-          reason === "pause"
+          reason === "pause" || replaced
             ? generation.provider!.generate({ ...providerRequest, modelSelection })
             : generation.generate(request);
         const pending = yield* Effect.forkChild(Effect.flip(call));
         yield* Deferred.await(sent);
-        if (reason === "generator change") {
+        if (replaced) {
+          yield* Deferred.succeed(removed, undefined);
+        } else if (reason === "generator change") {
           yield* settings.updateSettings({
             textGenerators: {
               [GENERATOR_ID]: {
@@ -1278,11 +1284,14 @@ it.effect.each(["pause", "opt-out", "generator change"] as const)(
         }
         // The provider never answers and the test clock never reaches the request deadline.
         const error = yield* Fiber.join(pending);
-        assert.strictEqual(error.code, reason === "generator change" ? "stale" : "background-off");
+        assert.strictEqual(
+          error.code,
+          reason === "generator change" || replaced ? "stale" : "background-off",
+        );
         assert.isUndefined(error.notSent);
         const [row] = yield* rows;
         assert.strictEqual(row?.outcome, "interrupted");
-        if (reason === "pause") {
+        if (reason === "pause" || replaced) {
           assert.strictEqual((yield* Effect.flip(call)).code, "dispatch-already-claimed");
         }
       }).pipe(Effect.scoped, Effect.provide(transport));

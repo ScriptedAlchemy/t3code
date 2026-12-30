@@ -239,6 +239,7 @@ export const layerTransport = ({
   httpClient,
   account = Effect.succeed("fixture@example.invalid"),
   replaced = () => false,
+  lifecycle,
   provider,
   route,
   routes,
@@ -260,6 +261,7 @@ export const layerTransport = ({
   readonly account?: Effect.Effect<string | undefined>;
   /** Swaps in a new live instance with the same ID, as a restart or account switch does. */
   readonly replaced?: () => boolean;
+  readonly lifecycle?: Pick<ProviderInstance["orchestrationAdapter"], "retired" | "superseded">;
   readonly provider?: ProviderInstance;
   readonly route?: { readonly endpoint: string; readonly credential: string };
   readonly routes?: ProviderInstance["textGeneration"]["featureGenerationRoutes"];
@@ -306,7 +308,7 @@ export const layerTransport = ({
       applyUsageLimits: () => Effect.void,
       resolveMaintenance: () => Effect.die("Unexpected maintenance"),
     },
-    orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+    orchestrationAdapter: (lifecycle ?? {}) as ProviderInstance["orchestrationAdapter"],
     textGeneration: {
       ...TextGenerationOperations.fromRunner("fixture", () => Effect.die("Unexpected fallback")),
       generateFeature: native,
@@ -314,7 +316,14 @@ export const layerTransport = ({
       ...(routes && { featureGenerationRoutes: routes }),
     },
   };
-  const replacement = { ...instance };
+  const replacement = {
+    ...instance,
+    orchestrationAdapter: {
+      ...instance.orchestrationAdapter,
+      retired: Effect.never,
+      superseded: Effect.never,
+    },
+  };
   const current = () => (replaced() ? replacement : instance);
   const live = Effect.sync(current);
   return GenerationPort.layer.pipe(
