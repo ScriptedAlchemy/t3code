@@ -43,6 +43,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
@@ -531,6 +532,8 @@ export class ServerSettingsService extends Context.Service<
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+    /** Only a fully materialized, still cached snapshot is safe for synchronous publication. */
+    readonly currentSettings?: () => ServerSettings | undefined;
 
     /**
      * The policy new threads in a project inherit. Still answers while the settings file is
@@ -658,6 +661,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    currentSettings: () => resolveTextGenerationProvider(Ref.getUnsafe(currentSettingsRef)),
     getThreadPolicyDefault: (projectId) =>
       getSettings.pipe(
         Effect.orDie,
@@ -2566,6 +2570,15 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    currentSettings: () => {
+      if (!materialized || secretWriteGeneration % 2 !== 0) return undefined;
+      // Successful entries never expire. Invalidation can precede the next materialization.
+      const entry = MutableHashMap.get(settingsCache.map, cacheKey);
+      const loaded = Option.isSome(entry) ? entry.value.fiber.pollUnsafe() : undefined;
+      return loaded && Exit.isSuccess(loaded) && loaded.value.settings === materialized.source
+        ? materialized.value
+        : undefined;
+    },
     getThreadPolicyDefault,
     getSecretUseSnapshot: (selection) =>
       writeSemaphore.withPermits(1)(

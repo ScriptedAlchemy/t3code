@@ -5,10 +5,12 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 
 import { resolvePluginNodeProcess } from "./pluginNodeProcess.ts";
 
@@ -81,6 +83,10 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore);
   const active = new Set<InstalledCommands>();
 
+  const changes = yield* Semaphore.make(1);
+  const owners = new Map<string, string>();
+  const remove = (file: string) => fs.remove(file, { force: true }).pipe(Effect.ignore);
+
   return AgentCommands.of({
     prepareEnvironment: (environment) =>
       withAgentCommandsFolder(environment, input.selected ? folder : undefined, platform),
@@ -100,43 +106,55 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
     }),
     install: Effect.fn("AgentCommands.install")(function* (installed) {
       yield* fs.makeDirectory(folder, { recursive: true });
-      const scope = yield* Effect.scope;
-      const closed = () => scope.state._tag === "Closed";
+      const parent = yield* Effect.scope;
+      const scope = yield* Scope.fork(parent, "sequential");
+      const closed = () => parent.state._tag === "Closed" || scope.state._tag === "Closed";
       if (closed()) return;
-      // A launcher already read by a shell must never resolve a later installation's script.
-      const directory = yield* fs.makeTempDirectoryScoped({
-        directory: folder,
-        prefix: ".commands-",
-      });
-      for (const [name, source] of Object.entries(installed.commands.programs)) {
-        const script = path.join(directory, `${name}.mjs`);
-        const command = [node.command, ...node.args, script];
-        const windows = platform === "win32";
-        const filename = windows ? `${name}.cmd` : name;
-        const temporary = path.join(directory, filename);
-        const launcher = path.join(folder, filename);
-        const contents = windows
-          ? `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n${command.map(quoteBatch).join(" ")} %*\r\n`
-          : `#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ${command.map(quoteShell).join(" ")} "$@"\n`;
-        yield* fs.writeFileString(script, source);
-        yield* fs.writeFileString(temporary, contents);
-        yield* fs.chmod(temporary, windows ? 0o644 : 0o755);
-        if (closed()) return;
+      yield* Effect.gen(function* () {
+        // A launcher already read by a shell must never resolve a later installation's script.
+        const directory = yield* fs.makeTempDirectoryScoped({
+          directory: folder,
+          prefix: ".commands-",
+        });
+        for (const [name, source] of Object.entries(installed.commands.programs)) {
+          const script = path.join(directory, `${name}.mjs`);
+          const command = [node.command, ...node.args, script];
+          const windows = platform === "win32";
+          const filename = windows ? `${name}.cmd` : name;
+          const temporary = path.join(directory, filename);
+          const launcher = path.join(folder, filename);
+          const contents = windows
+            ? `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n${command.map(quoteBatch).join(" ")} %*\r\n`
+            : `#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ${command.map(quoteShell).join(" ")} "$@"\n`;
+          yield* fs.writeFileString(script, source);
+          yield* fs.writeFileString(temporary, contents);
+          yield* fs.chmod(temporary, windows ? 0o644 : 0o755);
+          // Register before rename so close waits even if publication is still in flight.
+          yield* Effect.addFinalizer(() =>
+            Effect.gen(function* () {
+              yield* remove(script);
+              if (owners.get(launcher) !== script) return;
+              owners.delete(launcher);
+              yield* remove(launcher);
+            }).pipe(changes.withPermit),
+          );
+          yield* Effect.gen(function* () {
+            if (closed()) return;
+            yield* fs.rename(temporary, launcher);
+            const previous = owners.get(launcher);
+            owners.set(launcher, script);
+            // A shell may have saved the previous launcher before replacement.
+            if (previous) yield* remove(previous);
+          }).pipe(Effect.uninterruptible, changes.withPermit);
+          if (closed()) return;
+        }
         yield* Effect.acquireRelease(
-          fs.rename(temporary, launcher),
-          // Withdraw the script first. A process that already opened it belongs to the agent.
-          () =>
-            fs
-              .remove(script, { force: true })
-              .pipe(
-                Effect.ignore,
-                Effect.andThen(fs.remove(launcher, { force: true }).pipe(Effect.ignore)),
-              ),
+          Effect.sync(() => active.add(installed)),
+          () => Effect.sync(() => active.delete(installed)),
         );
-      }
-      yield* Effect.acquireRelease(
-        Effect.sync(() => active.add(installed)),
-        () => Effect.sync(() => active.delete(installed)),
+      }).pipe(
+        Scope.provide(scope),
+        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
       );
     }),
   });

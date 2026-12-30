@@ -388,10 +388,14 @@ const make = Effect.gen(function* () {
         provider: {
           models: Effect.gen(function* () {
             yield* assertCurrent();
-            const choices = yield* providers.models(claim.scope.projectId);
+            const checks: Array<() => boolean> = [];
+            const retainCheck = (check: () => boolean) => checks.push(check);
+            const choices = yield* providers.models(projectId, retainCheck);
             yield* assertCurrent();
-            const latest = yield* providers.models(claim.scope.projectId, assertCurrent());
-            if (!open || !isCurrent() || !Equal.equals(choices, latest)) return yield* stale();
+            const latest = yield* providers.models(projectId, retainCheck);
+            if (!Equal.equals(choices, latest)) return yield* stale();
+            yield* assertCurrent();
+            if (!open || !isCurrent() || !checks.every((check) => check())) return yield* stale();
             return latest;
           }),
           generate: Effect.fn("FeatureGeneration.provider.generate")(function* <Output>(
@@ -408,6 +412,7 @@ const make = Effect.gen(function* () {
                 prompt,
                 outputSchema: Schema.toEncoded(request.output),
                 assertCurrent,
+                isCurrent: () => open && isCurrent(),
                 beforeDispatch,
                 stillAllowed,
               }),
@@ -429,7 +434,8 @@ const make = Effect.gen(function* () {
           if (runner === undefined) return yield* unsupported();
           yield* assertCurrent();
           yield* runner.checkConfig.pipe(Effect.mapError(stale));
-          if (!open || !isCurrent()) return yield* stale();
+          yield* assertCurrent();
+          if (!open || !isCurrent() || runner.isConfigCurrent?.() === false) return yield* stale();
           return runner.featureInstructions === undefined ? capabilities : withInstructions;
         }),
         generate: Effect.fn("FeatureGeneration.generate")(function* <Output>(
@@ -484,18 +490,20 @@ const make = Effect.gen(function* () {
               step?: FeatureProviderDispatches.DispatchStep,
             ) =>
               dispatch(
-                (gate) =>
+                (gate, isDispatchCurrent) =>
                   runner({
+                    isDispatchCurrent,
                     operation: "generateFeature",
                     cwd: "",
                     modelSelection,
                     prompt,
                     outputSchema,
                     maxOutputTokens,
-                    beforeDispatch: gate(checks, recheck, (settings) =>
-                      open && isCurrent() && runner.matchesConfig(settings)
-                        ? Effect.void
-                        : Effect.fail(stale()),
+                    beforeDispatch: gate(
+                      checks,
+                      recheck,
+                      undefined,
+                      (settings) => open && isCurrent() && runner.matchesConfig(settings),
                     ).pipe(
                       Effect.mapError((error) =>
                         error._tag === "FeatureGenerationError"

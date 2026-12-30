@@ -67,18 +67,70 @@ describe("AgentCommands", () => {
         expect(yield* run()).toBe("own");
         expect(service.reviewShellCommand?.("tool")).toBeUndefined();
 
-        yield* service.install({
-          commands: { programs: { tool: echoScript } },
-          isActive: () => true,
-        });
-        expect(JSON.parse(yield* run(...args))).toEqual({ args, dir: folder });
-        const stale = yield* Effect.promise(() =>
-          exec("/bin/sh", [saved], { env }).then(
-            ({ stdout }) => stdout,
-            (error: NodeChildProcess.ExecFileException) => error.message,
-          ),
+        const runSaved = () =>
+          Effect.promise(() =>
+            exec("/bin/sh", [saved], { env }).then(
+              ({ stdout }) => stdout,
+              (error: NodeChildProcess.ExecFileException) => error.message,
+            ),
+          );
+        const older = yield* Scope.fork(yield* Effect.scope);
+        yield* service
+          .install({
+            commands: {
+              programs: {
+                tool: `console.log("loaded");
+                  if (process.argv[2] === "wait") process.stdin.on("end", () => console.log("finished")).resume();`,
+              },
+            },
+            isActive: () => true,
+          })
+          .pipe(Scope.provide(older));
+        expect(yield* runSaved()).toContain("MODULE_NOT_FOUND");
+        yield* fs.copyFile(path.join(folder, "tool"), saved);
+        const running = exec("tool", ["wait"], { env });
+        yield* Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Promise.race([
+              new Promise<void>((resolve) => running.child.stdout!.once("data", () => resolve())),
+              running,
+            ]),
+          );
+          yield* service.install({
+            commands: { programs: { tool: echoScript } },
+            isActive: () => true,
+          });
+          expect(yield* runSaved()).toContain("MODULE_NOT_FOUND");
+          yield* Scope.close(older, Exit.void);
+          expect(JSON.parse(yield* run(...args))).toEqual({ args, dir: folder });
+        }).pipe(Effect.ensuring(Effect.sync(() => running.child.stdin?.end())));
+        expect((yield* Effect.promise(() => running)).stdout.trim()).toBe("loaded\nfinished");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "withdraws a partially installed command on interruption with its scope still open",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-commands-" });
+        const folder = path.join(stateDir, "agent-commands");
+        const service = yield* AgentCommands.make({ stateDir, selected: true }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (file, ...args) =>
+              file.endsWith("second.mjs") ? Effect.interrupt : fs.writeFileString(file, ...args),
+          }),
         );
-        expect(stale).toContain("MODULE_NOT_FOUND");
+        const result = yield* Effect.exit(
+          service.install({
+            commands: { programs: { first: echoScript, second: echoScript } },
+            isActive: () => true,
+          }),
+        );
+        expect(Exit.hasInterrupts(result)).toBe(true);
+        expect(yield* fs.readDirectory(folder)).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

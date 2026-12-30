@@ -171,6 +171,8 @@ export interface FeatureGenerationInput {
   /** The `featureGenerationRoutes` entry the user consented to; send to no other route. */
   readonly route?: Redacted.Redacted<string>;
   readonly beforeDispatch: Effect.Effect<void, TextGenerationError>;
+  /** Recheck on the same stack as the transport handoff, after all asynchronous setup. */
+  readonly isDispatchCurrent?: () => boolean;
 }
 
 /** A provider declares the operations it implements; the application facade validates each call. */

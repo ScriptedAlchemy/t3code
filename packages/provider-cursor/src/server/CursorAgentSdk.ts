@@ -238,6 +238,7 @@ export class CursorAgentSdkRunner extends Context.Service<
       input: Omit<CursorAgentSdkTextGenerateInput, "awaitDispatch"> & {
         /** Runs in the parent when the worker is ready to send; failing it sends nothing. */
         readonly beforeDispatch?: Effect.Effect<void, CursorAgentSdkRunnerError> | undefined;
+        readonly isDispatchCurrent?: (() => boolean) | undefined;
       },
     ) => Effect.Effect<RunResult, CursorAgentSdkRunnerError>;
   }

@@ -1,3 +1,7 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node can replay a request inside fetch
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "effect-rstest";
@@ -9,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { expect, rs } from "@rstest/core";
 
@@ -18,7 +23,11 @@ import * as TextGenerators from "./TextGenerators.ts";
 
 const ID = ProviderInstanceId.make("router");
 
-const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
+const layer = (
+  generator: Partial<TextGeneratorConfig>,
+  policy?: ManagedPolicySummary,
+  middleware: (client: HttpClient.HttpClient) => HttpClient.HttpClient = (client) => client,
+) =>
   TextGenerators.layer.pipe(
     Layer.provideMerge(
       ServerSettings.layerTest(
@@ -30,6 +39,7 @@ const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySu
         policy,
       ),
     ),
+    Layer.updateService(HttpClient.HttpClient, middleware),
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(NodeServices.layer),
     Layer.provide(NodeCrypto.layer),
@@ -122,6 +132,82 @@ it.effect("refuses a stale feature task immediately before sending a model reque
     expect(failure).toBe(rejected);
     expect(upstream).not.toHaveBeenCalled();
   }),
+);
+
+it.effect("checks a feature after HTTP middleware and immediately before fetch", () =>
+  Effect.gen(function* () {
+    let prepared = false;
+    let current = false;
+    let checked = false;
+    const upstream = rs.fn<typeof fetch>(async (_url, init) => {
+      expect(checked).toBe(true);
+      expect(init?.body).toBeInstanceOf(ReadableStream);
+      expect(await new Response(init?.body).json()).toMatchObject({ model: "some/model" });
+      return Response.json({ content: [{ type: "text", text: '{"title":"ok"}' }] });
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(
+        layer(
+          { kind: "anthropic", apiKey: "secret" },
+          undefined,
+          HttpClient.mapRequest((req) => {
+            prepared = true;
+            return req;
+          }),
+        ),
+      ),
+    );
+    const run = yield* generators.featureRunner(ID);
+    const generate = () =>
+      run!({
+        ...request,
+        operation: "generateFeature",
+        beforeDispatch: Effect.void,
+        isDispatchCurrent: () => {
+          checked = prepared;
+          queueMicrotask(() => {
+            checked = false;
+          });
+          return current;
+        },
+      }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    yield* generate().pipe(Effect.flip);
+    expect(upstream).not.toHaveBeenCalled();
+    current = true;
+    prepared = false;
+    expect(yield* generate()).toEqual({ title: "ok" });
+    expect(upstream).toHaveBeenCalledTimes(1);
+  }),
+);
+
+it.live("never replays a configured feature request on HTTP 421", () =>
+  Effect.gen(function* () {
+    let received = 0;
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        const server = NodeHttp.createServer((req, res) => {
+          received++;
+          req.resume();
+          req.on("end", () => res.writeHead(421).end("{}"));
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        return server;
+      }),
+      (server) =>
+        Effect.promise(async () => {
+          server.closeAllConnections();
+          await new Promise((resolve) => server.close(resolve));
+        }),
+    );
+    const { port } = server.address() as NodeNet.AddressInfo;
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "secret" })),
+    );
+    const run = yield* generators.featureRunner(ID);
+    const failure = yield* run!({ ...request, operation: "generateFeature" }).pipe(Effect.flip);
+    expect(failure.detail).toContain("HTTP 421");
+    expect(received).toBe(1);
+  }).pipe(Effect.scoped),
 );
 
 it.effect("decodes a feature's whole JSON reply, never one element of an array", () =>

@@ -24,7 +24,11 @@ import {
   withProviderPreparationSelection,
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
-import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ClaudeSettings,
+  type CodexSettings,
+} from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -854,10 +858,18 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* mutator.reconcile({ [instanceId]: { ...entry, displayName: "Renamed" } });
       expect(retiredFiber.pollUnsafe()).toBeUndefined();
 
-      yield* mutator.reconcile({
-        [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
-      });
+      const next = { ...entry, config: makeCodexConfig({ customModels: ["next"] }) };
+      const published = (config: ProviderInstanceConfig) =>
+        registry.currentInstances!({
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [instanceId]: config },
+        });
+      expect(published(entry)).toEqual([yield* registry.getInstance(instanceId)]);
+      expect(published(next)).toEqual([]);
+      yield* mutator.reconcile({ [instanceId]: next });
       yield* Fiber.join(retiredFiber);
+      expect(published(entry)).toEqual([]);
+      expect(published(next)).toEqual([yield* registry.getInstance(instanceId)]);
     }).pipe(Effect.provide(layerTest)),
   );
 

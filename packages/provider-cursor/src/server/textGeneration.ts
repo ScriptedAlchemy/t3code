@@ -64,6 +64,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
   readonly blind?: boolean | undefined;
   readonly evaluating?: boolean | undefined;
   readonly beforeSend?: Effect.Effect<void, E> | undefined;
+  readonly isDispatchCurrent?: (() => boolean) | undefined;
   readonly mapError: (
     step: "create" | "dispose" | "send" | "cancel" | "wait" | "stream" | "toolWork",
     cause: unknown,
@@ -123,7 +124,12 @@ const runCursorTextGenerationWithStore = <E>(input: {
     );
     if (input.beforeSend !== undefined) yield* input.beforeSend;
     const run = yield* Effect.tryPromise({
-      try: (signal) => agent.send(input.prompt, { signal }),
+      try: (signal) => {
+        if (input.isDispatchCurrent?.() === false) {
+          throw new Error("Cursor dispatch is no longer current.");
+        }
+        return agent.send(input.prompt, { signal });
+      },
       catch: (cause) => input.mapError("send", cause),
     });
     yield* Effect.addFinalizer(() =>
@@ -306,6 +312,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           stateRoot,
           blind: evaluating,
           evaluating,
+          isDispatchCurrent: input.isDispatchCurrent,
           beforeDispatch: beforeDispatch?.pipe(
             Effect.mapError(
               (cause) =>
@@ -358,6 +365,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           blind: evaluating,
           evaluating,
           beforeSend: beforeDispatch,
+          isDispatchCurrent: input.isDispatchCurrent,
           mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
           logDisposeErrors: true,
         });

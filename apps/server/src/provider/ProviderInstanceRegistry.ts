@@ -1,5 +1,6 @@
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
+  defaultInstanceIdForDriver,
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
@@ -12,6 +13,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
+  type ServerSettings,
 } from "@t3tools/contracts/settings";
 import {
   secretReferencesInSettings,
@@ -49,6 +51,8 @@ export class ProviderInstanceRegistry extends Context.Service<
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<ProviderInstance | undefined>;
     readonly listInstances: Effect.Effect<ReadonlyArray<ProviderInstance>>;
+    /** Exclude an old instance while a settings change is waiting for reconciliation. */
+    readonly currentInstances?: (settings: ServerSettings) => ReadonlyArray<ProviderInstance>;
     readonly listUnavailable: Effect.Effect<ReadonlyArray<ServerProvider>>;
     /** streamChanges subscribes on consumption; use subscribeChanges before forking to avoid missing the next publish. */
     readonly streamChanges: Stream.Stream<void>;
@@ -78,6 +82,41 @@ interface RegistryState {
   readonly secretsUnreadable: Ref.Ref<ReadonlyMap<ProviderInstanceId, ProviderInstanceConfig>>;
   readonly changes: PubSub.PubSub<void>;
 }
+
+export const deriveRuntimeConfigs = <R>(
+  settings: ServerSettings,
+  drivers: ReadonlyArray<AnyProviderDriver<R>>,
+): ProviderInstanceConfigMap => {
+  const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
+
+  for (const driver of drivers) {
+    if (driver.metadata.hasDefaultInstance === false) continue;
+    const instanceId = defaultInstanceIdForDriver(driver.driverKind);
+    if (instanceId in merged) continue;
+    merged[instanceId] = { driver: driver.driverKind };
+  }
+
+  // Probe project-enabled instances even if disabled machine-wide; project threads can still route to them.
+  for (const overrides of Object.values(settings.projectSettingsOverrides)) {
+    for (const [rawInstanceId, projectOverride] of Object.entries(
+      overrides?.providerInstances ?? {},
+    )) {
+      if (projectOverride.enabled !== true) continue;
+      const instanceId = rawInstanceId as ProviderInstanceId;
+      const existing = merged[instanceId];
+      if (existing === undefined || resolveProviderInstanceEnabled(existing)) continue;
+      merged[instanceId] = {
+        ...existing,
+        enabled: true,
+        ...(providerInstanceConfigEnabledFlag(existing.config) === false
+          ? { config: { ...(existing.config as Record<string, unknown>), enabled: true } }
+          : {}),
+      };
+    }
+  }
+
+  return merged as ProviderInstanceConfigMap;
+};
 
 const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(a, b);
@@ -926,14 +965,19 @@ export const makeProviderInstanceRegistry = Effect.fn(
     }).pipe(Effect.provideContext(driverContext), Effect.forkScoped);
   }
 
+  const currentInstances = (settings?: ServerSettings) => {
+    const expected = settings && deriveRuntimeConfigs(settings, input.drivers);
+    const instances: ProviderInstance[] = [];
+    for (const [id, live] of Ref.getUnsafe(entries)) {
+      const next = expected?.[id];
+      if (!expected || (next && runtimeEqual(live.entry, next))) instances.push(live.instance);
+    }
+    return instances;
+  };
   const registry: ProviderInstanceRegistry["Service"] = {
     getInstance: (id) => Ref.get(entries).pipe(Effect.map((map) => map.get(id)?.instance)),
-    listInstances: Ref.get(entries).pipe(
-      Effect.map(
-        (map) =>
-          Array.from(map.values(), (live) => live.instance) as ReadonlyArray<ProviderInstance>,
-      ),
-    ),
+    listInstances: Effect.sync(() => currentInstances()),
+    currentInstances,
     listUnavailable: Ref.get(unavailable).pipe(
       Effect.map((map) => Array.from(map.values()) as ReadonlyArray<ServerProvider>),
     ),

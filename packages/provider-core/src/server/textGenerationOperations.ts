@@ -104,6 +104,8 @@ export interface Request<S extends Schema.Top, Op extends Operation = TextGenera
   readonly prompt: string;
   readonly maxOutputTokens?: number;
   readonly beforeDispatch?: Effect.Effect<void, TextGenerationError>;
+  /** Recheck on the same stack as the transport handoff, after all asynchronous setup. */
+  readonly isDispatchCurrent?: () => boolean;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;

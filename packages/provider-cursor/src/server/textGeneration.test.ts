@@ -521,6 +521,25 @@ describe("CursorTextGeneration", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("closes the agent without sending when the route changes during authorization", () =>
+    Effect.gen(function* () {
+      let current = true;
+      const generation = yield* makeCursorTextGeneration(cursorSettings, { CURSOR_API_KEY: "key" });
+      const error = yield* generation
+        .generateFeature({
+          ...featureInput,
+          beforeDispatch: Effect.sync(() => {
+            current = false;
+          }),
+          isDispatchCurrent: () => current,
+        })
+        .pipe(Effect.asVoid, Effect.flip);
+      expect(error.operation).toBe("generateFeature");
+      expect(cursorSdkMock.send).not.toHaveBeenCalled();
+      expect(cursorSdkMock.close).toHaveBeenCalledOnce();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       name: "changed max mode",

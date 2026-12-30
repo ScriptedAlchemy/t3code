@@ -236,6 +236,7 @@ export const layer = ({
 export const layerTransport = ({
   native = () => Effect.die("Unexpected native request"),
   http = Effect.die("Unexpected HTTP request"),
+  httpClient,
   account = Effect.succeed("fixture@example.invalid"),
   replaced = () => false,
   provider,
@@ -255,6 +256,7 @@ export const layerTransport = ({
 }: {
   readonly native?: (input: FeatureGenerationInput) => Effect.Effect<unknown, TextGenerationError>;
   readonly http?: Effect.Effect<Response>;
+  readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
   readonly account?: Effect.Effect<string | undefined>;
   /** Swaps in a new live instance with the same ID, as a restart or account switch does. */
   readonly replaced?: () => boolean;
@@ -313,7 +315,8 @@ export const layerTransport = ({
     },
   };
   const replacement = { ...instance };
-  const live = Effect.sync(() => (replaced() ? replacement : instance));
+  const current = () => (replaced() ? replacement : instance);
+  const live = Effect.sync(current);
   return GenerationPort.layer.pipe(
     Layer.provideMerge(
       Layer.merge(
@@ -329,25 +332,31 @@ export const layerTransport = ({
         secretStore,
         ProviderInstallationGate.layer,
         Layer.mock(Registry.ProviderInstanceRegistry)({
+          currentInstances: () => [current()],
           listInstances: Effect.map(live, (instance) => [instance]),
           getInstance: (id) => (id === PROVIDER_ID ? live : Effect.undefined),
         }),
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) => {
-            if (request.body._tag === "Uint8Array") {
-              onHttpBody(new TextDecoder().decode(request.body.body));
-            }
-            return http.pipe(
-              Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
-            );
-          }),
-        ),
+        httpClient ??
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              if (request.body._tag === "Uint8Array") {
+                onHttpBody(new TextDecoder().decode(request.body.body));
+              }
+              return http.pipe(
+                Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+              );
+            }),
+          ),
       ),
     ),
     Layer.updateService(ServerSettings.ServerSettingsService, (service) => ({
       ...service,
       getSettings: Effect.map(service.getSettings, onSettingsRead),
+      currentSettings: () => {
+        const current = service.currentSettings?.();
+        return current && onSettingsRead(current);
+      },
     })),
     Layer.provideMerge(
       ServerSettings.layerTest({

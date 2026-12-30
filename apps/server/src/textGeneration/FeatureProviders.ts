@@ -48,6 +48,7 @@ export interface FeatureProviderDispatch {
   readonly outputSchema: Schema.Codec<unknown, unknown>;
   /** Fails when the task claim or the plugin's admission changed since the call began. */
   readonly assertCurrent: () => Effect.Effect<void, FeatureGenerationError>;
+  readonly isCurrent?: () => boolean;
   /** Run the task's evidence check only at the native transport, after discovery. */
   readonly beforeDispatch?: Effect.Effect<void, FeatureGenerationError>;
   /** T3's own reads of the task and its sources, repeated as the last step before sending. */
@@ -59,7 +60,7 @@ export class FeatureProviders extends Context.Service<
   {
     readonly models: (
       projectId: ProjectId,
-      checkClaim?: Effect.Effect<void, FeatureGenerationError>,
+      retainCheck?: (current: () => boolean) => void,
     ) => Effect.Effect<ReadonlyArray<FeatureProviderSelection>, FeatureGenerationError>;
     readonly generate: (
       request: FeatureProviderDispatch,
@@ -89,6 +90,9 @@ export const make = Effect.gen(function* () {
   const unsupported = () => new FeatureGenerationError({ code: "unsupported", retryable: false });
   const stale = () => new FeatureGenerationError({ code: "stale", retryable: false });
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
+
+  const currentInstances = (snapshot: Effect.Success<typeof readSettings>) =>
+    Object.hasOwn(registry, "currentInstances") ? registry.currentInstances?.(snapshot) : undefined;
 
   const liveInstanceNonce = Effect.fn("FeatureProviders.liveInstanceNonce")(function* (
     instance: ProviderInstance,
@@ -201,6 +205,7 @@ export const make = Effect.gen(function* () {
     model: string,
   ) {
     const config = yield* readSettings;
+    if (currentInstances(config)?.includes(instance) === false) return yield* stale();
     const offered = yield* eligible(instance, projectId, config);
     const selected = offered.find(({ choice }) => choice.model === model);
     return selected && { ...selected, saved: savedRoute(config, instance.instanceId) };
@@ -231,9 +236,10 @@ export const make = Effect.gen(function* () {
       if ((yield* registry.getInstance(modelSelection.instanceId)) !== instance)
         return yield* unavailable();
     });
-    return yield* dispatches.run(claim, choice, preflight, (gate) =>
+    return yield* dispatches.run(claim, choice, preflight, (gate, isDispatchCurrent) =>
       generateFeature({
         cwd,
+        isDispatchCurrent,
         modelSelection: { instanceId: choice.instanceId, model: choice.model },
         prompt,
         outputSchema,
@@ -253,6 +259,11 @@ export const make = Effect.gen(function* () {
                       live === instance ? Effect.void : Effect.fail(unavailable()),
                     ),
                   ),
+          (config) =>
+            request.isCurrent?.() !== false &&
+            resolveProjectProviderInstanceEnabled(config, projectId, choice.instanceId) &&
+            Equal.equals(savedRoute(config, choice.instanceId), offered.saved) &&
+            currentInstances(config)?.includes(instance) !== false,
         ).pipe(
           Effect.mapError(
             (cause) =>
@@ -271,10 +282,10 @@ export const make = Effect.gen(function* () {
     listDispatches: dispatches.listForTask,
     models: Effect.fn("FeatureProviders.models")(function* (
       projectId: ProjectId,
-      checkClaim?: Effect.Effect<void, FeatureGenerationError>,
+      retainCheck?: (current: () => boolean) => void,
     ) {
       const config = yield* readSettings;
-      const instances = yield* registry.listInstances;
+      const instances = currentInstances(config) ?? (yield* registry.listInstances);
       const choices = yield* Effect.forEach(instances, (instance) => {
         const offered = eligible(instance, projectId, config);
         // One provider's unreadable routes must not hide every other provider.
@@ -282,23 +293,28 @@ export const make = Effect.gen(function* () {
           ? offered.pipe(Effect.orElseSucceed(() => []))
           : offered;
       });
-      if (checkClaim) yield* checkClaim;
       const current = yield* readSettings;
-      const live = yield* registry.listInstances;
-      if (
-        instances.length !== live.length ||
-        instances.some(
+      const live = currentInstances(current) ?? (yield* registry.listInstances);
+      const matches = (snapshot: typeof config, providers: typeof instances) =>
+        instances.length === providers.length &&
+        instances.every(
           (instance, index) =>
-            instance !== live[index] ||
-            !Equal.equals(
+            instance === providers[index] &&
+            Equal.equals(
               savedRoute(config, instance.instanceId),
-              savedRoute(current, instance.instanceId),
-            ) ||
-            resolveProjectProviderInstanceEnabled(config, projectId, instance.instanceId) !==
-              resolveProjectProviderInstanceEnabled(current, projectId, instance.instanceId),
-        )
-      )
-        return yield* stale();
+              savedRoute(snapshot, instance.instanceId),
+            ) &&
+            resolveProjectProviderInstanceEnabled(config, projectId, instance.instanceId) ===
+              resolveProjectProviderInstanceEnabled(snapshot, projectId, instance.instanceId),
+        );
+      if (!matches(current, live)) return yield* stale();
+      retainCheck?.(() => {
+        const snapshot =
+          Object.hasOwn(settings, "currentSettings") && settings.currentSettings
+            ? settings.currentSettings()
+            : current;
+        return snapshot !== undefined && matches(snapshot, currentInstances(snapshot) ?? live);
+      });
       return choices.flat().map(({ choice }) => choice);
     }),
     generate: Effect.fn("FeatureProviders.generate")((request: FeatureProviderDispatch) =>

@@ -266,6 +266,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     prompt,
     outputSchema: outputSchemaJson,
     beforeDispatch,
+    isDispatchCurrent,
     modelSelection,
     investigate,
     attachments,
@@ -478,17 +479,27 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         ],
         { env: commandEnvironment },
       );
+      const input = Stream.encodeText(Stream.make(stdin));
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env: commandEnvironment,
         cwd: workingDirectory,
         shell: spawnCommand.shell,
-        stdin: {
-          stream: Stream.encodeText(Stream.make(stdin)),
-        },
+        stdin: isDispatchCurrent ? "pipe" : input,
         forceKillAfter: "1 second",
       });
 
+      const checkDispatch = Effect.suspend(() =>
+        isDispatchCurrent?.() === false
+          ? Effect.fail(
+              new TextGenerationError({
+                operation,
+                detail: "The provider or task admission changed before dispatch.",
+              }),
+            )
+          : Effect.void,
+      );
       if (beforeDispatch !== undefined) yield* beforeDispatch;
+      if (isDispatchCurrent) yield* checkDispatch;
       const child = yield* commandSpawner
         .spawn(command)
         .pipe(
@@ -530,6 +541,16 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
               normalizeCliError("claude", operation, cause, "Failed to read Claude CLI exit code"),
             ),
           ),
+          // Startup can yield after admission. Check again as stdin pulls the prompt.
+          isDispatchCurrent
+            ? input.pipe(
+                Stream.tap(() => checkDispatch),
+                Stream.run(child.stdin),
+                Effect.mapError((cause) =>
+                  normalizeCliError("claude", operation, cause, "Failed to write the prompt"),
+                ),
+              )
+            : Effect.void,
         ],
         { concurrency: "unbounded" },
       );

@@ -62,6 +62,27 @@ describe("readGenerationModels", () => {
     }),
   );
 
+  it.effect("withholds choices replaced while checking final project access", () =>
+    Effect.gen(function* () {
+      let current = true;
+      let reads = 0;
+      const read = readGenerationModels(
+        projectId,
+        {
+          models: (_, retainCheck) => {
+            retainCheck?.(() => current);
+            return Effect.succeed([selection]);
+          },
+        },
+        Effect.sync(() => {
+          if (++reads === 2) current = false;
+          return true;
+        }),
+      );
+      expect(yield* read.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
+    }),
+  );
+
   it.effect("maps ineligible provider lookup failures to an unavailable read", () =>
     Effect.gen(function* () {
       const read = readGenerationModels(

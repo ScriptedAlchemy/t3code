@@ -627,6 +627,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     prompt,
     outputSchema: outputSchemaJson,
     beforeDispatch,
+    isDispatchCurrent,
     modelSelection,
     attachments,
     investigate,
@@ -807,17 +808,27 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ],
         { env: effectiveEnvironment },
       );
+      const input = Stream.encodeText(Stream.make(prompt));
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env,
         cwd,
         shell: spawnCommand.shell,
-        stdin: {
-          stream: Stream.encodeText(Stream.make(prompt)),
-        },
+        stdin: isDispatchCurrent ? "pipe" : input,
         forceKillAfter: "1 second",
       });
 
+      const checkDispatch = Effect.suspend(() =>
+        isDispatchCurrent?.() === false
+          ? Effect.fail(
+              new TextGenerationError({
+                operation,
+                detail: "The provider or task admission changed before dispatch.",
+              }),
+            )
+          : Effect.void,
+      );
       if (beforeDispatch !== undefined) yield* beforeDispatch;
+      if (isDispatchCurrent) yield* checkDispatch;
       const child = yield* commandSpawner
         .spawn(command)
         .pipe(
@@ -881,6 +892,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
               normalizeCliError("codex", operation, cause, "Failed to read Codex CLI exit code"),
             ),
           ),
+          // Startup can yield after admission. Check again as stdin pulls the prompt.
+          isDispatchCurrent
+            ? input.pipe(
+                Stream.tap(() => checkDispatch),
+                Stream.run(child.stdin),
+                Effect.mapError((cause) =>
+                  normalizeCliError("codex", operation, cause, "Failed to write the prompt"),
+                ),
+              )
+            : Effect.void,
         ],
         { concurrency: "unbounded" },
       );

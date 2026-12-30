@@ -537,6 +537,16 @@ describe("CursorAgentSdkProcessRunner", () => {
           beforeDispatch: Effect.fail(refusal),
         }).pipe(Effect.flip);
         assert.strictEqual(refused, refusal);
+
+        let current = true;
+        const stale = yield* runner.textGenerate!({
+          ...input,
+          beforeDispatch: Effect.sync(() => {
+            current = false;
+          }),
+          isDispatchCurrent: () => current,
+        }).pipe(Effect.flip);
+        assert.equal(stale.method, "textGenerate.dispatch");
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

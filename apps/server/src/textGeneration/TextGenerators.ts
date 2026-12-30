@@ -32,6 +32,7 @@ import {
  * with. */
 export type FeatureRunner = TextGenerationOperations.Runner<"generateFeature"> & {
   readonly featureInstructions?: string;
+  readonly isConfigCurrent?: () => boolean;
   readonly matchesConfig: (settings: Settings) => boolean;
   /** Fails once the generator's saved configuration differs. Check it in `beforeDispatch`. */
   readonly checkConfig: Effect.Effect<void, TextGenerationError>;
@@ -116,7 +117,9 @@ export const make = Effect.gen(function* () {
                   request.modelSelection.model,
                   request.prompt,
                   request.maxOutputTokens,
-                  request.operation === "generateFeature",
+                  request.operation === "generateFeature"
+                    ? { isDispatchCurrent: request.isDispatchCurrent }
+                    : undefined,
                 ),
               ),
             ),
@@ -167,10 +170,17 @@ export const make = Effect.gen(function* () {
         Equal.equals(current, config) ? Effect.void : Effect.fail(changed()),
       ),
     );
+    const matchesConfig = (settings: Settings) =>
+      Equal.equals(textGeneratorForSelection(settings, id), config);
     return Object.assign(runnerFor(config), {
       checkConfig,
-      matchesConfig: (settings: Settings) =>
-        Equal.equals(textGeneratorForSelection(settings, id), config),
+      matchesConfig,
+      isConfigCurrent: () => {
+        if (!Object.hasOwn(settingsService, "currentSettings") || !settingsService.currentSettings)
+          return true;
+        const current = settingsService.currentSettings();
+        return current !== undefined && matchesConfig(current);
+      },
       ...(config.featureInstructions !== undefined && {
         featureInstructions: config.featureInstructions,
       }),

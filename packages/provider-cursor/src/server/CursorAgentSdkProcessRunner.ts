@@ -87,6 +87,12 @@ function workerExitError(method: string, exitCode: number | undefined, stderr: s
   });
 }
 
+interface RequestCallbacks {
+  readonly onTransmitting?: () => void;
+  readonly onWorkerRejected?: () => void;
+  readonly isDispatchCurrent?: (() => boolean) | undefined;
+}
+
 interface SpawnedCursorWorker {
   readonly scope: Scope.Scope;
   /** Routes worker-side protocol logs to the session that produced them. */
@@ -99,14 +105,12 @@ interface SpawnedCursorWorker {
     id: number,
     frame: CursorWorkerRequest,
     method: string,
-    callbacks?: {
-      readonly onTransmitting?: () => void;
-      readonly onWorkerRejected?: () => void;
-    },
+    callbacks?: RequestCallbacks,
   ) => Effect.Effect<CursorWorkerResponsePayload, CursorAgentSdk.CursorAgentSdkRunnerError>;
   readonly request: (
     build: (id: number) => CursorWorkerRequest,
     method: string,
+    callbacks?: RequestCallbacks,
   ) => Effect.Effect<CursorWorkerResponsePayload, CursorAgentSdk.CursorAgentSdkRunnerError>;
   readonly registerRun: (
     sessionId: number,
@@ -524,18 +528,32 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const writeFrame = (
           frame: CursorWorkerRequest,
           method: string,
-          onTransmitting?: () => void,
+          callbacks?: RequestCallbacks,
         ) =>
           writeMutex.withPermits(1)(
             Effect.suspend(() => {
               if (terminated !== undefined) {
                 return Effect.fail(workerExitError(method, terminated.exitCode, stderrTail));
               }
-              onTransmitting?.();
-              return Stream.run(
-                Stream.encodeText(Stream.make(encodeWorkerFrame(frame))),
-                handle.stdin,
-              ).pipe(Effect.mapError((cause) => toRunnerError(method, cause)));
+              callbacks?.onTransmitting?.();
+              const bytes = Stream.encodeText(Stream.make(encodeWorkerFrame(frame)));
+              const current = callbacks?.isDispatchCurrent;
+              // Check as stdin pulls the approval, after waiting for other writes.
+              const outgoing =
+                current === undefined
+                  ? bytes
+                  : Stream.mapEffect(bytes, (chunk) =>
+                      Effect.try({
+                        try: () => {
+                          if (!current()) throw new Error("Cursor dispatch is no longer current.");
+                          return chunk;
+                        },
+                        catch: (cause) => toRunnerError("textGenerate.dispatch", cause),
+                      }),
+                    );
+              return Stream.run(outgoing, handle.stdin).pipe(
+                Effect.mapError((cause) => toRunnerError(method, cause)),
+              );
             }),
           );
 
@@ -544,10 +562,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           id: number,
           frame: CursorWorkerRequest,
           method: string,
-          callbacks?: {
-            readonly onTransmitting?: () => void;
-            readonly onWorkerRejected?: () => void;
-          },
+          callbacks?: RequestCallbacks,
         ) {
           if (terminated !== undefined) {
             return yield* workerExitError(method, terminated.exitCode, stderrTail);
@@ -563,7 +578,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               ? {}
               : { onWorkerRejected: callbacks.onWorkerRejected }),
           });
-          return yield* writeFrame(frame, method, callbacks?.onTransmitting).pipe(
+          return yield* writeFrame(frame, method, callbacks).pipe(
             Effect.andThen(Deferred.await(deferred)),
             Effect.onInterrupt(() =>
               Effect.sync(() => {
@@ -583,10 +598,11 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const request = (
           build: (id: number) => CursorWorkerRequest,
           method: string,
+          callbacks?: RequestCallbacks,
         ): Effect.Effect<CursorWorkerResponsePayload, CursorAgentSdk.CursorAgentSdkRunnerError> =>
           Effect.suspend(() => {
             const id = nextId();
-            return requestWithId(id, build(id), method);
+            return requestWithId(id, build(id), method, callbacks);
           });
 
         // Untraced: called from close/finalizer boundaries that already hold a span.
@@ -1183,9 +1199,10 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const lease = yield* acquireWorker;
         const { worker } = lease;
         const textGenerateId = worker.nextId();
-        const { beforeDispatch } = input;
+        const { beforeDispatch, isDispatchCurrent } = input;
+        const needsApproval = beforeDispatch !== undefined || isDispatchCurrent !== undefined;
         const ready = yield* Deferred.make<void>();
-        if (beforeDispatch !== undefined) worker.textGenerateReady.set(textGenerateId, ready);
+        if (needsApproval) worker.textGenerateReady.set(textGenerateId, ready);
         const generated = worker
           .requestWithId(
             textGenerateId,
@@ -1199,7 +1216,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               stateRoot: input.stateRoot,
               blind: input.blind,
               evaluating: input.evaluating,
-              ...(beforeDispatch === undefined ? {} : { awaitDispatch: true }),
+              ...(needsApproval ? { awaitDispatch: true } : {}),
             },
             "textGenerate",
           )
@@ -1215,22 +1232,22 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             ),
           );
         // A refusal ends the race, which cancels the generation while the worker still waits.
-        const gated =
-          beforeDispatch === undefined
-            ? generated
-            : Effect.raceFirst(
-                generated,
-                Deferred.await(ready).pipe(
-                  Effect.andThen(beforeDispatch),
-                  Effect.andThen(
-                    worker.request(
-                      (id) => ({ id, type: "approveTextGenerate", textGenerateId }),
-                      "textGenerate",
-                    ),
+        const gated = !needsApproval
+          ? generated
+          : Effect.raceFirst(
+              generated,
+              Deferred.await(ready).pipe(
+                Effect.andThen(beforeDispatch ?? Effect.void),
+                Effect.andThen(
+                  worker.request(
+                    (id) => ({ id, type: "approveTextGenerate", textGenerateId }),
+                    "textGenerate",
+                    { isDispatchCurrent },
                   ),
-                  Effect.andThen(Effect.never),
                 ),
-              );
+                Effect.andThen(Effect.never),
+              ),
+            );
         return yield* gated.pipe(
           Effect.ensuring(Effect.sync(() => worker.textGenerateReady.delete(textGenerateId))),
           Effect.ensuring(releaseWorker(lease)),

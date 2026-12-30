@@ -23,6 +23,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -378,6 +379,7 @@ it.effect("sends the generator only the prompt, model and output budget", () =>
       const run = runs[0]!;
       assert.deepStrictEqual(Object.keys(run).toSorted(), [
         "cwd",
+        "isDispatchCurrent",
         "maxOutputTokens",
         "modelSelection",
         "operation",
@@ -430,6 +432,7 @@ it.effect("sends the provider only the claim, model, revision and prompt", () =>
         "assertCurrent",
         "beforeDispatch",
         "claim",
+        "isCurrent",
         "modelSelection",
         "outputSchema",
         "prompt",
@@ -604,6 +607,47 @@ it.effect.each(["native", "configured"] as const)(
     );
   },
 );
+
+it.effect.each([
+  { route: "native", change: "replacement" },
+  { route: "configured", change: "replacement" },
+  { route: "native", change: "withdrawal" },
+  { route: "configured", change: "withdrawal" },
+] as const)("$route withholds a lookup on $change during final validation", ({ route, change }) => {
+  let validated = false;
+  let replaced = false;
+  let reads = 0;
+  return Effect.gen(function* () {
+    const port = yield* GenerationPort.GenerationPort;
+    const generation = yield* port.forTask({
+      claim,
+      isCurrent: () => {
+        if (validated && change === "replacement") replaced = true;
+        return true;
+      },
+      admitted: Effect.sync(() => !validated || change !== "withdrawal"),
+    });
+    const failure =
+      route === "native"
+        ? yield* Effect.flip(generation.provider!.models)
+        : yield* Effect.flip(generation.capabilities(request.modelSelection));
+    assert.isTrue(validated);
+    assert.strictEqual(replaced, change === "replacement");
+    assert.strictEqual(failure.code, "stale");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      layerTransport({
+        replaced: () => replaced,
+        onSettingsRead: (snapshot) => {
+          // Each native discovery reads settings before and after probing the instance.
+          if (++reads === (route === "native" ? 4 : 2)) validated = true;
+          return replaced ? { ...snapshot, textGenerators: {} } : snapshot;
+        },
+      }),
+    ),
+  );
+});
 
 it.effect.each(["local", "inherited", "side-chat parent", "unrelated"] as const)(
   "checks %s history at HTTP dispatch when a message changes within one millisecond",
@@ -833,6 +877,63 @@ it.effect.each(["native", "configured"] as const)(
         "dispatch-already-claimed",
       );
     }).pipe(Effect.scoped, Effect.provide(transport));
+  },
+);
+
+it.effect.each(["native", "configured"] as const)(
+  "%s refuses replacement between successful admission and transport handoff",
+  (route) => {
+    let replaced = false;
+    let sent = false;
+    const transport = layerTransport({
+      replaced: () => replaced,
+      onSettingsRead: (snapshot) =>
+        replaced && route === "configured" ? { ...snapshot, textGenerators: {} } : snapshot,
+      native: ({ beforeDispatch, isDispatchCurrent }) =>
+        Effect.gen(function* () {
+          yield* beforeDispatch;
+          assert.isTrue(isDispatchCurrent?.());
+          replaced = true;
+          if (isDispatchCurrent?.() === false)
+            return yield* new TextGenerationError({
+              operation: "generateFeature",
+              detail: "stale",
+            });
+          sent = true;
+          return { answer: "unexpected" };
+        }),
+      httpClient: Layer.effect(
+        HttpClient.HttpClient,
+        Effect.map(
+          HttpClient.HttpClient,
+          HttpClient.mapRequest((request) => {
+            replaced = true;
+            return request;
+          }),
+        ),
+      ).pipe(Layer.provide(FetchHttpClient.layer)),
+    });
+    return Effect.gen(function* () {
+      const { generation, rows } = yield* bindTransport();
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const attempt =
+        route === "configured"
+          ? generation.generate(request)
+          : generation.provider!.generate({ ...providerRequest, modelSelection });
+      yield* Effect.flip(attempt);
+      assert.isTrue(replaced);
+      assert.isFalse(sent);
+      // Once approved, the ledger cannot assume the provider definitely sent nothing.
+      assert.strictEqual((yield* rows)[0]?.outcome, "failed");
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, async () => {
+        sent = true;
+        return answers();
+      }),
+      Effect.scoped,
+      Effect.provide(transport),
+    );
   },
 );
 

@@ -29,7 +29,11 @@ const failure = (detail: string, kind?: TextGenerationError["kind"]) =>
   });
 
 // Node can resend a byte body after HTTP 421. A stream cannot be replayed.
-const makeSingleSendFetch = (url: string, model: string): typeof globalThis.fetch => {
+const makeSingleSendFetch = (
+  url: string,
+  model: string,
+  isDispatchCurrent: FeatureGenerationInput["isDispatchCurrent"],
+): typeof globalThis.fetch => {
   let sent = false;
   return async (input, init) => {
     const request = new Request(input, init);
@@ -48,6 +52,8 @@ const makeSingleSendFetch = (url: string, model: string): typeof globalThis.fetc
       redirect: "error",
       signal: request.signal,
     };
+    if (request.signal.aborted || isDispatchCurrent?.() === false)
+      throw new Error("The feature request is no longer current.");
     // oxlint-disable-next-line effecttsgo/global-fetch -- the SDK takes a fetch, and this is the one it sends with
     return globalThis.fetch(url, once);
   };
@@ -78,7 +84,9 @@ export const generateFeature = Effect.fn("OpenCode2FeatureGeneration.generateFea
     includeRaw: true,
   };
   const send = async (signal: AbortSignal) => {
-    const ai = AI.make({ fetch: makeSingleSendFetch(url, route.wireModel) });
+    const ai = AI.make({
+      fetch: makeSingleSendFetch(url, route.wireModel, input.isDispatchCurrent),
+    });
     try {
       const models = new Set<string>();
       let usedTool = false;

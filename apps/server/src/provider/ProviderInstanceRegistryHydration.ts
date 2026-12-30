@@ -1,15 +1,10 @@
 import {
-  defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
 } from "@t3tools/contracts/providerInstance";
-import {
-  providerInstanceConfigEnabledFlag,
-  resolveProviderInstanceEnabled,
-  ServerSettings,
-} from "@t3tools/contracts/settings";
+import { ServerSettings } from "@t3tools/contracts/settings";
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -61,37 +56,7 @@ type ProviderInstanceRegistryHydrationEnv =
 export const deriveProviderInstanceConfigMap = (
   settings: ServerSettings,
   drivers: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = BUILT_IN_DRIVERS,
-): ProviderInstanceConfigMap => {
-  const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
-
-  for (const driver of drivers) {
-    if (driver.metadata.hasDefaultInstance === false) continue;
-    const instanceId = defaultInstanceIdForDriver(driver.driverKind);
-    if (instanceId in merged) continue;
-    merged[instanceId] = { driver: driver.driverKind };
-  }
-
-  // Probe project-enabled instances even if disabled machine-wide; project threads can still route to them.
-  for (const overrides of Object.values(settings.projectSettingsOverrides)) {
-    for (const [rawInstanceId, projectOverride] of Object.entries(
-      overrides?.providerInstances ?? {},
-    )) {
-      if (projectOverride.enabled !== true) continue;
-      const instanceId = rawInstanceId as ProviderInstanceId;
-      const existing = merged[instanceId];
-      if (existing === undefined || resolveProviderInstanceEnabled(existing)) continue;
-      merged[instanceId] = {
-        ...existing,
-        enabled: true,
-        ...(providerInstanceConfigEnabledFlag(existing.config) === false
-          ? { config: { ...(existing.config as Record<string, unknown>), enabled: true } }
-          : {}),
-      };
-    }
-  }
-
-  return merged as ProviderInstanceConfigMap;
-};
+): ProviderInstanceConfigMap => ProviderInstanceRegistry.deriveRuntimeConfigs(settings, drivers);
 
 const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
