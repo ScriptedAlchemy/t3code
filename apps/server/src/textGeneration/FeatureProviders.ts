@@ -8,6 +8,7 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -58,6 +59,7 @@ export class FeatureProviders extends Context.Service<
   {
     readonly models: (
       projectId: ProjectId,
+      checkClaim?: Effect.Effect<void, FeatureGenerationError>,
     ) => Effect.Effect<ReadonlyArray<FeatureProviderSelection>, FeatureGenerationError>;
     readonly generate: (
       request: FeatureProviderDispatch,
@@ -98,6 +100,22 @@ export const make = Effect.gen(function* () {
     return liveInstanceNonces.get(instance)!;
   });
 
+  const savedRoute = (
+    config: Effect.Success<typeof readSettings>,
+    instanceId: ProviderInstance["instanceId"],
+  ) => {
+    const entry = config.providerInstances[instanceId];
+    // Cosmetic fields and the usage-reading answer do not change who pays or how requests route.
+    return (
+      entry && {
+        ...entry,
+        displayName: undefined,
+        accentColor: undefined,
+        usageAccess: undefined,
+      }
+    );
+  };
+
   const eligible = Effect.fn("FeatureProviders.eligible")(function* (
     instance: ProviderInstance,
     projectId: ProjectId,
@@ -124,13 +142,7 @@ export const make = Effect.gen(function* () {
       return [];
     const { auth } = snapshot;
     const entry = config.providerInstances[instanceId];
-    // Cosmetic fields and the usage-reading answer do not change who pays or how requests route.
-    const route = entry && {
-      ...entry,
-      displayName: undefined,
-      accentColor: undefined,
-      usageAccess: undefined,
-    };
+    const route = savedRoute(config, instanceId);
     const account = auth.email ?? auth.profileId;
     const saved = entry?.driver === instance.driverKind;
     const pinnedRoute = saved ? instance.textGeneration.featureGenerationRoute : undefined;
@@ -188,8 +200,10 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     model: string,
   ) {
-    const offered = yield* eligible(instance, projectId, yield* readSettings);
-    return offered.find(({ choice }) => choice.model === model);
+    const config = yield* readSettings;
+    const offered = yield* eligible(instance, projectId, config);
+    const selected = offered.find(({ choice }) => choice.model === model);
+    return selected && { ...selected, saved: savedRoute(config, instance.instanceId) };
   });
 
   const dispatch = Effect.fn("FeatureProviders.dispatch")(function* (
@@ -228,6 +242,17 @@ export const make = Effect.gen(function* () {
           preflight.pipe(Effect.andThen(request.beforeDispatch ?? Effect.void)),
           // The account can change while the plugin reads storage or the ledger writes.
           (request.stillAllowed ?? Effect.void).pipe(Effect.andThen(preflight)),
+          (config) =>
+            !resolveProjectProviderInstanceEnabled(config, projectId, choice.instanceId) ||
+            !Equal.equals(savedRoute(config, choice.instanceId), offered.saved)
+              ? Effect.fail(stale())
+              : registry
+                  .getInstance(choice.instanceId)
+                  .pipe(
+                    Effect.flatMap((live) =>
+                      live === instance ? Effect.void : Effect.fail(unavailable()),
+                    ),
+                  ),
         ).pipe(
           Effect.mapError(
             (cause) =>
@@ -244,18 +269,37 @@ export const make = Effect.gen(function* () {
 
   return FeatureProviders.of({
     listDispatches: dispatches.listForTask,
-    models: Effect.fn("FeatureProviders.models")(function* (projectId) {
+    models: Effect.fn("FeatureProviders.models")(function* (
+      projectId: ProjectId,
+      checkClaim?: Effect.Effect<void, FeatureGenerationError>,
+    ) {
       const config = yield* readSettings;
       const instances = yield* registry.listInstances;
-      return (yield* Effect.forEach(instances, (instance) => {
+      const choices = yield* Effect.forEach(instances, (instance) => {
         const offered = eligible(instance, projectId, config);
         // One provider's unreadable routes must not hide every other provider.
         return instance.textGeneration.featureGenerationRoutes
           ? offered.pipe(Effect.orElseSucceed(() => []))
           : offered;
-      }))
-        .flat()
-        .map(({ choice }) => choice);
+      });
+      if (checkClaim) yield* checkClaim;
+      const current = yield* readSettings;
+      const live = yield* registry.listInstances;
+      if (
+        instances.length !== live.length ||
+        instances.some(
+          (instance, index) =>
+            instance !== live[index] ||
+            !Equal.equals(
+              savedRoute(config, instance.instanceId),
+              savedRoute(current, instance.instanceId),
+            ) ||
+            resolveProjectProviderInstanceEnabled(config, projectId, instance.instanceId) !==
+              resolveProjectProviderInstanceEnabled(current, projectId, instance.instanceId),
+        )
+      )
+        return yield* stale();
+      return choices.flat().map(({ choice }) => choice);
     }),
     generate: Effect.fn("FeatureProviders.generate")((request: FeatureProviderDispatch) =>
       gate.execute(request.modelSelection.instanceId, Effect.scoped(dispatch(request))),

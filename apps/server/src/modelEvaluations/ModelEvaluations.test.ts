@@ -63,8 +63,9 @@ const makeLayer = (
   enabled = true,
   published: ReadonlyArray<ServerProvider> = [],
   readProviders: Effect.Effect<ReadonlyArray<ServerProvider>> = Effect.succeed(published),
+  evaluations = ModelEvaluations.layer,
 ) =>
-  ModelEvaluations.layer.pipe(
+  evaluations.pipe(
     Layer.provideMerge(
       EvaluationPlugin.layer.pipe(
         Layer.tap((context) =>
@@ -678,6 +679,49 @@ it.effect(
       });
       assert.deepEqual((yield* service.list({ projectId: otherProject })).records, []);
     }).pipe(Effect.provide(makeLayer((request) => Effect.succeed(verdict(request.packet))))),
+);
+
+it.effect("skips the guidance judge when evaluations are disabled during project lookup", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const evaluations = ModelEvaluations.layer.pipe(
+      Layer.updateService(ProjectStore.ProjectStoreV2, (projects) => ({
+        ...projects,
+        get: (id, options) =>
+          projects.get(id, options).pipe(
+            Effect.tap(() => Deferred.succeed(started, undefined)),
+            Effect.tap(() => Deferred.await(resume)),
+          ),
+      })),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed();
+      const service = yield* ModelEvaluations.ModelEvaluations;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const plugin = yield* EvaluationPlugin.EvaluationPlugin;
+      let summaries = 0;
+      const policy = {
+        ...plugin.current()!,
+        summarize: () => {
+          summaries++;
+          return [];
+        },
+      };
+      plugin.bind(() => policy);
+      const pending = yield* service.guidance(scope).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* settings.updateSettings({ enableModelEvaluations: false });
+      yield* Deferred.succeed(resume, undefined);
+      assert.deepEqual(yield* Fiber.join(pending), []);
+      assert.equal(summaries, 0);
+      yield* settings.updateSettings({ enableModelEvaluations: true });
+      yield* service.guidance(scope);
+      assert.equal(summaries, 1);
+    }).pipe(
+      Effect.provide(makeLayer(() => Effect.die("unused"), true, [], undefined, evaluations)),
+    );
+  }),
 );
 
 it.effect("keeps history when disabled and expires observations after 90 days", () =>

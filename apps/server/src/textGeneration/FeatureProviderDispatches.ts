@@ -1,6 +1,9 @@
 import { PluginGenerationUsageError, type PluginGenerationUsage } from "@t3tools/contracts/plugins";
 import { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
-import { resolvePluginGeneration } from "@t3tools/contracts/settings";
+import {
+  resolvePluginGeneration,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts/settings";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -83,6 +86,7 @@ const refused = (code: "background-off" | "daily-limit") =>
 export type DispatchGate = <E>(
   checks: Effect.Effect<void, E>,
   recheck: Effect.Effect<void, E>,
+  verifyRoute?: (settings: Settings) => Effect.Effect<void, E>,
 ) => Effect.Effect<void, E | FeatureGenerationError>;
 
 export const usageToday = Effect.fn("FeatureProviderDispatches.usageToday")(
@@ -104,12 +108,14 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
 
   /** Gates every call: the host cannot tell a click from a plugin page sending the same command. */
-  const admit = Effect.fn("FeatureProviderDispatches.admit")(function* (pluginId: string) {
+  const admission = Effect.fn("FeatureProviderDispatches.admit")(function* (pluginId: string) {
     const current = yield* settings.getSettings.pipe(Effect.mapError(internal));
     const policy = resolvePluginGeneration(current, pluginId);
     if (current.pausePluginGeneration || !policy.enabled) return yield* refused("background-off");
-    return policy;
+    return { policy, current };
   });
+
+  const admit = (pluginId: string) => admission(pluginId).pipe(Effect.map(({ policy }) => policy));
 
   const listForTask = Effect.fn("FeatureProviderDispatches.listForTask")(function* (
     taskId: string,
@@ -261,15 +267,16 @@ export const make = Effect.gen(function* () {
       const ids = step === undefined ? [id] : [id, answerId];
       let passed = false;
       let notSent = true;
-      const gate: DispatchGate = (checks, recheck) =>
+      const gate: DispatchGate = (checks, recheck, verifyRoute) =>
         checks.pipe(
           Effect.andThen(
             Effect.gen(function* () {
               let day = yield* confirm(ids, claim.pluginId);
               while (true) {
                 yield* recheck;
-                // Last, so a pause saved during any step above still stops the call.
-                yield* admit(claim.pluginId);
+                // Check the route against the very snapshot that authorized the plugin.
+                const { current } = yield* admission(claim.pluginId);
+                if (verifyRoute) yield* verifyRoute(current);
                 if ((yield* startOfToday) === day) return;
                 // Midnight passed during the checks, so the call belongs to the new day's limit.
                 day = yield* confirm(ids, claim.pluginId);

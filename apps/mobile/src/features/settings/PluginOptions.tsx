@@ -38,6 +38,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListInputRow } from "../../components/ui/ListInputRow";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -69,6 +70,7 @@ export function PluginOptions(props: {
     (project) =>
       project.environmentId === environmentId && !project.isScratch && project.archivedAt == null,
   );
+  const locale = useFormattingLocale();
   const tools = plugin.agentTools ?? [];
   const [expanded, setExpanded] = useState(false);
   const [picked, setPicked] = useState<ProjectId | null>(null);
@@ -87,7 +89,8 @@ export function PluginOptions(props: {
           <ListActionRow
             icon={expanded ? "chevron.up" : "chevron.down"}
             label={m(declaredAgentTools)}
-            detail={String(tools.length)}
+            detail={tools.length.toLocaleString(locale)}
+            expanded={expanded}
             onPress={() => setExpanded(!expanded)}
           />
           {expanded

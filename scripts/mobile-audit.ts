@@ -194,7 +194,7 @@ const runCapture = Effect.fn("mobileAudit.capture")(function* (input: {
   );
   for (const finding of capture.findings) {
     yield* Console.log(
-      `  [${finding.kind}] ${finding.role} ${findingTag(finding, capture.pixelDensity, unit)} ${finding.label ? `"${finding.label}"` : "(unnamed)"}`,
+      `  [${finding.kind}] ${finding.role ?? "unmatched"} ${findingTag(finding, capture.pixelDensity, unit)} ${finding.label ? `"${finding.label}"` : (finding.description ?? "(unnamed)")}`,
     );
   }
 });

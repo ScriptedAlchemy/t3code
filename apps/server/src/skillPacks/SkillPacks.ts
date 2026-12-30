@@ -67,6 +67,7 @@ class SkillPackProviderError extends Schema.TaggedError<SkillPackProviderError>(
     prefix: Schema.String,
     reason: Schema.Literals([
       ...ABSENT_REASONS,
+      "changed",
       "incompatible",
       "no-project",
       "timed-out",
@@ -83,6 +84,8 @@ class SkillPackProviderError extends Schema.TaggedError<SkillPackProviderError>(
         return `The ${this.prefix} plugin is still starting. Try again in a moment.`;
       case "not-started":
         return `The ${this.prefix} plugin did not start. Open ${this.prefix} in Settings → Plugins, or restart T3 Code.`;
+      case "changed":
+        return `The ${this.prefix} plugin changed. Try again.`;
       case "incompatible":
         return `The installed ${this.prefix} plugin does not work with this version of T3 Code. Update ${this.prefix} in Settings → Plugins, then restart T3 Code.`;
       case "no-project":
@@ -283,7 +286,11 @@ const make = Effect.fn("SkillPacks.make")(function* () {
       return metadata;
     });
     /** Fills a private directory, then swaps it in for the published pack. */
-    const publish = <E>(fill: (temporary: string) => Effect.Effect<string, E>, marker: string) =>
+    const publish = <E>(
+      fill: (temporary: string) => Effect.Effect<string, E>,
+      marker: string,
+      isOwner: () => boolean,
+    ) =>
       Effect.scoped(
         Effect.gen(function* () {
           const temporary = yield* Effect.acquireRelease(
@@ -298,6 +305,10 @@ const make = Effect.fn("SkillPacks.make")(function* () {
           if (yield* matchesStamp(hash, marker)) return { hash, metadata };
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
+              if (!isOwner())
+                return yield* new SkillPackProviderError({ prefix, reason: "changed" });
+              // Invalidate pending expansions before the shared path can change.
+              cached = undefined;
               yield* fs.rename(packDir, trash).pipe(
                 Effect.catchIf(
                   (error) => error.reason._tag === "NotFound",
@@ -343,11 +354,27 @@ const make = Effect.fn("SkillPacks.make")(function* () {
         const operation = skillPackOperation(plugin);
         if (operation === undefined || generation === undefined)
           return yield* failed("incompatible");
+        const isOwner = () => {
+          const owner = binding.runtime.catalog.find(
+            (entry) => entry.available && entry.skillPack?.prefix === prefix,
+          );
+          return (
+            featureHost.current() === binding &&
+            owner?.pluginId === pluginId &&
+            owner.releaseId === releaseId &&
+            owner.generation === generation
+          );
+        };
+        if (!isOwner()) return yield* failed("changed");
+        const snapshot = (metadata: Effect.Success<ReturnType<typeof readMetadata>>) => ({
+          ...metadata,
+          isCurrent: () => cached?.metadata === metadata && isOwner(),
+        });
         const marker = `${pluginId} ${releaseId}`;
         yield* fs.makeDirectory(directory, { recursive: true });
         const stamp = yield* readStamp;
         if (stamp !== undefined && (yield* readProviderMarker) === marker)
-          return yield* readStampedMetadata(stamp, marker);
+          return snapshot(yield* readStampedMetadata(stamp, marker));
         const project = projectId ?? (yield* binding.anyProject);
         if (project === undefined) return yield* failed("no-project");
         const { hash, metadata } = yield* publish(
@@ -437,9 +464,10 @@ const make = Effect.fn("SkillPacks.make")(function* () {
             }),
           ),
           marker,
+          isOwner,
         );
         cached = { hash, marker, metadata };
-        return metadata;
+        return snapshot(metadata);
       },
       Effect.mapError((cause) =>
         isSkillPackProviderError(cause) || isSkillPackError(cause)
@@ -520,20 +548,20 @@ const make = Effect.fn("SkillPacks.make")(function* () {
       if (binding === undefined) return undefined;
       const plugins = binding.runtime.catalog;
       const packs = yield* activePacks(plugins);
-      const skills = (yield* Effect.forEach(
+      const results = yield* Effect.forEach(
         [...packs],
         ([prefix, plugin]) =>
           readPack(prefix, binding, plugin).pipe(
-            Effect.map((pack) => pack.skills),
             Effect.catch((error) => {
               const ordinary = isSkillPackProviderError(error) && error.reason === "no-project";
               return (
                 ordinary ? Effect.void : Effect.logWarning("Plugin skills are unavailable", error)
-              ).pipe(Effect.as([]));
+              ).pipe(Effect.as(undefined));
             }),
           ),
         { concurrency: 4 },
-      )).flat();
+      );
+      const skills = results.flatMap((pack) => (pack?.isCurrent() ? pack.skills : []));
       return skills.length === 0 ? undefined : skills;
     },
     Effect.catchCause((cause) =>
@@ -584,20 +612,33 @@ const make = Effect.fn("SkillPacks.make")(function* () {
         ),
       );
       const consumed = new Set<string>();
-      const expansions: string[] = [];
+      const expansions: Array<() => string> = [];
       for (const [prefix, { plugin, skillNames }] of requested) {
         const hasModelRoles = plugin.modelRoles !== undefined && plugin.modelRoles.length > 0;
         const expansion = yield* Effect.gen(function* () {
           const pack = yield* readPack(prefix, binding, plugin, input.projectId);
+          const render = (names: readonly string[], format: () => string) => () => {
+            if (!pack.isCurrent()) {
+              const error = new SkillPackProviderError({ prefix, reason: "changed" });
+              return `${prefix} is unavailable: ${error.message}`;
+            }
+            for (const name of names) consumed.add(name);
+            return format();
+          };
           if (skillNames.length === 0)
-            return formatSkillPackLocator({ prefix, packDir: pack.packDir, hasModelRoles });
+            return render([], () =>
+              formatSkillPackLocator({ prefix, packDir: pack.packDir, hasModelRoles }),
+            );
           const names = skillNames.filter((name) =>
             pack.skills.some((skill) => skill.name === name && skill.userInvocable !== false),
           );
           if (names.length === 0) return undefined;
           if (hasModelRoles && input.supportsOrchestrationTools === false) {
-            for (const name of names) consumed.add(name);
-            return `${prefix} is unavailable: this session does not expose T3 orchestration tools. Use a T3-managed session to run this workflow.`;
+            return render(
+              names,
+              () =>
+                `${prefix} is unavailable: this session does not expose T3 orchestration tools. Use a T3-managed session to run this workflow.`,
+            );
           }
           const roles = hasModelRoles
             ? yield* readProviders.pipe(
@@ -620,13 +661,14 @@ const make = Effect.fn("SkillPacks.make")(function* () {
                 ),
               )
             : [];
-          for (const name of names) consumed.add(name);
-          return formatSkillPackBlock({
-            prefix,
-            packDir: pack.packDir,
-            skillNames: names.map((name) => name.slice(prefix.length + 1)),
-            roles,
-          });
+          return render(names, () =>
+            formatSkillPackBlock({
+              prefix,
+              packDir: pack.packDir,
+              skillNames: names.map((name) => name.slice(prefix.length + 1)),
+              roles,
+            }),
+          );
         }).pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
@@ -640,14 +682,15 @@ const make = Effect.fn("SkillPacks.make")(function* () {
                 isSkillPackError(error) || isSkillPackProviderError(error)
                   ? error.message
                   : "Could not read providers.";
-              return `${prefix} is unavailable: ${reason}`;
+              return () => `${prefix} is unavailable: ${reason}`;
             }),
           ),
         );
         if (expansion !== undefined) expansions.push(expansion);
       }
       if (expansions.length === 0) return input;
-      const expansion = expansions.join("\n\n");
+      // A later prefix or provider lookup may have yielded while an earlier pack changed.
+      const expansion = expansions.map((render) => render()).join("\n\n");
       return plan !== undefined && consumed.size > 0
         ? plan.apply(consumed, expansion)
         : { ...input, text: `${input.text.trimEnd()}\n\n${expansion}` };

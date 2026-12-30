@@ -483,6 +483,30 @@ const make = Effect.gen(function* () {
         if (Option.isSome(observer))
           observer.value.record({ pluginId, collectionId, projectId, revision });
       });
+      const readTransaction = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A, E, R>) {
+        const { principal, scope } = yield* FeatureServiceInvocation;
+        const transaction = sql
+          .withTransaction(read)
+          .pipe(NodeSqliteClient.readOnly, Effect.mapError(normalizeError));
+        if (!("taskId" in principal)) return yield* transaction;
+        const access = yield* Effect.serviceOption(ProjectStorageTask);
+        if (
+          Option.isNone(access) ||
+          scope.type === "environment" ||
+          access.value.projectId !== scope.projectId ||
+          access.value.taskId !== principal.taskId ||
+          access.value.commandId !== principal.commandId
+        )
+          return yield* new FeatureProjectStorageError({ reason: "unavailable" });
+        const task = access.value;
+        if (!(yield* task.isCurrent))
+          return yield* new FeatureProjectStorageError({ reason: "stale" });
+        const result = yield* transaction;
+        // A claim lookup inside the read snapshot could still see the previous outbox owner.
+        if (!(yield* task.isCurrent))
+          return yield* new FeatureProjectStorageError({ reason: "stale" });
+        return result;
+      });
       const read = Effect.fn("FeatureProjectStorage.read")(
         function* (collectionId: string, inputKey: string) {
           const key = yield* decodeKey(inputKey).pipe(validateStorageInput);
@@ -505,10 +529,7 @@ const make = Effect.gen(function* () {
           yield* observe(collectionId, projectId, metadata?.revision ?? 0);
           return Object.freeze({ revision: metadata?.revision ?? 0, record });
         },
-        (effect) =>
-          sql
-            .withTransaction(effect)
-            .pipe(NodeSqliteClient.readOnly, Effect.mapError(normalizeError)),
+        (effect) => readTransaction(effect),
       );
       const readPage = Effect.fn("FeatureProjectStorage.readPage")(
         function* <Row, Entry extends { readonly key: string }>(
@@ -580,10 +601,7 @@ const make = Effect.gen(function* () {
                 }),
           });
         },
-        (effect) =>
-          sql
-            .withTransaction(effect)
-            .pipe(NodeSqliteClient.readOnly, Effect.mapError(normalizeError)),
+        (effect) => readTransaction(effect),
       );
       const list = Effect.fn("FeatureProjectStorage.list")(function* (
         collectionId: string,

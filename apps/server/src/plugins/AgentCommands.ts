@@ -81,16 +81,6 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore);
   const active = new Set<InstalledCommands>();
 
-  const write = Effect.fnUntraced(function* (name: string, contents: string, mode: number) {
-    const temporary = yield* fs.makeTempFile({ directory: folder, prefix: "command-" });
-    yield* fs.writeFileString(temporary, contents);
-    yield* fs.chmod(temporary, mode);
-    yield* fs.rename(temporary, path.join(folder, name));
-    yield* Effect.addFinalizer(() =>
-      fs.remove(path.join(folder, name), { force: true }).pipe(Effect.ignore),
-    );
-  });
-
   return AgentCommands.of({
     prepareEnvironment: (environment) =>
       withAgentCommandsFolder(environment, input.selected ? folder : undefined, platform),
@@ -110,21 +100,39 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
     }),
     install: Effect.fn("AgentCommands.install")(function* (installed) {
       yield* fs.makeDirectory(folder, { recursive: true });
+      const scope = yield* Effect.scope;
+      const closed = () => scope.state._tag === "Closed";
+      if (closed()) return;
+      // A launcher already read by a shell must never resolve a later installation's script.
+      const directory = yield* fs.makeTempDirectoryScoped({
+        directory: folder,
+        prefix: ".commands-",
+      });
       for (const [name, source] of Object.entries(installed.commands.programs)) {
-        const script = `${name}.mjs`;
-        const command = [node.command, ...node.args, path.join(folder, script)];
-        yield* write(script, source, 0o644);
-        yield* platform === "win32"
-          ? write(
-              `${name}.cmd`,
-              `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n${command.map(quoteBatch).join(" ")} %*\r\n`,
-              0o644,
-            )
-          : write(
-              name,
-              `#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ${command.map(quoteShell).join(" ")} "$@"\n`,
-              0o755,
-            );
+        const script = path.join(directory, `${name}.mjs`);
+        const command = [node.command, ...node.args, script];
+        const windows = platform === "win32";
+        const filename = windows ? `${name}.cmd` : name;
+        const temporary = path.join(directory, filename);
+        const launcher = path.join(folder, filename);
+        const contents = windows
+          ? `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n${command.map(quoteBatch).join(" ")} %*\r\n`
+          : `#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ${command.map(quoteShell).join(" ")} "$@"\n`;
+        yield* fs.writeFileString(script, source);
+        yield* fs.writeFileString(temporary, contents);
+        yield* fs.chmod(temporary, windows ? 0o644 : 0o755);
+        if (closed()) return;
+        yield* Effect.acquireRelease(
+          fs.rename(temporary, launcher),
+          // Withdraw the script first. A process that already opened it belongs to the agent.
+          () =>
+            fs
+              .remove(script, { force: true })
+              .pipe(
+                Effect.ignore,
+                Effect.andThen(fs.remove(launcher, { force: true }).pipe(Effect.ignore)),
+              ),
+        );
       }
       yield* Effect.acquireRelease(
         Effect.sync(() => active.add(installed)),

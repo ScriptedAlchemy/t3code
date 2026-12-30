@@ -187,7 +187,7 @@ it.effect(
             message: "unsupported",
           }),
         );
-      const instance = makeAcpInstance({
+      let instance = makeAcpInstance({
         listSessions: ({ cwd }) =>
           Effect.succeed({
             sessions:
@@ -373,6 +373,17 @@ it.effect(
           { threadId: pending, workspaceRoot: "/workspace/acp" },
           { threadId: crossProject, workspaceRoot: "/workspace/acp" },
         ]);
+
+        const { acpSessionManagement: _manager, ...withoutManager } = instance;
+        instance = withoutManager;
+        const request = { instanceId: acpInstanceId, projectId: acpProjectId };
+        const deletion = yield* Effect.flip(
+          acpSessions.deleteSession({ ...request, sessionId: "new" }),
+        );
+        assert.strictEqual(deletion.reason, "session_delete_unsupported");
+        const listing = yield* Effect.flip(acpSessions.listSessions(request));
+        assert.strictEqual(listing.reason, "session_list_unsupported");
+        assert.deepEqual(deleted, ["new"]);
       }).pipe(Effect.provide(testLayer));
     }).pipe(Effect.scoped),
 );

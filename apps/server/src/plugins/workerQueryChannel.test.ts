@@ -395,14 +395,36 @@ describe("workerQueryChannel", () => {
 
   it.effect("answers exclusion batches only for the invocation that granted them", () =>
     Effect.gen(function* () {
+      let granted = true;
+      let reads = 0;
       const worker = yield* makeWorker({
-        readFiles: () => Effect.succeed({ state: "unavailable" }),
+        limit: 4096,
+        readFiles: () =>
+          Effect.sync(() => {
+            granted = false;
+            return { state: "rescan" as const };
+          }),
       });
       const query = yield* worker
-        .query("query", null, null, "/repo", undefined, ({ paths }) => {
-          expect(paths).toEqual(["vendor/lib", "other", "missing"]);
-          return Effect.succeed({ state: "ready", decisions: ["excluded", "included", "unknown"] });
-        })
+        .query(
+          "query",
+          null,
+          null,
+          "/repo",
+          undefined,
+          ({ paths }) =>
+            Effect.sync(() => {
+              reads++;
+              expect(paths).toEqual(["vendor/lib", "other", "missing"]);
+              return {
+                state: "ready" as const,
+                decisions: ["excluded", "included", "unknown"] as const,
+              };
+            }),
+          Effect.suspend(() =>
+            granted ? Effect.void : Effect.fail(new FeatureResourceError({ code: "stale" })),
+          ),
+        )
         .pipe(Effect.forkChild);
       const session = yield* worker.started;
       const { id } = yield* worker.takeRequest;
@@ -412,6 +434,11 @@ describe("workerQueryChannel", () => {
         id,
         read: { state: "ready", decisions: ["excluded", "included", "unknown"] },
       });
+      yield* Queue.offer(session.frames, { id, read: { checkoutFiles: {} } });
+      expect(yield* worker.takeRequest).toEqual({ id, read: { state: "unavailable" } });
+      yield* Queue.offer(session.frames, { id, read });
+      expect(yield* worker.takeRequest).toEqual({ id, read: { state: "unavailable" } });
+      expect(reads).toBe(1);
       yield* Queue.offer(session.frames, { id, value: true });
       expect(yield* Fiber.join(query)).toBe(true);
       const next = yield* worker.query("query", null, null).pipe(Effect.forkChild);

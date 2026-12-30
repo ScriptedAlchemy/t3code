@@ -390,7 +390,9 @@ const make = Effect.gen(function* () {
             yield* assertCurrent();
             const choices = yield* providers.models(claim.scope.projectId);
             yield* assertCurrent();
-            return choices;
+            const latest = yield* providers.models(claim.scope.projectId, assertCurrent());
+            if (!open || !isCurrent() || !Equal.equals(choices, latest)) return yield* stale();
+            return latest;
           }),
           generate: Effect.fn("FeatureGeneration.provider.generate")(function* <Output>(
             request: FeatureProviderRequest<Output>,
@@ -426,6 +428,8 @@ const make = Effect.gen(function* () {
               : undefined;
           if (runner === undefined) return yield* unsupported();
           yield* assertCurrent();
+          yield* runner.checkConfig.pipe(Effect.mapError(stale));
+          if (!open || !isCurrent()) return yield* stale();
           return runner.featureInstructions === undefined ? capabilities : withInstructions;
         }),
         generate: Effect.fn("FeatureGeneration.generate")(function* <Output>(
@@ -488,7 +492,11 @@ const make = Effect.gen(function* () {
                     prompt,
                     outputSchema,
                     maxOutputTokens,
-                    beforeDispatch: gate(checks, recheck).pipe(
+                    beforeDispatch: gate(checks, recheck, (settings) =>
+                      open && isCurrent() && runner.matchesConfig(settings)
+                        ? Effect.void
+                        : Effect.fail(stale()),
+                    ).pipe(
                       Effect.mapError((error) =>
                         error._tag === "FeatureGenerationError"
                           ? generationAdmissionError(error)

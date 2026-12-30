@@ -366,6 +366,26 @@ describe("FeatureProjectStorageStore", () => {
         );
       expect(failureReason(stale)).toBe("stale");
       expect(yield* binding.reader.read("memory", "lost")).toEqual({ revision: 1, record: null });
+      for (const read of [
+        binding.reader.read("memory", "first").pipe(Effect.asVoid),
+        binding.reader.list("memory", {}).pipe(Effect.asVoid),
+        binding.reader.scan("memory", {}).pipe(Effect.asVoid),
+      ]) {
+        let live = true;
+        const result = yield* read.pipe(
+          Effect.provideService(ProjectStorage.ProjectStorageTask, {
+            ...task(),
+            isCurrent: Effect.sync(() => live),
+          }),
+          Effect.provideService(ProjectStorage.ProjectStorageObservation, {
+            record: () => {
+              live = false;
+            },
+          }),
+          Effect.result,
+        );
+        expect(failureReason(result)).toBe("stale");
+      }
       const readonly = yield* binding.writer
         .commit("memory", put("read-only", 1, "lost", "forbidden"))
         .pipe(
@@ -405,6 +425,14 @@ describe("FeatureProjectStorageStore", () => {
             { type: "put", key: "c", value: { text: "c" } },
           ],
         });
+        expect(
+          (yield* binding.reader
+            .read("memory", "a")
+            .pipe(
+              Effect.provideService(ProjectStorage.ProjectStorageTask, task(otherProjectId)),
+              Effect.flip,
+            )).reason,
+        ).toBe("unavailable");
         const page = yield* binding.reader.list("memory", { limit: 1 });
         expect(page.records.map((record) => record.key)).toEqual(["a"]);
         expect(page.complete).toBe(false);
@@ -413,7 +441,10 @@ describe("FeatureProjectStorageStore", () => {
         expect(
           yield* binding.reader
             .read("memory", "a")
-            .pipe(Effect.provideService(FeatureServiceInvocation, invocation(otherProjectId))),
+            .pipe(
+              Effect.provideService(FeatureServiceInvocation, invocation(otherProjectId)),
+              Effect.provideService(ProjectStorage.ProjectStorageTask, task(otherProjectId)),
+            ),
         ).toEqual({ revision: 0, record: null });
         expect(
           failureReason(
@@ -421,6 +452,7 @@ describe("FeatureProjectStorageStore", () => {
               .list("memory", { cursor: page.nextCursor! })
               .pipe(
                 Effect.provideService(FeatureServiceInvocation, invocation(otherProjectId)),
+                Effect.provideService(ProjectStorage.ProjectStorageTask, task(otherProjectId)),
                 Effect.result,
               ),
           ),

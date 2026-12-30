@@ -70,11 +70,18 @@ function fixture(release: NativePluginRelease = nativeRelease) {
   };
   const open = rs.fn(() => true);
   const back = rs.fn();
+  const closing = new Set<() => void>();
   const input = {
     entry,
     target,
     registry,
-    services: { container: () => undefined, subscribeClose: () => () => {} },
+    services: {
+      container: () => undefined,
+      subscribeClose: (listener: () => void) => {
+        closing.add(listener);
+        return () => closing.delete(listener);
+      },
+    },
     isCurrent: () => current,
     composer,
     open,
@@ -82,6 +89,7 @@ function fixture(release: NativePluginRelease = nativeRelease) {
   };
   return {
     input,
+    closing,
     current: (value: boolean) => {
       current = value;
     },
@@ -129,7 +137,7 @@ describe("native page controllers", () => {
     input.registry.dispose();
   });
 
-  it.each(["page", "selection", "failure"] as const)(
+  it.each(["page", "removal", "selection", "failure"] as const)(
     "revokes retained callbacks after %s disposal",
     (kind) => {
       const host = fixture();
@@ -142,6 +150,7 @@ describe("native page controllers", () => {
         target: { ...target, pageId: "note" },
       });
       expect(session.controller.insertComposerToken({ kind: "text", text: "First" })).toBe(true);
+      if (kind === "removal") for (const close of host.closing) close();
       if (kind === "page") session.dispose();
       if (kind === "selection") host.current(false);
       if (kind === "failure") host.input.registry.markUnavailable(nativeRelease.pluginId);

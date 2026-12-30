@@ -61,9 +61,24 @@ describe("AgentCommands", () => {
         expect(service.reviewShellCommand?.("tool")).toBe("No.");
         expect(service.reviewShellCommand?.("other")).toBeUndefined();
 
+        const saved = path.join(stateDir, "saved");
+        yield* fs.copyFile(path.join(folder, "tool"), saved);
         yield* Scope.close(scope, Exit.void);
         expect(yield* run()).toBe("own");
         expect(service.reviewShellCommand?.("tool")).toBeUndefined();
+
+        yield* service.install({
+          commands: { programs: { tool: echoScript } },
+          isActive: () => true,
+        });
+        expect(JSON.parse(yield* run(...args))).toEqual({ args, dir: folder });
+        const stale = yield* Effect.promise(() =>
+          exec("/bin/sh", [saved], { env }).then(
+            ({ stdout }) => stdout,
+            (error: NodeChildProcess.ExecFileException) => error.message,
+          ),
+        );
+        expect(stale).toContain("MODULE_NOT_FOUND");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -113,7 +128,12 @@ describe("AgentCommands", () => {
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-commands-" });
       const service = yield* AgentCommands.make({ stateDir, selected: true });
       yield* service.install({ commands: { programs: { tool: "" } }, isActive: () => true });
-      const script = path.join(stateDir, "agent-commands", "tool.mjs");
+      const folder = path.join(stateDir, "agent-commands");
+      const directory = (yield* fs.readDirectory(folder)).find((name) =>
+        name.startsWith(".commands-"),
+      );
+      expect(directory).toBeDefined();
+      const script = path.join(folder, directory!, "tool.mjs");
       expect(yield* fs.readFileString(path.join(stateDir, "agent-commands", "tool.cmd"))).toContain(
         `"C:\\T3 100%%\\t3.exe" "__plugin-node-script" "${script}" %*`,
       );

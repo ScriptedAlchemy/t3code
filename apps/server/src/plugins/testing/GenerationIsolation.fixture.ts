@@ -210,7 +210,7 @@ export const layer = ({
               featureRunner: (id) =>
                 Effect.succeed(
                   id === GENERATOR_ID
-                    ? Object.assign(run, { checkConfig: Effect.void })
+                    ? Object.assign(run, { checkConfig: Effect.void, matchesConfig: () => true })
                     : undefined,
                 ),
             }),
@@ -249,6 +249,7 @@ export const layerTransport = ({
     getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),
   }),
   settings = ENABLED,
+  onSettingsRead = (snapshot) => snapshot,
   source = {},
   sql,
 }: {
@@ -265,6 +266,9 @@ export const layerTransport = ({
   readonly onHttpBody?: (body: string) => void;
   readonly projection?: ProjectionStore.ProjectionStoreV2["Service"];
   readonly secretStore?: Layer.Layer<ServerSecretStore.ServerSecretStore>;
+  readonly onSettingsRead?: (
+    snapshot: Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettings"]>,
+  ) => Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettings"]>;
   readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
   readonly source?: SourceOptions;
   readonly sql?: SqlClient.SqlClient;
@@ -341,6 +345,10 @@ export const layerTransport = ({
         ),
       ),
     ),
+    Layer.updateService(ServerSettings.ServerSettingsService, (service) => ({
+      ...service,
+      getSettings: Effect.map(service.getSettings, onSettingsRead),
+    })),
     Layer.provideMerge(
       ServerSettings.layerTest({
         ...settings,

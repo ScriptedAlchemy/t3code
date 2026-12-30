@@ -3221,6 +3221,58 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("interrupts shared scans before flushing reader caches on shutdown", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const started = yield* Deferred.make<void>();
+      const events: string[] = [];
+      const cleaning = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const closing = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const caller = yield* Effect.forkChild(service.readSummary(WINDOW));
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(caller);
+        assert.deepEqual(events, []);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+          drivers: [],
+          usageDrivers: [
+            {
+              ...ClaudeDriver,
+              usage: {
+                kind: "scan",
+                provider: "claude",
+                scan: () =>
+                  Deferred.succeed(started, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    Effect.ensuring(
+                      Deferred.succeed(cleaning, undefined).pipe(
+                        Effect.andThen(Deferred.await(release)),
+                        Effect.andThen(Effect.sync(() => events.push("cleanup"))),
+                      ),
+                    ),
+                  ),
+                awaitPersisted: () =>
+                  Effect.sync(() => {
+                    events.push("flush");
+                  }),
+              },
+            },
+          ],
+        }),
+        Effect.provide(layerService({ prefix: "usage-shutdown", home, settings })),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(cleaning);
+      assert.deepEqual(events, []);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(closing);
+      assert.deepEqual(events, ["cleanup", "flush"]);
+    }),
+  );
+
   it.effect("does not orphan an in-flight scan when its first caller is interrupted", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;

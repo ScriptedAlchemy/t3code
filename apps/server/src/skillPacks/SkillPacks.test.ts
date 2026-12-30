@@ -80,7 +80,18 @@ it.layer(NodeServices.layer)("SkillPacks", (it) => {
 
   it.effect("serves packs together and updates the first available owner of a prefix", () =>
     Effect.gen(function* () {
-      const fixture = yield* makeFixture();
+      const resolving = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let pause = false;
+      const fixture = yield* makeFixture(
+        [],
+        ServerSettings.layerTest(),
+        Effect.gen(function* () {
+          if (!pause) return;
+          yield* Deferred.succeed(resolving, undefined);
+          yield* Deferred.await(resume);
+        }),
+      );
       const fs = yield* FileSystem.FileSystem;
       const pstack = fixture.plugin.entry!;
       const operations = [
@@ -146,6 +157,11 @@ it.layer(NodeServices.layer)("SkillPacks", (it) => {
         const located = (yield* pack.expandComposer(plain, { createdBy: "user" })).text;
         assert.include(located, `<review>: ${reviewDir}`);
         assert.notInclude(located, "<t3_pstack>");
+        pause = true;
+        const pending = yield* pack
+          .expandComposer(input, { createdBy: "user" })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(resolving);
         fixture.plugin.disable();
         yield* SubscriptionRef.set(fixture.plugin.additional, [duplicate]);
         const changed = yield* Queue.take(updates);
@@ -157,6 +173,14 @@ it.layer(NodeServices.layer)("SkillPacks", (it) => {
           yield* fs.readFileString(`${reviewDir}/.t3-skill-pack-provider`),
           "test/duplicate duplicate-1",
         );
+        yield* Deferred.succeed(resume, undefined);
+        const stale = yield* Fiber.join(pending);
+        assert.include(stale.text, input.text);
+        assert.include(stale.text, "review is unavailable");
+        assert.notInclude(stale.text, reviewDir);
+        assert.notInclude(stale.text, "test/review/architect-runners");
+        const fresh = yield* pack.expandComposer(input, { createdBy: "user" });
+        assert.include(fresh.text, "test/duplicate/architect-runners");
       }).pipe(Effect.provide(Layer.merge(fixture.layer, fixture.settingsLayer)));
     }),
   );

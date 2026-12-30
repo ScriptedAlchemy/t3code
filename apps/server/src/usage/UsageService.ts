@@ -36,6 +36,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -1511,7 +1512,12 @@ export const make = Effect.gen(function* () {
       Effect.asVoid,
     );
   });
-  yield* Effect.addFinalizer(() => awaitPersisted);
+  const scanScope = yield* Scope.make("parallel");
+  // A reader can queue its last write during interruption. Join its cleanup before
+  // flushing, even when the requesting client has already gone away.
+  yield* Effect.addFinalizer(() =>
+    Scope.close(scanScope, Exit.void).pipe(Effect.ensuring(awaitPersisted)),
+  );
 
   /**
    * Reads run concurrently, and the caller stores updates in walk order rather
@@ -2792,17 +2798,16 @@ export const make = Effect.gen(function* () {
         // Register and fork atomically so cancellation cannot leave a Deferred without a scan.
         const created = Deferred.makeUnsafe<UsageSummary, UsageReadError>();
         inflightScans.set(key, created);
-        // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
-        // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, provisional).pipe(
-          Effect.onExit((exit) =>
-            Effect.sync(() => inflightScans.delete(key)).pipe(
-              Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),
-              Effect.andThen(Deferred.done(created, exit)),
-            ),
-          ),
-          Effect.forkDetach,
+        // Shared scans outlive callers, but shutdown interrupts them before flushing readers.
+        const scan = yield* readWindow(input, settings, provisional).pipe(
+          Effect.tap(() => schedulePersist),
+          Effect.forkIn(scanScope),
         );
+        // A scope closed before the scan starts can interrupt it before onExit runs.
+        scan.addObserver((exit) => {
+          inflightScans.delete(key);
+          Deferred.doneUnsafe(created, exit);
+        });
         return created;
       }),
     );

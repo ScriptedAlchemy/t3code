@@ -9,6 +9,7 @@ export function ListActionRow(
   props: ListRowContentProps & {
     readonly tone?: "default" | "danger";
     readonly loading?: boolean;
+    readonly expanded?: boolean;
     readonly onPress: () => void;
   },
 ) {
@@ -19,7 +20,14 @@ export function ListActionRow(
       accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityHint={props.problem ?? props.description}
-      accessibilityState={{ disabled, busy: Boolean(props.loading) }}
+      accessibilityState={{
+        disabled,
+        busy: Boolean(props.loading),
+        ...(props.expanded === undefined ? {} : { expanded: props.expanded }),
+      }}
+      accessibilityValue={
+        props.expanded !== undefined && props.detail ? { text: props.detail } : undefined
+      }
       disabled={disabled}
       onPress={props.onPress}
       android_ripple={{ color: rippleStyle.backgroundColor }}

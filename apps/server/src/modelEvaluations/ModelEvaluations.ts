@@ -396,7 +396,9 @@ const make = Effect.gen(function* () {
                   selection.model === record.modelSelection.model,
               ),
             );
-      return summarize(selected);
+      return yield* settings.withSettingsSnapshot((current) =>
+        Effect.succeed(current.enableModelEvaluations ? summarize(selected) : []),
+      );
     },
     (effect, { projectId }) => effect.pipe(Effect.mapError(mapError(projectId))),
   );

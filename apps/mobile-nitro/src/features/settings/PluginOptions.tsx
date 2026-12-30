@@ -45,7 +45,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState, type ReactNode } from "react";
 import { View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -73,6 +73,7 @@ export function PluginOptions(props: {
     (project) =>
       project.environmentId === environmentId && !project.isScratch && project.archivedAt == null,
   );
+  const locale = useFormattingLocale();
   const tools = plugin.agentTools ?? [];
   const [expanded, setExpanded] = useState(false);
   const [picked, setPicked] = useState<ProjectId | null>(null);
@@ -112,7 +113,8 @@ export function PluginOptions(props: {
           <GroupedRow
             icon={expanded ? "chevron.up" : "chevron.down"}
             title={m(declaredAgentTools)}
-            detail={String(tools.length)}
+            detail={tools.length.toLocaleString(locale)}
+            accessibilityActionLabel={expanded ? m(msg("Show less")) : m(msg("Show more"))}
             onPress={() => setExpanded(!expanded)}
           />
           {expanded

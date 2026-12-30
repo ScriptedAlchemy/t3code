@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
@@ -10,10 +12,13 @@ import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import { CursorDriver } from "@t3tools/provider-cursor/server";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { BUILT_IN_DRIVERS, BUILT_IN_USAGE_DRIVERS } from "../provider/builtInDrivers.ts";
+import * as ServerConfig from "../config.ts";
+import * as ProviderPluginSettings from "./ProviderPluginSettings.ts";
 import { loadProviderPlugins } from "./providerPlugins.ts";
 
 const fixtureKind = ProviderDriverKind.make("fixtureProvider");
@@ -62,6 +67,52 @@ const remote = (
 });
 
 describe("provider plugin loading", () => {
+  it.effect("validates the entire settings import before saving and preserves saved rows", () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const load = (reject: boolean) =>
+        ProviderPluginSettings.make(
+          "example/provider",
+          [
+            {
+              type: "list",
+              key: "accounts",
+              label: "Accounts",
+              displayNameField: "name",
+              fields: [
+                { type: "text", key: "name", label: "Name" },
+                { type: "secret", key: "key", label: "Key" },
+              ],
+            },
+          ],
+          {
+            importRows: () =>
+              Effect.succeed([
+                { id: "one", values: { name: "First", key: "valid" } },
+                { id: "two", values: { name: "Second", key: "retired" } },
+              ]),
+            validate: ({ row }) =>
+              reject && row?.key === "retired" ? "Invalid key retired" : undefined,
+          },
+          stateDir,
+        );
+      const rejected = yield* load(true);
+      expect(rejected.choices).toEqual([]);
+      expect(rejected.read().fields[0]?.description).toContain("hidden");
+      const accepted = yield* load(false);
+      expect(accepted.choices.map(({ id }) => id)).toEqual(["one", "two"]);
+      const restored = yield* load(true);
+      expect(restored.choices).toEqual(accepted.choices);
+      expect((yield* restored.resolve("two")).row?.key).toBe("retired");
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "provider-import-" }).pipe(
+          Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "adds a new provider through its declared contribution and preserves built-in order",
     () =>

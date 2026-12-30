@@ -158,6 +158,7 @@ const make = Effect.gen(function* () {
 
   const sessionManager = Effect.fn("AcpRegistrySessions.sessionManager")(function* (
     instanceId: ProviderInstanceId,
+    operation: "list" | "delete" = "list",
   ) {
     const instance = yield* providerInstances.getInstance(instanceId);
     if (instance === undefined) {
@@ -168,7 +169,7 @@ const make = Effect.gen(function* () {
     }
     if (instance.acpSessionManagement === undefined) {
       return yield* new AcpRegistryOperationError({
-        reason: "session_list_unsupported",
+        reason: operation === "delete" ? "session_delete_unsupported" : "session_list_unsupported",
         message: `Provider instance ${instanceId} does not expose ACP session management.`,
       });
     }
@@ -364,7 +365,7 @@ const make = Effect.gen(function* () {
     input: AcpRegistryDeleteSessionInput,
   ) {
     const targetProject = yield* project(input.projectId);
-    const { instance, manager } = yield* sessionManager(input.instanceId);
+    const { instance, manager } = yield* sessionManager(input.instanceId, "delete");
     const snapshot = yield* instance.snapshot.getSnapshot;
     if (snapshot.nativeSessions?.canDelete !== true) {
       return yield* new AcpRegistryOperationError({

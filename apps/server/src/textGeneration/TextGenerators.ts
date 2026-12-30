@@ -3,6 +3,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type ListTextGeneratorModelsInput,
   type ListTextGeneratorModelsResult,
+  type ServerSettings as Settings,
   type TextGeneratorConfig,
   type TextGeneratorModel,
   TextGeneratorError,
@@ -31,6 +32,7 @@ import {
  * with. */
 export type FeatureRunner = TextGenerationOperations.Runner<"generateFeature"> & {
   readonly featureInstructions?: string;
+  readonly matchesConfig: (settings: Settings) => boolean;
   /** Fails once the generator's saved configuration differs. Check it in `beforeDispatch`. */
   readonly checkConfig: Effect.Effect<void, TextGenerationError>;
 };
@@ -167,6 +169,8 @@ export const make = Effect.gen(function* () {
     );
     return Object.assign(runnerFor(config), {
       checkConfig,
+      matchesConfig: (settings: Settings) =>
+        Equal.equals(textGeneratorForSelection(settings, id), config),
       ...(config.featureInstructions !== undefined && {
         featureInstructions: config.featureInstructions,
       }),

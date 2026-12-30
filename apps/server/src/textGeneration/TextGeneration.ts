@@ -57,7 +57,7 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
   operation: TextGenerationOperation,
   instanceId: ProviderInstanceId,
-): Effect.fn.Return<ProviderInstance["textGeneration"], TextGenerationError> {
+): Effect.fn.Return<ProviderInstance, TextGenerationError> {
   const instance = yield* registry.getInstance(instanceId);
   if (!instance) {
     return yield* new TextGenerationError({
@@ -88,7 +88,7 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
       });
     }
   }
-  return instance.textGeneration;
+  return instance;
 });
 
 /** @public */
@@ -105,14 +105,27 @@ export const make = Effect.gen(function* () {
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
+      linkedContext: string | undefined,
     ) => Effect.Effect<A, TextGenerationError>,
+    prepareLinks: Effect.Effect<string | undefined> = Effect.undefined,
   ) {
+    const readSettings = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation,
+            detail: "Could not read text generation provider settings.",
+            cause,
+          }),
+      ),
+    );
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
         selection,
+        yield* prepareLinks,
       );
     }
     const instances = yield* registry.listInstances;
@@ -141,16 +154,7 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
-      );
+      const settings = yield* readSettings;
       if (
         readProviderPreparationSelection(
           settings.providerInstances[selection.instanceId]?.environment,
@@ -205,9 +209,25 @@ export const make = Effect.gen(function* () {
     }
     return yield* installationGate.execute(
       selection.instanceId,
-      resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
-      ),
+      Effect.gen(function* () {
+        const linkedContext = yield* prepareLinks;
+        const { instanceId } = selection;
+        const instance = yield* resolveInstance(registry, operation, instanceId);
+        const snapshot = yield* instance.snapshot.getSnapshot;
+        const settings = yield* readSettings;
+        if (
+          !instance.enabled ||
+          !snapshot.enabled ||
+          !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) ||
+          (yield* registry.getInstance(instanceId)) !== instance
+        ) {
+          return yield* new TextGenerationError({
+            operation,
+            detail: `Provider '${instanceId}' is no longer available for text generation.`,
+          });
+        }
+        return yield* invoke(instance.textGeneration, selection, linkedContext);
+      }),
     );
   });
   return TextGeneration.of({
@@ -221,11 +241,11 @@ export const make = Effect.gen(function* () {
       const textGenerator = yield* textGenerators.runner(input.modelSelection.instanceId);
       const judge =
         textGenerator === undefined
-          ? yield* resolveInstance(
+          ? (yield* resolveInstance(
               registry,
               "generateModelEvaluation",
               input.modelSelection.instanceId,
-            )
+            )).textGeneration
           : TextGenerationOperations.fromRunner("TextGenerator", textGenerator, {
               supportsInvestigation: false,
               supportsBlindEvaluation: true,
@@ -293,22 +313,16 @@ export const make = Effect.gen(function* () {
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
-        (textGeneration, modelSelection) =>
-          Effect.gen(function* () {
-            const linkedContext =
-              input.linkedContext ??
-              (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
-                Effect.provideService(
-                  SourceControlProviderRegistry.SourceControlProviderRegistry,
-                  sourceControl,
-                ),
-              ));
-            return yield* textGeneration.generateThreadTitle({
-              ...input,
-              linkedContext,
-              modelSelection,
-            });
-          }),
+        (service, modelSelection, linkedContext) =>
+          service.generateThreadTitle({ ...input, linkedContext, modelSelection }),
+        input.linkedContext !== undefined
+          ? Effect.succeed(input.linkedContext)
+          : ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
+              Effect.provideService(
+                SourceControlProviderRegistry.SourceControlProviderRegistry,
+                sourceControl,
+              ),
+            ),
       );
     }),
   });

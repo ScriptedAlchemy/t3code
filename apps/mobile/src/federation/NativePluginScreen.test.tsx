@@ -29,7 +29,7 @@ rs.mock("@react-navigation/native", () => {
     NavigationContext: Context,
     StackActions: { replace: () => ({}) },
     useNavigation: () => use(Context),
-    useRoute: () => ({ name: "NativePluginPage" }),
+    useRoute: () => ({ name: "NativePluginPage", key: (use(Context) as { key: string }).key }),
   };
 });
 rs.mock("react-native", () => ({
@@ -179,14 +179,17 @@ async function mount() {
 
   const container = document.createElement("div");
   const root = createRoot(container);
-  const closing = new Map<string, Set<() => void>>();
+  const removed = new Set<string>();
+  const closing = new Map<string, Set<(event: { defaultPrevented: boolean }) => void>>();
   const navigationFor = (key: string) => ({
+    key,
+    getState: () => ({ routes: removed.has(key) ? [] : [{ key }] }),
     canGoBack: () => true,
     goBack: () => {},
     dispatch: () => {},
-    addListener: (event: string, listener: () => void) => {
+    addListener: (event: string, listener: (event: { defaultPrevented: boolean }) => void) => {
       if (event !== "beforeRemove") return () => {};
-      const listeners = closing.get(key) ?? new Set();
+      const listeners = closing.get(key) ?? new Set<typeof listener>();
       closing.set(key, listeners.add(listener));
       return () => listeners.delete(listener);
     },
@@ -213,11 +216,26 @@ async function mount() {
     show,
     text: () => [...container.querySelectorAll("p")].map(({ textContent }) => textContent),
     call: (pageId: string, value: string) => controllers.get(pageId)!.service("echo", echo, value),
-    beforeRemove: (key: string) => {
-      for (const listener of closing.get(key) ?? []) listener();
+    controllers,
+    beforeRemove: (key: string, prevented = false) => {
+      const event = { defaultPrevented: false };
+      for (const listener of closing.get(key) ?? []) listener(event);
+      if (prevented) event.defaultPrevented = true;
+      else removed.add(key);
     },
   };
 }
+
+it("keeps the original page usable when a later listener prevents removal", async () => {
+  const { show, controllers, beforeRemove, call } = await mount();
+  await show({ closing: routeTo("closing") });
+  const controller = controllers.get("closing")!;
+  beforeRemove("closing", true);
+  expect(controller.openPage("sibling")).toBe(false);
+  await Promise.resolve();
+  expect(controller.openPage("sibling")).toBe(true);
+  expect(await call("closing", "again")).toEqual({ ok: true, value: "again" });
+});
 
 it.each(["beforeRemove", "unmount"] as const)(
   "cancels only the closing page's pending service call on %s",

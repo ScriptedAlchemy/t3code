@@ -10,6 +10,8 @@ import {
   type NativePageTarget,
 } from "@t3tools/plugin-api/native-release";
 
+export type SubscribePageClose = (listener: (wasPrevented?: () => boolean) => void) => () => void;
+
 export function createNativePageSession(input: {
   readonly entry: NativePageEntry;
   readonly target: NativePageTarget;
@@ -26,7 +28,7 @@ export function createNativePageSession(input: {
   readonly services: {
     readonly container: () => ClientServiceContainer | undefined;
     /** Fires when the route starts closing, before its screen unmounts. */
-    readonly subscribeClose: (listener: () => void) => () => void;
+    readonly subscribeClose: SubscribePageClose;
   };
   readonly isCurrent: () => boolean;
   readonly open: (entry: NativePageEntry, target: NativePageTarget) => boolean;
@@ -53,8 +55,10 @@ export function createNativePageSession(input: {
   // Only a page declared for the composer may ever hold a draft lease, however it was reached.
   const composerAllowed = entry.declaration.locations.includes("composer");
   let disposed = false;
+  let closing = false;
   Object.freeze(scope);
-  const active = () => !disposed && input.isCurrent() && registry.getSnapshot().includes(entry);
+  const current = () => !disposed && input.isCurrent() && registry.getSnapshot().includes(entry);
+  const active = () => !closing && current();
   const serverRead = entry.release.requiredCapabilities.includes(NATIVE_SERVER_READ_CAPABILITY)
     ? input.bindServerRead?.(scope, entry.release, active)
     : undefined;
@@ -73,10 +77,21 @@ export function createNativePageSession(input: {
   const unsubscribe =
     serverRead || services
       ? registry.subscribe(() => {
-          if (!active()) closeBridges();
+          if (!current()) closeBridges();
         })
       : undefined;
-  const unsubscribeClose = services && input.services.subscribeClose(services.dispose);
+  const unsubscribeClose = input.services.subscribeClose((wasPrevented) => {
+    if (closing || disposed) return;
+    closing = true;
+    // Later listeners can veto this action. Block dispatch now, but keep the original
+    // draft lease and bridges if the navigator retains this route.
+    if (!wasPrevented) return closeBridges();
+    queueMicrotask(() => {
+      if (disposed) return;
+      if (wasPrevented()) closing = false;
+      else closeBridges();
+    });
+  });
   const controller: NativePageController = {
     readServer: (operation, args, options) => {
       if (!active() || options?.signal?.aborted)
@@ -118,7 +133,7 @@ export function createNativePageSession(input: {
       } catch {
         return false;
       }
-      return input.open(next, target);
+      return active() && input.open(next, target);
     },
     insertComposerToken: (token) =>
       composerAllowed &&
@@ -126,21 +141,17 @@ export function createNativePageSession(input: {
       (input.composer?.canInsert ?? false) &&
       (input.composer?.insert(token) ?? false),
     back: () => {
-      if (active()) {
-        closeBridges();
-        input.back();
-      }
+      if (active()) input.back();
     },
   };
   return {
     controller,
     parameters,
-    closeServerRead: () => serverRead?.dispose(),
     dispose() {
       if (disposed) return;
       disposed = true;
       unsubscribe?.();
-      unsubscribeClose?.();
+      unsubscribeClose();
       closeBridges();
       input.composer?.dispose();
     },

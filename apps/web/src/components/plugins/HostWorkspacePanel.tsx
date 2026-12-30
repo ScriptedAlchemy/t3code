@@ -655,7 +655,7 @@ function WorkspacePanelInstance(props: {
           ) === true
         );
       case "url":
-        return isWebUrl(resource.url);
+        return isCurrent() && isWebUrl(resource.url);
       case "pull-request":
         return (
           appAtomRegistry.get(

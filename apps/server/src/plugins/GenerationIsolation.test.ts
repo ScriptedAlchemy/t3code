@@ -573,6 +573,38 @@ const bindTransport = Effect.fn("test.bindTransport")(function* (
   return { generation, rows: providers.listDispatches(claim.taskId, claim.commandId) };
 });
 
+it.effect.each(["native", "configured"] as const)(
+  "%s withholds a lookup replaced during the task check",
+  (route) => {
+    let changed = false;
+    return Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      let checks = 0;
+      const generation = yield* port.forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Effect.sync(() => {
+          if (++checks === 2) changed = true;
+          return true;
+        }),
+      });
+      const failure =
+        route === "native"
+          ? yield* Effect.flip(generation.provider!.models)
+          : yield* Effect.flip(generation.capabilities(request.modelSelection));
+      assert.strictEqual(failure.code, "stale");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          account: Effect.sync(() => (changed ? "other@example.invalid" : "first@example.invalid")),
+          onSettingsRead: (snapshot) => (changed ? { ...snapshot, textGenerators: {} } : snapshot),
+        }),
+      ),
+    );
+  },
+);
+
 it.effect.each(["local", "inherited", "side-chat parent", "unrelated"] as const)(
   "checks %s history at HTTP dispatch when a message changes within one millisecond",
   (source) =>
@@ -1562,6 +1594,53 @@ const duringConfirm = (sql: SqlClient.SqlClient, change: Effect.Effect<void>) =>
         : statement;
     },
   });
+
+it.effect.each(["native", "configured"] as const)(
+  "%s rejects replacement during the last plugin policy read",
+  (route) =>
+    Effect.gen(function* () {
+      let confirmed = false;
+      let rechecked = false;
+      let replaced = false;
+      const sql = duringConfirm(
+        yield* (yield* makeScratchLedgerDatabase).open,
+        Effect.sync(() => {
+          confirmed = true;
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const { generation } = yield* bindTransport();
+        const [modelSelection] = yield* generation.provider!.models;
+        assert.isDefined(modelSelection);
+        const failure = yield* Effect.flip(
+          route === "native"
+            ? generation.provider!.generate({ ...providerRequest, modelSelection })
+            : generation.generate(request),
+        );
+        assert.isTrue(replaced);
+        assert.isTrue(failure.notSent);
+        assert.strictEqual(failure.code, route === "native" ? "unavailable" : "stale");
+        assert.isEmpty((yield* usageToday(sql)).plugins);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerTransport({
+            sql,
+            replaced: () => replaced,
+            native: ({ beforeDispatch }) =>
+              beforeDispatch.pipe(Effect.andThen(Effect.die("Unexpected send"))),
+            onSettingsRead: (snapshot) => {
+              if (!confirmed) return snapshot;
+              // The route reads its configuration first, then the ledger reads plugin policy.
+              if (rechecked) replaced = true;
+              rechecked = true;
+              return replaced ? { ...snapshot, textGenerators: {} } : snapshot;
+            },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
 
 it.effect.each(
   (["native", "configured"] as const).flatMap((route) =>
