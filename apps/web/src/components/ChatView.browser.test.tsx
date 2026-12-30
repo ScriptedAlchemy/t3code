@@ -2563,8 +2563,9 @@ it("a failed message is offered beside a new draft only once the server was aske
   await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   draft.store.setPrompt(draft.threadRef, "Next draft");
   await rejectPendingCommand("Not now.");
-  await expect.element(page.getByText("Message not sent")).toBeVisible();
-  await expect.element(page.getByText(OFFERED_IF_MISSING)).toBeVisible();
+  const notice = page.getByRole("dialog").filter({ hasText: OFFERED_IF_MISSING });
+  await expect.element(notice.getByText("Message not sent")).toBeVisible();
+  await expect.element(notice.getByText(OFFERED_IF_MISSING)).toBeVisible();
   // It may have arrived. Offered now, the user would send it a second time.
   expect(savedSends(draft.threadRef)).toMatchObject([{ status: "unconfirmed" }]);
   await expect.element(otherVersion).not.toBeAttached();
