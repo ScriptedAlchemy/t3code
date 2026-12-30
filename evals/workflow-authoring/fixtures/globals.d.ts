@@ -1,5 +1,5 @@
 // What the server hands a workflow file as globals, for the fixtures here to be type-checked.
-import type * as api from "../../../apps/server/src/workflows/api.ts";
+import type { api } from "../../../apps/server/src/workflows/api.ts";
 
 declare global {
   const T3: Omit<typeof api, "Duration" | "Effect" | "Option" | "Schedule" | "Schema">;
