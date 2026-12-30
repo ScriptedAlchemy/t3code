@@ -376,13 +376,15 @@ The artifacts directory holds the public state compared at each stage, screensho
 
 ## Composer UI composition
 
-Web and desktop builds can load optional composer plugins independently of provider selection. The staging script downloads published builds of Composer layout, Draft action and Follow from [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins). It verifies each plugin lock and the files it lists before staging the browser files. When changing the host API or React version, test compatible builds and update the pins and [test selections](../../apps/web/test/uiReleases.ts) together.
+Web and desktop builds can load optional composer plugins independently of provider selection. The staging script builds the Composer layout and Draft action demos from [plugins/](../../plugins/). It downloads the published build of Follow from [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) and verifies its lock and files before staging them. When changing the host API or React version, test a compatible Follow build and update its pin and [test release](../../apps/web/test/uiReleases.ts) together.
 
 ```sh
 node scripts/stage-composer-federation.ts
 export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
 pnpm run dev --home-dir /tmp/t3-composer-plugin-pilot
 ```
+
+To work offline, pass `--demos-only` to the staging script. It builds the two demos and leaves any staged copy of Follow alone.
 
 Use a fresh temporary home. The selection enables the layout's `frame` decorator and `compact` replacement, plus a toolbar action and a validator from a second plugin. Choose **Insert fixture draft** in an editable composer. Add `[fixture-block]` to reject a send, then remove it to allow the message. Add `[fixture-crash]` to trigger a render failure in the decorator. The editor, attachments, send controls, toolbar action and validator stay available.
 
@@ -433,16 +435,16 @@ Commands named by full path, scripts that replace `PATH` and agents on other mac
 
 The feature installer also accepts one browser-only release. The [PR Lens instructions](https://scriptedalchemy.github.io/t3-plugins/) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
 
-Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. To use an installed footer replacement, run `t3 plugins feature footer t3/composer-layout/compact`, or turn it on from the plugin's page in **Settings → Plugins**, then restart and reload. `t3 plugins feature footer default` restores the built-in footer. The editor is a separate choice, and a custom build's explicit `selectedReplacement` takes precedence.
+Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. To use an installed footer replacement, run `t3 plugins feature footer <plugin-id>/<replacement-id>`, or turn it on from the plugin's page in **Settings → Plugins**, then restart and reload. `t3 plugins feature footer default` restores the built-in footer. The editor is a separate choice, and a custom build's explicit `selectedReplacement` takes precedence.
 
 Before downgrading to a host without footer selection, run `t3 plugins feature footer default` on the newer host. Older hosts reject the saved footer field even when its plugin is disabled. Resetting the footer keeps the selected editor. The previous selection still contains the footer, so avoid `t3 plugins feature rollback` on the older host until another feature change replaces that selection.
 
 ### Choose an installed editor
 
-An installed plugin can offer a plain-text editor. Installing it leaves the built-in editor in place. Install **Composer layout** from **Settings → Plugins** on the host or follow the [published instructions](https://scriptedalchemy.github.io/t3-plugins/). Select its editor against the same T3 home.
+An installed plugin can offer a plain-text editor. Installing it leaves the built-in editor in place. The [Composer layout demo](../../plugins/composer-layout/src/client.tsx) shows how to write one. After installing such a plugin, select its editor against the same T3 home.
 
 ```sh
-t3 plugins feature editor t3/composer-layout/plain-editor
+t3 plugins feature editor <plugin-id>/<editor-id>
 ```
 
 Restart the server and reload the page, or quit and reopen desktop. Use **Send** to submit from the plain-text editor. Run `t3 plugins feature editor default` and restart to restore the built-in editor. A custom build's explicit `selectedEditor` takes precedence.

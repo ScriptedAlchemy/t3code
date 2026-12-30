@@ -10,6 +10,7 @@ infra/*/dist
 .astro
 packages/*/dist
 examples/*/dist
+plugins/dist
 .env
 .env.local
 build/

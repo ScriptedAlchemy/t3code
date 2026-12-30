@@ -1,0 +1,21 @@
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import reactPackageJson from "react/package.json" with { type: "json" };
+
+import { composerLayoutIdentity } from "./identity.ts";
+
+export const composerLayoutRelease = {
+  format: 1,
+  ...composerLayoutIdentity,
+  reactVersion: reactPackageJson.version,
+  contributions: [
+    { localId: "plain-editor", kind: "composer.editor", order: 0 },
+    { localId: "frame", kind: "decorator", order: 10 },
+    {
+      localId: "compact",
+      kind: "replacement",
+      order: 0,
+      slots: ["controls", "toolbar"],
+    },
+  ],
+  artifacts: { web: { entry: "/federation/composer-layout/mf-manifest.json", expose: "./ui" } },
+} as const satisfies UiPluginRelease;

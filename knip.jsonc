@@ -273,6 +273,11 @@
       "entry": ["rstack.config.ts", "src/federation/{client,server}.ts!"],
       "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
     },
+    "plugins": {
+      "includeEntryExports": true,
+      "entry": ["*/src/client.tsx!"],
+      "ignoreIssues": { "*/src/client.tsx": ["exports"] },
+    },
     "examples/plugin-browser-action": {
       "includeEntryExports": true,
       "entry": ["src/client.tsx!"],
