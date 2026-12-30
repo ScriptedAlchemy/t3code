@@ -138,7 +138,7 @@ const reportFeatureUsage = Effect.fn("TextGenerator.reportFeatureUsage")(functio
   );
 });
 
-// Node may replay a byte body on HTTP 421. Stream it once and check after client middleware.
+// Apply the live check after client middleware, even if a client tries to retry.
 const featureFetch = (
   upstream: typeof globalThis.fetch,
   { isDispatchCurrent }: FeatureDispatch,
@@ -149,11 +149,9 @@ const featureFetch = (
     attempted = true;
     const once: RequestInit & { readonly duplex: "half" } = {
       ...init,
-      body: new Response(init.body).body,
+      body: TextGenerationOperations.featureRequestBody(init.body, init.signal, isDispatchCurrent),
       duplex: "half",
     };
-    if (once.signal?.aborted || isDispatchCurrent?.() === false)
-      throw new Error("The feature request is no longer current.");
     return upstream(url, once);
   };
 };

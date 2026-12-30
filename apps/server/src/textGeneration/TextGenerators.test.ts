@@ -177,6 +177,18 @@ it.effect("checks a feature after HTTP middleware and immediately before fetch",
     prepared = false;
     expect(yield* generate()).toEqual({ title: "ok" });
     expect(upstream).toHaveBeenCalledTimes(1);
+
+    let released = false;
+    upstream.mockImplementationOnce(async (_url, init) => {
+      current = false;
+      await new Response(init?.body).text();
+      released = true;
+      return Response.json({ content: [{ type: "text", text: '{"title":"ok"}' }] });
+    });
+    const result = yield* generate().pipe(Effect.result);
+    expect(released).toBe(false);
+    expect(Result.isFailure(result)).toBe(true);
+    expect(upstream).toHaveBeenCalledTimes(2);
   }),
 );
 

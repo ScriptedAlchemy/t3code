@@ -228,6 +228,24 @@ it.live("rejects withdrawal during asynchronous SDK request preparation", () =>
   }).pipe(Effect.scoped),
 );
 
+it.live("withholds the prompt when the route changes after fetch starts", () =>
+  Effect.gen(function* () {
+    const { baseURL, received } = yield* startGateway((response) =>
+      response.writeHead(200, sse).end(reply()),
+    );
+    let current = true;
+    const result = yield* generate(baseURL, Effect.void, "route", () => {
+      queueMicrotask(() => {
+        current = false;
+      });
+      return current;
+    }).pipe(Effect.option);
+    expect(current).toBe(false);
+    expect(received).toHaveLength(0);
+    expect(result._tag).toBe("None");
+  }).pipe(Effect.scoped),
+);
+
 it.live("sends nothing when the host's last check fails", () =>
   Effect.gen(function* () {
     const { baseURL, received } = yield* startGateway((response) => response.end());

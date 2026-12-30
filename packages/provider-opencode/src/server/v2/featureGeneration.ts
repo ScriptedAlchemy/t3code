@@ -28,7 +28,6 @@ const failure = (detail: string, kind?: TextGenerationError["kind"]) =>
     ...(kind === undefined ? {} : { kind }),
   });
 
-// Node can resend a byte body after HTTP 421. A stream cannot be replayed.
 const makeSingleSendFetch = (
   url: string,
   model: string,
@@ -47,13 +46,11 @@ const makeSingleSendFetch = (
     const once: RequestInit & { readonly duplex: "half" } = {
       method: "POST",
       headers,
-      body: new Response(text).body,
+      body: TextGenerationOperations.featureRequestBody(text, request.signal, isDispatchCurrent),
       duplex: "half",
       redirect: "error",
       signal: request.signal,
     };
-    if (request.signal.aborted || isDispatchCurrent?.() === false)
-      throw new Error("The feature request is no longer current.");
     // oxlint-disable-next-line effecttsgo/global-fetch -- the SDK takes a fetch, and this is the one it sends with
     return globalThis.fetch(url, once);
   };

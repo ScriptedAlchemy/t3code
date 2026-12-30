@@ -39,6 +39,30 @@ const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
 
 export type Operation = TextGenerationOperation | "generateFeature";
 
+// A one-shot stream prevents HTTP 421 replay. Fetch may wait for a connection before
+// reading it, so check again when the reader actually requests the prompt bytes.
+export function featureRequestBody(
+  body: BodyInit,
+  signal: AbortSignal | null | undefined,
+  isDispatchCurrent: (() => boolean) | undefined,
+) {
+  const check = () => {
+    if (signal?.aborted || isDispatchCurrent?.() === false)
+      throw new Error("The feature request is no longer current.");
+  };
+  const stream = new Response(body).body;
+  if (!stream) throw new Error("Expected a feature request body.");
+  check();
+  return stream.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        check();
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+}
+
 /** Each report replaces this invocation's usage snapshot, including on cancellation. */
 export const ReportUsage = Context.Reference<
   (usage: TurnTokenUsage) => Effect.Effect<void, TextGenerationError>
