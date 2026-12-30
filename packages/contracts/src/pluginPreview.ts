@@ -100,6 +100,8 @@ export const NativePreviewFailure = Schema.Literals([
   "peekaboo-not-installed",
   "peekaboo-incompatible",
   "peekaboo-bridge-unavailable",
+  "screen-locked",
+  "capture-failed",
   "background-click-refused",
   "input-dispatched-unverified",
   "input-timeout",
