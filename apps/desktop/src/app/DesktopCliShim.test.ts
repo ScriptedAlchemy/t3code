@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "@rstest/core";
 
+import { linuxProcessIdentity } from "../backend/LinuxProcessIdentity.ts";
 import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
 
 const directories: Array<string> = [];
@@ -68,6 +69,8 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
 };
 
 const isAlive = (pid: number) => {
+  // kill(pid, 0) still succeeds for an exited runtime until its new parent reaps it.
+  if (NodeFS.existsSync("/proc/self/stat")) return linuxProcessIdentity.read(pid) !== undefined;
   try {
     process.kill(pid, 0);
     return true;
@@ -128,6 +131,7 @@ describe("renderCliShim", () => {
       for (const name of ["wrapper.pid", "runtime.pid"]) {
         pids.push(Number(NodeFS.readFileSync(NodePath.join(root, name), "utf8")));
       }
+      expect(isAlive(process.pid)).toBe(true);
       expect(pids.filter(isAlive)).toEqual([]);
       expect(NodeFS.existsSync(image)).toBe(false);
     } finally {
