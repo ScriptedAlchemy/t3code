@@ -499,6 +499,10 @@ it.live("queries a linked worktree by an opaque id and discloses no path", () =>
     const verify = worker.mock.calls[0]?.[6];
     assert.isDefined(verify);
     expect(yield* verify).toBeUndefined();
+    const wrongCheckout = makeWorktreeQueries(() => Effect.succeed({ checkoutPath: trackedRoot }));
+    assertServiceUnavailable(
+      yield* Effect.flip(wrongCheckout.queryProjectWorktree(workerId, resourceId, request, id)),
+    );
     // An absent id would otherwise list everything and select the first worktree.
     for (const wrong of [
       worktreeRoot,
