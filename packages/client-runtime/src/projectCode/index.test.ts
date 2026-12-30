@@ -68,6 +68,7 @@ const setup = Effect.fn("TestProjectCode.setup")(function* (
   projectCode = true,
   queryFailure?: ProjectCodeError,
   generation?: () => number,
+  states: Array<"indexing" | "partial"> = [],
 ) {
   const requests: ProjectCodeQueryInput[] = [];
   const historyRequests: ProjectFileHistoryInput[] = [];
@@ -89,8 +90,10 @@ const setup = Effect.fn("TestProjectCode.setup")(function* (
       [WS_METHODS.projectCodeQuery]: (request: ProjectCodeQueryInput) =>
         Effect.sync(() => {
           requests.push(request);
+          const state = states.shift();
           return {
             operation: request.query.operation,
+            ...(state && { index: { state, generation: requests.length } }),
             ...(generation && { index: { generation: generation() } }),
           };
         }).pipe(
@@ -201,6 +204,68 @@ describe("project code atoms", () => {
         });
         expect(allowed).toEqual({ operation: "symbols" });
         expect(requests).toEqual([input]);
+      }),
+    ),
+  );
+
+  it.effect("shows what a search found while the checkout is still being read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { atoms, registry, requests } = yield* setup(true, undefined, undefined, [
+          "indexing",
+          "indexing",
+          "partial",
+        ]);
+        registry.set(
+          sessions(target.environmentId),
+          AsyncResult.success(session([AuthFilesystemReadScope])),
+        );
+        const search = atoms.query({
+          environmentId: target.environmentId,
+          input: { projectId: input.projectId, query: { operation: "search", text: "needle" } },
+        });
+        const shown: unknown[] = [];
+        const unsubscribe = registry.subscribe(search, (result) => {
+          if (AsyncResult.isSuccess(result))
+            shown.push([result.value.index?.state, result.waiting]);
+        });
+        const settled = yield* AtomRegistry.getResult(registry, search, { suspendOnWaiting: true });
+        unsubscribe();
+        expect(settled.index?.state).toBe("partial");
+        expect(requests).toHaveLength(3);
+        expect(shown).toContainEqual(["indexing", true]);
+        expect(shown.at(-1)).toEqual(["partial", false]);
+      }),
+    ),
+  );
+
+  it.effect("stops reading on for a search once a newer one starts", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { atoms, registry, requests } = yield* setup(true, undefined, undefined, [
+          "indexing",
+          "partial",
+        ]);
+        registry.set(
+          sessions(target.environmentId),
+          AsyncResult.success(session([AuthFilesystemReadScope])),
+        );
+        const search = (text: string) =>
+          atoms.query({
+            environmentId: target.environmentId,
+            input: { projectId: input.projectId, query: { operation: "search", text } },
+          });
+        const newer = search("newer");
+        const unsubscribe = registry.subscribe(search("older"), (result) => {
+          if (AsyncResult.isSuccess(result) && result.waiting) registry.mount(newer);
+        });
+        yield* AtomRegistry.getResult(registry, search("older"), { suspendOnWaiting: true });
+        yield* AtomRegistry.getResult(registry, newer, { suspendOnWaiting: true });
+        unsubscribe();
+        expect(requests.map(({ query }) => "text" in query && query.text)).toEqual([
+          "older",
+          "newer",
+        ]);
       }),
     ),
   );

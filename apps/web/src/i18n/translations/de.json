@@ -1,5 +1,4 @@
 {
-  "1f02c6099b718001": "Durchsuche den aktuellen Checkout des Projekts.",
   "3a467d9d088f83f8": "Die Android-Geräteliste ist möglicherweise unvollständig. Prüfe den Geräte-Host und versuche es erneut.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
@@ -12927,7 +12926,7 @@
   "f1eddd198cc249a6": "Ein Symbolpfad liegt außerhalb dieses Checkouts.",
   "d2889ff87c60c046": "Die Code-Analyse für diesen Arbeitsbereich ist fehlgeschlagen.",
   "496fc9e4772e4714": "Die Codesuche ist auf diesem Server nicht verfügbar.",
-  "3e1749a1f67076a5": ["Die Codesuche mit ", ["plugin"], " hat zu lange gedauert. Versuche eine engere Suche."],
+  "06691c779ed7404c": ["Die Codesuche mit ", ["plugin"], " hat zu lange gedauert. Der Computer ist möglicherweise ausgelastet. Versuche es erneut."],
   "5b0c76b51989d46e": ["Die Codesuche mit ", ["plugin"], " hat zu viele Ergebnisse für eine Antwort gefunden. Versuche eine engere Suche."],
   "62521f9693700a45": ["Das für die Codesuche ausgewählte Plugin ", ["plugin"], " ist auf diesem Server nicht installiert. Sieh unter Einstellungen → Plugins nach."],
   "4f47cda9f9c17f0b": "Für die Codesuche ist kein Plugin ausgewählt. Wähle unter Einstellungen → Plugins eines aus und starte dann den Server neu.",
@@ -12941,6 +12940,7 @@
   "d5c8832b2b4728fd": ["Aufrufer und aufgerufene Funktionen · ", ["path"]],
   "d069c54d2534822a": "Keine passenden Nachrichten.",
   "3a9260ed092e824b": "Keine passenden Symbole.",
+  "f3ec9a6467fbea39": "Dieser Checkout wird noch gelesen. Es können weitere Treffer erscheinen.",
   "f2671be8d9f10117": "Im indexierten Code wurden keine Aufrufe gefunden.",
   "f194d2534edd7af7": "Suche nach einem Symbol oder gib einen Dateipfad ein, um ein- und ausgehende Aufrufe zu untersuchen.",
   "6d2537bcb225589c": "Unterhaltungen",

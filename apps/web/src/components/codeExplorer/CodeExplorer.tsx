@@ -386,7 +386,8 @@ function PathQuery(
           <T>Find</T>
         </Button>
       </form>
-      {submitted === null ? null : searchResult === null ? (
+      {submitted === null ? null : searchResult === null ||
+        (search.isPending && searchResult.matches.length === 0) ? (
         <QueryState
           pending
           error={search.error}

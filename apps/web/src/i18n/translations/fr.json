@@ -1,5 +1,4 @@
 {
-  "1f02c6099b718001": "Recherchez dans la copie de travail actuelle du projet.",
   "3a467d9d088f83f8": "La liste des appareils Android est peut-être incomplète. Vérifiez l’hôte d’appareils et réessayez.",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
@@ -12739,7 +12738,7 @@
   "f1eddd198cc249a6": "Le chemin d’un symbole se trouve hors de cette copie de travail.",
   "d2889ff87c60c046": "L’analyse du code de cet espace de travail a échoué.",
   "496fc9e4772e4714": "La recherche de code n’est pas disponible sur ce serveur.",
-  "3e1749a1f67076a5": ["La recherche de code avec ", ["plugin"], " a pris trop de temps. Essayez une recherche plus précise."],
+  "06691c779ed7404c": ["La recherche de code avec ", ["plugin"], " a pris trop de temps. L’ordinateur est peut-être occupé. Réessayez."],
   "5b0c76b51989d46e": ["La recherche de code avec ", ["plugin"], " a trouvé trop de résultats pour une seule réponse. Essayez une recherche plus précise."],
   "62521f9693700a45": ["Le plugin de recherche de code sélectionné, ", ["plugin"], ", n’est pas installé sur ce serveur. Consultez Paramètres → Plugins."],
   "4f47cda9f9c17f0b": "Aucun plugin de recherche de code n’est sélectionné. Choisissez-en un dans Paramètres → Plugins, puis redémarrez le serveur.",
@@ -12753,6 +12752,7 @@
   "d5c8832b2b4728fd": ["Fonctions appelantes et appelées · ", ["path"]],
   "d069c54d2534822a": "Aucun message correspondant.",
   "3a9260ed092e824b": "Aucun symbole correspondant.",
+  "f3ec9a6467fbea39": "Lecture de cette copie de travail en cours. D’autres résultats peuvent apparaître.",
   "f2671be8d9f10117": "Aucun appel trouvé dans le code indexé.",
   "f194d2534edd7af7": "Recherchez un symbole ou saisissez un chemin de fichier pour explorer les fonctions appelantes et appelées.",
   "6d2537bcb225589c": "Conversations",

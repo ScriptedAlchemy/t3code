@@ -1177,6 +1177,7 @@ export function createEnvironmentGuardedRpcQueryAtomFamily<
     readonly tag: TTag;
     readonly execute: (
       input: EnvironmentRpcInput<TTag>,
+      emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
     ) => Effect.Effect<
       EnvironmentRpcSuccess<TTag>,
       E,
@@ -1198,9 +1199,14 @@ export function createEnvironmentGuardedRpcQueryAtomFamily<
     ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
     ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
     ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
-    execute: Effect.fn("EnvironmentRpc.guardedQuery")(function* (input: EnvironmentRpcInput<TTag>) {
+    execute: Effect.fn("EnvironmentRpc.guardedQuery")(function* (
+      input: EnvironmentRpcInput<TTag>,
+      emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
+    ) {
       const registry = yield* AtomRegistry.AtomRegistry;
-      return yield* options.execute(input).pipe(withEnvironmentRpcPermissions(runtime, registry));
+      return yield* options
+        .execute(input, emit)
+        .pipe(withEnvironmentRpcPermissions(runtime, registry));
     }),
   });
   return Object.assign(query, { permissionAtom: permissions.permissionAtom });

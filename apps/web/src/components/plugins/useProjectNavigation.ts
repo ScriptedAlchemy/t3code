@@ -355,7 +355,6 @@ function bindNavigationOwner(
               true,
               lifetime,
               false,
-              undefined,
               entry.pluginId,
             ).invoke,
         },
