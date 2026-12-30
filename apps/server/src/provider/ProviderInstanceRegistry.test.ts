@@ -839,6 +839,41 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("retires every removed adapter before waiting for the first driver to close", () =>
+    Effect.gen(function* () {
+      const first = ProviderInstanceId.make("first");
+      const second = ProviderInstanceId.make("second");
+      const closing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: (input) =>
+          Effect.gen(function* () {
+            const instance = yield* CodexDriver.create(input);
+            if (input.instanceId === first) {
+              yield* Effect.addFinalizer(() =>
+                Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(release))),
+              );
+            }
+            return instance;
+          }),
+      };
+      const entry = { driver: driver.driverKind, enabled: false, config: makeCodexConfig({}) };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [first]: entry, [second]: entry },
+      });
+      const adapter = (yield* registry.getInstance(second))!.orchestrationAdapter;
+      const retired = yield* adapter.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      const removing = yield* mutator.reconcile({}).pipe(Effect.forkChild);
+      yield* Deferred.await(closing);
+      const retiredDuringCleanup = retired.pollUnsafe();
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(removing);
+      expect(retiredDuringCleanup).toEqual(Exit.void);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("retires the adapter only when a runtime setting changes", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");

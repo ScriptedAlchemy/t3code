@@ -68,6 +68,7 @@ interface InstanceSecrets {
 interface LiveEntry {
   readonly instance: ProviderInstance;
   readonly scope: Scope.Closeable;
+  readonly retire: Effect.Effect<boolean>;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
   readonly drain: (onClosed: () => void) => Effect.Effect<boolean>;
@@ -518,7 +519,8 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   // Added after the driver's finalizers so it runs first: sessions learn of teardown before
   // their processes are stopped.
   const retired = yield* Deferred.make<void>();
-  yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
+  const retire = Deferred.done(retired, Exit.void);
+  yield* Scope.addFinalizer(childScope, retire);
   const created = createResult.success;
   const superseded = yield* Deferred.make<void>();
   let sessions = 0;
@@ -571,6 +573,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     live: {
       instance,
       scope: childScope,
+      retire,
       entry,
       secrets,
       setPresentation: setLiveEntry,
@@ -597,6 +600,16 @@ const makeReconcile = <R>(input: {
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, lockedFields, parentScope } = input;
   const draining = new Set<LiveEntry>();
+  const closeEntries = Effect.fn("ProviderInstanceRegistry.closeEntries")(function* (
+    entries: ReadonlyArray<LiveEntry>,
+  ) {
+    // Notify every queued request before a driver's cleanup can stall the rest of the batch.
+    for (const live of entries) {
+      draining.delete(live);
+      yield* live.retire;
+    }
+    for (const live of entries) yield* Scope.close(live.scope, Exit.void);
+  });
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -608,12 +621,12 @@ const makeReconcile = <R>(input: {
       );
 
       // A failed replacement has no current entry. Compare each lease against its own config.
+      const retiring: LiveEntry[] = [];
       for (const live of draining) {
         const id = live.instance.instanceId;
         const next = configMap[id];
         if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
-        yield* Scope.close(live.scope, Exit.void);
-        draining.delete(live);
+        retiring.push(live);
       }
 
       // New sessions see the replacement while open sessions finish on the old catalog.
@@ -638,15 +651,15 @@ const makeReconcile = <R>(input: {
       }
       // Keep the published catalog available until its replacement is ready.
       const retiredIds = [...removedIds, ...replacedIds].filter((id) => !catalogChanges.has(id));
-      if (retiredIds.length > 0) {
+      if (retiredIds.length > 0 || retiring.length > 0) {
         const remaining = new Map(previousEntries);
-        for (const id of retiredIds) remaining.delete(id);
+        for (const id of retiredIds) {
+          retiring.push(previousEntries.get(id)!);
+          remaining.delete(id);
+        }
         yield* Effect.gen(function* () {
           yield* Ref.set(state.entries, remaining);
-          for (const id of retiredIds) {
-            const live = previousEntries.get(id);
-            if (live) yield* Scope.close(live.scope, Exit.void);
-          }
+          yield* closeEntries(retiring);
         }).pipe(Effect.uninterruptible);
       }
 
@@ -767,20 +780,19 @@ const makeReconcile = <R>(input: {
         yield* Ref.set(state.entries, builtEntries);
         published = true;
         // Stop admission on every old adapter before waiting for any driver's finalizers.
-        const closing: Array<Scope.Closeable> = [];
+        const closing: LiveEntry[] = [];
         for (const live of catalogChanges.values()) {
           if (yield* live.drain(() => draining.delete(live))) draining.add(live);
-          else closing.push(live.scope);
+          else closing.push(live);
         }
         // A secret can rotate behind the same reference even if driver creation fails.
         for (const live of draining) {
           const id = live.instance.instanceId;
           const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
           if (!secrets || Equal.equals(live.secrets, secrets)) continue;
-          draining.delete(live);
-          closing.push(live.scope);
+          closing.push(live);
         }
-        for (const scope of closing) yield* Scope.close(scope, Exit.void);
+        if (closing.length > 0) yield* closeEntries(closing);
         yield* Ref.set(state.unavailable, builtUnavailable);
         yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
 
