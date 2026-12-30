@@ -11,6 +11,7 @@ import type {
   ProjectFileHistoryInput,
 } from "@t3tools/contracts/projectCode";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -301,12 +302,10 @@ export function codeIndexRequest(
 export function codeIndexSummary(data: ProjectCodeQueryResult, resolve: M) {
   const { coverage, stats, index } = data;
   const badge = projectCodeIndexBadge(index, resolve);
-  const listed = coverage.filesListed;
-  const indexed = coverage.filesIndexed;
   const metrics = [
     {
       label: resolve(codeIndexLabels.files),
-      value: [indexed, listed].map((n) => n.toLocaleString()).join(" / "),
+      value: `${coverage.filesIndexed.toLocaleString()} / ${coverage.filesListed.toLocaleString()}`,
     },
     ...(stats && index?.state !== "unindexed"
       ? [
@@ -337,6 +336,32 @@ export function codeIndexResults(data: ProjectCodeQueryResult, resolve: M) {
         : codeIndexLabels.empty,
     );
   return { symbols, note };
+}
+
+/** The text and rows both mobile clients show for a query and the checkout's freshness. */
+export function codeIndexView(
+  result: AsyncResult.AsyncResult<ProjectCodeQueryResult, unknown>,
+  status: AsyncResult.AsyncResult<ProjectCodeQueryResult, unknown>,
+  resolve: M,
+  formatError: (cause: Cause.Cause<unknown>, resolve: M) => string,
+) {
+  const results = AsyncResult.isSuccess(result) ? codeIndexResults(result.value, resolve) : null;
+  const summary = AsyncResult.isSuccess(status) ? codeIndexSummary(status.value, resolve) : null;
+  const problem = AsyncResult.isFailure(result) ? formatError(result.cause, resolve) : undefined;
+  return {
+    results: { symbols: results?.symbols ?? [], note: results?.note ?? "", problem },
+    index: {
+      title: summary?.badge.label ?? resolve(codeIndexLabels.title),
+      metrics: summary?.metrics ?? [],
+      changedPaths: summary?.changedPaths ?? [],
+      footer: summary
+        ? [summary.commit, summary.languages, summary.badge.detail].filter(Boolean).join(" · ")
+        : "",
+      // Both reads usually fail for the same reason, so only the query's problem is shown.
+      problem:
+        !problem && AsyncResult.isFailure(status) ? formatError(status.cause, resolve) : undefined,
+    },
+  };
 }
 
 function codeIndexSymbols(data: ProjectCodeQueryResult) {

@@ -5,8 +5,7 @@ import {
   codeIndexSearch,
   codeIndexRelations,
   codeIndexRequest,
-  codeIndexResults,
-  codeIndexSummary,
+  codeIndexView,
   supportsCodeIndex,
   type CodeIndexDirection,
   type CodeIndexRoute,
@@ -76,9 +75,7 @@ function Browser({ params }: { readonly params: CodeIndexRoute }) {
   const freshness = projectCode.freshness(codeIndexRequest(params, { operation: "freshness" }));
   const status = useAtomValue(freshness);
   const refresh = useAtomRefresh(freshness);
-  const data = AsyncResult.isSuccess(result) ? codeIndexResults(result.value, m) : null;
-  const summary = AsyncResult.isSuccess(status) ? codeIndexSummary(status.value, m) : null;
-  const problem = AsyncResult.isFailure(result) ? formatQueryError(result.cause, m) : undefined;
+  const { results, index } = codeIndexView(result, status, m, formatQueryError);
   const submit = () => {
     if (!lookup || result.waiting) return;
     Keyboard.dismiss();
@@ -86,9 +83,6 @@ function Browser({ params }: { readonly params: CodeIndexRoute }) {
     else setSearch(codeIndexSearch(mode, text, true));
   };
   const change = (value: string) => setSearch(codeIndexSearch(mode, value));
-  const footer = summary
-    ? [summary.commit, summary.languages, summary.badge.detail].filter(Boolean).join(" · ")
-    : "";
   return (
     <>
       {symbol ? (
@@ -143,8 +137,8 @@ function Browser({ params }: { readonly params: CodeIndexRoute }) {
         </>
       )}
       {query && (
-        <ListSection separated problem={problem} footer={data?.note ?? ""}>
-          {data?.symbols.map((next) => (
+        <ListSection separated problem={results.problem} footer={results.note}>
+          {results.symbols.map((next) => (
             <ListRow
               key={next.id}
               label={next.name}
@@ -158,19 +152,12 @@ function Browser({ params }: { readonly params: CodeIndexRoute }) {
           {symbol && result.waiting && <ListRowLayout label={m(labels.loading)} />}
         </ListSection>
       )}
-      <ListSection
-        separated
-        title={summary?.badge.label ?? m(labels.title)}
-        footer={footer}
-        problem={
-          !problem && AsyncResult.isFailure(status) ? formatQueryError(status.cause, m) : undefined
-        }
-      >
-        {summary?.metrics.map((metric) => (
+      <ListSection separated title={index.title} footer={index.footer} problem={index.problem}>
+        {index.metrics.map((metric) => (
           <ListRowLayout key={metric.label} label={metric.label} detail={metric.value} />
         ))}
         {!symbol &&
-          summary?.changedPaths.map((path) => (
+          index.changedPaths.map((path) => (
             <ListRow
               key={path}
               label={path}

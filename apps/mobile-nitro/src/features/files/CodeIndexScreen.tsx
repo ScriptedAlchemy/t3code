@@ -5,8 +5,7 @@ import {
   codeIndexSearch,
   codeIndexRelations,
   codeIndexRequest,
-  codeIndexResults,
-  codeIndexSummary,
+  codeIndexView,
   supportsCodeIndex,
   type CodeIndexDirection,
   type CodeIndexRoute,
@@ -64,9 +63,7 @@ function Browser({ params }: { readonly params: CodeIndexRoute }) {
   const freshness = projectCode.freshness(codeIndexRequest(params, { operation: "freshness" }));
   const status = useAtomValue(freshness);
   const refresh = useAtomRefresh(freshness);
-  const data = AsyncResult.isSuccess(result) ? codeIndexResults(result.value, m) : null;
-  const summary = AsyncResult.isSuccess(status) ? codeIndexSummary(status.value, m) : null;
-  const problem = AsyncResult.isFailure(result) ? formatQueryError(result.cause, m) : undefined;
+  const { results, index } = codeIndexView(result, status, m, formatQueryError);
   const submit = () => {
     if (!lookup || result.waiting) return;
     dismissKeyboard();
@@ -74,9 +71,6 @@ function Browser({ params }: { readonly params: CodeIndexRoute }) {
     else setSearch(codeIndexSearch(mode, text, true));
   };
   const change = (value: string) => setSearch(codeIndexSearch(mode, value));
-  const footer = summary
-    ? [summary.commit, summary.languages, summary.badge.detail].filter(Boolean).join(" · ")
-    : "";
   return (
     <>
       {symbol ? (
@@ -131,8 +125,8 @@ function Browser({ params }: { readonly params: CodeIndexRoute }) {
         </>
       )}
       {query && (
-        <GroupedSection separated problem={problem} footer={data?.note ?? ""}>
-          {data?.symbols.map((next) => (
+        <GroupedSection separated problem={results.problem} footer={results.note}>
+          {results.symbols.map((next) => (
             <GroupedRow
               key={next.id}
               title={next.name}
@@ -145,19 +139,12 @@ function Browser({ params }: { readonly params: CodeIndexRoute }) {
           {symbol && result.waiting && <GroupedRow title={m(labels.loading)} />}
         </GroupedSection>
       )}
-      <GroupedSection
-        separated
-        title={summary?.badge.label ?? m(labels.title)}
-        footer={footer}
-        problem={
-          !problem && AsyncResult.isFailure(status) ? formatQueryError(status.cause, m) : undefined
-        }
-      >
-        {summary?.metrics.map((metric) => (
+      <GroupedSection separated title={index.title} footer={index.footer} problem={index.problem}>
+        {index.metrics.map((metric) => (
           <GroupedRow key={metric.label} title={metric.label} detail={metric.value} />
         ))}
         {!symbol &&
-          summary?.changedPaths.map((path) => (
+          index.changedPaths.map((path) => (
             <GroupedRow
               key={path}
               title={path}
