@@ -1,3 +1,4 @@
+import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as CodeIntelligence from "../../project/knowledge/CodeIntelligence.ts";
@@ -1364,6 +1365,7 @@ it.effect("thread search preserves citations and pagination and returns a thread
     messageCreatedAt: null,
     messageId: "search-message" as import("@t3tools/contracts/baseSchemas").MessageId,
     digest: "digest",
+    relatedBy: "example/recall",
   };
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -1373,6 +1375,13 @@ it.effect("thread search preserves citations and pagination and returns a thread
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
+    const literal = yield* server
+      .callTool({ name: "t3_thread_search", arguments: { query: "citation", source: "messages" } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(literal.structuredContent).toMatchObject({ matches: [] });
     const text = result.content[0];
     expect(result.isError).not.toBe(true);
     expect(text?.type).toBe("text");
@@ -1394,11 +1403,13 @@ it.effect("thread search preserves citations and pagination and returns a thread
             Effect.map(ThreadSearch.ThreadSearch, (real) =>
               ThreadSearch.ThreadSearch.of({
                 ...real,
-                search: () => Effect.succeed({ matches: [match], nextCursor: null }),
+                search: (_input, evidence) =>
+                  Effect.succeed({ matches: evidence ? [match] : [], nextCursor: null }),
               }),
             ),
           ),
         ),
+        Layer.provide(FeatureRuntime.layerEmpty),
         Layer.provide(layerCoreSupport({ seedThreads: [shell] })),
       ),
     ),

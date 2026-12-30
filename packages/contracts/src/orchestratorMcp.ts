@@ -736,6 +736,17 @@ export type OrchestratorMcpThreadTimelineItem = typeof OrchestratorMcpThreadTime
 
 export const OrchestratorMcpThreadReadResult = Schema.Struct({
   thread: OrchestratorMcpThreadDetail,
+  /** Optional generated context, each citation points at an original on this page. */
+  summaries: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        pluginId: Schema.String,
+        runId: RunId,
+        text: Schema.String.check(Schema.isBetweenLength(1, 360)),
+        itemIds: Schema.Array(TurnItemId).check(Schema.isBetweenLength(1, 6)),
+      }),
+    ).check(Schema.isMaxLength(3)),
+  ),
   recentRuns: Schema.Array(OrchestratorMcpThreadRun),
   items: Schema.Array(OrchestratorMcpThreadTimelineItem),
   nextPosition: Schema.NullOr(NonNegativeInt),

@@ -524,7 +524,7 @@ describe("host feature client", () => {
           _tag: "analysis-failed",
           path: "/a",
           reason: "worker-failed",
-          plugin: { id: "tracedecay/workspace", failure: "not-installed" },
+          plugin: { id: "", failure: "not-installed" },
         }) as never,
       )
       .mockReturnValueOnce(Effect.succeed(answer({ state: "partial" }, ["needle"])) as never)
@@ -587,7 +587,7 @@ describe("host feature client", () => {
       draft.projectSymbolSearch?.search(" needle ", new AbortController().signal);
     await expect(search()).resolves.toEqual({
       symbols: [],
-      indexNotice: expect.stringContaining("Code search needs TraceDecay"),
+      indexNotice: expect.stringContaining("Choose one in Settings → Plugins"),
     });
     await expect(search()).resolves.toEqual({
       symbols: [{ name: "needle", kind: "function", path: "src/a.ts", startLine: 3 }],

@@ -40,7 +40,6 @@
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/plugin-api": "workspace:*",
-    "@t3tools/plugin-saved-drafts": "github:ScriptedAlchemy/t3-plugins#d5a65f2b62c3b2a90973596d3065141439ebc491&path:/plugins/saved-drafts",
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/provider-cursor": "workspace:*",
     "@t3tools/secret-provider-definitions": "workspace:*",

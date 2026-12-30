@@ -39,6 +39,8 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { HELD_FOR_PERSON_NOTE } from "../../../orchestration-v2/queuedMessageAuthor.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import { FeatureRuntime } from "../../../plugins/FeatureRuntime.ts";
+import { bindThreadSearch } from "../../../plugins/ThreadSearchEvidence.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 function cutQueuedText(text: string, limit: number) {
@@ -187,7 +189,9 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
   ),
 );
 
-export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+const handlers = (
+  runtime: FeatureRuntime["Service"] | undefined,
+): McpToolAccess.Handlers<typeof ThreadToolkit.tools> => ({
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
@@ -261,12 +265,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           })),
         };
       }
+      const sessionId = scope.thread?.providerSessionId ?? scope.client?.sessionId;
+      const evidence =
+        runtime &&
+        sessionId &&
+        input.source === undefined &&
+        !scope.client?.linked &&
+        (!caller || (caller.projectId === projectId && caller.archivedAt === null))
+          ? bindThreadSearch(runtime, scope.environmentId, sessionId, scope.isSessionCurrent)
+          : undefined;
       const result = yield* threadSearch
-        .search({
-          ...query,
-          ...(projectId === undefined ? {} : { projectId }),
-          includeArchived: input.includeArchived ?? false,
-        })
+        .search(
+          {
+            ...query,
+            ...(projectId === undefined ? {} : { projectId }),
+            includeArchived: input.includeArchived ?? false,
+          },
+          evidence,
+        )
         .pipe(Effect.mapError(unavailable));
       return {
         ...result,
@@ -653,3 +669,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     }),
   ),
 });
+
+export const layer = McpToolAccess.toLayer(
+  ThreadToolkit,
+  Effect.map(Effect.serviceOption(FeatureRuntime), (runtime) =>
+    handlers(Option.getOrUndefined(runtime)),
+  ),
+);

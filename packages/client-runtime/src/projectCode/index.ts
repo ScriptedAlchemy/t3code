@@ -40,15 +40,18 @@ const requireProjectCode = Effect.fn("ProjectCode.requireCapability")(function* 
   }
 });
 
-const pluginFailureMessage = (id: string, failure: ProjectCodePluginFailure): Marked => {
-  const plugin = id === "tracedecay/workspace" ? "TraceDecay" : id;
+const pluginFailureMessage = (plugin: string, failure: ProjectCodePluginFailure): Marked => {
   switch (failure) {
     case "timed-out":
       return msg`Code search with ${{ plugin }} took too long. Try a narrower search.`;
     case "too-large":
       return msg`Code search with ${{ plugin }} found too much to return at once. Try a narrower search.`;
     case "not-installed":
-      return msg`Code search needs ${{ plugin }}. Install it on this server, turn on “Code search in drafts and threads” for it in Settings → Plugins, then restart the server.`;
+      return plugin
+        ? msg`The selected code search plugin ${{ plugin }} is not installed on this server. Check Settings → Plugins.`
+        : msg(
+            "No code search plugin is selected. Choose one in Settings → Plugins, then restart the server.",
+          );
     case "not-running":
       return msg`This server is set to search code with ${{ plugin }}, which is not running. It may be disabled.`;
     case "no-code-query":
@@ -75,7 +78,6 @@ export function projectCodeFailure<E>(error: E | ProjectCodeError) {
     : error;
 }
 
-/** Whether no plugin serves code queries on this server, so the user has to install one. */
 export const needsCodePlugin = (failure: unknown): boolean =>
   failure instanceof Error &&
   "pluginFailure" in failure &&

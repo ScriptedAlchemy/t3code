@@ -326,6 +326,26 @@ describe("what a message was sent with", () => {
     expect(await reachable()).toEqual(["Message, edited"]);
   });
 
+  it("keeps the pending send when another tab takes any space freed during a save", async () => {
+    const tab = await openTab();
+    const prompt = "x".repeat(2_000);
+    store(tab).setPrompt(threadRef, prompt);
+    send(tab, "message");
+
+    const setItem = storage.setItem;
+    rs.spyOn(storage, "setItem").mockImplementation((name, value) => {
+      if (name.length + value.length > 1_000) throw new DOMException("full", "QuotaExceededError");
+      setItem(name, value);
+    });
+    const next = { ...deliver("message"), commandId: CommandId.make("message-command~1") };
+    tab.redirectSavedSend(id("message"), [next]);
+    expect(sends(tab)).toMatchObject([{ deliveries: [next] }]);
+    const reopened = await openTab();
+    expect(sends(reopened)).toMatchObject([{ deliveries: [deliver("message")] }]);
+    reopened.returnSavedSend(id("message"));
+    expect(text(reopened)).toBe(prompt);
+  });
+
   it("keeps what another window changed that this one has not heard of", async () => {
     const { a, b } = await twoTabs();
     const next = { ...deliver("message"), commandId: CommandId.make("message-command~1") };

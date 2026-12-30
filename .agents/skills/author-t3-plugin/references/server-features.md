@@ -2,11 +2,40 @@
 
 Use the [TLA-ts package](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/tla-ts) for a Node-only feature. Substitute the new plugin’s operation and data. A cheap read can run directly in a handler. Add a worker when processing needs isolation, cancellation or reuse.
 
+A Node remote runs inside T3’s server. Workers can access files as the host user. Scopes constrain the [host APIs](../../../../docs/internals/04_environment-auth.md), but cannot isolate arbitrary JavaScript. Only load [trusted releases](../../../../docs/operations/federated-provider-pilot.md) and verify their origin and inventory.
+
+## Bind one owner
+
+Choose scope before writing the handler. Pass identifiers resolved by T3. Keep one operation for all callers of the same read.
+
+| Scope       | Invocation                                                                         | Use                                                                                                       |
+| ----------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Thread      | [FeatureInvocation](../../../../packages/plugin-api/src/featureServer.ts)          | A conversation, its active worktree, linked work, a domain snapshot or an authorized checkout query       |
+| Project     | [FeatureServiceInvocation](../../../../packages/plugin-api/src/featureServices.ts) | A registered repository, active project threads, project collections or the project's open issues and PRs |
+| Environment | `FeatureServiceInvocation`                                                         | A machine-wide setting or service. No thread evidence, worker or checkout is available.                   |
+
+Declare the evidence flags and versions needed in the release. Check optional methods before use. A project handler that requests the thread-only service will fail even when a project contains one thread. For another thread in the same project, declare `projectThreads` with evidence v3 and use `FeatureProjectEvidence.thread`. Recheck membership and archived or deleted state. Treat an empty result, partial coverage and denied access separately.
+
 ## Choose the trigger
 
-- For an explicit read, define the input, output, typed errors, scope and access with `defineFeatureOperation`. Register the handler through `implementFeatureOperation` in `featurePlugin.activate`. Use `requiresCheckout` for checkout reads. If an agent needs the result, bind a read tool to the same operation ID. See [operation.ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tla-ts/src/operation.ts) and [server.ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tla-ts/src/server.ts).
+- To extend T3's [thread search](../../../../docs/operations/federated-provider-pilot.md#contribute-sources-to-thread-search) or [code queries](../../../../docs/operations/federated-provider-pilot.md#serve-code-queries-from-a-plugin), implement the existing server operation. Test the native call with the plugin enabled and disabled. These hooks need no additional agent tool.
+- For an explicit read, define the input, output, typed errors, scope and access with `defineFeatureOperation`. Register the handler through `implementFeatureOperation` in `featurePlugin.activate`. Set `requiresCheckout: true` only on thread operations that need a checkout. Project and environment operations must omit it or the loader rejects the plugin. Project operations use [FeatureServiceInvocation](../../../../packages/plugin-api/src/featureServices.ts) and its optional `queryProjectRoot` or `queryProjectRepository` for a registered repository. Handle a missing method or unavailable checkout. For a distinct agent action, bind a read tool to the same operation ID. See [operation.ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tla-ts/src/operation.ts) and [server.ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tla-ts/src/server.ts).
 - For automatic feedback, declare a contributor for the required phases in [release.ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tla-ts/src/release.ts) and supply `collect` and `revalidate`. T3 calls these during turn delivery. Federation load hooks run at module load time. Choose optional delivery for advisory results and bound the time, bytes and tokens.
 - For persistent changes, follow [feature domains](../../../../packages/plugin-api/src/featureDomain.ts). Keep read operations free of mutations. For live updates, check the [subscription contract](../../../../packages/plugin-api/src/featureSubscription.ts) before introducing polling.
+
+## Choose the host evidence
+
+- For [execution evidence](../../../../docs/operations/federated-provider-pilot.md#read-canonical-execution-evidence), bind all pages to one revision. Follow returned cursors and text offsets. Restart on stale evidence. A workspace change feed is an invalidation signal. It can coalesce events. Rebuild after a required resync. A worker can wait for changes within its lifetime.
+- Use [project reads](../../../../packages/plugin-api/src/featureServices.ts) for repositories, linked worktrees, plain folders and open forge work. Check the [release requirements](../../../../packages/plugin-api/src/featureRelease.ts) for each flag. For instance, open issues and open PRs use evidence v3. Respect incomplete and unavailable folders. Keep repository IDs scoped to the invocation. A workspace containing several repositories may have no implicit checkout.
+- For a contributing plugin, distinguish `start` and `steer` from a session transition or handoff. Implement the declared [context callbacks](../../../../packages/plugin-api/src/featureContext.ts). Cite original items and revalidate immediately before delivery. Only an explicitly required policy may block a turn. Test stale, erased and already delivered evidence.
+- Two format 29 flags have reserved owners. Only `t3/external-history` can declare `historySearch`, and only `t3/model-evaluations` can use `modelEvaluation` consent. For native T3 history use [the existing reads](native-integration.md).
+
+## Persist and react
+
+- For plugin-owned state, choose [domains](../../../../packages/plugin-api/src/featureDomain.ts) for commands, events and tasks, or [project collections](../../../../packages/plugin-api/src/featureProjectStorage.ts) for revisioned records. Separate source evidence from derived state. Define stable keys, version migrations, conflict handling, replay and retention. Confirm what happens on opt-out, deletion, downgrade and reinstallation.
+- A write belongs to a declared command with a stable invocation ID. Validate its input and current owner on the server. Plan external effects through the supported task lifecycle. Check [featureState](../../../../packages/plugin-api/src/featureState.ts) and the [recovery example](../../../../docs/operations/federated-provider-pilot.md#feature-state-and-recovery) before retrying an interrupted command.
+- Use [finalizations](../../../../packages/plugin-api/src/featureFinalization.ts) for completed work. For model use, declare a generation task and honor [host policy, budget and provider selection](../../../../packages/plugin-api/src/featureGeneration.ts). An ordinary read of saved evidence should never enable generation, create a new summary or incur a model charge.
+- Use declared subscriptions or collection watches for live data. Dispose resources at activation end. Resume from a validated cursor and recover after a revision conflict. Distinguish rejected work, stale data, missing provider and transient failure in the response.
 
 ## Keep the result current
 
@@ -16,7 +45,9 @@ Give items unique local IDs and stable source IDs. To suppress repeats, consult 
 
 ## Isolate expensive work
 
-Follow the [worker contract](../../../../packages/plugin-api/src/featureProjectWorkers.ts) and [build recipe](https://github.com/ScriptedAlchemy/t3-plugins#build). Declare evidence and a `query-v1` worker for context queries. Declare `query-v2` instead if the worker reads T3’s file index of the checkout. Hosts without that index refuse the release. Send bounded JSON through the host-provided `queryProjectWorker`. The host supplies the checkout. Avoid caller-supplied paths or starting a process per turn. Keep the worker registration alive until cancellation. Check the cheap opt-in signal before starting expensive work.
+Follow the [worker contract](../../../../packages/plugin-api/src/featureProjectWorkers.ts) and [build recipe](https://github.com/ScriptedAlchemy/t3-plugins#build). Declare evidence and a `query-v1` worker for context queries. Use `query-v2` for T3’s checkout file index. Use `query-v3` when the worker also needs checkout bytes, as TraceDecay does. Verify the host supports that protocol. For both v2 and v3, cancel the matching request on `{ id, cancel: true }` and reply once with that ID and null. Send bounded JSON through the host-provided `queryProjectWorker`. The host supplies the checkout. Avoid caller-supplied paths or starting a process per turn. Keep the worker registration alive until cancellation. Check the cheap opt-in signal before starting expensive work.
+
+For a bounded helper in a domain task, use a [declared script resource](../../../../packages/plugin-api/src/featureResources.ts) with platform, architecture, digest, time and I/O limits. Keep worker resources distinct. In a query-v2 or query-v3 worker, check the advertised [checkout search](../../../../packages/plugin-api/src/featureCheckoutSearch.ts) and [Git](../../../../packages/plugin-api/src/featureCheckoutGit.ts) protocols. Use search frames only after `ready`.
 
 For a server-only companion, follow the format 29 release in TLA-ts and check the host’s supported subset. Omit `artifacts.web`, `targets.web` and the web files. Keep the Node manifest and declared resources in the verified inventory. Package it with `t3 plugins pack`, which hashes the files and writes one manifest for every platform. See the [`feature.json` format](../../../../docs/operations/federated-provider-pilot.md#package-a-provider-for-offline-use). T3 verifies the inventory and serves the Node entry. Keep remote consumption enabled so the plugin can import `t3_api`.
 

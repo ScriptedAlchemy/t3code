@@ -8,18 +8,24 @@ import {
   fitsPluginOperation,
   PLUGIN_OPERATION_MAX_BYTES,
   type PluginOperationError,
+  PluginOperationJson,
 } from "@t3tools/contracts/plugins";
 import {
   ProjectCodeFailureDetail,
   ProjectCodePluginFailure,
   type ProjectCodeQuery,
+  type ProjectFileHistoryInput,
+  type ProjectFileHistoryResult,
 } from "@t3tools/contracts/projectCode";
+import { CodeLineageEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
+import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { contributions } from "../../plugins/NativeEvidence.ts";
 import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 
@@ -29,7 +35,7 @@ const CODE_QUERY_DEADLINE_MS = 18_000;
 // Selecting the checkout comes first, and both still fit in those 30 seconds.
 const REPOSITORY_DEADLINE_MS = 8_000;
 
-const TRACEDECAY_PLUGIN = "tracedecay/workspace";
+const decodeQuery = Schema.decodeUnknownEffect(PluginOperationJson);
 
 // The project worker answers with this when it gives up, for example when Git is too slow.
 const decodeUnavailable = Schema.decodeUnknownOption(
@@ -54,8 +60,8 @@ const advice = {
   internal: "encountered an internal error. Report the failure to the plugin maintainer.",
 } satisfies Record<ProjectCodeFailureDetail["cause"], string>;
 
-export const installCodePlugin = (pluginId = TRACEDECAY_PLUGIN) =>
-  `Code queries need the '${pluginId}' plugin. Install it on this server, turn on Code search in drafts and threads for it in Settings → Plugins, then restart the server. Until then, search the files directly.`;
+export const installCodePlugin = () =>
+  "No code search plugin is selected. Choose one in Settings → Plugins, then restart the server. Until then, search the files directly.";
 
 /** What to tell an agent or an operator about a plugin that gave no answer. */
 const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailure) => {
@@ -69,11 +75,13 @@ const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailu
     case "too-large":
       return `${plugin} found more than fits in one answer (at most ${PLUGIN_OPERATION_MAX_BYTES / 1024} KB). Retry with a lower limit.`;
     case "not-installed":
-      return installCodePlugin(pluginId);
+      return pluginId
+        ? `${plugin} is not installed. ${setting} For now, search the files directly.`
+        : installCodePlugin();
     case "not-running":
       return `${plugin} is installed but not running. It may be disabled or still starting. ${setting}`;
     case "no-code-query":
-      return `${plugin} has no compatible 'code-query' tool. ${setting}`;
+      return `${plugin} has no compatible 'code-query' operation. ${setting}`;
     case "thread-unavailable":
       return `${plugin} cannot read this thread. The thread or its project may be archived or deleted.`;
     case "plugin-error":
@@ -163,16 +171,24 @@ const findCodeQuery = (
   pluginId: string,
   runtime: FeatureRuntime.FeatureRuntime["Service"] | undefined,
 ) => {
-  const tool = runtime?.tools.find(
-    (entry) =>
-      entry.pluginId === pluginId &&
-      entry.declaration.localId === "code-query" &&
-      entry.declaration.access === "read" &&
-      entry.declaration.operationId === "code-query" &&
-      entry.version === "1",
-  );
-  if (runtime && tool) return { runtime, tool };
   const installed = runtime?.catalog.find((entry) => entry.pluginId === pluginId);
+  if (
+    runtime &&
+    installed?.available &&
+    installed.generation &&
+    installed.operations.some(IntelligencePlugins.isCodeQuery)
+  ) {
+    const { releaseId, generation } = installed;
+    const isCurrent = () =>
+      runtime.catalog.some(
+        (entry) =>
+          entry.pluginId === pluginId &&
+          entry.releaseId === releaseId &&
+          entry.generation === generation &&
+          entry.available,
+      );
+    return { runtime, provider: { pluginId, releaseId, generation }, isCurrent };
+  }
   const problem: ProjectCodePluginFailure = !installed
     ? "not-installed"
     : installed.available === false
@@ -204,7 +220,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       detail?: ProjectCodeFailureDetail,
     ) =>
       new ThreadCodePluginFailed({
-        pluginId: pluginId ?? TRACEDECAY_PLUGIN,
+        pluginId: pluginId ?? "",
         checkoutPath,
         failure,
         ...(detail && { detail }),
@@ -243,12 +259,12 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       yield* authorize;
       const found = findCodeQuery(pluginId, features);
       if (found.problem !== undefined) return yield* fail(found.problem);
-      const { runtime, tool } = found;
+      const { runtime, provider, isCurrent } = found;
       const toFailure = (error: PluginOperationError): ProjectCodePluginFailure => {
         if (error.resultTooLarge) return "too-large";
         if (error.code === "deadline") return "timed-out";
         if (error.code === "invalid-scope") return "thread-unavailable";
-        return tool.isCurrent() ? "plugin-error" : "not-running";
+        return isCurrent() ? "plugin-error" : "not-running";
       };
       const { projectId, threadId, repositoryId } = input;
       if (repositoryId !== undefined || threadId === undefined) {
@@ -259,7 +275,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
           repositoryId !== undefined
             ? runtime
                 .bindRepositories(
-                  tool,
+                  provider,
                   { environmentId, projectId, threadId },
                   principal,
                   sessionCurrent,
@@ -268,7 +284,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
                   Effect.flatMap(({ query }) => query("project", "engine", request, repositoryId)),
                 )
             : runtime.queryProjectRoot(
-                tool,
+                provider,
                 { type: "project", environmentId, projectId },
                 principal,
                 sessionCurrent,
@@ -277,24 +293,26 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
                 request,
               );
         const result = yield* reply.pipe(
-          Effect.mapError(() => fail(tool.isCurrent() ? "plugin-error" : "not-running")),
+          Effect.mapError(() => fail(isCurrent() ? "plugin-error" : "not-running")),
         );
         yield* authorize;
-        if (!tool.isCurrent()) return yield* fail("not-running");
+        if (!isCurrent()) return yield* fail("not-running");
         if (!fitsPluginOperation(result)) return yield* fail("too-large");
         const unavailable = decodeUnavailable(result);
         if (Option.isSome(unavailable)) return yield* workerFailure(result);
         return result;
       }
       const result = yield* runtime
-        .invokeTool(
+        .invoke(
           {
-            name: tool.name,
+            ...provider,
+            operationId: IntelligencePlugins.codeQuery.localId,
+            operationVersion: IntelligencePlugins.codeQuery.version,
             requestId: SecureRandom.uuidV4Unsafe(),
-            environmentId,
-            projectId,
-            threadId,
-            input: input.query,
+            scope: { environmentId, projectId, threadId },
+            input: yield* decodeQuery(input.query).pipe(
+              Effect.mapError(() => fail("plugin-error")),
+            ),
             deadlineMs: CODE_QUERY_DEADLINE_MS,
           },
           principal,
@@ -314,7 +332,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
           ),
         );
       yield* authorize;
-      if (!tool.isCurrent()) return yield* fail("not-running");
+      if (!isCurrent()) return yield* fail("not-running");
       return result.value;
     });
     const bindRepositories = Effect.fn("CodeIntelligence.bindRepositories")(function* (
@@ -325,7 +343,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       const found = findCodeQuery(pluginId, features);
       if (found.problem !== undefined) return yield* failed("", found.problem);
       return yield* found.runtime.bindRepositories(
-        found.tool,
+        found.provider,
         { environmentId, ...scope },
         principal,
         sessionCurrent,
@@ -363,5 +381,111 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       },
     };
   };
-  return { pluginId, bind };
+  const withLineage = Effect.fn("FileHistory.withLineage")(function* (
+    history: ProjectFileHistoryResult,
+    input: ProjectFileHistoryInput,
+    environmentId: EnvironmentId,
+    principal: FeatureRuntime.FeaturePrincipal,
+    current?: Effect.Effect<boolean>,
+  ) {
+    const { projectId, threadId, repositoryId } = input;
+    if (!pluginId || !threadId || !features) return history;
+    const selected = findCodeQuery(pluginId, features);
+    if (selected.problem !== undefined) return history;
+    let filePath = history.path;
+    if (
+      isAbsolutePath(filePath) ||
+      filePath.split("/").some((part) => !part || part === "." || part === "..")
+    )
+      return history;
+    if (repositoryId !== undefined) {
+      // Checkpoints use the thread workspace. The provider reads relative to the chosen repository.
+      const relative = yield* features
+        .bindRepositories(
+          selected.provider,
+          { environmentId, projectId, threadId },
+          principal,
+          current ?? Effect.succeed(true),
+        )
+        .pipe(
+          Effect.flatMap(({ checkoutPath, list }) =>
+            list(repositoryId).pipe(
+              Effect.map((entries) => {
+                const repo = entries.find((entry) => entry.id === repositoryId);
+                const base = checkoutPath.replace(/[/\\]+$/, "");
+                return repo
+                  ? workspaceRelativeFilePath(`${base}/${history.path}`, repo.root)
+                  : null;
+              }),
+            ),
+          ),
+          Effect.timeout(1500),
+          Effect.orElseSucceed(() => null),
+        );
+      if (!relative || relative === "." || !selected.isCurrent()) return history;
+      filePath = relative;
+    }
+    const [reply] = yield* contributions(
+      features,
+      CodeLineageEvidence,
+      { environmentId, projectId, threadId },
+      { filePath, ...(repositoryId && { repository: repositoryId }) },
+      principal,
+      current,
+      pluginId,
+    );
+    const result = reply?.value;
+    if (
+      !result ||
+      result.filePath !== filePath ||
+      result.repository !== repositoryId ||
+      result.edits.some(
+        (edit) =>
+          edit.owner.threadId !== threadId ||
+          (edit.filePath !== filePath &&
+            !(edit.action === "rename" && edit.previousPath === filePath)),
+      )
+    )
+      return history;
+    const symbols = new Map(result.symbols.map((symbol) => [symbol.id, symbol.qualifiedName]));
+    const verified =
+      result.coverage.checkout === "verified" &&
+      result.sourceDigest !== null &&
+      symbols.size === result.symbols.length;
+    let truncated = result.edits.length > 10;
+    const edits = result.edits.slice(0, 10).map((edit) => {
+      const names = new Set<string>();
+      for (const hunk of edit.hunks) {
+        if (!verified || edit.filePath !== filePath || hunk.state !== "matched") continue;
+        for (const change of hunk.symbolChanges) {
+          for (const id of change.symbolIds) {
+            const name = symbols.get(id);
+            if (!name || names.has(name)) continue;
+            if (names.size === 8) truncated = true;
+            else names.add(name);
+          }
+        }
+      }
+      return {
+        itemId: edit.itemId,
+        runId: edit.run?.id ?? null,
+        action: edit.action,
+        matchedSymbols: [...names],
+      };
+    });
+    const lineage = {
+      pluginId,
+      threadId,
+      revision: result.revision,
+      sourceDigest: result.sourceDigest,
+      edits,
+      coverage: result.coverage.history,
+      checkout: result.coverage.checkout,
+      truncated,
+      gaps: result.coverage.gaps,
+    };
+    // Many edits can reference one long name. Bound the expanded projection too.
+    return fitsPluginOperation(lineage) ? { ...history, lineage } : history;
+  });
+  return { pluginId, bind, withLineage };
 });

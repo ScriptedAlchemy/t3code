@@ -20,6 +20,7 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { FeatureInvocation } from "@t3tools/plugin-api/feature-server";
 import { expect, it } from "effect-rstest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -38,6 +39,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import { descriptorOf } from "../../../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
+import { featureToolName as nameOf } from "../../../plugins/canonicalIdentity.ts";
 import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import { stableId } from "../../../plugins/DomainPlanner.ts";
 import * as FeatureRuntime from "../../../plugins/FeatureRuntime.ts";
@@ -45,6 +47,7 @@ import type { FeatureToolBinding, ToolDispatch } from "../../../plugins/FeatureT
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import * as McpToolExposure from "../../McpToolExposure.ts";
 
 import { layerCommits } from "./host.testkit.ts";
 
@@ -92,8 +95,6 @@ const mcpClient = McpSchema.McpServerClient.of({
 const pluginId = "example/usage";
 const releaseId = "usage-1";
 const operation = stableId(pluginId, releaseId, "1", "thread-activity", "activity", "1");
-const nameOf = (plugin: string, localId: string) =>
-  `t3_plugin_${stableId(plugin, localId).slice("feature-".length, "feature-".length + 16)}_${localId}`;
 const activityName = nameOf(pluginId, "thread-activity");
 const summaryName = nameOf(pluginId, "summary");
 const noteName = nameOf(pluginId, "note");
@@ -121,6 +122,7 @@ interface Options {
   readonly pause?: boolean;
   readonly linksDisabled?: boolean;
   readonly withoutCommits?: boolean;
+  readonly graph?: boolean;
 }
 
 interface Invocation {
@@ -168,6 +170,22 @@ const fixture = (options: Options = {}) =>
         isCurrent: () => state.current,
       };
       return [
+        ...(options.graph
+          ? [
+              {
+                ...base,
+                name: nameOf(plugin, "graph-search"),
+                version: "1",
+                declaration: {
+                  localId: "graph-search",
+                  operationId: "code-query",
+                  title: "Graph",
+                  description: "Query the graph.",
+                  access: "read" as const,
+                },
+              },
+            ]
+          : []),
         {
           ...base,
           name: nameOf(plugin, "thread-activity"),
@@ -479,6 +497,38 @@ it.layer(
       ).toEqual([]);
       test.state.current = false;
       expect(yield* test.visible(test.hostServer, hereScope)).toEqual([]);
+    }),
+  );
+
+  it.effect("finds a plugin's tools by its public ID", () =>
+    Effect.gen(function* () {
+      const { hostServer } = yield* fixture();
+      const exposure = McpToolExposure.make(
+        () =>
+          hostServer.tools.map(({ tool }) => ({
+            name: tool.name,
+            description: tool.description ?? "",
+            inputSchema: tool.inputSchema,
+          })),
+        () => Effect.void,
+      );
+      const found = yield* exposure.search("session", pluginId);
+      expect(found.tools.map(({ name }) => name).toSorted()).toEqual(
+        [activityName, noteName, summaryName].toSorted(),
+      );
+    }),
+  );
+
+  it.effect("only the selected graph provider leaves code-query to the native toolkit", () =>
+    Effect.gen(function* () {
+      for (const selected of [pluginId, "another/plugin"]) {
+        const test = yield* fixture({ graph: true }).pipe(
+          Effect.provideService(HostProcess.Environment, { T3CODE_PROJECT_CODE_PLUGIN: selected }),
+        );
+        const names = yield* test.visible(test.hostServer, hereScope);
+        expect(names.includes(nameOf(pluginId, "graph-search"))).toBe(selected !== pluginId);
+        expect(names).toContain(activityName);
+      }
     }),
   );
 

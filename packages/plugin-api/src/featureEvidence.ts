@@ -1,9 +1,16 @@
-import { IsoDateTime, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  IsoDateTime,
+  MessageId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { OrchestrationV2LinkedSender } from "@t3tools/contracts/messageProvenance";
 import {
   OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
+import { LinkedWorkObservation } from "@t3tools/contracts/projectCode";
 import { PluginOperationScope } from "@t3tools/contracts/plugins";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -15,6 +22,147 @@ import { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { defineFeatureOperation } from "./feature.ts";
+
+/** Project search can suggest sources. The host checks SHA-256 of JSON.stringify(message.text)
+ * and returns the original message with its own attribution. */
+export const ThreadSearchEvidence = defineFeatureOperation({
+  localId: "thread-search-evidence",
+  version: "1",
+  scope: "project",
+  access: "read",
+  input: Schema.Struct({
+    query: Schema.String.check(Schema.isBetweenLength(2, 200)),
+    limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
+  }),
+  output: Schema.Struct({
+    matches: Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        messageId: MessageId,
+        digest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+      }),
+    ).check(Schema.isMaxLength(5)),
+  }),
+  error: Schema.Never,
+});
+
+/** Optional context for a native history page. Every source must belong to that page and run. */
+export const ThreadReadEvidence = defineFeatureOperation({
+  localId: "thread-read-evidence",
+  version: "1",
+  scope: "thread",
+  access: "read",
+  input: Schema.Struct({ runIds: Schema.Array(RunId).check(Schema.isBetweenLength(1, 3)) }),
+  output: Schema.Struct({
+    summaries: Schema.Array(
+      Schema.Struct({
+        runId: RunId,
+        text: Schema.String.check(Schema.isBetweenLength(1, 360)),
+        sources: Schema.Array(
+          Schema.Struct({
+            messageId: MessageId,
+            digest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+          }),
+        ).check(Schema.isBetweenLength(1, 6)),
+      }),
+    ).check(Schema.isMaxLength(3)),
+  }),
+  error: Schema.Never,
+});
+
+/** Only for a visible link in the calling thread. T3 supplies review paths from the current page. */
+export const LinkedWorkReadEvidence = defineFeatureOperation({
+  localId: "linked-work-evidence",
+  version: "1",
+  scope: "thread",
+  access: "read",
+  input: Schema.Struct({
+    target: Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literal("pull-request"),
+        host: Schema.String,
+        repository: Schema.String,
+        number: Schema.Int,
+        headSha: Schema.NullOr(Schema.String),
+        checks: Schema.Struct({
+          passed: Schema.Int,
+          pending: Schema.Int,
+          failed: Schema.Int,
+          incomplete: Schema.Boolean,
+        }),
+      }),
+      Schema.Struct({
+        kind: Schema.Literal("issue"),
+        tracker: Schema.String,
+        host: Schema.String,
+        scope: Schema.String,
+        key: Schema.String,
+      }),
+    ]),
+    reviewPaths: Schema.Array(Schema.String.check(Schema.isBetweenLength(1, 512))).check(
+      Schema.isMaxLength(20),
+    ),
+  }),
+  output: Schema.Struct({
+    recordedChanges: Schema.Array(LinkedWorkObservation).check(Schema.isMaxLength(5)),
+  }),
+  error: Schema.Never,
+});
+
+const lineageId = Schema.String.check(Schema.isBetweenLength(1, 2048));
+
+/** The subset of code-lineage v1 consumed by file history. Extra provider details stay local. */
+export const CodeLineageEvidence = defineFeatureOperation({
+  localId: "code-lineage",
+  version: "1",
+  scope: "thread",
+  access: "read",
+  requiresCheckout: true,
+  input: Schema.Struct({ filePath: lineageId, repository: Schema.optionalKey(lineageId) }),
+  output: Schema.Struct({
+    filePath: lineageId,
+    repository: Schema.optionalKey(lineageId),
+    revision: Schema.String.check(Schema.isBetweenLength(1, 128)),
+    sourceDigest: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+    symbols: Schema.Array(Schema.Struct({ id: lineageId, qualifiedName: lineageId })).check(
+      Schema.isMaxLength(64),
+    ),
+    coverage: Schema.Struct({
+      checkout: Schema.Literals(["verified", "missing", "unavailable"]),
+      history: Schema.Literals(["complete", "partial", "unavailable"]),
+      gaps: Schema.Array(Schema.String.check(Schema.isBetweenLength(1, 128))).check(
+        Schema.isMaxLength(32),
+      ),
+    }),
+    edits: Schema.Array(
+      Schema.Struct({
+        itemId: TurnItemId,
+        filePath: lineageId,
+        previousPath: Schema.optionalKey(Schema.NullOr(lineageId)),
+        owner: Schema.Struct({ threadId: ThreadId }),
+        run: Schema.NullOr(Schema.Struct({ id: RunId })),
+        action: Schema.Literals(["add", "update", "delete", "rename", "unknown"]),
+        hunks: Schema.Array(
+          Schema.Struct({
+            state: Schema.Literals([
+              "matched",
+              "historical",
+              "ambiguous",
+              "deleted",
+              "renamed",
+              "unknown",
+            ]),
+            symbolChanges: Schema.Array(
+              Schema.Struct({ symbolIds: Schema.Array(lineageId).check(Schema.isMaxLength(8)) }),
+            ).check(Schema.isMaxLength(32)),
+          }),
+        ).check(Schema.isMaxLength(16)),
+      }),
+    ).check(Schema.isMaxLength(24)),
+  }),
+  error: Schema.Never,
+});
 
 const position = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const identifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(512));

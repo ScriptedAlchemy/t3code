@@ -362,6 +362,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import { bindThreadSearch } from "./plugins/ThreadSearchEvidence.ts";
 import * as FeatureProviderDispatches from "./textGeneration/FeatureProviderDispatches.ts";
 import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import { DomainCommit } from "./plugins/DomainCommit.ts";
@@ -1444,22 +1445,21 @@ export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.Authenticate
     Effect.gen(function* () {
       const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
       const reader = yield* selectedThreadCodeReader;
-      const codeReader = reader.bind(
-        yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId,
-        currentSession,
-      );
+      const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+      const codeReader = reader.bind(environmentId, currentSession);
       const fileHistory = yield* FileHistory.FileHistory;
       return {
         [WS_METHODS.projectCodeFileHistory]: (input) =>
-          fileHistory
-            .read(input)
-            .pipe(
-              Effect.mapError((error): ProjectFileHistoryError =>
-                error._tag === "FileHistoryProjectNotFound"
-                  ? { _tag: "project-not-found", projectId: ProjectIdSchema.make(error.projectId) }
-                  : { _tag: "history-unavailable" },
-              ),
+          fileHistory.read(input).pipe(
+            Effect.flatMap((history) =>
+              reader.withLineage(history, input, environmentId, currentSession),
             ),
+            Effect.mapError((error): ProjectFileHistoryError =>
+              error._tag === "FileHistoryProjectNotFound"
+                ? { _tag: "project-not-found", projectId: ProjectIdSchema.make(error.projectId) }
+                : { _tag: "history-unavailable" },
+            ),
+          ),
         [WS_METHODS.projectCodeQuery]: (input) =>
           codeIntelligence.query(input, codeReader).pipe(Effect.mapError(toProjectCodeError)),
       };
@@ -3824,6 +3824,13 @@ const layerWsRpc = (
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
+        const evidence = currentSession.scopes.includes(AuthOrchestrationReadScope)
+          ? bindThreadSearch(
+              featureRuntime,
+              yield* serverEnvironment.getEnvironmentId,
+              currentSessionId,
+            )
+          : undefined;
 
         const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -4270,7 +4277,7 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
             ThreadSearch.searchThreadsWithOlderSettledRows({
               request: input,
-              search: threadSearch.search,
+              search: (request) => threadSearch.search(request, evidence),
               searchOlderSettled: threadSearch.searchOlderSettled,
               sql,
               readThreads: (threadIds) =>

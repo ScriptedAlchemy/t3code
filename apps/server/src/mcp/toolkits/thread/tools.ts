@@ -234,7 +234,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search finished messages or use source=threads for active threads by title, branch, PR, project, then text. All words must match one item; quote phrases. One hit per thread. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read around a hit via t3_thread_read, itemId, view=activity and a small beforePosition/afterPosition page.",
+    "Search finished messages. Related sources (relatedBy) may follow literal hits. Use source=messages for all words in one message or quote phrases. Use source=threads for active threads by title, branch, PR, project, then text. One hit per thread. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read via t3_thread_read with itemId and view=activity.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,

@@ -1,6 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
-  MODEL_EVALUATIONS_PLUGIN_ID,
   modelEvaluationOptOutsAtom,
   modelEvaluationsInactiveNotice,
   modelEvaluationsNeedPlugin,
@@ -10,15 +9,12 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { msg } from "gt-i18n";
-import { useNavigation } from "nitro-ui-navigation";
-import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ToggleRow } from "./controls.tsx";
 
 /** For an environment opted in to scoring whose evaluation plugin is not running. */
@@ -28,7 +24,6 @@ export function EvaluationsPluginSection(props: {
 }) {
   const { environmentId, label } = props;
   const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canWrite = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const optedOut = useAtomValue(modelEvaluationOptOutsAtom).has(environmentId);
@@ -77,16 +72,6 @@ export function EvaluationsPluginSection(props: {
           if (!enabled) void turnOff();
         }}
       />
-      {config.environment.capabilities.pluginCatalog === true ? (
-        <GroupedRow
-          key="plugin"
-          title={m(msg`Open the plugin on ${{ environment: label }}`)}
-          chevron
-          onPress={() =>
-            navigation.push("Plugin", { environmentId, pluginId: MODEL_EVALUATIONS_PLUGIN_ID })
-          }
-        />
-      ) : null}
     </GroupedSection>
   );
 }

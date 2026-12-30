@@ -2125,7 +2125,7 @@ describe("feature activation and operations", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect.each(["host-close", "caller-interrupt"] as const)(
+  it.effect.each(["host-close", "caller-interrupt", "plugin-interrupt"] as const)(
     "an in-flight call on %s is unavailable or interrupted, never a late success",
     (kind) =>
       Effect.gen(function* () {
@@ -2135,7 +2135,9 @@ describe("feature activation and operations", () => {
         yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
         const handler = implementFeatureOperation(definition, (input) =>
           Deferred.succeed(started, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(
+              kind === "plugin-interrupt" ? Effect.interrupt : Deferred.await(release),
+            ),
             Effect.as({
               title: "Canonical thread",
               project: "Canonical project",
@@ -2149,8 +2151,8 @@ describe("feature activation and operations", () => {
         );
         const fiber = yield* Effect.forkChild(runtime.invoke(request(runtime), principal));
         yield* Deferred.await(started);
-        if (kind === "host-close") {
-          yield* Scope.close(host, Exit.void);
+        if (kind !== "caller-interrupt") {
+          if (kind === "host-close") yield* Scope.close(host, Exit.void);
           yield* Deferred.succeed(release, undefined);
           const exit = yield* Fiber.await(fiber);
           expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(false);

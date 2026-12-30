@@ -279,7 +279,9 @@ Accounts that used the retired CLI proxy stay unavailable until you choose a pro
 
 Refresh models to update the selected endpoint's IDs and labels without interrupting sessions. If discovery fails or returns a different endpoint, credentials or launch settings, T3 keeps the last working catalog. To deliberately pick up a route change, disable and re-enable the account after its sessions finish.
 
-A format 2 release can also read CLIProxyAPI usage hubs in place of T3's own reader. Declare `"usageLimitSources": ["cliproxy"]` and export a matching `usageLimitSources` implementation from `t3_api/usage-limit-source` on the Node `providerPlugin`. [CPA 3.1.3 or later](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/cpa) does this. Saved hubs and their keys stay in **Settings → Providers → Usage sources**. The server reads the key and hands it to the reader. It also sets the deadline, refuses redirects, validates results, and withholds any result that contains the key. After you disable or remove the plugin and restart, T3's own reader takes over with the same settings. An enabled plugin that cannot load shows an error and nothing replaces it.
+T3 reads CLIProxyAPI hubs and handles reset credits. The [CPA plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/cpa) prepares accounts and discovers models. Starting with CPA 3.2, it leaves usage to T3. Upgrading from 3.1 keeps hub settings and management keys in **Settings → Providers → Usage sources**.
+
+A format 2 release that declares `usageLimitSources` for `cliproxy` replaces the built-in reader for every hub. Use that contract only for a deliberate replacement. An enabled reader that fails to load leaves its hubs unavailable. Disable the reader and restart to restore T3's reader.
 
 ## Availability, saved accounts, and release changes
 
@@ -504,17 +506,92 @@ The optional thread-context example pairs a composer action with a read-only ser
 
 For automatic model checks, [enable the server-only TLA-ts plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/tla-ts). It sends the thread’s agent a bounded result for models in the current checkout, including the actions that caused a violation.
 
+### Contribute sources to thread search
+
+Declare the project read [`ThreadSearchEvidence`](../../packages/plugin-api/src/featureEvidence.ts) in the release operations and register its handler with `implementFeatureOperation`. The host calls this JavaScript operation directly. A browser `search.source` contributes separate palette entries.
+
+For an unquoted search scoped to one project, the host can fill unused slots on a single page with related messages. The operation receives `{ query, limit }`. Return `{ matches: [{ threadId, messageId, digest }] }` in relevance order. Compute the lowercase SHA-256 hex digest of the UTF-8 bytes of `JSON.stringify(message.text)`. Respect the project's recall settings. Search existing records only.
+
+T3 asks up to four providers concurrently with a 250 ms deadline each. It checks the project, message visibility and digest, then returns the original message snippet with `relatedBy` set to the plugin ID. The agent's explicit `source=messages` and `source=threads` searches, linked agent requests and paginated results keep their native behavior. A missing or failed provider adds no results.
+
+### Add evidence to native reads
+
+The [authoring skill](../../.agents/skills/author-t3-plugin/SKILL.md) maps native actions to SDK contracts. Register read operations from [featureEvidence.ts](../../packages/plugin-api/src/featureEvidence.ts) on the Node feature. No new agent tool is needed for these hooks.
+
+- `thread-read-evidence` v1 receives up to three run IDs for the first messages page. Each summary supplies its run, text and message IDs with the same digest as thread search. T3 returns at most one per run, with the citing plugin and original item IDs. Only complete local messages on that page qualify. Exact items, activity, continuations and the original page budget take precedence.
+- `linked-work-evidence` v1 receives a linked issue key or a PR identity with head SHA, check counts and up to twenty review paths. The caller must own the active linked thread and have project code and orchestration access. The hook may return up to five file observations with turn item and run references. A thread observation cannot establish which files were merged or tested.
+- Both hooks are optional local reads with a 250 ms deadline. A disabled, stale or failed provider leaves the native answer intact. No new forge or model request is needed.
+- The selected code provider can implement `code-lineage` v1 for file history. T3 uses the thread and optional repository ID with a 1.5 second deadline. It keeps checkpoint observations separate from recorded edits. Only matched hunks in a verified checkout can contribute current symbol names. In web and desktop, open **Prior work** in a file or **Code index** in thread details for read-only graph statistics.
+
+### Register a skill pack from a feature plugin
+
+Choose a unique prefix for your [format 29 release](../../packages/plugin-api/src/featureRelease.ts). With the prefix `example`, [`defineFeatureSkillPack`](../../packages/plugin-api/src/featureSkillPack.ts) declares a project read named `example-pack` by default.
+
+In `t3-plugins`, point `T3_API_URL` at a release that publishes `feature-skill-pack`, or use a running host that serves it. Node cannot resolve static `t3_api` imports in `rslib.config.ts`. Use [`rslib.shared.ts`](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/rslib.shared.ts) to load the helper and set the versions for each [platform variant](#package-a-provider-for-offline-use).
+
+```ts
+import { featureVersions, loadApi } from "../../rslib.shared.ts";
+
+const { defineFeatureSkillPack } = await loadApi("feature-skill-pack");
+const pack = defineFeatureSkillPack({ prefix: "example" });
+const release = {
+  format: 29,
+  pluginId: "example/reviews",
+  releaseId: "reviews-v1",
+  ...featureVersions,
+  skillPack: pack.skillPack,
+  operations: [pack.operation],
+  contributions: [],
+  artifacts: { node: { entry: "node/mf-manifest.json", expose: "./feature" } },
+} as const;
+```
+
+In the bundled Node module exposed as `./feature`, import the helper through the [host remote](#import-another-remote-from-a-plugin). Match the release's prefix and operation ID. Include YAML frontmatter in each skill. Paths in `files` are relative to the pack root.
+
+```ts
+import * as Effect from "effect/Effect";
+import { defineFeatureSkillPack } from "t3_api/feature-skill-pack";
+
+const pack = defineFeatureSkillPack({ prefix: "example" });
+const review = `---
+name: review
+description: Check a diff for changes that break callers.
+---
+Review the diff using checklist.md in this directory.`;
+export const featurePlugin = {
+  pluginId: "example/reviews",
+  releaseId: "reviews-v1",
+  hostApiVersion: "1",
+  target: "node",
+  activate: Effect.succeed([
+    pack.implement({
+      version: "1",
+      skills: { review },
+      files: [{ path: "skills/review/checklist.md", content: "Which callers need updates?" }],
+    }),
+  ]),
+} as const;
+```
+
+If you build against a pinned feature SDK, import `defineFeatureSkillPack` from `@t3tools/plugin-api/feature-skill-pack` once and share the pack definition between the release and the Node remote. Use [`@t3tools/plugin-api/feature-sharing`](../../packages/plugin-api/src/featureSharing.ts) for the release's `featureHostCompatibility` and the remote's `featureNodeShareKeys`.
+
+[Package the feature](#package-a-provider-for-offline-use), [enable it](#install-a-paired-release), and restart T3 Code. Once the environment has a project, T3 writes `skills/review/SKILL.md` beside the checklist and lists `example:review` in the composer. Send `$example:review` to point the selected provider at the skill.
+
+T3 caches the files by plugin ID and release ID. Change `releaseId` in both modules when the files change. Disabling or uninstalling the plugin removes its skills from the composer after restart.
+
+T3 leaves native plugins unchanged by default. To disable a native plugin named `example` when Codex and Claude sessions start, add `replacesNative: ["codex", "claude"]` to each call to `defineFeatureSkillPack`.
+
 ### Serve code queries from a plugin
 
 T3 Code has no code index of its own. Until a plugin is selected, code queries fail and ask for TraceDecay.
 
-Install and enable a feature release on the server that owns the checkout. Its read tool and thread operation must both be named `code-query`, with operation version `1`. The operation receives the [project code query](../../packages/contracts/src/projectCode.ts) and returns a `ProjectCodeQueryResult` for that operation and checkout. For TraceDecay, use a release with a matching native engine for the server platform.
+Install and enable a feature release on the server that owns the checkout. Declare the thread read operation `code-query` at version `1`. T3 calls the JavaScript handler directly. If the selected release also declares a matching agent tool, T3 exposes only its built-in `t3_project_code_query`. The operation receives the [project code query](../../packages/contracts/src/projectCode.ts) and returns a `ProjectCodeQueryResult` for that operation and checkout. For TraceDecay, use a release with a matching native engine for the server platform.
 
 For TraceDecay, [enable the paired release](#install-a-paired-release) for `tracedecay/workspace`. A companion saved for Find Symbol alone does not enable that release. T3 calls its federated services directly. No standalone TraceDecay MCP server is needed.
 
 Open the installed release in **Settings → Plugins**, turn on **Code search in drafts and threads** and restart. Operators can override the saved choice with `T3CODE_PROJECT_CODE_PLUGIN=tracedecay/workspace` and a restart.
 
-Queries without a thread ID, such as those from drafts, go to the `project` worker's `engine` resource as `{ projectCode: query }` at the registered project root. T3 checks the physical checkout and project before and after the read. Checkpoint file history stays in T3.
+Inside a T3 thread, omit both IDs to query its own checkout. Queries with only a project ID, such as those from drafts, go to the `project` worker's `engine` resource as `{ projectCode: query }` at the registered project root. T3 checks the physical checkout and project before and after the read. Checkpoint file history stays in T3.
 
 A project or task folder can hold several repositories without being one. A query there fails and lists the registered repositories by name and ID. Pass the chosen ID as `repositoryId`. T3 reads that repository through the plugin's `project` worker, for threads too, and checks its ownership before and after. An ID works only for the project or thread it was listed for. T3 never picks a repository itself, and an ID it does not recognize reads nothing. The apps cannot send an ID, so they name the repositories to open as projects.
 

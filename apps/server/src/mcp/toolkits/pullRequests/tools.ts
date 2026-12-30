@@ -4,6 +4,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts/orchestratorMcp";
+import { LinkedWorkEvidence } from "@t3tools/contracts/projectCode";
 import { McpCapabilityUnavailableError } from "@t3tools/contracts/previewAutomation";
 import {
   PullRequestCheck,
@@ -640,6 +641,7 @@ const ReadComment = Schema.Struct({
 });
 
 export const ReadPullRequestResult = Schema.Struct({
+  threadEvidence: Schema.optionalKey(LinkedWorkEvidence),
   ...PullRequestIdentity,
   title: Schema.String,
   state: PullRequestState,

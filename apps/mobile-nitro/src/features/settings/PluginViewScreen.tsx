@@ -19,16 +19,19 @@ import {
   pluginScreenChangeOf,
   pluginScreenConfirmationText,
   pluginScreenHasCommands,
+  pluginScreenModelOptions,
   type PluginScreenOutcome,
   unansweredChangeText,
   submittedScreenParameters,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PluginScreenItem,
   PluginScreenParameters,
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -60,7 +63,14 @@ export function PluginViewScreen() {
     ({ localId }) => localId === params.screenId,
   );
   if (screen)
-    return <ScreenBody key={pluginScreenAccessKey(screen)} params={params} screen={screen} />;
+    return (
+      <ScreenBody
+        key={pluginScreenAccessKey(screen)}
+        params={params}
+        screen={screen}
+        providers={config?.providers ?? []}
+      />
+    );
   // Saved history links open here directly, also on a server that can't show the search.
   const isHistory = params.pluginId === EXTERNAL_HISTORY_PLUGIN_ID;
   return (
@@ -82,6 +92,7 @@ export function PluginViewScreen() {
 function ScreenBody(props: {
   readonly params: SettingsRoutes["PluginView"];
   readonly screen: PluginScreen;
+  readonly providers: ReadonlyArray<ServerProvider>;
 }) {
   const { params, screen } = props;
   const m = useMessages();
@@ -254,16 +265,27 @@ function ScreenBody(props: {
             onChange={(value) => change(entry.id, value)}
           />
         );
-      case "choice":
+      case "choice": {
+        const models = pluginScreenModelOptions(entry);
+        const options = models?.map(({ value, label, instanceId, model }) => {
+          const provider = props.providers.find((candidate) => candidate.instanceId === instanceId);
+          if (!provider) return { value, label };
+          const name = provider.models.find((candidate) => candidate.slug === model)?.name ?? model;
+          return { value, label: `${resolveProviderInstanceDisplayName(provider)} · ${name}` };
+        });
         return (
           <SelectRow
             key={entry.id}
             label={entry.label}
             selected={String(inputs[entry.id] ?? entry.value)}
-            options={entry.options}
+            options={options ?? entry.options}
+            placeholder={
+              models ? entry.options.find((option) => option.value === "")?.label : undefined
+            }
             onSelect={(value) => change(entry.id, value)}
           />
         );
+      }
       case "submit":
         return (
           <ActionRow

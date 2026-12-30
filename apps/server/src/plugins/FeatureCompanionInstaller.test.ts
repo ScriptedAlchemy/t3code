@@ -1503,6 +1503,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             pluginGeneration: Object.fromEntries(plugins.map((id) => [id, { enabled: true }])),
             codexMcpToolApprovals: [
               approval("t3_feedback"),
+              ...(plugins.includes(removed) ? [approval("t3_plugin_04e54a375074b439_search")] : []),
               ...plugins.map((id) => approval(featureToolName(id, "search"))),
             ],
           });

@@ -16,6 +16,7 @@ import {
   pullRequestListLines,
   resolveThreadPullRequestChains,
   sortPullRequestListLines,
+  threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -80,7 +81,8 @@ import {
   pullRequestChecksStatePresentation,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { LinkedItemsViewSurface, useArrangedLinkedItems } from "./linkedItemsArrangement";
+import { HostViewSurface, useRegisteredView } from "../plugins/HostViewSurface";
+import { linkedItemsViewData, useArrangedLinkedItems } from "./linkedItemsArrangement";
 import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
 import {
   PullRequestSpeedActions,
@@ -489,9 +491,7 @@ function latestSyncedAt(links: ReadonlyArray<ThreadPullRequestLink>): string | n
   return latest;
 }
 
-const linkKey = ({ host, repository, number }: PullRequestRef | ThreadPullRequestLink) =>
-  `${host}/${repository}#${number}`;
-const lineKey = (line: PullRequestListLine) => linkKey(line.link);
+const lineKey = (line: PullRequestListLine) => threadPullRequestKeyOf(line.link);
 
 export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
@@ -504,83 +504,48 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       />
     );
   }
-  return (
-    <LinkedItemsViewSurface threadRef={threadRef}>
-      <EnabledThreadPullRequestsPanel threadRef={threadRef} />
-    </LinkedItemsViewSurface>
-  );
+  return <EnabledThreadPullRequestsPanel threadRef={threadRef} />;
 }
 
-const linkedOpenCountAtom = Atom.family((key: string) => {
-  const [environmentId, entries] = JSON.parse(key) as [
+type LinkedStatus = PullRequestRankStatus & Pick<PullRequestSummary, "title">;
+
+const linkedStatusesAtom = Atom.family((key: string) => {
+  const [environmentId, entries, ranked, composed] = JSON.parse(key) as [
     EnvironmentId,
-    ReadonlyArray<readonly [PullRequestRef | null, PullRequestSummary["state"]]>,
+    ReadonlyArray<readonly [string, PullRequestRef | null, PullRequestSummary["state"]]>,
+    boolean,
+    boolean,
   ];
-  return Atom.make(
-    (get) =>
-      entries.filter(
-        ([reference, fallback]) =>
-          (get(sharedPullRequestSummaryAtom(environmentId, reference, true))?.state ?? fallback) ===
-          "open",
-      ).length,
-  );
+  return Atom.make((get) => {
+    let openCount = 0;
+    const statuses: Record<string, LinkedStatus> = {};
+    for (const [id, reference, fallback] of entries) {
+      const live = get(sharedPullRequestSummaryAtom(environmentId, reference, true));
+      if ((live?.state ?? fallback) === "open") openCount++;
+      if (live && (ranked || composed)) {
+        statuses[id] = {
+          title: live.title,
+          state: live.state,
+          isDraft: live.isDraft,
+          ...(ranked && {
+            mergeability: live.mergeability,
+            reviewDecision: live.reviewDecision,
+            checksState: live.checksState,
+          }),
+        };
+      }
+    }
+    return JSON.stringify({ openCount, statuses });
+  });
 });
 
-const linkedLiveStatusesAtom = Atom.family((key: string) => {
-  const [environmentId, references] = JSON.parse(key) as [
-    EnvironmentId,
-    ReadonlyArray<PullRequestRef>,
-  ];
-  return Atom.make((get) =>
-    JSON.stringify(
-      Object.fromEntries(
-        references.flatMap((reference) => {
-          const live = get(sharedPullRequestSummaryAtom(environmentId, reference, true));
-          return live === null
-            ? []
-            : [
-                [
-                  linkKey(reference),
-                  {
-                    state: live.state,
-                    mergeability: live.mergeability,
-                    reviewDecision: live.reviewDecision,
-                    checksState: live.checksState,
-                    isDraft: live.isDraft,
-                  },
-                ],
-              ];
-        }),
-      ),
-    ),
-  );
-});
-
-function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const gt = useGT();
-  const resolve = useMessages();
+function useLinkedItems(threadRef: ScopedThreadRef) {
   const thread = useQuietThreadShell(threadRef);
-  const arranged = useArrangedLinkedItems(thread);
-  const { issues } = arranged;
+  const links = visibleThreadPullRequests(thread?.pullRequests ?? []);
+  const issues = thread?.issues ?? [];
   const projects = useProjects();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
-  const rawLinks = thread?.pullRequests ?? [];
-  const links = visibleThreadPullRequests(rawLinks);
-  const lastSynced = latestSyncedAt(links);
-  const linkCount = links.length;
-  const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
-  // Rows drop a lone repository, so name it once where keyboard and touch users can read it.
-  const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
-  const sharedRepositoryLabel =
-    sharedRepository === null ? null : (
-      <span className="flex min-w-0 font-mono font-normal">
-        <MiddleTruncate value={sharedRepository} />
-      </span>
-    );
-  const speedMode = usePullRequestSpeedMode();
-  const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
-  const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
-  const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
+  const composed = useRegisteredView("thread.linked-items");
   const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
   const references = new Map(
     links.map((link) => [
@@ -595,35 +560,88 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           ),
     ]),
   );
-  const liveStatusesJson = useAtomValue(
-    linkedLiveStatusesAtom(
+  const statusJson = useAtomValue(
+    linkedStatusesAtom(
       JSON.stringify([
         threadRef.environmentId,
-        sort === "blocked" || sort === "ready"
-          ? links.flatMap((link) => references.get(link) ?? [])
-          : [],
+        links.map((link) => [
+          threadPullRequestKeyOf(link),
+          references.get(link) ?? null,
+          link.snapshot?.state ?? "open",
+        ]),
+        sort === "blocked" || sort === "ready",
+        composed,
       ]),
     ),
   );
-  const liveStatuses = JSON.parse(liveStatusesJson) as Record<
-    string,
-    PullRequestRankStatus | undefined
-  >;
+  const { openCount, statuses } = JSON.parse(statusJson) as {
+    openCount: number;
+    statuses: Record<string, LinkedStatus>;
+  };
+  const statusOf = (link: ThreadPullRequestLink) => {
+    const live = statuses[threadPullRequestKeyOf(link)];
+    return live ? { ...link.snapshot, ...live } : link.snapshot;
+  };
+  return {
+    thread,
+    links,
+    issues,
+    references,
+    capabilities,
+    openCount,
+    statusOf,
+    sort,
+    setSort,
+    composed,
+  };
+}
+
+function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const source = useLinkedItems(threadRef);
+  const panel = <LinkedItemsPanel threadRef={threadRef} source={source} />;
+  return source.composed ? (
+    <HostViewSurface
+      surface="thread.linked-items"
+      owner={threadRef}
+      data={linkedItemsViewData(source)}
+    >
+      {panel}
+    </HostViewSurface>
+  ) : (
+    panel
+  );
+}
+
+function LinkedItemsPanel({
+  threadRef,
+  source,
+}: {
+  threadRef: ScopedThreadRef;
+  source: ReturnType<typeof useLinkedItems>;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const { thread, links, references, capabilities, openCount, statusOf, sort, setSort } = source;
+  const arranged = useArrangedLinkedItems(links, source.issues);
+  const { issues } = arranged;
+  const lastSynced = latestSyncedAt(links);
+  const linkCount = links.length;
+  const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
+  const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
+  const sharedRepositoryLabel =
+    sharedRepository === null ? null : (
+      <span className="flex min-w-0 font-mono font-normal">
+        <MiddleTruncate value={sharedRepository} />
+      </span>
+    );
+  const speedMode = usePullRequestSpeedMode();
+  const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
+  const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
+  const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   // Derive lines with no hook in between to preserve compiler caching and avoid LegendList renders.
   const chains = resolveThreadPullRequestChains(arranged.shownLinks);
   const lines = arranged.orderLines(
-    sortPullRequestListLines(pullRequestListLines(chains), sort, (link) => {
-      const live = liveStatuses[linkKey(link)];
-      return live ? { ...link.snapshot, ...live } : link.snapshot;
-    }),
-  );
-  const openCount = useAtomValue(
-    linkedOpenCountAtom(
-      JSON.stringify([
-        threadRef.environmentId,
-        links.map((link) => [references.get(link) ?? null, link.snapshot?.state ?? "open"]),
-      ]),
-    ),
+    sortPullRequestListLines(pullRequestListLines(chains), sort, statusOf),
   );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const opensInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
@@ -708,7 +726,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       />
     ) : null;
 
-  if (linkCount === 0 && !thread?.issues?.length) {
+  if (linkCount === 0 && source.issues.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />

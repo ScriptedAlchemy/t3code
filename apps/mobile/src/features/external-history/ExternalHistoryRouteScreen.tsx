@@ -21,6 +21,7 @@ import { SettingsRow } from "../settings/components/SettingsRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
+import { useSettingsEnvironmentFilter } from "../settings/settings-environment-filter";
 
 /** The plugin draws the search. The host only keeps the permission that every read needs. */
 export function ExternalHistoryRouteScreen({
@@ -29,6 +30,7 @@ export function ExternalHistoryRouteScreen({
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
+  const { selectOnly } = useSettingsEnvironmentFilter();
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const environment = useEnvironments().environments.find(
     (entry) => entry.environmentId === environmentId,
@@ -44,18 +46,16 @@ export function ExternalHistoryRouteScreen({
       >
         {!config ? (
           <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>
-        ) : (
+        ) : installed ? (
           <>
-            {installed ? <ExternalHistoryPermission environmentId={environmentId} /> : null}
+            <ExternalHistoryPermission environmentId={environmentId} />
             <SettingsSection>
               <SettingsRow
-                icon={installed ? "puzzlepiece.extension" : "exclamationmark.triangle"}
+                icon="puzzlepiece.extension"
                 label={gt`Open the plugin on ${{ environment: environment.label }}`}
-                {...(!installed
-                  ? { value: m(externalHistoryPluginNotice) }
-                  : externalHistoryNeedsUpdate(config)
-                    ? { value: m(externalHistoryUpdateNotice) }
-                    : {})}
+                {...(externalHistoryNeedsUpdate(config)
+                  ? { value: m(externalHistoryUpdateNotice) }
+                  : {})}
                 valuePosition="below"
                 onPress={() =>
                   navigation.navigate("SettingsPlugin", {
@@ -66,6 +66,18 @@ export function ExternalHistoryRouteScreen({
               />
             </SettingsSection>
           </>
+        ) : (
+          <SettingsSection footer={m(externalHistoryPluginNotice)}>
+            <SettingsRow
+              icon="puzzlepiece.extension"
+              label={gt`Plugins`}
+              value={environment.label}
+              onPress={() => {
+                selectOnly(environmentId);
+                navigation.navigate("SettingsPlugins");
+              }}
+            />
+          </SettingsSection>
         )}
       </ScrollView>
     </SettingsScreen>

@@ -1,6 +1,6 @@
 import "../../index.css";
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProjectFileHistoryResult,
   ProjectCodeCoverage,
@@ -82,6 +82,8 @@ rs.mock(
 );
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { useCommandPaletteMount, useCommandPaletteStore } from "../../commandPaletteStore";
+import { ThreadCodeIndexRow } from "../chat/ThreadCodeIndexRow";
 import { FileCodeRelationships } from "./FileCodeRelationships";
 import { within } from "@testing-library/dom";
 
@@ -277,11 +279,76 @@ const renderSection = (registry: AtomRegistry.AtomRegistry, relativePath = "src/
     </RegistryContext.Provider>,
   );
 
+it("shows graph statistics in thread details through the read-only freshness query", async () => {
+  const registry = setup(result("symbols", {}));
+  state.results.set(
+    "freshness",
+    Atom.make(
+      AsyncResult.success(
+        result("freshness", {
+          coverage: coverage("partial"),
+          stats: { files: 10, nodes: 94, edges: 132, lastUpdated: 1 },
+          index: {
+            state: "partial",
+            generation: 7,
+            headCommit: null,
+            indexedCommit: null,
+            indexedAt: 1,
+            changedFiles: 0,
+            changedPaths: [],
+          },
+        }),
+      ),
+    ),
+  );
+  function IndexWithPalette() {
+    useCommandPaletteMount();
+    return <ThreadCodeIndexRow {...threadRef} projectId={ProjectId.make("project")} />;
+  }
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <IndexWithPalette />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Partial")).toBeVisible();
+  await screen.getByText("Code index").click();
+  await expect.element(screen.getByText("94")).toBeVisible();
+  await expect.element(screen.getByText("132")).toBeVisible();
+  await screen.getByRole("button", { name: "Search Conversations and Symbols" }).click();
+  expect(useCommandPaletteStore.getState()).toMatchObject({ open: true, mode: "project" });
+  await expect.element(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
+  expect(state.queries.length).toBeGreaterThan(0);
+  for (const request of state.queries)
+    expect(request.input).toEqual({
+      projectId: "project",
+      threadId: "thread",
+      query: { operation: "freshness" },
+    });
+});
+
 it("lists prior work as present at checkpoint and opens the thread", async () => {
   const registry = setup(result("symbols", { nodes: [greet] }));
   const history: ProjectFileHistoryResult = {
     path: "src/defs.ts",
     relation: "present-at-checkpoint",
+    lineage: {
+      threadId: threadRef.threadId,
+      pluginId: "example/code",
+      revision: "core:2:1",
+      coverage: "complete",
+      checkout: "verified",
+      sourceDigest: "f".repeat(64),
+      truncated: false,
+      gaps: [],
+      edits: [
+        {
+          itemId: TurnItemId.make("change"),
+          runId: null,
+          action: "update",
+          matchedSymbols: ["currentSymbol"],
+        },
+      ],
+    },
     entries: [
       {
         threadId: ThreadId.make("history-thread"),
@@ -315,6 +382,7 @@ it("lists prior work as present at checkpoint and opens the thread", async () =>
   await expect
     .element(screen.getByText(/the file changed in that thread's workspace/))
     .toBeVisible();
+  await expect.element(screen.getByText("currentSymbol")).toBeVisible();
   await expect.element(screen.getByText("30 older checkpoints are not indexed yet.")).toBeVisible();
   const row = screen.getByRole("button", { name: /Refactor greetings/ });
   await expect.element(row).toBeVisible();
@@ -332,7 +400,10 @@ it("lists prior work as present at checkpoint and opens the thread", async () =>
   await screen.rerender(section(EnvironmentId.make("no-thread-read")));
   await expect.element(row).not.toBeAttached();
   expect(state.queries.filter(({ input }) => "path" in (input as object))).toMatchObject([
-    { environmentId: threadRef.environmentId, input: { path: "src/defs.ts" } },
+    {
+      environmentId: threadRef.environmentId,
+      input: { path: "src/defs.ts", threadId: threadRef.threadId },
+    },
   ]);
 });
 

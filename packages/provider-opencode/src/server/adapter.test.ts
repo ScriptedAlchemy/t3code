@@ -3485,11 +3485,11 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     checkPerms(rOf("auto-accept-edits"), { edit: "allow", bash: "ask" });
     checkPerms(
       openCodePermissionRules(policyOf("approval-required"), {
-        pluginDataTools: () => new Set(["t3_plugin_1_forget"]),
+        pluginDataTools: () => new Set(["t3_p_example__notes_forget"]),
       }),
       {
-        "t3-code_t3_plugin_1_forget": "allow",
-        other_t3_plugin_1_forget: "ask",
+        "t3-code_t3_p_example__notes_forget": "allow",
+        other_t3_p_example__notes_forget: "ask",
         "t3-code_delegate_task": "ask",
       },
     );

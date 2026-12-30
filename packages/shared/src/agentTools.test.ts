@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "@rstest/core";
 
-import { applyThreadToolOverrides } from "./agentTools.ts";
+import { applyThreadToolOverrides, approvedFeatureToolId, featureToolName } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -27,6 +27,40 @@ const supabase: McpServerConfig = {
     env: [{ name: "SUPABASE_ACCESS_TOKEN", value: "env-token", sensitive: true }],
   },
 };
+
+describe("feature tool names", () => {
+  it("keeps punctuation, nested namespaces and approvals distinct", () => {
+    const names = new Set<string>();
+    for (const [plugin, localId] of [
+      ["team/plugin", "sub_tool"],
+      ["team/plugin/sub", "tool"],
+      ["team/plugin_sub", "tool"],
+      ["team/plugin.sub", "tool"],
+      ["team/plugin", "sub.tool"],
+      ["team/plugin", "sub_0tool"],
+      ["anotherteam/workspace", "compare-thread-activity"],
+      ["anotherteam/workspace/sub", "compare-thread-activity"],
+      ["anotherteam/workspace", "a" + ".".repeat(31)],
+      ["anotherteam/workspace", "a" + "_0".repeat(15) + "."],
+    ] as const) {
+      const name = featureToolName(plugin, localId);
+      expect(name).toMatch(/^t3_p_[\w-]+$/);
+      expect(name.length).toBeLessThanOrEqual(50);
+      expect(names.has(name)).toBe(false);
+      names.add(name);
+      expect(approvedFeatureToolId(plugin, name)).toBe(localId);
+      expect(approvedFeatureToolId("other/plugin", name)).toBeUndefined();
+      if (plugin !== "team/plugin")
+        expect(approvedFeatureToolId("team/plugin", name)).toBeUndefined();
+    }
+    const legacy = "t3_plugin_30a37020402fbba3_memory-search";
+    expect(approvedFeatureToolId("tracedecay/workspace", legacy)).toBe("memory-search");
+    expect(approvedFeatureToolId("other/workspace", legacy)).toBeUndefined();
+    expect(featureToolName("tracedecay/workspace", "memory-search")).toBe(
+      "t3_p_tracedecay__workspace_memory-search",
+    );
+  });
+});
 
 describe("project tools overrides", () => {
   it("merges servers per name so environment servers still reach the project", () => {

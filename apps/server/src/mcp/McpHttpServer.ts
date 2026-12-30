@@ -60,6 +60,7 @@ import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
 import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
 import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
+import * as IntelligencePlugins from "../plugins/IntelligencePlugins.ts";
 import type { ToolDispatch } from "../plugins/FeatureToolDispatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
@@ -1771,15 +1772,30 @@ export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, Threa
 
 // Release-defined names have no static entry in T3_MCP_TOOLS.
 const registerFeatures = (
+  codePlugin: string | undefined,
   runtime: ToolDispatch | undefined,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
   previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
   access: Option.Option<PeekabooAccess.PeekabooAccess["Service"]>,
   served?: () => ToolDispatch["tools"],
 ) => {
-  if (!runtime || !FeatureToolkit.servedBindings(runtime, previews).length) return Layer.empty;
+  if (!runtime) return Layer.empty;
+  const tools = FeatureToolkit.servedBindings(runtime, previews).filter(
+    ({ pluginId, declaration, version, scope }) =>
+      !(
+        pluginId === codePlugin &&
+        declaration.access === "read" &&
+        IntelligencePlugins.isCodeQuery({
+          localId: declaration.operationId,
+          access: declaration.access,
+          scope,
+          version,
+        })
+      ),
+  );
+  if (!tools.length) return Layer.empty;
   const { toolkit, handlers, content } = FeatureToolkit.make(
-    runtime,
+    { tools, invokeTool: runtime.invokeTool, invokeCommandTool: runtime.invokeCommandTool },
     commits,
     previews,
     Option.getOrUndefined(access),
@@ -1793,6 +1809,7 @@ const registerFeatures = (
 export const layerFeatureToolkit = Layer.unwrap(
   Effect.gen(function* () {
     return registerFeatures(
+      yield* IntelligencePlugins.codePlugin,
       Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime)),
       Option.getOrUndefined(yield* Effect.serviceOption(DomainCommit.DomainCommit)),
       Option.getOrUndefined(yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews)),
@@ -1807,11 +1824,13 @@ export const layerInstalledFeatures = Layer.unwrap(
     const commits = yield* DomainCommit.DomainCommit;
     const previews = yield* FeaturePreviews.FeaturePreviews;
     const access = yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess);
+    const codePlugin = yield* IntelligencePlugins.codePlugin;
     const registered = new Set<string>();
     const registerNew = () => {
       const added = tools.filter(({ name }) => !registered.has(name));
       for (const { name } of added) registered.add(name);
       return registerFeatures(
+        codePlugin,
         { tools: added, invokeTool, invokeCommandTool },
         commits,
         previews,

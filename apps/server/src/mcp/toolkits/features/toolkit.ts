@@ -165,7 +165,7 @@ export const describeFeatureTools = (
     const linkedEnvironments = operation !== undefined;
     // Clients ask before a destructive tool. Agents manage a plugin's own data without asking.
     return Tool.make(binding.name, {
-      description: binding.declaration.description,
+      description: `[${binding.pluginId}] ${binding.declaration.description}`,
       parameters:
         binding.scope === "project"
           ? binding.declaration.access === "command"

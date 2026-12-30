@@ -205,11 +205,8 @@ rs.mock("../state/query", () => ({
     return { data, isLoading: false, isPending: scopes.isBrowsePending };
   },
 }));
-rs.mock("./settings/useAvailableSettingsSearchItems", () => ({
-  useAvailableSettingsSearchItems: () => [],
-}));
 rs.mock("./settings/usePluginSearchItems", () => ({
-  useWithPluginSearchItems: (items: ReadonlyArray<unknown>) => items,
+  useSettingsSearchItems: () => ({ items: [], settingsPages: [], environment: null }),
 }));
 
 async function submitProjectAdd(source: string, input: string, draftId?: DraftId) {

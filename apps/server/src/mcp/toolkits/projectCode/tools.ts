@@ -26,9 +26,10 @@ export const ProjectCodeToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "Query code graph before broad reads. Resolve projectId via t3_project_list and t3_project_read. threadId selects its worktree. Retry with repositoryId from the error, never a path. Operations: search, symbols, callers/callees, references, dependencies, impact, tests, affected, status. Use freshness to compare without indexing. Check coverage, unresolved refs and edge evidence. Inspect source for partial or ambiguous results and stale files in sourceDigests. Static edges don't prove runtime behavior.",
+      "Query code graph before broad reads. Find symbols, callers, references, dependencies, impact and tests. Omit projectId and threadId for this checkout. For linked or external calls give projectId and optional threadId. Retry with a listed repositoryId, never a path. Check coverage, stale sourceDigests and edge evidence. Static edges are candidates. Use freshness without indexing, dead-code with filePath.",
     parameters: Schema.Struct({
       ...ProjectCodeQueryInput.fields,
+      projectId: Schema.optional(ProjectCodeQueryInput.fields.projectId),
       repositoryId: Schema.optional(
         Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)),
       ),
@@ -47,7 +48,7 @@ export const ProjectCodeToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "List threads with this project-relative path in a turn checkpoint, newest first. Checkpoints include all workspace changes since the last checkpoint, even from people or other threads; presence is not authorship.",
+      "Find threads by project-relative path. Checkpoint presence is not authorship. Optional lineage shows thread edits, matched symbols and gaps.",
     parameters: Schema.Struct({
       ...ProjectFileHistoryInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,

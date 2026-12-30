@@ -35,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -42,6 +43,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as SkillPackHost from "../skillPacks/SkillPackHost.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -878,6 +880,108 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(webhookTool.recentRuns).toEqual([]);
         expect(webhookTool.earlierPosition).toBeUndefined();
       }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("readThread includes only current plugin citations on the first messages page", () =>
+    Effect.gen(function* () {
+      const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const projection = makeProjection(shell);
+      const itemId = TurnItemId.make("turn-1");
+      const messageId = MessageId.make("message-1");
+      const row = makeTimelineRow({
+        position: 0,
+        visibility: "local",
+        sourceThreadId: parentThreadId,
+        sourceItemId: itemId,
+        runId: activeRunId,
+        title: null,
+        content: { messageId, text: "source" },
+      });
+      yield* Effect.gen(function* () {
+        const host = yield* SkillPackHost.SkillPackHost;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const input = { threadId: parentThreadId };
+        const read = () => service.readThread(makeScope(), input);
+        const original = yield* read();
+        expect(original.summaries).toBeUndefined();
+        let calls = 0;
+        let digest = "073171f7f5e1438ae632cb252bda87d19e1bfab1a0ba309e91bdd645886f24ea";
+        const pluginId = "example/summary";
+        yield* host.bind({
+          environmentId,
+          anyProject: Effect.succeed(projectId),
+          firstProject: Stream.empty,
+          runtime: {
+            catalogChanges: Stream.empty,
+            catalog: [
+              {
+                pluginId,
+                releaseId: "test",
+                generation: "one",
+                available: true,
+                hostApiVersion: "1",
+                operations: [
+                  {
+                    localId: "thread-read-evidence",
+                    version: "1",
+                    scope: "thread",
+                    access: "read",
+                  },
+                ],
+              },
+            ],
+            invoke: (request) => {
+              calls++;
+              expect(request.scope).toEqual({ environmentId, projectId, threadId: parentThreadId });
+              expect(request.input).toEqual({ runIds: [activeRunId] });
+              return Effect.succeed({
+                requestId: request.requestId,
+                value: {
+                  summaries: [
+                    { runId: activeRunId, text: "Result", sources: [{ messageId, digest }] },
+                  ],
+                },
+              });
+            },
+          },
+        });
+        const enriched = yield* encodeThreadRead(yield* read());
+        expect(enriched.summaries).toEqual([
+          { pluginId, runId: activeRunId, text: "Result", itemIds: [itemId] },
+        ]);
+        expect(enriched.items).toEqual((yield* encodeThreadRead(original)).items);
+        for (const options of [
+          { itemId },
+          { view: "activity" as const },
+          { afterPosition: -1 },
+          { maxCharsPerItem: 2 },
+        ]) {
+          expect(
+            (yield* service.readThread(makeScope(), { ...input, ...options })).summaries,
+          ).toBeUndefined();
+        }
+        expect(calls).toBe(1);
+        digest = "0".repeat(64);
+        expect((yield* read()).summaries).toBeUndefined();
+        expect(calls).toBe(2);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            getTimelinePage: () =>
+              Effect.succeed({
+                items: [row],
+                totalItems: 1,
+                hasMore: false,
+                hasEarlier: false,
+              }),
+            getThreadRecords: () => Effect.succeed(projection),
+            getProjectThreadRecords: () => Effect.succeed(projection),
+            getRunCount: () => Effect.succeed(0),
+            getThreadShell: () => Effect.succeed(shell),
+          }).pipe(Layer.provideMerge(SkillPackHost.layer)),
+        ),
+      );
     }),
   );
 

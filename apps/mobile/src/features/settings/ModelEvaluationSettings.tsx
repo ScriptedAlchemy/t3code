@@ -1,6 +1,5 @@
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -12,7 +11,6 @@ import {
   type TextGeneratorConfig,
 } from "@t3tools/contracts/settings";
 import {
-  MODEL_EVALUATIONS_PLUGIN_ID,
   modelEvaluationGuidanceKey,
   modelEvaluationOptOutsAtom,
   modelEvaluationScoreRows,
@@ -46,7 +44,6 @@ import { modelEvaluations } from "../../state/modelEvaluations";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -101,7 +98,6 @@ export function EnvironmentEvaluationSettings(props: {
   const { environmentId, label } = props;
   const config = useEnvironmentServerConfig(environmentId);
   const canWrite = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
-  const navigation = useNavigation();
   const setOptOuts = useAtomSet(modelEvaluationOptOutsAtom);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
@@ -227,18 +223,9 @@ export function EnvironmentEvaluationSettings(props: {
       }}`}
     >
       {active ? null : (
-        <SettingsRow
-          icon="exclamationmark.triangle"
-          label={gt`Open the plugin on ${{ environment: label }}`}
-          value={m(modelEvaluationsInactiveNotice(config))}
-          valuePosition="below"
-          onPress={() =>
-            navigation.navigate("SettingsPlugin", {
-              environmentId,
-              pluginId: MODEL_EVALUATIONS_PLUGIN_ID,
-            })
-          }
-        />
+        <Text className="px-4 py-3 text-sm text-foreground-muted">
+          {m(modelEvaluationsInactiveNotice(config))}
+        </Text>
       )}
       <SettingsSwitchRow
         icon="flask"

@@ -155,6 +155,10 @@
       "types": "./src/featureProjectWorkers.ts",
       "import": "./src/featureProjectWorkers.ts"
     },
+    "./feature-skill-pack": {
+      "types": "./src/featureSkillPack.ts",
+      "import": "./src/featureSkillPack.ts"
+    },
     "./feature-resources": {
       "types": "./src/featureResources.ts",
       "import": "./src/featureResources.ts"

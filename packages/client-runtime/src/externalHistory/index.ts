@@ -12,9 +12,9 @@ export const externalHistoryNeedsPlugin = (
   config.environment.capabilities.externalHistory !== 1;
 
 export const externalHistoryPluginNotice = msg(
-  "External history search now needs a plugin. Install or enable External history in Settings → Plugins, then restart T3 Code. Your permission is kept.",
+  "External history search is unavailable on this server. Your permission is saved.",
 );
 
 export const externalHistoryUpdateNotice = msg(
-  "To search external history from this app, update T3 Code on this server, then update its External history plugin.",
+  "Update T3 Code and the plugin that provides external history search on this server.",
 );

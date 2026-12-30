@@ -588,13 +588,40 @@ describe("feature tool dispatch", () => {
           "note",
           "forget",
         ]);
-        expect(runtime.tools[0]!.name).toMatch(/^t3_plugin_[a-f0-9]{16}_local$/);
+        expect(runtime.tools[0]!.name).toBe("t3_p_example__tools_local");
         expect(() =>
           compileFeatureTools(release, generation, operations, [], () => true),
         ).toThrow();
         expect(() =>
           compileFeatureTools(release, generation, operations, [domain], () => true, runtime.tools),
         ).toThrow();
+        if (release.format !== 29 || !release.tools)
+          throw new Error("Expected a release with tools");
+        const first = release.tools[0];
+        const compilePair = (pluginId: string, secondName: string) =>
+          compileFeatureTools(
+            {
+              ...release,
+              pluginId,
+              tools: [
+                { ...first, localId: "read-note" },
+                { ...first, localId: secondName },
+              ],
+            },
+            generation,
+            operations,
+            [domain],
+            () => true,
+          );
+        expect(() => compilePair(release.pluginId, "read_note")).toThrow(/conflicts/);
+        const longest = compilePair("tracedecay/workspace", "compare-thread-activity")[1]!;
+        expect(("mcp__t3-code__" + longest.name).length).toBe(64);
+        const shortened = compilePair("anotherteam/workspace", "compare-thread-activity")[1]!;
+        expect(("mcp__t3-code__" + shortened.name).length).toBeLessThanOrEqual(64);
+        expect(shortened.name).toMatch(/^t3_p_[\w-]+_compare-thread-activity$/);
+        expect(() =>
+          compilePair("anotherteam/workspace/very-long-plugin-name", "read_note"),
+        ).toThrow(/conflicts/);
         const call = request("local");
         for (const [args, code] of [
           [{ ...call, input: {} }, "invalid-input"],

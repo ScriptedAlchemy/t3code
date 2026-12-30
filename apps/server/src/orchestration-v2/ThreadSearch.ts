@@ -66,6 +66,7 @@ import {
   plainSearchText,
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
+import type { EvidenceSearch } from "../plugins/ThreadSearchEvidence.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
@@ -118,18 +119,22 @@ const MessageProvenancePayload = Schema.fromJsonString(
     scheduledTaskId: Schema.optional(Schema.Unknown),
   }),
 );
-const ExactSearchRow = Schema.Struct({
+const CitedMessage = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,
   source: OrchestrationThreadSearchSource,
   messageId: MessageId,
-  updatedAt: IsoDateTime,
   archived: Schema.Number,
-  rank: Schema.Literals([0, 1, 2, 3]),
   matchText: Schema.String,
   provenance: MessageProvenancePayload,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
+});
+
+const ExactSearchRow = Schema.Struct({
+  ...CitedMessage.fields,
+  updatedAt: IsoDateTime,
+  rank: Schema.Literals([0, 1, 2, 3]),
 });
 
 function escapeLikePattern(value: string): string {
@@ -168,6 +173,7 @@ function buildExactSearchSnippet(text: string, query: string): string {
   }`;
 }
 
+const encodeMessageText = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
 const SearchRequest = Schema.Struct({
   /** The trigram index's FTS5 query, or null when it cannot serve the query. */
@@ -776,6 +782,7 @@ export class ThreadSearch extends Context.Service<
     readonly search: (
       input: OrchestrationSearchThreadsInput &
         Pick<OrchestrationV2SearchThreadsInput, "projectIds">,
+      evidence?: EvidenceSearch,
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -1072,6 +1079,56 @@ export const make = Effect.gen(function* () {
     `,
   });
 
+  const citedMatches = Effect.fnUntraced(function* (
+    page: ReadonlyArray<typeof CitedMessage.Type & { readonly relatedBy?: string }>,
+    query: string,
+  ) {
+    const itemIds = new Map(
+      (yield* messageItemRows({
+        hits: page.map((row) => ({
+          threadId: row.threadId,
+          messageId: row.messageId,
+          serverDerivedItemId: IdAllocator.derive.userTurnItem({ messageId: row.messageId }),
+        })),
+      }).pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError(
+          (cause) =>
+            new ThreadSearchError({
+              operation: Schema.isSchemaError(cause) ? "decode" : "query",
+              cause,
+            }),
+        ),
+      )).map((row) => [row.messageId, row.itemId]),
+    );
+    return yield* Effect.forEach(page, (row) => {
+      const itemId = itemIds.get(row.messageId);
+      const provenance = row.source === "user" ? messageProvenance(row.provenance) : undefined;
+      return crypto
+        .digest(
+          Digest.sha256,
+          new TextEncoder().encode(messageEvidenceDigestInput(row.matchText, provenance)),
+        )
+        .pipe(
+          Effect.map((hash) => ({
+            threadId: row.threadId,
+            projectId: row.projectId,
+            title: row.title,
+            source: row.source,
+            ...(row.relatedBy && { relatedBy: row.relatedBy, quality: 0 }),
+            ...(provenance === undefined ? {} : { provenance }),
+            messageId: row.messageId,
+            ...(itemId === undefined ? {} : { itemId }),
+            digest: Hex.encode(hash),
+            archived: row.archived === 1,
+            snippet: buildExactSearchSnippet(row.matchText, query),
+            messageCreatedAt: row.messageCreatedAt,
+          })),
+          Effect.mapError((cause) => new ThreadSearchError({ operation: "query", cause })),
+        );
+    });
+  });
+
   const searchExact: ThreadSearch["Service"]["search"] = Effect.fn("ThreadSearch.search")(
     function* (input) {
       const limit = input.limit ?? 50;
@@ -1108,24 +1165,6 @@ export const make = Effect.gen(function* () {
           ),
         );
       const page = rows.slice(0, limit);
-      const itemIds = new Map(
-        (yield* messageItemRows({
-          hits: page.map((row) => ({
-            threadId: row.threadId,
-            messageId: row.messageId,
-            serverDerivedItemId: IdAllocator.derive.userTurnItem({ messageId: row.messageId }),
-          })),
-        }).pipe(
-          NodeSqliteClient.readOnly,
-          Effect.mapError(
-            (cause) =>
-              new ThreadSearchError({
-                operation: Schema.isSchemaError(cause) ? "decode" : "query",
-                cause,
-              }),
-          ),
-        )).map((row) => [row.messageId, row.itemId]),
-      );
       const last = page.at(-1);
       return {
         nextCursor:
@@ -1140,31 +1179,7 @@ export const make = Effect.gen(function* () {
                 threadId: last.threadId,
               }
             : null,
-        matches: yield* Effect.forEach(page, (row) => {
-          const itemId = itemIds.get(row.messageId);
-          const provenance = row.source === "user" ? messageProvenance(row.provenance) : undefined;
-          return crypto
-            .digest(
-              Digest.sha256,
-              new TextEncoder().encode(messageEvidenceDigestInput(row.matchText, provenance)),
-            )
-            .pipe(
-              Effect.map((hash) => ({
-                threadId: row.threadId,
-                projectId: row.projectId,
-                title: row.title,
-                source: row.source,
-                ...(provenance === undefined ? {} : { provenance }),
-                messageId: row.messageId,
-                ...(itemId === undefined ? {} : { itemId }),
-                digest: Hex.encode(hash),
-                archived: row.archived === 1,
-                snippet: buildExactSearchSnippet(row.matchText, input.query),
-                messageCreatedAt: row.messageCreatedAt,
-              })),
-              Effect.mapError((cause) => new ThreadSearchError({ operation: "query", cause })),
-            );
-        }),
+        matches: yield* citedMatches(page, input.query),
       };
     },
   );
@@ -1400,12 +1415,92 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const search: ThreadSearch["Service"]["search"] = (input) =>
-    input.projectId !== undefined ||
-    input.includeArchived !== undefined ||
-    input.cursor !== undefined
-      ? searchExact(input)
-      : searchMessages({ ...input, projectIds: input.projectIds ?? null });
+  const relatedRows = SqlSchema.findAll({
+    Request: Schema.Struct({
+      projectId: ProjectId,
+      hits: Schema.fromJsonString(
+        Schema.Array(
+          Schema.Struct({
+            threadId: ThreadId,
+            messageId: MessageId,
+            digest: Schema.String,
+            relatedBy: Schema.String,
+          }),
+        ),
+      ),
+    }),
+    Result: Schema.Struct({
+      ...CitedMessage.fields,
+      expected: Schema.String,
+      relatedBy: Schema.String,
+    }),
+    execute: ({ projectId, hits }) => sql`
+      SELECT threads.thread_id AS "threadId", threads.project_id AS "projectId",
+        json_extract(threads.payload_json, '$.title') AS title,
+        messages.role AS source, messages.message_id AS "messageId",
+        threads.archived_at IS NOT NULL AS archived,
+        json_extract(messages.payload_json, '$.text') AS "matchText",
+        messages.payload_json AS provenance, messages.created_at AS "messageCreatedAt",
+        json_extract(hit.value, '$.digest') AS expected,
+        json_extract(hit.value, '$.relatedBy') AS "relatedBy"
+      FROM json_each(${hits}) AS hit
+      JOIN orchestration_v2_projection_messages AS messages
+        ON messages.message_id = json_extract(hit.value, '$.messageId')
+        AND messages.thread_id = json_extract(hit.value, '$.threadId')
+      JOIN orchestration_v2_projection_threads AS threads ON threads.thread_id = messages.thread_id
+      JOIN projection_projects AS projects ON projects.project_id = threads.project_id
+      WHERE projects.project_id = ${projectId} AND projects.deleted_at IS NULL
+        AND projects.archived_at IS NULL
+        AND ${indexedMessageCondition(sql)}
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS run
+          WHERE run.run_id = messages.run_id AND run.status = 'rolled_back')
+      ORDER BY hit.key
+    `,
+  });
+
+  const search: ThreadSearch["Service"]["search"] = Effect.fn("ThreadSearch.withEvidence")(
+    function* (input, evidence) {
+      const exact =
+        input.projectId !== undefined ||
+        input.includeArchived !== undefined ||
+        input.cursor !== undefined;
+      const native: OrchestrationSearchThreadsResult = yield* exact
+        ? searchExact(input)
+        : searchMessages({ ...input, projectIds: input.projectIds ?? null });
+      const projectId =
+        input.projectId ?? (input.projectIds?.length === 1 ? input.projectIds[0] : undefined);
+      const limit = Math.min(5, (input.limit ?? 50) - native.matches.length);
+      if (
+        !evidence ||
+        !projectId ||
+        input.cursor ||
+        native.nextCursor ||
+        limit <= 0 ||
+        input.query.includes('"')
+      )
+        return native;
+      const extra = yield* Effect.gen(function* () {
+        const hits = yield* evidence(projectId, input.query, limit);
+        if (!hits.length) return [];
+        const rows = yield* read(relatedRows({ projectId, hits }));
+        const seen = new Set(native.matches.map(({ threadId }) => threadId));
+        const verified = [];
+        for (const row of rows) {
+          if (seen.has(row.threadId)) continue;
+          const hash = yield* crypto.digest(
+            Digest.sha256,
+            new TextEncoder().encode(yield* encodeMessageText(row.matchText)),
+          );
+          if (Hex.encode(hash) !== row.expected) continue;
+          seen.add(row.threadId);
+          verified.push(row);
+          if (verified.length === limit) break;
+        }
+        return yield* citedMatches(verified, input.query);
+      }).pipe(Effect.orElseSucceed(() => []));
+      return extra.length ? { ...native, matches: [...native.matches, ...extra] } : native;
+    },
+  );
 
   const rankTitles = Effect.fn("ThreadSearch.rankTitles")(function* <
     Row extends CachedSubject,

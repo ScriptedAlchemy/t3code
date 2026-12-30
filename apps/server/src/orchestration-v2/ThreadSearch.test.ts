@@ -1,3 +1,7 @@
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { bindThreadSearch } from "../plugins/ThreadSearchEvidence.ts";
 import { assert, it } from "effect-rstest";
 import {
   EnvironmentId,
@@ -197,6 +201,103 @@ const message = (
 });
 
 it.layer(layerTest)("ThreadSearch", (it) => {
+  it.effect(
+    "only adds verified original messages from the searched project after native hits",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projectId = ProjectId.make("cited-project");
+        const other = ProjectId.make("elsewhere");
+        yield* createProject(projectId);
+        yield* createProject(other);
+        const crypto = yield* Digest.Digest;
+        const candidates: Array<{ threadId: ThreadId; messageId: MessageId; digest: string }> = [];
+        for (const id of ["literal", "foreign", "stale", "streaming", "related"]) {
+          const threadId = ThreadId.make(id);
+          yield* projections.apply(thread(threadId, id === "foreign" ? other : projectId));
+          const text = id === "literal" ? "findme" : "original " + id;
+          yield* projections.apply(
+            message(threadId, id, "user", text, { streaming: id === "streaming" }),
+          );
+          candidates.push({
+            threadId,
+            messageId: MessageId.make(id),
+            digest: Hex.encode(
+              yield* crypto.digest(
+                Digest.sha256,
+                new TextEncoder().encode('"' + (id === "stale" ? "changed" : text) + '"'),
+              ),
+            ),
+          });
+        }
+        const request = { projectId, query: "findme" };
+        const runtime = {
+          catalog: [
+            {
+              pluginId: "example/recall",
+              releaseId: "1",
+              generation: "one",
+              available: true,
+              hostApiVersion: "1",
+              operations: [
+                {
+                  localId: "thread-search-evidence",
+                  version: "1",
+                  scope: "project",
+                  access: "read",
+                },
+              ],
+            },
+          ],
+          invoke: (input, principal) => {
+            assert.deepEqual(input.scope, {
+              type: "project",
+              environmentId: EnvironmentId.make("here"),
+              projectId,
+            });
+            assert.deepEqual(principal.scopes, [AuthOrchestrationReadScope]);
+            return Effect.succeed({ requestId: input.requestId, value: { matches: candidates } });
+          },
+        } satisfies Parameters<typeof bindThreadSearch>[0];
+        const evidence = bindThreadSearch(runtime, EnvironmentId.make("here"), "session");
+        const native = yield* search.search(request);
+        const result = yield* search.search(request, evidence);
+        assert.deepEqual(
+          result.matches.map((row) => row.threadId),
+          ["literal", "related"],
+        );
+        assert.deepEqual(result.matches[0], native.matches[0]);
+        assert.include(result.matches[1], {
+          snippet: "original related",
+          relatedBy: "example/recall",
+          quality: 0,
+        });
+        const palette = yield* search.search(
+          { projectIds: [projectId], query: request.query },
+          evidence,
+        );
+        assert.deepEqual(
+          palette.matches.map((row) => row.threadId),
+          ["literal", "related"],
+        );
+        assert.deepEqual(yield* search.search({ ...request, limit: 1 }, evidence), native);
+        const broken = bindThreadSearch(
+          { ...runtime, invoke: ({ requestId }) => Effect.succeed({ requestId, value: null }) },
+          EnvironmentId.make("here"),
+          "session",
+        );
+        assert.deepEqual(yield* search.search(request, broken), native);
+        const revoked = bindThreadSearch(
+          runtime,
+          EnvironmentId.make("here"),
+          "session",
+          Effect.succeed(false),
+        );
+        assert.deepEqual(yield* search.search(request, revoked), native);
+      }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+  );
+
   it.effect("applies project scope before the result limit", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

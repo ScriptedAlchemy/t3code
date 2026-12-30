@@ -67,6 +67,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { whenSideThreadShown } from "../chat/sideThreadShown";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { pluginControls } from "./PluginControls";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
 import { usePluginPresentation } from "./pluginPresentation";
 import { useProjectNavigation } from "./useProjectNavigation";
@@ -877,6 +878,7 @@ function WorkspacePanelInstance(props: {
           data-operator-owner-project-id={props.projectId}
         >
           <WorkspacePanelSurface
+            controls={pluginControls}
             registry={getUiComposition()}
             contributionId={props.entry.id}
             panelProps={panelProps}

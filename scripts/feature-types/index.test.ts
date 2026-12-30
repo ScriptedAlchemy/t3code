@@ -115,7 +115,12 @@ describe.each(["web", "node"] as const)("%s feature types", (target) => {
             target === "web"
               ? `
         import { useFeatureClient } from "t3_api/feature-client";
-        import type { PullRequestCodePosition } from "t3_api/ui";
+        import { PluginSwitch, PluginGenerationModelPicker, type PullRequestCodePosition } from "t3_api/ui";
+        import { createElement } from "react";
+        createElement(PluginSwitch, { label: "Enable", checked: false, onCheckedChange: () => {} });
+        createElement(PluginGenerationModelPicker, {
+          label: "Model", value: "", options: [{ value: "", label: "Choose" }], onValueChange: () => {},
+        });
         const position: PullRequestCodePosition = { side: "right", line: 1 };
         useFeatureClient().availability;
         // @ts-expect-error no arbitrary side or untyped PR dependency

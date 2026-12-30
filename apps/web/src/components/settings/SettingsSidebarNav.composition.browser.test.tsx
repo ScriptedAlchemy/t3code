@@ -1,7 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 import { act, render } from "../../../test/render";
+import { installUiComposition } from "../../federation/uiComposition";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { filterAvailableSettingsSearchItems, type SettingsSearchItem } from "./settingsSearch";
@@ -9,20 +14,118 @@ import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
-const settingsSearch = rs.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
-  items: [],
+const settingsSearch = rs.hoisted(() => ({
+  items: [] as ReadonlyArray<SettingsSearchItem>,
+  machine: "mac",
+  plugins: [] as ReadonlyArray<ServerFeaturePlugin>,
 }));
 
 function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
   settingsSearch.items = items;
+  settingsSearch.machine = "mac";
+  settingsSearch.plugins = [];
 }
 
 rs.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => settingsSearch.items,
   useHasSecretProvidersEnvironment: () => false,
-  useToolsSettingsEnvironments: () => new Map([["peekaboo-access", ["mac"]]]),
+}));
+rs.mock("./SettingsScopeContext", () => ({
+  useOptionalSettingsScope: () => ({
+    environment: {
+      environmentId: settingsSearch.machine,
+      connection: { phase: "connected" },
+      serverConfig: {
+        environment: {
+          environmentId: settingsSearch.machine,
+          capabilities: { pluginCatalog: settingsSearch.machine !== "legacy" },
+        },
+        featurePlugins: settingsSearch.plugins,
+      },
+    },
+  }),
+}));
+rs.mock("./pluginCatalog", () => ({
+  usePluginSearchEntries: (machine: string | null) =>
+    machine === "mac"
+      ? [
+          {
+            pluginId: "example/guide",
+            title: "Guide",
+            terms: [],
+            installed: true,
+          },
+          {
+            pluginId: "t3/peekaboo",
+            title: "Mac controls",
+            terms: ["computer use"],
+            installed: false,
+          },
+        ]
+      : [],
 }));
 rs.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+
+it("shows a loaded settings page only on the machine running its release", async () => {
+  setup();
+  const preferences = {
+    kind: "settings.page",
+    localId: "preferences",
+    title: "Guide preferences",
+    order: 0,
+  } as const;
+  const release = {
+    format: 1,
+    pluginId: "example/guide",
+    releaseId: "v1",
+    ...uiHostCompatibility,
+    contributions: [preferences],
+    artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
+  } as const;
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  registry.register(release, {
+    uiPlugin: {
+      ...release,
+      target: "web",
+      contributions: [{ ...preferences, Component: () => null }],
+    },
+  });
+  using _composition = { [Symbol.dispose]: installUiComposition(registry) };
+  const active = {
+    pluginId: release.pluginId,
+    releaseId: release.releaseId,
+    hostApiVersion: featureHostCompatibility.hostApiVersion,
+    available: true,
+    generation: "active",
+    operations: [],
+  };
+  settingsSearch.plugins = [active];
+  const sidebar = () => (
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>
+  );
+  await using screen = await render(sidebar(), { router: "/settings/general" });
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await page.getByRole("combobox", { name: "Search settings" }).fill("Guide preferences");
+  const result = page.getByRole("option", { name: /Guide preferences/ });
+  await expect.element(result).toBeVisible();
+  for (const [machine, plugins, visible] of [
+    ["remote", [active], false],
+    ["remote", [], false],
+    ["remote", [{ ...active, releaseId: "v2" }], false],
+    ["remote", [{ ...active, available: false }], false],
+    ["legacy", [], false],
+    ["legacy", [active], true],
+    ["mac", [active], true],
+  ] as const) {
+    settingsSearch.machine = machine;
+    settingsSearch.plugins = plugins;
+    await screen.rerender(sidebar());
+    if (visible) await expect.element(result).toBeVisible();
+    else await expect.element(result).not.toBeAttached();
+  }
+});
 
 it("ignores composing keys in the search", async () => {
   setup();
@@ -173,7 +276,7 @@ it("navigates from a section label in the compact search overlay and closes on b
   expect(documentEscapes).toBe(1);
 });
 
-it("finds plugins under their old names and opens Peekaboo on its own page", async () => {
+it("finds Plugins by its old names and opens a catalog listing on its machine", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
@@ -203,14 +306,16 @@ it("finds plugins under their old names and opens Peekaboo on its own page", asy
   await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/plugins"));
   const search = page.getByRole("combobox", { name: "Search settings" });
   for (const [query, name, pathname] of [
-    ["computer use", /Peekaboo/, "/settings/plugins/t3/peekaboo"],
+    ["computer use", /Mac controls/, "/settings/plugins/t3/peekaboo"],
     ["feature companions", /^Plugins/, "/settings/plugins"],
     ["extensions", /^Plugins/, "/settings/plugins"],
   ] as const) {
     await search.fill(query);
     await page.getByRole("option", { name }).click();
     await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe(pathname));
-    if (query === "computer use")
+    if (query === "computer use") {
+      expect(screen.router?.state.location.hash).toBe("plugin-summary");
       expect(screen.router?.state.location.search).toMatchObject({ machine: mac });
+    }
   }
 });

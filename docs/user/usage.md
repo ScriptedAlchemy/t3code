@@ -70,13 +70,24 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 
 ## Connect a CLIProxyAPI hub
 
-T3 Code reads hubs without a plugin. If you install and enable the **CLIProxyAPI** plugin, it reads them instead, with the same saved hubs and keys. An enabled plugin that cannot start shows an error on its hubs. Turn it off in **Settings → Plugins** and restart to go back to T3's own reader.
+T3 Code can read hub limits without a plugin. Adding a usage source leaves your accounts' connections unchanged.
 
-Open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub** (**Add usage source** on mobile), choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
+1. Open **Settings → Providers → Usage sources** and choose the environment.
+2. Select **Add source** or, on mobile, **Add usage source**. Choose **CLIProxyAPI hub**.
+3. Enter the hub URL and its **Management key**. Save the source.
+4. Check **Usage → Limits** for pooled Codex, Claude, and Grok accounts. You can redeem available Codex credits with **Use reset**.
 
-If Claude threads run through the hub, also [set it up to keep Claude's prompt cache](./providers-claude.md#openrouter-and-local-routers).
+### Route an account through the hub
 
-The management key grants access to usage data. Use the hub’s management key here.
+To send requests through the hub, [install the CLIProxyAPI plugin](plugins.md#install-a-plugin) on the environment that runs the account. In the plugin's settings, enter a server name, the hub URL, and a separate **API key** for requests. Keep the management key in **Usage sources**.
+
+In **Settings → Providers**, open the [Codex](providers-codex.md#connections-from-plugins) or [Claude Code](providers-claude.md#connections-from-plugins) account. Under **Setup → Connection**, select the server. Use the same hub URL in both places to see the hub's limits in threads. Select **Direct** to return to the account's own connection.
+
+For Claude threads, [configure the hub to keep Claude's prompt cache](./providers-claude.md#openrouter-and-local-routers).
+
+### Upgrade from plugin version 3.1
+
+Version 3.1 reads hub limits in place of T3 Code. If you use those limits, update T3 Code to Nightly .600 or later before upgrading the plugin. When your source offers version 3.2 or later, update the plugin and restart T3 Code. The built-in reader uses your saved hubs and management keys.
 
 ## Connect an HTTP quota source
 

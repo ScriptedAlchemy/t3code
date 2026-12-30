@@ -39,6 +39,17 @@ const publish = (enabled: boolean, running: boolean) => {
   const { environment, settings } = makeServerConfig([], false, { externalHistory: { enabled } });
   publishServerConfig({
     settings,
+    featurePlugins: running
+      ? [
+          {
+            pluginId: "t3/external-history",
+            releaseId: "v1",
+            hostApiVersion: "1",
+            available: true,
+            operations: [],
+          },
+        ]
+      : [],
     environment: {
       ...environment,
       capabilities: { ...environment.capabilities, ...(running && { externalHistory: 1 }) },
@@ -48,7 +59,7 @@ const publish = (enabled: boolean, running: boolean) => {
 const allow = page.getByRole("switch", { name: /^Allow external history search/ });
 const openPlugin = page.getByRole("link", { name: /^Open the plugin on/ });
 
-it("turns history search off, reports a refused save, and leads to the plugin", async () => {
+it("keeps a saved history permission revocable when the plugin disappears", async () => {
   using _environment = installFakeEnvironment([], {
     permissions: [AuthOrchestrationReadScope, AuthSettingsWriteScope],
   });
@@ -61,34 +72,28 @@ it("turns history search off, reports a refused save, and leads to the plugin", 
         return Effect.fail(
           new ServerSettingsError({ settingsPath: "fixture", operation: "write-file" }),
         );
-      publish(false, true);
+      publish(false, false);
       return Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, externalHistory: { enabled: false } });
     },
   );
   publish(true, true);
-  await using app = await openApp("/settings/plugins");
+  await using _app = await openApp("/settings/plugins");
 
+  await expect.element(openPlugin).toBeVisible();
   await expect.element(allow).toBeChecked();
   await allow.click();
   await expect.element(page.getByRole("alert")).toBeVisible();
   await expect.element(allow).toBeChecked();
+  publish(true, false);
+  await expect.element(openPlugin).not.toBeAttached();
+  await expect.element(allow).toBeChecked();
   await allow.click();
-  await expect.element(allow).not.toBeChecked();
+  await expect.element(allow).not.toBeAttached();
   await expect.element(page.getByRole("alert")).not.toBeAttached();
   expect(patches).toEqual([
     { externalHistory: { enabled: false } },
     { externalHistory: { enabled: false } },
   ]);
-
-  publish(true, false);
-  await expect
-    .element(page.getByText(/External history search now needs a plugin\./))
-    .toBeVisible();
-  await expect.element(allow).not.toBeAttached();
-  await openPlugin.click();
-  await expect
-    .poll(() => app.router.state.location.pathname)
-    .toBe("/settings/plugins/t3/external-history");
 });
 
 it("keeps the history permission read-only without settings access", async () => {

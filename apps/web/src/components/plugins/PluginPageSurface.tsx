@@ -28,6 +28,7 @@ import {
   pluginPageLink,
   validatePluginPageSearch,
 } from "./pluginPageNavigation";
+import { pluginControls } from "./PluginControls";
 import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
 import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
 import { PluginRequestDialog } from "./PluginRequestDialog";
@@ -247,7 +248,9 @@ function RegisteredPage({
       },
     });
   const content = (
-    <PluginHostProvider surface={{ scope, projectNavigation, actions, presentation }}>
+    <PluginHostProvider
+      surface={{ scope, projectNavigation, actions, presentation, controls: pluginControls }}
+    >
       <page.Component
         scope={scope}
         openPluginView={openPluginView}

@@ -69,7 +69,7 @@ it.effect("discovers the selected feature and validates both MCP envelopes on bo
     const absent = fixtures.get("FEATURE-ABSENT")!;
     expect(base.t3.filter((item) => item.name !== name)).toEqual(baseFor(absent).t3);
     expect(base.deferred.find((item) => item.name === name)).toMatchObject({
-      description: tlaRelease.tools[0].description,
+      description: `[${tlaRelease.pluginId}] ${tlaRelease.tools[0].description}`,
       input_schema: {
         type: "object",
         required: ["input"],
@@ -95,12 +95,16 @@ it.effect("discovers the selected feature and validates both MCP envelopes on bo
       const sample = sampleFor(read);
       if (!codex) {
         assert.isTrue((yield* call(sample, { input: {} })).is_error);
-        yield* answerToolCall(sample, config, {
-          type: "tool_use",
-          id: "search",
-          name: "ToolSearch",
-          input: { query: "inconclusive models" },
-        });
+        for (const query of [tlaRelease.pluginId, "inconclusive models"]) {
+          const search = query === tlaRelease.pluginId ? sampleFor(read) : sample;
+          yield* answerToolCall(search, config, {
+            type: "tool_use",
+            id: "search",
+            name: "ToolSearch",
+            input: { query },
+          });
+          assert.isTrue(search.tools.some((item) => item.name === name));
+        }
       }
       const answer = yield* call(sample, { input: {} });
       assert.isNotTrue(answer.is_error);
@@ -305,6 +309,10 @@ it.effect("requires a project fact to go through the plugin, not the agent's own
         stopReason: "end_turn",
       }).every((check) => check.pass);
     const searched = { step: 0, tool: search, input: { input: {} }, failed: false };
+    const decision = fixtures.get("FACT-DECISION")!;
+    expect(baseFor(decision).deferred.map(({ name }) => name)).toContain(`mcp__t3-code__${search}`);
+    assert.isTrue(passes(decision.id, "Tuesday.", [searched]));
+    assert.isFalse(passes(decision.id, "Tuesday.", []));
     const input = { kind: "decision", statement: "Deploy on Tuesdays.", memoryRevision: 7 };
     const saved = { step: 1, tool: save, input: { commandId: "save", input }, failed: false };
     const privateNote = { step: 0, tool: "Write", input: { file_path: "MEMORY.md" } };
