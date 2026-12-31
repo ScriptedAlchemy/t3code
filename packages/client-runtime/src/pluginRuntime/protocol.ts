@@ -1,3 +1,4 @@
+import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts/preview";
 import { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import { ExtensionSettingValue } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
@@ -327,6 +328,44 @@ export const SearchResults = Schema.Struct({
 });
 export type SearchResults = typeof SearchResults.Type;
 
+const BrowserRefusal = Schema.Literals([
+  "inactive",
+  "stale-target",
+  "navigation-policy",
+  "permission-denied",
+  "not-controlling",
+  "unavailable",
+  "invalid-url",
+]);
+
+/** What a browser extension observes of its tab: plugin-api's `BrowserSnapshot` without the target. */
+export const BrowserViewData = Schema.Struct({
+  renderer: Schema.Literals(["native", "streamed", "unavailable"]),
+  displayUrl: Schema.String.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGTH)),
+  title: Schema.String.check(Schema.isMaxLength(1024)),
+  loading: Schema.Boolean,
+  control: Schema.Literals(["human", "agent", "other", "none"]),
+  canNavigate: Schema.Boolean,
+  canReload: Schema.Boolean,
+  disabledReason: Schema.NullOr(BrowserRefusal),
+});
+export type BrowserViewData = typeof BrowserViewData.Type;
+
+/**
+ * The browser extensions of one thread browser tab: the toolbar, menu and panels of the releases
+ * the host admits. `generation` is the host's lifetime of this tab binding; a new one remounts.
+ */
+export const BrowserMount = Schema.Struct({
+  surface: Schema.Literal("browser"),
+  scope: Schema.Struct({ environmentId: Id, projectId: Schema.NullOr(Id), threadId: Id }),
+  target: Schema.Struct({ tabId: Id, generation: Id }),
+  data: BrowserViewData,
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+});
+export type BrowserMount = typeof BrowserMount.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
@@ -336,6 +375,7 @@ export const PluginRuntimeMount = Schema.Union([
   CommandMount,
   SidebarCollectionMount,
   SearchMount,
+  BrowserMount,
 ]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
@@ -356,6 +396,9 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "command",
   "sidebar.collection",
   "search.source",
+  "browser.toolbar",
+  "browser.menu",
+  "browser.panel",
 ] as const;
 export type PluginRuntimeHostedKind = (typeof PLUGIN_RUNTIME_HOSTED_KINDS)[number];
 
@@ -405,6 +448,14 @@ export const PluginRuntimeMethods = {
     surfaces: ["settings.page"],
     params: Schema.Struct({ fieldId: Id }),
   },
+  /** The tab's own navigation, re-checked by the host against its current state and rules. */
+  "browser.navigate": {
+    surfaces: ["browser"],
+    params: Schema.Struct({
+      url: Schema.String.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGTH)),
+    }),
+  },
+  "browser.reload": { surfaces: ["browser"], params: Schema.Struct({}) },
   /** Pushes another page of the same plugin onto the client's back stack, in the same scope. */
   "page.open": {
     surfaces: ["navigation.page", "settings.page"],
@@ -498,6 +549,8 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("update", { data: LinkedItemsViewData }),
   /** What now applies to each field of a mounted settings page, after a save from anywhere. */
   Schema.TaggedStruct("settings", { values: Schema.Record(Id, PluginSettingState) }),
+  /** What a mounted browser mount's tab now shows and allows. */
+  Schema.TaggedStruct("browser", { data: BrowserViewData }),
   /** New threads for a mounted sidebar collection page. */
   Schema.TaggedStruct("collection", { input: SidebarCollectionRuntimeInput }),
   /** A search mount's query. An empty query only cancels the previous one. */

@@ -143,9 +143,11 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   command: embedded,
   // Both mobile clients run admitted policies in a headless runtime page beside their thread list.
   "sidebar.collection": embedded,
-  "browser.toolbar": webOnly,
-  "browser.menu": webOnly,
-  "browser.panel": webOnly,
+  "browser.toolbar": embedded,
+  "browser.menu": embedded,
+  "browser.panel": embedded,
+  // Streamed tabs are denied by the server, but a mobile client's own webviews (local previews)
+  // still follow links to any origin until each app gates navigation natively.
   "browser.navigation.deny": webOnly,
   ...(Object.fromEntries(
     VIEW_KINDS.flatMap((kind) =>

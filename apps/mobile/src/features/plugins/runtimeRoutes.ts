@@ -21,4 +21,8 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "sidebar.collection": "Home",
   // A search runs in its own sheet and opens each result through the page route above.
   "search.source": "PluginSearch",
+  // Browser extensions open beside the thread browser's stream, from its bar.
+  "browser.toolbar": "ThreadBrowserPreview",
+  "browser.menu": "ThreadBrowserPreview",
+  "browser.panel": "ThreadBrowserPreview",
 } as const satisfies Record<PluginRuntimeHostedKind, keyof ReactNavigation.RootParamList>;

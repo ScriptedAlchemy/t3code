@@ -5,6 +5,9 @@ import {
 import type { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
 
+import type { BrowserOriginPolicy } from "@t3tools/plugin-api/browser-host-policy";
+
+import { browserNavigationPolicy } from "./browser.ts";
 import {
   PLUGIN_RUNTIME_HOSTED_KINDS,
   type PluginRuntimeHostedKind,
@@ -30,6 +33,8 @@ export interface PluginRuntimeContribution {
   /** What a command needs open to run: the host lists it only there. */
   readonly commandScope?: "environment" | "project" | "thread" | "composer";
   readonly searchTerms?: ReadonlyArray<string>;
+  /** Where a browser contribution sits on the thread browser. */
+  readonly browserPlacement?: "browser.toolbar" | "browser.menu" | "browser.panel";
 }
 
 /** The contributions of the enabled browser releases a server serves, by the surface that hosts them. */
@@ -104,6 +109,17 @@ export function pluginRuntimeContributions(
                 title: contribution.localId,
               },
             ];
+          case "browser.toolbar":
+          case "browser.menu":
+          case "browser.panel":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: "browser",
+                browserPlacement: contribution.kind,
+                title: contribution.localId,
+              },
+            ];
           default:
             return [];
         }
@@ -114,11 +130,14 @@ export function pluginRuntimeContributions(
 
 /** The surface parity kind a listed contribution declares, such as `view.contribution:file.preview.actions`. */
 export function pluginRuntimeKind(
-  contribution: Pick<PluginRuntimeContribution, "surface" | "view" | "viewKind">,
+  contribution: Pick<
+    PluginRuntimeContribution,
+    "surface" | "view" | "viewKind" | "browserPlacement"
+  >,
 ): string {
-  return contribution.surface === "view"
-    ? `${contribution.viewKind}:${contribution.view}`
-    : contribution.surface;
+  if (contribution.surface === "view") return `${contribution.viewKind}:${contribution.view}`;
+  if (contribution.surface === "browser") return contribution.browserPlacement ?? "browser";
+  return contribution.surface;
 }
 
 /**
@@ -126,7 +145,10 @@ export function pluginRuntimeKind(
  * this, so a kind the parity table does not host on mobile never reaches a mobile screen.
  */
 export function isPluginRuntimeKind(
-  contribution: Pick<PluginRuntimeContribution, "surface" | "view" | "viewKind">,
+  contribution: Pick<
+    PluginRuntimeContribution,
+    "surface" | "view" | "viewKind" | "browserPlacement"
+  >,
   ...kinds: ReadonlyArray<PluginRuntimeHostedKind>
 ): boolean {
   const kind = pluginRuntimeKind(contribution);
@@ -136,13 +158,26 @@ export function isPluginRuntimeKind(
   );
 }
 
-/** Reads the public selection the web app and the runtime page both compose. */
-export async function readPluginRuntimeContributions(
+/** The contributions a server serves, with the deny rules of the same selection. */
+export interface PluginRuntimeSelection {
+  readonly contributions: ReadonlyArray<PluginRuntimeContribution>;
+  readonly navigation: BrowserOriginPolicy;
+}
+
+/**
+ * Reads the public selection the web app and the runtime page both compose. A server without one
+ * serves no plugins; a selection that cannot be decoded rejects, and its caller blocks navigation.
+ */
+export async function readPluginRuntimeSelection(
   httpBaseUrl: string,
   signal: AbortSignal,
-): Promise<ReadonlyArray<PluginRuntimeContribution>> {
+): Promise<PluginRuntimeSelection> {
+  const none = {
+    contributions: [],
+    navigation: browserNavigationPolicy({ format: 1, plugins: [] }),
+  };
   const url = URL.parse(FEATURE_SELECTION_PATH, httpBaseUrl);
-  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return [];
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return none;
   // oxlint-disable-next-line effecttsgo/global-fetch -- read by native views outside Effect, like plugin visuals.
   const response = await fetch(url.href, {
     signal,
@@ -150,8 +185,19 @@ export async function readPluginRuntimeContributions(
     credentials: "omit",
     redirect: "error",
   });
-  if (response.status !== 200) return [];
-  return pluginRuntimeContributions(await response.json());
+  if (response.status !== 200) return none;
+  const selection: unknown = await response.json();
+  return {
+    contributions: pluginRuntimeContributions(selection),
+    navigation: browserNavigationPolicy(selection),
+  };
+}
+
+export async function readPluginRuntimeContributions(
+  httpBaseUrl: string,
+  signal: AbortSignal,
+): Promise<ReadonlyArray<PluginRuntimeContribution>> {
+  return (await readPluginRuntimeSelection(httpBaseUrl, signal)).contributions;
 }
 
 /**

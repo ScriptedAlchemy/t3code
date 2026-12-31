@@ -8,6 +8,7 @@ import {
   type PluginRuntimeHostState,
 } from "@t3tools/client-runtime/pluginRuntime/host";
 import {
+  type BrowserViewData,
   isPluginRuntimeUrl,
   pluginRuntimeDelivery,
   pluginRuntimeUrl,
@@ -57,6 +58,8 @@ export function PluginRuntimeView(props: {
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
+  /** What a browser mount's tab now shows and allows; sent whenever it changes. */
+  readonly browserData?: BrowserViewData;
   /** What now applies to a mounted settings page's fields; sent whenever it changes. */
   readonly settingsValues?: SettingsPageMount["values"];
   /** Runs the page out of sight, for a surface that only answers the host. */
@@ -152,6 +155,11 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
   }, [viewJson]);
+  const browserJson = props.browserData === undefined ? null : JSON.stringify(props.browserData);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the runtime page what its tab now shows; the host checks every action again regardless
+  useEffect(() => {
+    if (browserJson !== null) host.current?.browser(JSON.parse(browserJson));
+  }, [browserJson]);
   const collectionJson =
     props.collectionInputs === undefined ? null : JSON.stringify(props.collectionInputs);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page answers the host's latest threads, including any sent before it loaded

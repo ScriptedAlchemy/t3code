@@ -8,6 +8,7 @@ import {
   type PluginRuntimeHostState,
 } from "@t3tools/client-runtime/pluginRuntime/host";
 import {
+  type BrowserViewData,
   pluginRuntimeDelivery,
   pluginRuntimeUrl,
   type LinkedItemsViewData,
@@ -29,7 +30,8 @@ import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useAppearance, useTheme } from "../../ui/theme.ts";
-import { type RunScript, WebView } from "../../ui/WebView.tsx";
+import { WebView } from "../../ui/WebView.tsx";
+import { pluginRuntimeWebViewEvents } from "./runtimeWebViewEvents.ts";
 
 /**
  * A plugin's browser contribution, rendered by the server's plugin runtime page. The page holds no
@@ -51,6 +53,8 @@ export function PluginRuntimeView(props: {
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
+  /** What a browser mount's tab now shows and allows; sent whenever it changes. */
+  readonly browserData?: BrowserViewData;
   /** What now applies to a mounted settings page's fields; sent whenever it changes. */
   readonly settingsValues?: SettingsPageMount["values"];
   /** Runs the page out of sight, for a surface that only answers the host. */
@@ -79,12 +83,12 @@ export function PluginRuntimeView(props: {
   });
   // iOS web views inset themselves by the safe area and keyboard; Android's leave it to the host.
   const bottomInset = useUnadjustedBottomInset();
-  const run = useRef<RunScript | null>(null);
   const host = useRef<PluginRuntimeHost | null>(null);
   const searchResults = useEffectEvent((results: SearchResults, query: string) =>
     props.onSearchResults?.(results, query),
   );
   const [state, setState] = useState<PluginRuntimeHostState>({ status: "loading" });
+  const [events] = useState(() => pluginRuntimeWebViewEvents({ setState }));
   const [height, setHeight] = useState(0);
   const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
     props.onArrangement?.(arrangement),
@@ -102,7 +106,7 @@ export function PluginRuntimeView(props: {
       theme: appearance,
       locale,
       handlers: () => handlers.current,
-      send: (message) => run.current?.(pluginRuntimeDelivery(message)),
+      send: (message) => events.deliver(pluginRuntimeDelivery(message)),
       onState: setState,
       onArrangement: (arrangement) => arrange(arrangement),
       onCollection: (result) => collect(result),
@@ -116,11 +120,13 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     const created = start();
     host.current = created;
+    events.setHost(created);
     return () => {
       created.dispose();
       host.current = null;
+      events.setHost(null);
     };
-  }, []);
+  }, [events]);
 
   const settingsJson =
     props.settingsValues === undefined ? null : JSON.stringify(props.settingsValues);
@@ -139,6 +145,11 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
   }, [viewJson]);
+  const browserJson = props.browserData === undefined ? null : JSON.stringify(props.browserData);
+  // Plugins act on what the tab shows now; the host checks every action again regardless.
+  useEffect(() => {
+    if (browserJson !== null) host.current?.browser(JSON.parse(browserJson));
+  }, [browserJson]);
   const collectionJson =
     props.collectionInputs === undefined ? null : JSON.stringify(props.collectionInputs);
   // The page answers the host's latest threads, including any sent before it loaded.
@@ -195,17 +206,10 @@ export function PluginRuntimeView(props: {
         ephemeral
         nested={props.fitContent === true || props.headless === true}
         scrollEnabled={!props.fitContent && !props.headless}
-        onAttach={(_post, runScript) => {
-          run.current = runScript;
-          return () => {
-            run.current = null;
-            // The detached page can no longer hear answers; a new one mounts on its own `ready`.
-            host.current?.detach();
-          };
-        }}
-        onMessage={(data) => host.current?.receive(data)}
-        onLoadError={() => setState({ status: "failed", reason: "load-failed" })}
-        onTerminate={() => setState({ status: "failed", reason: "crashed" })}
+        onAttach={events.onAttach}
+        onMessage={events.onMessage}
+        onLoadError={events.onLoadError}
+        onTerminate={events.onTerminate}
         layout={{ flex: 1 }}
       />
       {state.status === "mounted" || props.fitContent || props.headless ? null : (

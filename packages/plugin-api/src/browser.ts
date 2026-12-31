@@ -509,6 +509,8 @@ export function BrowserExtensionSurface(props: {
   readonly onError?: (error: unknown, contributionId: string) => void;
   /** The host shows every action's result itself; plugins need not report one. */
   readonly onResult?: (result: BrowserActionResult, contributionId: string) => void;
+  /** Renders only the entries a host admits, such as a sessionless page's admitted releases. */
+  readonly allowEntry?: (entry: RegisteredBrowserComponent) => boolean;
 }) {
   const snapshot = useSyncExternalStore(
     props.registry.subscribe,
@@ -521,26 +523,28 @@ export function BrowserExtensionSurface(props: {
     createElement(
       Fragment,
       null,
-      ...snapshot[props.surface ?? "browserToolbar"].map((entry) =>
-        createElement(
-          BrowserContributionBoundary,
-          {
-            key: entry.id + ":" + entry.instanceId,
-            entry,
-            registry: props.registry,
-            onError: props.onError,
-          },
-          createElement(BrowserContribution, {
-            entry,
-            registry: props.registry,
-            controller: props.controller,
-            locale: props.locale ?? "en",
-            onResult: props.onResult,
-            clientScope: props.clientScope,
-            Provider: props.Provider,
-          }),
+      ...snapshot[props.surface ?? "browserToolbar"]
+        .filter((entry) => props.allowEntry?.(entry) ?? true)
+        .map((entry) =>
+          createElement(
+            BrowserContributionBoundary,
+            {
+              key: entry.id + ":" + entry.instanceId,
+              entry,
+              registry: props.registry,
+              onError: props.onError,
+            },
+            createElement(BrowserContribution, {
+              entry,
+              registry: props.registry,
+              controller: props.controller,
+              locale: props.locale ?? "en",
+              onResult: props.onResult,
+              clientScope: props.clientScope,
+              Provider: props.Provider,
+            }),
+          ),
         ),
-      ),
     ),
   );
 }

@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
@@ -15,6 +16,8 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
+import { PLUGIN_ICON } from "../settings/PluginIcon.tsx";
+import { BrowserExtensionsPanel, useBrowserExtensionReleases } from "./BrowserExtensions.tsx";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
 import { openLocalPreview } from "./openLocalPreview.ts";
@@ -55,7 +58,21 @@ export function BrowserPreviewScreen(props?: {
   const [selectedTabId, setSelectedTabId] = useState(initialTabId ?? null);
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
   const [streaming, setStreaming] = useState(false);
-  const [canControl, setCanControl] = useState(false);
+  const [control, setControl] = useState<PreviewStreamControl | null>(null);
+  const canControl = control?.controller === "you";
+  const controlRef = useRef(control);
+  // Plugin actions read the stream's control when they run, after this render committed it.
+  useLayoutEffect(() => {
+    controlRef.current = control;
+  }, [control]);
+  // One handle for the life of the screen: plugin actions keep to the stream they started on.
+  const [pluginStream] = useState(() => ({
+    control: () => controlRef.current,
+    navigate: (url: string) => streamRef.current?.command({ type: "navigate", url }),
+    reload: () => streamRef.current?.command({ type: "reload" }),
+  }));
+  const extensions = useBrowserExtensionReleases(environmentId);
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
@@ -141,6 +158,14 @@ export function BrowserPreviewScreen(props?: {
                 />
               </RoundButton>
             ) : null}
+            {extensions.admitted.length > 0 ? (
+              <RoundButton
+                icon={PLUGIN_ICON}
+                ink={ink}
+                scheme={scheme}
+                onPress={() => setExtensionsOpen((open) => !open)}
+              />
+            ) : null}
             {tab ? (
               <BrowserTabMenu
                 environmentId={environmentId}
@@ -163,6 +188,20 @@ export function BrowserPreviewScreen(props?: {
         ),
       }}
     >
+      {tab && extensionsOpen && extensions.admitted.length > 0 ? (
+        <View layout={{ height: "40%" }}>
+          <BrowserExtensionsPanel
+            environmentId={environmentId}
+            threadId={threadId}
+            releases={extensions}
+            tab={tab}
+            streaming={streaming}
+            control={control}
+            visible={live}
+            stream={() => (streamRef.current === null ? null : pluginStream)}
+          />
+        </View>
+      ) : null}
       {tab ? (
         live ? (
           <PreviewStream
@@ -176,7 +215,7 @@ export function BrowserPreviewScreen(props?: {
             background={theme.sheet}
             onPictureInPicture={onPictureInPicture}
             onStreamingChange={setStreaming}
-            onControl={(control) => setCanControl(control?.controller === "you")}
+            onControl={setControl}
           />
         ) : (
           <View layout={{ flex: 1 }} />

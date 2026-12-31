@@ -72,7 +72,8 @@ const MOUNT_PLACEMENTS = PluginRuntimeMount.members.map((member) => {
 });
 const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");
-  return head?.startsWith("view.") ? `view:${view}` : kind;
+  if (head?.startsWith("view.")) return `view:${view}`;
+  return head?.startsWith("browser.") ? "browser" : kind;
 };
 
 const probe = (contribution: Record<string, unknown>) => ({
@@ -100,6 +101,9 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   command: probe({ kind: "command", title: "Probe", scope: "thread" }),
   "sidebar.collection": probe({ kind: "sidebar.collection", fields: ["visibility"] }),
   "search.source": probe({ kind: "search.source" }),
+  "browser.toolbar": probe({ kind: "browser.toolbar" }),
+  "browser.menu": probe({ kind: "browser.menu" }),
+  "browser.panel": probe({ kind: "browser.panel" }),
 };
 
 const listed = (contribution: Record<string, unknown>, enabled = true) =>

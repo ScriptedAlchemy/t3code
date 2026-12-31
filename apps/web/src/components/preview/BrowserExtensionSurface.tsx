@@ -16,7 +16,7 @@ import {
 } from "@t3tools/plugin-api/ui";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { T, useGT, useLocale } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import {
   useEffect,
   useId,
@@ -50,12 +50,13 @@ import { useQuietThreadShell } from "~/state/entities";
 import { readPrimaryEnvironmentId } from "~/state/environments";
 import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
+import { browserResultMessage, ExtensionActionButton } from "./browserExtensionParts";
 import { previewBridge } from "./previewBridge";
 import {
   createPreviewExtensionActions,
   previewExtensionDisabledReason,
   type PreviewExtensionState,
-} from "./previewExtensionActions";
+} from "@t3tools/client-runtime/preview/extension-actions";
 
 function bindingKey(
   threadRef: ScopedThreadRef,
@@ -73,40 +74,6 @@ function bindingKey(
     session.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
     renderer,
   ]);
-}
-
-export function PreviewNavigationBlockedMessage() {
-  return <T>A browser extension blocked this address</T>;
-}
-
-function ExtensionActionButton(props: BrowserActionButtonProps) {
-  return <Button type="button" variant="ghost" size="xs" {...props} />;
-}
-
-/** What the host tells the user about the last toolbar action, in plain words. */
-function browserResultMessage(result: BrowserActionResult) {
-  switch (result.status) {
-    case "dispatched":
-      return <T>Sent</T>;
-    case "failed":
-      return <T>Browser action failed</T>;
-    case "refused":
-      switch (result.reason) {
-        case "not-controlling":
-          return <T>Couldn’t take control of this page</T>;
-        case "permission-denied":
-          return <T>You don't have permission to control this preview</T>;
-        case "navigation-policy":
-          return <PreviewNavigationBlockedMessage />;
-        case "invalid-url":
-          return <T>That address can't be opened</T>;
-        case "stale-target":
-          return <T>This preview changed. Try again</T>;
-        case "inactive":
-        case "unavailable":
-          return <T>Browser action unavailable</T>;
-      }
-  }
 }
 
 type UiComposition = ReturnType<typeof useUiComposition>;

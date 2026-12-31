@@ -1,6 +1,8 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import { serveSidebarCollection } from "@t3tools/client-runtime/pluginRuntime/sidebarCollection";
 import {
+  type BrowserMount,
+  type BrowserViewData,
   type FilePreviewActionsMount,
   type CommandMount,
   type LinkedItemsViewData,
@@ -15,6 +17,10 @@ import {
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { FeatureClientProvider } from "@t3tools/plugin-api/feature-client";
 import {
+  BrowserExtensionSurface,
+  createBrowserController,
+  type BrowserActionResult,
+  type BrowserSnapshot,
   PluginHostProvider,
   runUiCommand,
   type ComposerController,
@@ -40,6 +46,10 @@ import {
   type ReactNode,
 } from "react";
 
+import {
+  browserResultMessage,
+  ExtensionActionButton,
+} from "../components/preview/browserExtensionParts";
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
 import { observeResize } from "../lib/observeResize";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
@@ -47,7 +57,7 @@ import { startRuntimeSearch } from "./runtimeSearch";
 
 type Bridge = Pick<
   PluginRuntimeClient,
-  "post" | "request" | "onUpdate" | "onSettings" | "onCollection" | "onQuery"
+  "post" | "request" | "onUpdate" | "onSettings" | "onCollection" | "onQuery" | "onBrowser"
 >;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
@@ -187,7 +197,118 @@ export function PluginRuntimeSurface(props: {
           <SearchRuntime bridge={props.bridge} mount={mount} registry={props.registry} />
         </Mounted>
       );
+    case "browser":
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <BrowserRuntime
+              bridge={props.bridge}
+              mount={mount}
+              registry={props.registry}
+              locale={props.locale}
+            />
+          </Mounted>
+        </Boundary>
+      );
   }
+}
+
+const BrowserActionAnswer = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("dispatched") }),
+  Schema.Struct({ status: Schema.Literal("failed") }),
+  Schema.Struct({
+    status: Schema.Literal("refused"),
+    reason: Schema.Literals([
+      "inactive",
+      "stale-target",
+      "navigation-policy",
+      "permission-denied",
+      "not-controlling",
+      "unavailable",
+      "invalid-url",
+    ]),
+  }),
+]);
+const decodeBrowserAnswer = Schema.decodeUnknownOption(BrowserActionAnswer);
+
+/** The host's answer as plugin-api reports it; a bridge refusal is the action being unavailable. */
+async function browserAction(answer: Promise<unknown>): Promise<BrowserActionResult> {
+  const result = decodeBrowserAnswer(await answer);
+  return result._tag === "Some" ? result.value : { status: "refused", reason: "unavailable" };
+}
+
+/** A browser mount's tab as plugin-api's controller describes it; the target never changes. */
+function browserSnapshot(mount: BrowserMount, data: BrowserViewData): BrowserSnapshot {
+  return {
+    ...data,
+    target: {
+      environmentId: mount.scope.environmentId,
+      threadId: mount.scope.threadId,
+      tabId: mount.target.tabId,
+      generation: mount.target.generation,
+    },
+  };
+}
+
+/**
+ * A thread browser tab's extensions, as web's preview toolbar renders them: the toolbar, then the
+ * menu items and panels the native host has no room for in its own bar. Only admitted releases
+ * render, and every action goes back through the host, which checks it again.
+ */
+function BrowserRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: BrowserMount;
+  readonly registry: ComposerUiRegistry;
+  readonly locale: string;
+}) {
+  const { bridge, mount } = props;
+  const [owner] = useState(() =>
+    createBrowserController(browserSnapshot(mount, mount.data), {
+      navigate: (url, signal) => browserAction(bridge.request("browser.navigate", { url }, signal)),
+      reload: (signal) => browserAction(bridge.request("browser.reload", {}, signal)),
+    }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sends what its tab now shows and allows
+  useEffect(
+    () => bridge.onBrowser((data) => owner.publish(browserSnapshot(mount, data))),
+    [bridge, owner, mount],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the controller's lifetime, including Strict Mode remounts
+  useLayoutEffect(() => {
+    owner.resume();
+    return owner.dispose;
+  }, [owner]);
+  const [result, setResult] = useState<BrowserActionResult | null>(null);
+  const admitted = new Set(
+    mount.admitted.map(({ pluginId, releaseId }) => `${pluginId}@${releaseId}`),
+  );
+  const shared = {
+    registry: props.registry,
+    controller: owner.controller,
+    locale: props.locale,
+    ActionButton: ExtensionActionButton,
+    allowEntry: (entry: { readonly pluginId: string; readonly releaseId: string }) =>
+      admitted.has(`${entry.pluginId}@${entry.releaseId}`),
+    onResult: (next: BrowserActionResult) => setResult(next),
+  };
+  return (
+    <FeatureClientProvider client={unavailableFeatureClient}>
+      <div className="flex min-h-dvh min-w-0 flex-col gap-2 bg-background p-2">
+        <div className="flex flex-wrap items-center gap-1">
+          <BrowserExtensionSurface {...shared} />
+        </div>
+        <div className="flex flex-col items-stretch">
+          <BrowserExtensionSurface {...shared} surface="browserMenu" />
+        </div>
+        <BrowserExtensionSurface {...shared} surface="browserPanels" />
+        {result !== null ? (
+          <span role="status" className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
+            {browserResultMessage(result)}
+          </span>
+        ) : null}
+      </div>
+    </FeatureClientProvider>
+  );
 }
 
 /** One plugin's actions for a saved file, over the text the host read. A changed file remounts. */

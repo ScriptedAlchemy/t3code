@@ -1,0 +1,222 @@
+import { describe, expect, it } from "@rstest/core";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+
+import type { PreviewStreamControl } from "../preview/serverBrowserStream.ts";
+import {
+  browserAdmitted,
+  browserHandlers,
+  browserMount,
+  browserNavigationPolicy,
+  mobileBrowserBinding,
+  mobileBrowserTab,
+  mobileBrowserViewData,
+  type MobileBrowserState,
+} from "./browser.ts";
+import { createPluginRuntimeClient } from "./client.ts";
+import { pluginRuntimeContributions } from "./contributions.ts";
+import { createPluginRuntimeHost } from "./host.ts";
+import type { BrowserViewData, PluginRuntimeMount } from "./protocol.ts";
+
+const you: PreviewStreamControl = {
+  canOperate: true,
+  controller: "you",
+  generation: 1,
+  dialog: null,
+};
+const web = {
+  entry: "/federation/installed/" + "a".repeat(64) + "/web/mf-manifest.json",
+  expose: "./ui",
+};
+const release = (pluginId: string, releaseId: string, contributions: ReadonlyArray<object>) => ({
+  format: 1,
+  pluginId,
+  releaseId,
+  hostApiVersion: "1",
+  reactVersion: "19.3.0",
+  effectVersion: "4.0.0",
+  contributions,
+  artifacts: { web },
+});
+const selection = (denied: ReadonlyArray<string>) => ({
+  format: 1,
+  plugins: [
+    {
+      enabled: true,
+      release: release("example/lens", "1", [
+        { localId: "bar", kind: "browser.toolbar", order: 0 },
+        { localId: "more", kind: "browser.menu", order: 1 },
+        ...(denied.length > 0
+          ? [{ localId: "deny", kind: "browser.navigation.deny", order: 2, origins: denied }]
+          : []),
+      ]),
+    },
+    {
+      enabled: true,
+      release: release("example/notes", "1", [{ localId: "p", kind: "browser.panel", order: 0 }]),
+    },
+  ],
+});
+
+/** A streamed tab the user controls, its host and a runtime client, joined as the WebView joins them. */
+function connect(
+  overrides: Partial<MobileBrowserState> = {},
+  denied = ["https://blocked.example"],
+) {
+  const sent: string[] = [];
+  let state: MobileBrowserState = {
+    tab: mobileBrowserTab({
+      tabId: "tab-1",
+      navStatus: { _tag: "Success", url: "https://app.example/", title: "App" },
+    } as never),
+    connection: {},
+    streaming: true,
+    control: you,
+    canOperate: true,
+    visible: true,
+    ...overrides,
+  };
+  const binding = mobileBrowserBinding("env", "t", state);
+  const listeners = new Set<() => void>();
+  const stream = {
+    control: () => state.control,
+    navigate: (url: string) => void sent.push(`navigate ${url}`),
+    reload: () => void sent.push("reload"),
+  };
+  const policy = browserNavigationPolicy(selection(denied));
+  const mount = browserMount({
+    scope: { environmentId: "env", projectId: null, threadId: "t" },
+    tabId: "tab-1",
+    generation: "g1",
+    data: mobileBrowserViewData(state, binding),
+    admitted: [{ pluginId: "example/lens", releaseId: "1" }],
+  });
+  const mounts: PluginRuntimeMount[] = [];
+  const pushes: BrowserViewData[] = [];
+  let client: ReturnType<typeof createPluginRuntimeClient>;
+  const host = createPluginRuntimeHost({
+    mount,
+    theme: "light",
+    locale: "en",
+    handlers: () =>
+      browserHandlers({
+        binding: binding!,
+        read: () => ({ state, binding: mobileBrowserBinding("env", "t", state) }),
+        stream: () => stream,
+        denies: policy.denies,
+        subscribe: (listener) => {
+          listeners.add(listener);
+          return () => void listeners.delete(listener);
+        },
+      }),
+    send: (message) => client.receive(JSON.stringify(message)),
+    onState: () => {},
+  });
+  client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+  client.onMount((message) => mounts.push(message.mount));
+  client.onBrowser((data) => pushes.push(data));
+  client.post({ _tag: "ready" });
+  const change = (next: Partial<MobileBrowserState>) => {
+    state = { ...state, ...next };
+    for (const listener of listeners) listener();
+  };
+  const navigate = (url: string) => client.request("browser.navigate", { url });
+  return { host, client, sent, mounts, pushes, change, navigate, state: () => state };
+}
+
+const refused = (reason: string) => ({ status: "refused", reason });
+
+describe("browser extensions on mobile", () => {
+  it("dispatches an allowed address and a reload to the stream the user controls", async () => {
+    const { sent, navigate, client, mounts } = connect();
+    expect(mounts[0]).toMatchObject({
+      surface: "browser",
+      target: { tabId: "tab-1", generation: "g1" },
+      data: {
+        renderer: "streamed",
+        displayUrl: "https://app.example/",
+        control: "human",
+        canNavigate: true,
+      },
+    });
+    expect(await navigate("https://docs.example/a")).toEqual({ status: "dispatched" });
+    expect(await client.request("browser.reload", {})).toEqual({ status: "dispatched" });
+    expect(sent).toEqual(["navigate https://docs.example/a", "reload"]);
+  });
+
+  it("refuses what web refuses, and sends nothing for it", async () => {
+    const { sent, navigate, change } = connect();
+    expect(await navigate("https://blocked.example/x")).toEqual(refused("navigation-policy"));
+    expect(await navigate("javascript:alert(1)")).toEqual(refused("invalid-url"));
+    expect(await navigate("/relative")).toEqual(refused("invalid-url"));
+    change({ control: { ...you, controller: "agent" } });
+    expect(await navigate("https://docs.example/")).toEqual(refused("not-controlling"));
+    change({ control: you, canOperate: false });
+    expect(await navigate("https://docs.example/")).toEqual(refused("permission-denied"));
+    change({ canOperate: true, visible: false });
+    expect(await navigate("https://docs.example/")).toEqual(refused("inactive"));
+    change({ visible: true, streaming: false });
+    expect(await navigate("https://docs.example/")).toEqual(refused("stale-target"));
+    change({ streaming: true, connection: {} });
+    expect(await navigate("https://docs.example/")).toEqual(refused("stale-target"));
+    expect(sent).toEqual([]);
+  });
+
+  it("refuses a reload with no page and calls from other surfaces' methods", async () => {
+    const empty = connect({
+      tab: { tabId: "tab-1", url: "", title: "", loading: false, hasPage: false },
+    });
+    expect(await empty.client.request("browser.reload", {})).toEqual(refused("unavailable"));
+    expect(await empty.client.request("page.open", { pageId: "example/lens/x" })).toEqual({
+      ok: false,
+      code: "forbidden",
+    });
+    expect(empty.sent).toEqual([]);
+  });
+
+  it("pushes what the tab shows, and mounts a reloaded page with the latest", () => {
+    const { host, client, pushes, mounts } = connect();
+    const first = mounts[0];
+    if (first?.surface !== "browser") throw new Error("Expected a browser mount.");
+    host.browser({ ...first.data, control: "agent", title: "Docs" });
+    expect(pushes.at(-1)).toMatchObject({ control: "agent", title: "Docs" });
+    client.post({ _tag: "ready" });
+    expect(mounts.at(-1)).toMatchObject({ data: { control: "agent", title: "Docs" } });
+  });
+
+  it("admits only releases running here exactly as listed that serve a browser placement", () => {
+    const contributions = pluginRuntimeContributions(selection([]));
+    expect(
+      contributions.map(({ id, surface, browserPlacement }) => [id, surface, browserPlacement]),
+    ).toEqual([
+      ["example/lens/bar", "browser", "browser.toolbar"],
+      ["example/notes/p", "browser", "browser.panel"],
+      ["example/lens/more", "browser", "browser.menu"],
+    ]);
+    const running = (releaseId: string) => ({
+      pluginId: "example/lens",
+      releaseId,
+      available: true,
+      hostApiVersion: featureHostCompatibility.hostApiVersion,
+      generation: "g",
+    });
+    const config = (plugins: ReadonlyArray<object>) =>
+      ({ environment: { environmentId: "env" }, featurePlugins: plugins }) as never;
+    expect(browserAdmitted(config([running("1")]), "env", contributions)).toEqual([
+      { pluginId: "example/lens", releaseId: "1" },
+    ]);
+    expect(browserAdmitted(config([running("2")]), "env", contributions)).toEqual([]);
+    expect(browserAdmitted(config([running("1")]), "other", contributions)).toEqual([]);
+  });
+
+  it("follows the selection's deny rules and blocks everything when they cannot be read", () => {
+    expect(
+      browserNavigationPolicy(selection(["https://blocked.example"])).denies(
+        "https://blocked.example/a",
+      ),
+    ).toBe(true);
+    expect(browserNavigationPolicy(selection([])).denies("https://blocked.example/a")).toBe(false);
+    const unread = browserNavigationPolicy(undefined);
+    expect(unread.unavailable).toBe(true);
+    expect(unread.denies("https://docs.example/")).toBe(true);
+  });
+});

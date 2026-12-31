@@ -22,4 +22,8 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "sidebar.collection": "Chats",
   // A search runs in its own screen and opens each result through the page route above.
   "search.source": "PluginSearch",
+  // Browser extensions open beside the thread browser's stream, from its bar.
+  "browser.toolbar": "ThreadBrowserPreview",
+  "browser.menu": "ThreadBrowserPreview",
+  "browser.panel": "ThreadBrowserPreview",
 } as const satisfies Record<PluginRuntimeHostedKind, keyof TabStackRoutes>;

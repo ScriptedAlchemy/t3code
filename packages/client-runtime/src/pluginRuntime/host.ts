@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { commandMayCall, takesCommandResult } from "./commandRules.ts";
 import {
+  type BrowserViewData,
   isPluginRuntimeComposerMethod,
   type LinkedItemsViewData,
   decodePluginRuntimeOutbound,
@@ -296,6 +297,12 @@ export function createPluginRuntimeHost(input: {
       if (disposed || latest.surface !== "settings.page") return;
       latest = { ...latest, values };
       if (ready) send({ _tag: "settings", values });
+    },
+    /** Sends a mounted browser mount what its tab now shows and allows. */
+    browser(data: BrowserViewData) {
+      if (disposed || latest.surface !== "browser") return;
+      latest = { ...latest, data };
+      if (ready) send({ _tag: "browser", data });
     },
     /** Sends a mounted sidebar collection page the threads of a new revision. */
     updateCollection(collection: SidebarCollectionRuntimeInput) {

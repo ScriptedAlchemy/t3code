@@ -1,5 +1,5 @@
 import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts/preview";
-import type { PreviewStreamClient } from "@t3tools/client-runtime/preview/server-browser-stream";
+import type { PreviewStreamClient } from "./serverBrowserStream.ts";
 import type {
   BrowserActionRefusal,
   BrowserActionResult,

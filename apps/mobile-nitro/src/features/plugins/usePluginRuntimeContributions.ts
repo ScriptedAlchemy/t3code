@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { browserNavigationPolicy } from "@t3tools/client-runtime/pluginRuntime/browser";
 import {
-  readPluginRuntimeContributions,
+  readPluginRuntimeSelection,
   type PluginRuntimeContribution,
+  type PluginRuntimeSelection,
 } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import type { PluginRuntimeSurface } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -11,6 +13,8 @@ import { useEffect, useState } from "react";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
 
 const NONE: ReadonlyArray<PluginRuntimeContribution> = [];
+/** Until a selection is read, or when it cannot be, no address passes the deny rules. */
+const UNREAD = browserNavigationPolicy(undefined);
 
 /** The installed browser contributions this environment serves for one surface. */
 export function usePluginRuntimeContributions(
@@ -29,6 +33,7 @@ export function usePluginRuntimeContributions(
 export function usePluginRuntimeSelection(environmentId: EnvironmentId): {
   readonly status: "loading" | "disconnected" | "read";
   readonly contributions: ReadonlyArray<PluginRuntimeContribution>;
+  readonly navigation: PluginRuntimeSelection["navigation"];
 } {
   const connection = Option.getOrNull(
     useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId)),
@@ -40,17 +45,20 @@ export function usePluginRuntimeSelection(environmentId: EnvironmentId): {
     readonly key: unknown;
     readonly url: string | null;
     readonly contributions: ReadonlyArray<PluginRuntimeContribution>;
-  }>({ key: null, url: null, contributions: NONE });
+    readonly navigation: PluginRuntimeSelection["navigation"];
+  }>({ key: null, url: null, contributions: NONE, navigation: UNREAD });
   // Reads the server's public plugin selection over HTTP.
   useEffect(() => {
     if (httpBaseUrl === null) return;
     const controller = new AbortController();
-    readPluginRuntimeContributions(httpBaseUrl, controller.signal).then(
-      (next) => {
-        if (!controller.signal.aborted) setRead({ key, url: httpBaseUrl, contributions: next });
+    readPluginRuntimeSelection(httpBaseUrl, controller.signal).then(
+      ({ contributions, navigation }) => {
+        if (!controller.signal.aborted)
+          setRead({ key, url: httpBaseUrl, contributions, navigation });
       },
       () => {
-        if (!controller.signal.aborted) setRead({ key, url: httpBaseUrl, contributions: NONE });
+        if (!controller.signal.aborted)
+          setRead({ key, url: httpBaseUrl, contributions: NONE, navigation: UNREAD });
       },
     );
     return () => controller.abort();
@@ -62,5 +70,10 @@ export function usePluginRuntimeSelection(environmentId: EnvironmentId): {
       : read.key !== key || read.url !== httpBaseUrl
         ? "loading"
         : "read";
-  return { status, contributions: read.contributions };
+  // A stale read's rules may be another selection's, so none apply until the current one is read.
+  return {
+    status,
+    contributions: read.contributions,
+    navigation: status === "read" ? read.navigation : UNREAD,
+  };
 }

@@ -1,10 +1,7 @@
 import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts/preview";
 import { describe, expect, it, rs } from "@rstest/core";
 
-import {
-  createPreviewExtensionActions,
-  type PreviewExtensionState,
-} from "./previewExtensionActions";
+import { createPreviewExtensionActions, type PreviewExtensionState } from "./extensionActions.ts";
 
 function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
   const binding = {

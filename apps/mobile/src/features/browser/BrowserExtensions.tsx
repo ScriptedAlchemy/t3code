@@ -1,0 +1,107 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  browserAdmitted,
+  browserHandlers,
+  browserMount,
+  createBrowserHostLive,
+  mobileBrowserBinding,
+  mobileBrowserTab,
+  mobileBrowserViewData,
+  type MobileBrowserState,
+  type MobileBrowserStream,
+} from "@t3tools/client-runtime/pluginRuntime/browser";
+import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import * as Option from "effect/Option";
+import { useGT } from "gt-react-native";
+import { useLayoutEffect, useState } from "react";
+
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import { PluginRuntimeView } from "../plugins/PluginRuntimeView";
+import { usePluginRuntimeSelection } from "../plugins/usePluginRuntimeContributions";
+
+/** The releases whose browser toolbar, menu and panels this environment admits, and its deny rules. */
+export function useBrowserExtensionReleases(environmentId: EnvironmentId) {
+  const selection = usePluginRuntimeSelection(environmentId);
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  return {
+    admitted: browserAdmitted(config, environmentId, selection.contributions),
+    navigation: selection.navigation,
+  };
+}
+
+let nextGeneration = 0;
+
+/**
+ * apps/web's browser extensions for the thread's server browser tab, in the sessionless plugin
+ * runtime: the admitted releases' toolbar, menu and panels. Every action they take comes back here
+ * and passes web's own gates against what the tab shows when it runs.
+ */
+export function BrowserExtensionsPanel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly releases: ReturnType<typeof useBrowserExtensionReleases>;
+  readonly tab: PreviewSessionSnapshot;
+  readonly streaming: boolean;
+  readonly control: PreviewStreamControl | null;
+  readonly visible: boolean;
+  readonly stream: () => MobileBrowserStream | null;
+}) {
+  const gt = useGT();
+  const { environmentId, threadId } = props;
+  const prepared = usePreparedConnection(environmentId);
+  const connection = Option.isSome(prepared) ? prepared.value : null;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const state: MobileBrowserState = {
+    tab: mobileBrowserTab(props.tab),
+    connection,
+    streaming: props.streaming,
+    control: props.control,
+    canOperate,
+    visible: props.visible,
+  };
+  const binding = mobileBrowserBinding(environmentId, threadId, state);
+  // A new tab binding or connection is a new lifetime: its page mounts afresh.
+  const [lifetime, setLifetime] = useState(() => ({
+    key: binding?.key ?? null,
+    connection,
+    generation: nextGeneration++,
+  }));
+  let current = lifetime;
+  if (lifetime.key !== (binding?.key ?? null) || lifetime.connection !== connection) {
+    current = { key: binding?.key ?? null, connection, generation: nextGeneration++ };
+    setLifetime(current);
+  }
+  const committed = { state, binding, navigation: props.releases.navigation };
+  const [live] = useState(() => createBrowserHostLive(committed));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- actions already in flight re-check the committed tab state, so they hear every change
+  useLayoutEffect(() => live.set(committed));
+  if (binding === null || props.releases.admitted.length === 0) return null;
+  const data = mobileBrowserViewData(state, binding);
+  const generation = String(current.generation);
+  return (
+    <PluginRuntimeView
+      key={generation}
+      environmentId={environmentId}
+      mount={browserMount({
+        scope: { environmentId, projectId: null, threadId },
+        tabId: props.tab.tabId,
+        generation,
+        data,
+        admitted: props.releases.admitted,
+      })}
+      handlers={browserHandlers({
+        binding,
+        read: live.read,
+        stream: props.stream,
+        denies: (url) => live.read().navigation.denies(url),
+        subscribe: live.subscribe,
+      })}
+      browserData={data}
+      label={gt`Extensions`}
+    />
+  );
+}

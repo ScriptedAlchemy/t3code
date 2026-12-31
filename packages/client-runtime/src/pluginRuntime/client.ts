@@ -26,6 +26,9 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const mountListeners = new Set<
     (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void
   >();
+  const browserListeners = new Set<
+    (data: Extract<PluginRuntimeInbound, { _tag: "browser" }>["data"]) => void
+  >();
   const queryListeners = new Set<
     (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void
   >();
@@ -43,6 +46,13 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     onUpdate(listener: (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void) {
       updateListeners.add(listener);
       return () => void updateListeners.delete(listener);
+    },
+    /** What a mounted browser mount's tab now shows and allows. */
+    onBrowser(
+      listener: (data: Extract<PluginRuntimeInbound, { _tag: "browser" }>["data"]) => void,
+    ) {
+      browserListeners.add(listener);
+      return () => void browserListeners.delete(listener);
     },
     /** What now applies to a mounted settings page's fields, whoever saved them. */
     onSettings(
@@ -100,6 +110,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "query") {
         for (const listener of queryListeners) listener(message);
+        return;
+      }
+      if (message._tag === "browser") {
+        for (const listener of browserListeners) listener(message.data);
         return;
       }
       if (message._tag === "update") {
