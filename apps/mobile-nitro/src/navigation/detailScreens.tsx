@@ -52,7 +52,9 @@ import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundW
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
+import { PluginSettingsPageScreen } from "../features/settings/PluginSettingsPageScreen.tsx";
 import { PluginViewScreen } from "../features/settings/PluginViewScreen.tsx";
+import { PluginPageScreen } from "../features/plugins/PluginPageScreen.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
@@ -78,6 +80,17 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="PluginView"
         component={PluginViewScreen}
+        options={{ title: m(msg("Plugin")) }}
+      />
+      <DetailStack.Screen
+        name="PluginSettingsPage"
+        component={PluginSettingsPageScreen}
+        options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="PluginPage"
+        component={PluginPageScreen}
+        getId={({ params }) => JSON.stringify(params)}
         options={{ title: m(msg("Plugin")) }}
       />
       <DetailStack.Screen

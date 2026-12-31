@@ -41,6 +41,8 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useProjects } from "../../state/entities";
+import { PLUGIN_RUNTIME_ROUTES } from "../plugins/runtimeRoutes";
+import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -82,6 +84,9 @@ export function PluginOptions(props: {
   const byProject = pluginSurfaceUsesProjects(surface);
   const shown = screens.filter(
     ({ scope, linkOnly }) => !linkOnly && (scope === "environment" || projects.length > 0),
+  );
+  const pages = usePluginRuntimeContributions(environmentId, "settings.page").filter(
+    (page) => page.pluginId === plugin.pluginId,
   );
   return (
     <>
@@ -136,6 +141,27 @@ export function PluginOptions(props: {
                   "SettingsPluginScreen",
                   pluginSettingsTarget(screen, environmentId, projectId),
                 )
+              }
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+      {pages.length > 0 ? (
+        <SettingsSection separated>
+          {pages.map((page) => (
+            <SettingsRow
+              key={page.id}
+              icon="slider.horizontal.3"
+              label={page.title}
+              // Opens for the project chosen above, or the environment.
+              onPress={() =>
+                pushSettingsPage(navigation, PLUGIN_RUNTIME_ROUTES["settings.page"], {
+                  environmentId,
+                  pluginId: plugin.pluginId,
+                  contributionId: page.id,
+                  title: page.title,
+                  projectId,
+                })
               }
             />
           ))}

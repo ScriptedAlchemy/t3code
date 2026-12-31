@@ -65,6 +65,7 @@ export type AddProjectRoutes = {
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
   PluginView: SettingsRoutes["PluginView"];
+  PluginSettingsPage: SettingsRoutes["PluginSettingsPage"];
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
@@ -94,6 +95,15 @@ export type DetailRoutes = AddProjectRoutes & {
   PullRequestCodeView: DetailRoutes["PullRequest"] & {
     readonly contributionId: string;
     readonly contributionTitle: string;
+  };
+  /** A plugin's web navigation page, drawn by the server's plugin runtime (`extensions/...` links). */
+  PluginPage: {
+    readonly pluginId: string;
+    readonly pageId: string;
+    readonly environmentId: string;
+    readonly projectId?: string;
+    readonly threadId?: string;
+    readonly resultKey?: string;
   };
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
   PullRequestFiles: DetailRoutes["PullRequest"];
@@ -420,6 +430,14 @@ export type SettingsRoutes = {
   };
   /** A screen the plugin declares. */
   PluginView: PluginScreenRoute;
+  /** A plugin's own settings page, as web draws it; `projectId` is null for the environment. */
+  PluginSettingsPage: {
+    readonly environmentId: EnvironmentId;
+    readonly pluginId: string;
+    readonly contributionId: string;
+    readonly title: string;
+    readonly projectId: ProjectId | null;
+  };
   Tools: undefined;
   /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
   ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };

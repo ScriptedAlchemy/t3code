@@ -134,8 +134,8 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   "composer.intent.prepare": webOnly,
   "composer.intent.validate": webOnly,
   "composer.context.codec": webOnly,
-  "navigation.page": webOnly,
-  "settings.page": webOnly,
+  "navigation.page": embedded,
+  "settings.page": embedded,
   "workspace.panel": webOnly,
   "search.source": webOnly,
   command: webOnly,
@@ -161,7 +161,9 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   provider: everywhere("host-drawn"),
   "provider.preparation": everywhere("host-drawn"),
   preview: everywhere("host-drawn"),
-  // A native page reaches web and desktop through the same-named web page it must pair with.
+  // A native page reaches web and desktop through the same-named web page it must pair with. Nitro
+  // runs no React Native remote; it hosts a paired page exactly as it hosts that web page, so
+  // `pluginSurfaceParity` takes Nitro's host from the paired page's row, never from this one.
   "native.page": {
     web: "web-remote",
     desktop: "web-remote",
@@ -271,13 +273,13 @@ export function pluginSurfaceParity(input: unknown): ReadonlyArray<PluginSurface
       });
     add("installation");
     const isNative = typeof release.reactNativeVersion === "string";
-    const webPages = new Set(
-      releases
-        .filter((other) => other.pluginId === release.pluginId)
-        .flatMap((other) => entries(other.contributions))
-        .filter(({ kind }) => kind === "navigation.page" || kind === "settings.page")
-        .map(({ localId }) => localId),
-    );
+    // Each same-named web page, by local ID, with the kind that hosts it.
+    const webPages = new Map<unknown, ReadonlyArray<"navigation.page" | "settings.page">>();
+    for (const page of releases
+      .filter((other) => other.pluginId === release.pluginId)
+      .flatMap((other) => entries(other.contributions)))
+      if (page.kind === "navigation.page" || page.kind === "settings.page")
+        webPages.set(page.localId, [...(webPages.get(page.localId) ?? []), page.kind]);
     for (const [field, value] of Object.entries(release)) {
       if (IDENTITY_FIELDS.has(field)) continue;
       if (SERVER_FIELDS.has(field)) {
@@ -318,8 +320,23 @@ export function pluginSurfaceParity(input: unknown): ReadonlyArray<PluginSurface
             break;
           }
           // A native page must pair with a same-named web page, or web and desktop lack it.
-          for (const page of entries(value))
-            add(webPages.has(page.localId) ? "native.page" : "native.page:unpaired", page.localId);
+          for (const page of entries(value)) {
+            const paired = webPages.get(page.localId);
+            if (!paired) {
+              add("native.page:unpaired", page.localId);
+              continue;
+            }
+            // Nitro opens the paired page in its plugin runtime, so it hosts the native page only
+            // where it hosts every page of that name.
+            const nitro = paired.every((kind) => PLUGIN_SURFACE_HOSTS[kind]["mobile-nitro"])
+              ? PLUGIN_SURFACE_HOSTS[paired[0]!]["mobile-nitro"]
+              : null;
+            surfaces.push({
+              id: `${pluginId}/${text(page.localId, "<missing localId>")}`,
+              kind: "native.page",
+              hosts: { ...PLUGIN_SURFACE_HOSTS["native.page"], "mobile-nitro": nitro },
+            });
+          }
           break;
         default:
           add(`<unknown field> ${field}`);

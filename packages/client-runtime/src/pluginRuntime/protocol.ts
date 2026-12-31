@@ -1,3 +1,5 @@
+import { PluginSettingField } from "@t3tools/contracts/pluginScreens";
+import { ExtensionSettingValue } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import { FeatureBridgeContext, FeatureInvokeParams } from "./featureBridge.ts";
@@ -98,7 +100,53 @@ export const ViewMount = Schema.Struct({
 export type ViewMount = typeof ViewMount.Type;
 export type LinkedItemsViewData = typeof LinkedItemsViewData.Type;
 
-export const PluginRuntimeMount = Schema.Union([PullRequestCodeViewMount, ViewMount]);
+export const PluginSettingState = Schema.Struct({
+  value: Schema.NullOr(ExtensionSettingValue),
+  source: Schema.Literals(["project", "environment", "default"]),
+});
+export type PluginSettingState = typeof PluginSettingState.Type;
+
+export const SettingsPageMount = Schema.Struct({
+  surface: Schema.Literal("settings.page"),
+  /** `<pluginId>/<localId>` of the page, which also keys its saved values. */
+  contributionId: Id,
+  scope: Schema.Struct({ environmentId: Id, projectId: Schema.NullOr(Id) }),
+  fields: Schema.Array(PluginSettingField).check(Schema.isMaxLength(64)),
+  /** Each declared field's value as the host resolved it when the page opened. */
+  values: Schema.Record(Id, PluginSettingState),
+  /** Whether this connection may change settings on the environment. */
+  writable: Schema.Boolean,
+});
+export type SettingsPageMount = typeof SettingsPageMount.Type;
+
+/** Where a navigation page runs. A runtime page always belongs to one connected environment. */
+export const NavigationPageScope = Schema.Struct({
+  environmentId: Id,
+  projectId: Schema.optionalKey(Id),
+  threadId: Schema.optionalKey(Id),
+});
+export type NavigationPageScope = typeof NavigationPageScope.Type;
+
+/** Opaque key from a search result destination, as the web route accepts it. */
+export const NavigationPageResultKey = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9:._~-]{0,2047}$/),
+);
+
+export const NavigationPageMount = Schema.Struct({
+  surface: Schema.Literal("navigation.page"),
+  /** `<pluginId>/<localId>` of the page to render. */
+  contributionId: Id,
+  scope: NavigationPageScope,
+  resultKey: Schema.optionalKey(NavigationPageResultKey),
+});
+export type NavigationPageMount = typeof NavigationPageMount.Type;
+
+export const PluginRuntimeMount = Schema.Union([
+  PullRequestCodeViewMount,
+  ViewMount,
+  SettingsPageMount,
+  NavigationPageMount,
+]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
 
@@ -111,6 +159,8 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "view.contribution:thread.linked-items",
   "view.decorator:thread.linked-items",
   "view.replacement:thread.linked-items",
+  "settings.page",
+  "navigation.page",
 ] as const;
 
 const Arrangement = Schema.Struct({
@@ -147,6 +197,19 @@ export const PluginRuntimeMethods = {
   "feature.invoke": {
     surfaces: ["view"],
     params: FeatureInvokeParams,
+  },
+  "settings.set": {
+    surfaces: ["settings.page"],
+    params: Schema.Struct({ fieldId: Id, value: ExtensionSettingValue }),
+  },
+  "settings.reset": {
+    surfaces: ["settings.page"],
+    params: Schema.Struct({ fieldId: Id }),
+  },
+  /** Pushes another page of the same plugin onto the client's back stack, in the same scope. */
+  "page.open": {
+    surfaces: ["navigation.page"],
+    params: Schema.Struct({ pageId: Id }),
   },
 } as const satisfies Record<
   string,

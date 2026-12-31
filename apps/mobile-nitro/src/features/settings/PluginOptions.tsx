@@ -65,6 +65,8 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { buildModelOptions } from "../modelPicker/modelOptions.ts";
+import { PLUGIN_RUNTIME_ROUTES } from "../plugins/runtimeRoutes.ts";
+import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
 import {
   ActionRow,
   FieldRow,
@@ -112,11 +114,15 @@ export function PluginOptions(props: {
       config !== null &&
       extensionFormFields(page, projectId, config.settings.extensionSettings).length > 0,
   );
+  const pluginPages = usePluginRuntimeContributions(environmentId, "settings.page").filter(
+    (page) => page.pluginId === plugin.pluginId,
+  );
   const providerOptions =
     plugin.hasSettings && !plugin.accountRequest && !plugin.startsAfterRestart;
   // An empty child would still take the page's gap.
   if (
     tools.length === 0 &&
+    pluginPages.length === 0 &&
     !hostSetting &&
     shown.length === 0 &&
     pages.length === 0 &&
@@ -196,6 +202,28 @@ export function PluginOptions(props: {
                   "PluginView",
                   pluginSettingsTarget(screen, environmentId, projectId),
                 )
+              }
+            />
+          ))}
+        </GroupedSection>
+      ) : null}
+      {pluginPages.length > 0 ? (
+        <GroupedSection separated>
+          {pluginPages.map((page) => (
+            <GroupedRow
+              key={page.id}
+              icon="slider.horizontal.3"
+              title={page.title}
+              chevron
+              // Opens for the project chosen above, or the environment.
+              onPress={() =>
+                navigation.push(PLUGIN_RUNTIME_ROUTES["settings.page"], {
+                  environmentId,
+                  pluginId: plugin.pluginId,
+                  contributionId: page.id,
+                  title: page.title,
+                  projectId,
+                })
               }
             />
           ))}

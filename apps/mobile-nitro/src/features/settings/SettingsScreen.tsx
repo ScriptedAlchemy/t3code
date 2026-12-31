@@ -141,6 +141,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Plugins":
     case "Plugin":
     case "PluginView":
+    case "PluginSettingsPage":
       return "plugins";
     case "Tools":
     case "ToolsServer":

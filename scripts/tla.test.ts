@@ -325,6 +325,18 @@ const guards = [
     steps: ["open", "serverAnswers(0)", "restartPlugin", "answerArrives(0)"],
   },
   {
+    model: "plugin-settings-page.tla.ts",
+    off: ["CHECKS_PERMISSION_PER_WRITE"],
+    property: "noWriteWithoutGrant",
+    steps: ["revoke", "pageAsks", "clientWrites"],
+  },
+  {
+    model: "plugin-settings-page.tla.ts",
+    off: ["CONFIRMS_STORED_VALUE"],
+    property: "pageShowsWhatTheServerKept",
+    steps: ["pageAsks", "clientWrites", "serverDrops"],
+  },
+  {
     model: "plugin-turn.tla.ts",
     off: ["TURN_NAMES_PLAN"],
     property: "planIsImplementedOnce",

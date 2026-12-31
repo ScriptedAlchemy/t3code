@@ -2,6 +2,7 @@ import {
   BrowserFeatureSelection,
   FEATURE_SELECTION_PATH,
 } from "@t3tools/plugin-api/browser-selection";
+import type { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
 
 import type { PluginRuntimeSurface } from "./protocol.ts";
@@ -18,6 +19,8 @@ export interface PluginRuntimeContribution {
   readonly view?: string;
   readonly title: string;
   readonly order: number;
+  /** The fields a settings page declares, whose saved values the host resolves for it. */
+  readonly fields?: ReadonlyArray<PluginSettingField>;
 }
 
 /** The contributions of the enabled browser releases a server serves, by the surface that hosts them. */
@@ -55,6 +58,23 @@ export function pluginRuntimeContributions(
                 title: contribution.localId,
               },
             ];
+          case "settings.page":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: contribution.kind,
+                title: contribution.title,
+                fields: contribution.fields ?? [],
+              },
+            ];
+          case "navigation.page":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: contribution.kind,
+                title: contribution.title,
+              },
+            ];
           default:
             return [];
         }
@@ -79,4 +99,19 @@ export async function readPluginRuntimeContributions(
   });
   if (response.status !== 200) return [];
   return pluginRuntimeContributions(await response.json());
+}
+
+/**
+ * The runtime page a native page opens on a client without React Native remotes: the same-named
+ * `navigation.page`, else `settings.page`, that the native release must pair it with. Null when the
+ * server serves neither, so the client shows the page as unavailable rather than guessing.
+ */
+export function pairedRuntimePage(
+  contributions: ReadonlyArray<PluginRuntimeContribution>,
+  pageId: string,
+): (PluginRuntimeContribution & { readonly surface: "navigation.page" | "settings.page" }) | null {
+  const find = (surface: "navigation.page" | "settings.page") =>
+    contributions.find((entry) => entry.id === pageId && entry.surface === surface);
+  const page = find("navigation.page") ?? find("settings.page");
+  return page ? { ...page, surface: page.surface as "navigation.page" | "settings.page" } : null;
 }

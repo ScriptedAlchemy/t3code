@@ -153,6 +153,7 @@ import { SettingsTextGeneratorModelsRouteScreen } from "./features/settings/Sett
 import { SettingsTextGeneratorRouteScreen } from "./features/settings/SettingsTextGeneratorRouteScreen";
 import { SettingsUsageSourceRouteScreen } from "./features/settings/SettingsUsageSourceRouteScreen";
 import { SettingsPluginRouteScreen } from "./features/settings/SettingsPluginRouteScreen";
+import { SettingsPluginPageRouteScreen } from "./features/settings/SettingsPluginPageRouteScreen";
 import { SettingsPluginScreenRouteScreen } from "./features/settings/SettingsPluginScreenRouteScreen";
 import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
@@ -371,6 +372,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsPluginScreen: createNativeStackScreen({
     screen: SettingsPluginScreenRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsPluginPage: createNativeStackScreen({
+    screen: SettingsPluginPageRouteScreen,
     options: settingsPage(),
   }),
   SettingsSkillsLibraryIssues: createNativeStackScreen({

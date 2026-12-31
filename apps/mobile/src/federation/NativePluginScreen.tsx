@@ -4,6 +4,7 @@ import {
   useRoute,
   type StaticScreenProps,
 } from "@react-navigation/native";
+import { navigationPageTarget } from "@t3tools/client-runtime/pluginRuntime/navigationPage";
 import { NativePageHost, type NativePageController } from "@t3tools/plugin-api/native";
 import type { NativePageEntry } from "@t3tools/plugin-api/native-registry";
 import {
@@ -29,6 +30,7 @@ import {
 } from "./nativePlugins";
 import { openNativePage } from "./navigation";
 import { createNativePageSession, type SubscribePageClose } from "./pageController";
+import { RuntimeNavigationPage } from "./RuntimeNavigationPage";
 import { bindNativeServerRead } from "./serverReads";
 
 export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageRouteParams>) {
@@ -65,6 +67,22 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
           navigation.getState()?.routes.some((candidate) => candidate.key === routeKey) ?? false,
       );
     });
+  // No native page answers this route: the plugin's web page runs in the server's runtime instead.
+  // Its result key is a web search parameter, so it is read from the raw params.
+  const runtimeTarget =
+    entry === undefined && !isSheet
+      ? navigationPageTarget(route.params as Readonly<Record<string, unknown>>)
+      : null;
+  if (runtimeTarget)
+    return (
+      <RuntimeNavigationPage
+        key={JSON.stringify(runtimeTarget)}
+        target={runtimeTarget}
+        nativePages={pages}
+        isSheet={isSheet}
+        back={back}
+      />
+    );
   const targetKey = target ? JSON.stringify(nativePageRouteParams(target)) : "invalid";
   const fallback = (
     <EmptyState

@@ -43,3 +43,41 @@ export function resolvePluginSetting(
   }
   return Object.freeze({ value: field.default, source: "default" as const });
 }
+
+/**
+ * The patch that saves one field a settings page declares, or null when the field, its scope or the
+ * value is refused. Web and the mobile plugin runtime write through it, so both refuse alike.
+ */
+export function pluginSettingWrite(
+  pageId: string,
+  field: PluginSettingField | undefined,
+  projectId: ProjectId | null,
+  value: unknown,
+) {
+  if (!field || !field.scopes.includes(projectId ? "project" : "environment")) return null;
+  let canonical: ExtensionSettingValue | null = null;
+  if (value !== null) {
+    if (!acceptsPluginSetting(field, value)) return null;
+    // Only the reference: a plugin cannot smuggle other keys into the saved value.
+    canonical =
+      typeof value === "object" ? { provider: value.provider, reference: value.reference } : value;
+  }
+  const key = extensionSettingKey(pageId, field.id, projectId);
+  return { key, canonical, patch: { extensionSettings: { [key]: canonical } } } as const;
+}
+
+/** Whether the settings the server answered with hold exactly what the write asked for. */
+export function pluginSettingStored(
+  write: NonNullable<ReturnType<typeof pluginSettingWrite>>,
+  saved: Readonly<Record<string, ExtensionSettingValue>>,
+): boolean {
+  const stored = saved[write.key];
+  const { canonical } = write;
+  if (canonical === null) return stored === undefined;
+  if (typeof canonical !== "object") return stored === canonical;
+  return (
+    typeof stored === "object" &&
+    stored.provider === canonical.provider &&
+    stored.reference === canonical.reference
+  );
+}

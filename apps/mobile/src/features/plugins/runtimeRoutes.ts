@@ -5,4 +5,7 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "pull-request.code-view": "PullRequestCodeView",
   // Host views mount beside the native view they arrange: the thread's linked pull requests.
   view: "ThreadPullRequests",
+  "settings.page": "SettingsPluginPage",
+  // The native page route: one deep link and back stack, whichever remote draws the page.
+  "navigation.page": "NativePluginPage",
 } as const satisfies Record<PluginRuntimeSurface, keyof ReactNavigation.RootParamList>;

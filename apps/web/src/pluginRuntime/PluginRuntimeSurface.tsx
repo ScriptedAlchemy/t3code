@@ -1,22 +1,38 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
-import type {
-  LinkedItemsViewData,
-  PluginRuntimeMount,
-  PullRequestCodeViewMount,
-  ViewMount,
+import {
+  type LinkedItemsViewData,
+  PluginSettingState,
+  type PluginRuntimeMount,
+  type PullRequestCodeViewMount,
+  type SettingsPageMount,
+  type ViewMount,
+  type NavigationPageMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { FeatureClientProvider } from "@t3tools/plugin-api/feature-client";
-import type {
-  PullRequestCodeRevealResult,
-  PullRequestCodeViewProps,
-  PullRequestRead,
-  PullRequestRevisionFile,
+import {
+  PluginHostProvider,
+  type PluginPageSettings,
+  type PluginPageProps,
+  type PullRequestCodeRevealResult,
+  type PullRequestCodeViewProps,
+  type PullRequestRead,
+  type PullRequestRevisionFile,
+  UiViewSurface,
+  useUiViewArrangement,
 } from "@t3tools/plugin-api/ui";
-import { UiViewSurface, useUiViewArrangement } from "@t3tools/plugin-api/ui";
-import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import type { ComposerUiRegistry, RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
+import * as Schema from "effect/Schema";
 import { T } from "gt-react";
-import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  Component,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 
+import { pluginControls } from "../components/plugins/PluginControls";
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
 import { observeResize } from "../lib/observeResize";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
@@ -87,6 +103,34 @@ export function PluginRuntimeSurface(props: {
           </Mounted>
         </Boundary>
       );
+    case "settings.page": {
+      const page = snapshot.settingsPages.find(({ id }) => id === mount.contributionId);
+      if (!page) return <Unavailable bridge={props.bridge} />;
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <FeatureClientProvider client={unavailableFeatureClient}>
+              <SettingsPage bridge={props.bridge} mount={mount} page={page} />
+            </FeatureClientProvider>
+          </Mounted>
+        </Boundary>
+      );
+    }
+    case "navigation.page": {
+      const page = snapshot.pages.find(
+        ({ id, kind }) => id === mount.contributionId && kind === "navigation.page",
+      );
+      if (!page) return <Unavailable bridge={props.bridge} />;
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <FeatureClientProvider client={unavailableFeatureClient}>
+              <NavigationPage bridge={props.bridge} mount={mount} Page={page.Component} />
+            </FeatureClientProvider>
+          </Mounted>
+        </Boundary>
+      );
+    }
   }
 }
 
@@ -141,6 +185,84 @@ function ArrangementReporter(props: { readonly bridge: Bridge }) {
     props.bridge.post({ _tag: "arrangement", arrangement: JSON.parse(json) });
   }, [props.bridge, json]);
   return null;
+}
+
+const decodeWritten = Schema.decodeUnknownOption(
+  Schema.Struct({ ok: Schema.Literal(true), setting: PluginSettingState }),
+);
+
+/** A plugin's settings page whose values the native client resolves, validates and saves. */
+function SettingsPage(props: {
+  readonly bridge: Bridge;
+  readonly mount: SettingsPageMount;
+  readonly page: RegisteredSettingsPage;
+}) {
+  const { bridge, mount, page } = props;
+  // What applies after each confirmed write, which a reset may hand back to a wider scope.
+  const [values, setValues] = useState(mount.values);
+  const declared = (fieldId: string) => mount.fields.some((field) => field.id === fieldId);
+  const write = async (fieldId: string, request: Promise<unknown>) => {
+    const written = decodeWritten(await request);
+    if (written._tag === "None") return false;
+    setValues((current) => ({ ...current, [fieldId]: written.value.setting }));
+    return true;
+  };
+  const settings: PluginPageSettings = {
+    fields: mount.fields,
+    get: (fieldId) => (declared(fieldId) ? (values[fieldId] ?? null) : null),
+    set: (fieldId, value) =>
+      declared(fieldId)
+        ? write(fieldId, bridge.request("settings.set", { fieldId, value }))
+        : Promise.resolve(false),
+    reset: (fieldId) =>
+      declared(fieldId)
+        ? write(fieldId, bridge.request("settings.reset", { fieldId }))
+        : Promise.resolve(false),
+  };
+  const scope = Object.freeze({
+    environmentId: mount.scope.environmentId,
+    ...(mount.scope.projectId !== null && { projectId: mount.scope.projectId }),
+  });
+  return (
+    <PluginHostProvider surface={{ scope, controls: pluginControls }}>
+      <page.Component
+        scope={scope}
+        settings={settings}
+        // The native client has no route to another plugin page from here.
+        openPluginView={() => Promise.resolve(false)}
+      />
+    </PluginHostProvider>
+  );
+}
+
+/**
+ * A navigation page in the runtime. The native client owns the route, the back stack and the deep
+ * link; the page reaches siblings only through `page.open`, which pushes them onto that stack.
+ */
+function NavigationPage(props: {
+  readonly bridge: Bridge;
+  readonly mount: NavigationPageMount;
+  readonly Page: ComponentType<PluginPageProps>;
+}) {
+  const { bridge, mount, Page } = props;
+  // One page per mount: the runtime page itself is replaced when the route changes.
+  const [pageInstance] = useState(() => Object.freeze({}));
+  const scope = Object.freeze({ ...mount.scope });
+  const openPluginView = async (qualifiedPageId: string) =>
+    (await bridge.request("page.open", { pageId: qualifiedPageId })) === true;
+  return (
+    // No settings controls: they read the signed-in session, which this page never holds.
+    <PluginHostProvider surface={{ scope }}>
+      <div className="flex min-h-dvh min-w-0 flex-col bg-background">
+        <Page
+          scope={scope}
+          openPluginView={openPluginView}
+          pageInstance={pageInstance}
+          {...(mount.resultKey !== undefined && { resultKey: mount.resultKey })}
+        />
+      </div>
+    </PluginHostProvider>
+  );
 }
 
 function pullRequestCodeViewProps(

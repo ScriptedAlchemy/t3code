@@ -600,6 +600,16 @@ export function openAppLink(link: AppLink): void {
       );
       return;
     }
+    case "plugin-page": {
+      const key = JSON.stringify(link.page);
+      showDetailInTab(
+        hasTab("Chats") ? "Chats" : "SettingsTab",
+        { name: "PluginPage", params: link.page },
+        [],
+        (route) => route.name === "PluginPage" && JSON.stringify(routeParams(route)) === key,
+      );
+      return;
+    }
     case "settings": {
       if (link.screen.name === "ScheduledTaskNew") {
         const environmentId = resolveScheduledTaskEnvironmentId(link.screen.environmentId);

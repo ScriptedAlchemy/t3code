@@ -12,7 +12,10 @@ import {
   type PluginRuntimeParams,
 } from "./protocol.ts";
 
-/** What a client does for each method. The bridge has already checked surface and scope. */
+/**
+ * What a client does for each method its surface may call. The bridge has already checked surface
+ * and scope, and answers `unavailable` for a method the client does not handle.
+ */
 export type PluginRuntimeHandlers = {
   readonly [M in PluginRuntimeMethod]?: (
     params: PluginRuntimeParams<M>,
@@ -74,6 +77,13 @@ export function createPluginRuntimeHost(input: {
   const authorize = <M extends PluginRuntimeMethod>(method: M, params: PluginRuntimeParams<M>) => {
     if (!(PluginRuntimeMethods[method].surfaces as ReadonlyArray<string>).includes(mount.surface))
       return false;
+    if (mount.surface === "navigation.page") {
+      // A page opens only its own plugin's pages; the client still checks the page is active.
+      if (method !== "page.open") return false;
+      const { pageId } = params as PluginRuntimeParams<"page.open">;
+      const pluginId = mount.contributionId.slice(0, mount.contributionId.lastIndexOf("/"));
+      return pageId.startsWith(`${pluginId}/`) && !pageId.slice(pluginId.length + 1).includes("/");
+    }
     if (method === "feature.read") {
       const { operation } = params as PluginRuntimeParams<"feature.read">;
       return (
@@ -84,6 +94,14 @@ export function createPluginRuntimeHost(input: {
     if (method === "feature.invoke") return mount.surface === "view" && mount.feature !== undefined;
     if (method === "projectCode.query")
       return mount.surface === "pull-request.code-view" && mount.canQueryProjectCode;
+    if (method === "settings.set" || method === "settings.reset") {
+      const { fieldId } = params as PluginRuntimeParams<"settings.reset">;
+      return (
+        mount.surface === "settings.page" &&
+        mount.writable &&
+        mount.fields.some((field) => field.id === fieldId)
+      );
+    }
     return true;
   };
 
@@ -95,9 +113,10 @@ export function createPluginRuntimeHost(input: {
     } catch {
       return answer(id, { ok: false, code: "invalid-input" });
     }
-    const handle = handlers()[method];
-    if (!handle || !authorize(method, params)) return answer(id, { ok: false, code: "forbidden" });
+    if (!authorize(method, params)) return answer(id, { ok: false, code: "forbidden" });
     if (inFlight.size >= MAX_IN_FLIGHT) return answer(id, { ok: false, code: "busy" });
+    const handle = handlers()[method];
+    if (!handle) return answer(id, { ok: false, code: "unavailable" });
     const controller = new AbortController();
     inFlight.set(id, controller);
     handle(params, controller.signal).then(

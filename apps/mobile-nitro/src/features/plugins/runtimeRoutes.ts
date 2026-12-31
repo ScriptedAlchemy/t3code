@@ -7,4 +7,6 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "pull-request.code-view": "PullRequestCodeView",
   // Host views mount beside the native view they arrange: the thread's linked pull requests.
   view: "ThreadPullRequests",
+  "settings.page": "PluginSettingsPage",
+  "navigation.page": "PluginPage",
 } as const satisfies Record<PluginRuntimeSurface, keyof DetailRoutes>;

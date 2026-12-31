@@ -84,6 +84,37 @@ describe("plugin runtime parity", () => {
     ]);
   });
 
+  it("hosts a navigation page on every client and lists it beside the code view", () => {
+    const release = {
+      ...prLens,
+      contributions: [
+        ...prLens.contributions,
+        { localId: "overview", kind: "navigation.page", title: "Overview", order: 5 },
+      ],
+    };
+    expect(() => assertPluginSurfaceParity(release)).not.toThrow();
+    expect(
+      pluginRuntimeContributions({ format: 1, plugins: [{ enabled: true, release }] }),
+    ).toEqual([
+      {
+        id: "t3/pr-lens/overview",
+        pluginId: "t3/pr-lens",
+        releaseId: "1",
+        surface: "navigation.page",
+        title: "Overview",
+        order: 5,
+      },
+      {
+        id: "t3/pr-lens/diagrams",
+        pluginId: "t3/pr-lens",
+        releaseId: "1",
+        surface: "pull-request.code-view",
+        title: "PR Lens",
+        order: 10,
+      },
+    ]);
+  });
+
   it("reports TraceDecay's surfaces that a mobile client cannot host yet", () => {
     const missing = pluginParityGaps(traceDecay)
       .map(({ kind }) => kind)
