@@ -1208,7 +1208,10 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     if (!opened) {
       if (federation) return HttpServerResponse.empty({ status: 404 });
       // Browsers fire `load` for a stylesheet answered with HTML, so the app would open unstyled.
-      if (staticRelativePath.replaceAll("\\", "/").startsWith("assets/")) {
+      // A missing plugin runtime entry must not boot the main app in its place; other HTML-looking
+      // paths are client routes, which the app serves.
+      const relativePath = staticRelativePath.replaceAll("\\", "/");
+      if (relativePath === "plugin-runtime.html" || relativePath.startsWith("assets/")) {
         return HttpServerResponse.text("Not Found", {
           status: 404,
           headers: { "Cache-Control": "no-store" },
