@@ -173,7 +173,10 @@ import {
 } from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import { gatedSendStillCurrent } from "@t3tools/client-runtime/pluginRuntime/intentRules";
 import { draftPluginRecords } from "@t3tools/client-runtime/pluginRuntime/composerContext";
-import { receiptsStillCurrent } from "@t3tools/client-runtime/pluginRuntime/contextRules";
+import {
+  hostContextActions,
+  receiptsStillCurrent,
+} from "@t3tools/client-runtime/pluginRuntime/contextRules";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -231,6 +234,8 @@ import { useThreadContentInsets } from "./embedWidth.ts";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
 import { usePluginCommands } from "../plugins/usePluginCommands.tsx";
 import { usePluginContextCodecs } from "../plugins/usePluginContextCodecs.tsx";
+import { useDraftThumbnails } from "../plugins/useDraftThumbnails.ts";
+import { hostDraftAttachments } from "@t3tools/client-runtime/pluginRuntime/hostThumbnails";
 import {
   readCommandPlan,
   readThreadShell,
@@ -1717,6 +1722,7 @@ export const Composer = memo(function Composer(props: {
       );
       return true;
     },
+    draftKey: () => latestDraftKey.current,
   });
   const pluginCommands = usePluginCommands({
     environmentId,
@@ -1792,9 +1798,48 @@ export const Composer = memo(function Composer(props: {
         },
         records: readComposerDraft(draftKey).records,
         skills: invocableSkills,
+        // Images carry the picker's own small thumbnail, read on the device, never its path.
+        attachments: hostDraftAttachments(
+          attachments.flatMap((attachment) =>
+            attachment.kind === "video"
+              ? []
+              : [
+                  {
+                    type: attachment.kind === "image" ? ("image" as const) : ("file" as const),
+                    id: attachment.id,
+                    name: attachment.name,
+                    mimeType: attachment.mimeType,
+                    sizeBytes: attachment.sizeBytes,
+                    thumbnail:
+                      attachment.kind === "image"
+                        ? (draftThumbnails.get(attachment.id) ?? null)
+                        : null,
+                  },
+                ],
+          ),
+        ),
+        canInterrupt: props.run?.controls.stopTarget != null,
+        contextActions: hostContextActions(pluginContext.actions),
       }),
       actions: {
         write: (text) => replaceDraft(text),
+        removeAttachment: (id) => {
+          if (!readDraftAttachments(draftKey).some((attachment) => attachment.id === id)) {
+            return false;
+          }
+          removeDraftAttachment(draftKey, environmentId, id);
+          return true;
+        },
+        interrupt: () => {
+          if (props.run?.controls.stopTarget == null) return false;
+          props.run.onStop();
+          return true;
+        },
+        // The native model sheet, as the composer's own model control opens.
+        // False while the model sheet already shows, so a page cannot stack a second one.
+        openModelPicker: () => openModelPicker(props.threadRef),
+        // The codec's own native pick, as its item in the composer menu runs it.
+        runContextAction: (codecId) => pluginContext.runAction(codecId),
         // The page's caret drives the native `/` and `@` menus and dictation, as typing here does.
         select: (range) => {
           track(draftRef.current, range);
@@ -1866,6 +1911,12 @@ export const Composer = memo(function Composer(props: {
       },
     },
   });
+  // Read by the page editor above; only while a plugin page draws this draft.
+  const draftThumbnails = useDraftThumbnails(
+    draftKey,
+    attachments.filter((attachment) => attachment.kind === "image"),
+    pluginCommands.wantsThumbnails,
+  );
 
   const queuedFollowUp = useRef<{
     readonly draftKey: string;
@@ -2399,145 +2450,147 @@ export const Composer = memo(function Composer(props: {
           </View>
         ) : null}
         {pluginCommands.toolbar}
-        <View ref={pillRow} layout={pillContainerLayout}>
-          <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-            {expanded ? null : attachButton}
-            <View layout={textLayout}>
-              {pluginCommands.editor ?? (
-                <ComposerEditor
-                  placeholder={offeredPromptSuggestion ?? placeholder}
-                  placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
-                  textColor={theme.foreground}
-                  placeholderColor={theme.secondary}
-                  fontSize={FONT_SIZE}
-                  font={uiFonts.regular}
-                  lineHeight={LINE_HEIGHT}
-                  contentInsetVertical={TEXT_INSET}
-                  editable={editable}
-                  scrollEnabled={editorScrolls}
-                  enterBehavior={composerEnterBehavior}
-                  submitTitle={presentation.label}
-                  alternateSubmitTitle={
-                    presentation.alternate === null
-                      ? presentation.label
-                      : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
-                  }
-                  textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
-                  maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                  {...(props.onFocusChange === undefined
-                    ? {}
-                    : { onFocusChange: props.onFocusChange })}
-                  onAttach={(handle) => {
-                    editor.current = handle;
-                    const text = draftRef.current;
-                    handle.setDocument(
-                      {
-                        text,
-                        selectionStart: selection.current?.start ?? text.length,
-                        selectionEnd: selection.current?.end ?? text.length,
-                      },
-                      chipsFor(text),
-                    );
-                    return () => {
-                      if (editor.current === handle) editor.current = null;
-                      props.onFocusChange?.(false);
-                    };
-                  }}
-                  onChange={(state) => {
-                    // Mobile has no Tab key; a leading space has no other use in an empty draft.
-                    if (
-                      offeredPromptSuggestion !== null &&
-                      (state.text === " " || state.text === "\u3000")
-                    ) {
-                      const end = offeredPromptSuggestion.length;
-                      replaceDraft(offeredPromptSuggestion);
-                      // UIKit places its caret after the typed space once this edit returns.
-                      requestAnimationFrame(() => editor.current?.setSelection(end, end));
-                      return;
+        {pluginCommands.composer ?? (
+          <View ref={pillRow} layout={pillContainerLayout}>
+            <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
+              {expanded ? null : attachButton}
+              <View layout={textLayout}>
+                {pluginCommands.editor ?? (
+                  <ComposerEditor
+                    placeholder={offeredPromptSuggestion ?? placeholder}
+                    placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
+                    textColor={theme.foreground}
+                    placeholderColor={theme.secondary}
+                    fontSize={FONT_SIZE}
+                    font={uiFonts.regular}
+                    lineHeight={LINE_HEIGHT}
+                    contentInsetVertical={TEXT_INSET}
+                    editable={editable}
+                    scrollEnabled={editorScrolls}
+                    enterBehavior={composerEnterBehavior}
+                    submitTitle={presentation.label}
+                    alternateSubmitTitle={
+                      presentation.alternate === null
+                        ? presentation.label
+                        : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
                     }
-                    const previous = draftRef.current;
-                    draftRef.current = state.text;
-                    setDraft(state.text);
-                    setComposerDraftText(draftKey, state.text);
-                    props.onEdit?.();
-                    track(state.text, { start: state.selectionStart, end: state.selectionEnd });
-                    editor.current?.setChips(state.text, chipsFor(state.text));
-                    offerToSecurePastedKeys(previous, state.text);
-                  }}
-                  onSelectionChange={(state) =>
-                    track(state.text, { start: state.selectionStart, end: state.selectionEnd })
-                  }
-                  onSubmit={(alternate) =>
-                    void (dictating ? sendDictation : send)(
-                      alternate && presentation.alternate !== null
-                        ? presentation.alternate
-                        : undefined,
-                    )
-                  }
-                  onPasteImages={(fileURLs, loading, providerFailed) => {
-                    if (
-                      (editable || dictation.sendQueued) &&
-                      (fileURLs.length > 0 || providerFailed)
-                    ) {
-                      void addPastedImages({
-                        key: draftKey,
-                        environmentId,
-                        existingCount: keptAttachments.length,
-                        fileURLs,
-                        providerFailed,
-                        onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
-                      });
-                    }
-                    loadingPasteRef.current = loading;
-                    setLoadingPaste(loading);
-                  }}
-                  onPasteText={(text, state) => void pasteText(text, state)}
-                  onChipPress={openChip}
-                  onContentSizeChange={(width, height, viewWidth) => {
-                    setTextSize((size) =>
-                      nextComposerTextSize(
-                        size,
-                        { width, height, viewWidth },
-                        draftRef.current || (offeredPromptSuggestion ?? ""),
+                    textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
+                    maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+                    {...(props.onFocusChange === undefined
+                      ? {}
+                      : { onFocusChange: props.onFocusChange })}
+                    onAttach={(handle) => {
+                      editor.current = handle;
+                      const text = draftRef.current;
+                      handle.setDocument(
                         {
-                          lineHeight: LINE_HEIGHT,
-                          minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                          text,
+                          selectionStart: selection.current?.start ?? text.length,
+                          selectionEnd: selection.current?.end ?? text.length,
                         },
-                      ),
-                    );
-                  }}
-                  layout={EDITOR_FILL_LAYOUT}
-                />
+                        chipsFor(text),
+                      );
+                      return () => {
+                        if (editor.current === handle) editor.current = null;
+                        props.onFocusChange?.(false);
+                      };
+                    }}
+                    onChange={(state) => {
+                      // Mobile has no Tab key; a leading space has no other use in an empty draft.
+                      if (
+                        offeredPromptSuggestion !== null &&
+                        (state.text === " " || state.text === "\u3000")
+                      ) {
+                        const end = offeredPromptSuggestion.length;
+                        replaceDraft(offeredPromptSuggestion);
+                        // UIKit places its caret after the typed space once this edit returns.
+                        requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                        return;
+                      }
+                      const previous = draftRef.current;
+                      draftRef.current = state.text;
+                      setDraft(state.text);
+                      setComposerDraftText(draftKey, state.text);
+                      props.onEdit?.();
+                      track(state.text, { start: state.selectionStart, end: state.selectionEnd });
+                      editor.current?.setChips(state.text, chipsFor(state.text));
+                      offerToSecurePastedKeys(previous, state.text);
+                    }}
+                    onSelectionChange={(state) =>
+                      track(state.text, { start: state.selectionStart, end: state.selectionEnd })
+                    }
+                    onSubmit={(alternate) =>
+                      void (dictating ? sendDictation : send)(
+                        alternate && presentation.alternate !== null
+                          ? presentation.alternate
+                          : undefined,
+                      )
+                    }
+                    onPasteImages={(fileURLs, loading, providerFailed) => {
+                      if (
+                        (editable || dictation.sendQueued) &&
+                        (fileURLs.length > 0 || providerFailed)
+                      ) {
+                        void addPastedImages({
+                          key: draftKey,
+                          environmentId,
+                          existingCount: keptAttachments.length,
+                          fileURLs,
+                          providerFailed,
+                          onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+                        });
+                      }
+                      loadingPasteRef.current = loading;
+                      setLoadingPaste(loading);
+                    }}
+                    onPasteText={(text, state) => void pasteText(text, state)}
+                    onChipPress={openChip}
+                    onContentSizeChange={(width, height, viewWidth) => {
+                      setTextSize((size) =>
+                        nextComposerTextSize(
+                          size,
+                          { width, height, viewWidth },
+                          draftRef.current || (offeredPromptSuggestion ?? ""),
+                          {
+                            lineHeight: LINE_HEIGHT,
+                            minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                          },
+                        ),
+                      );
+                    }}
+                    layout={EDITOR_FILL_LAYOUT}
+                  />
+                )}
+              </View>
+              {expanded ? null : (
+                <>
+                  {attachments.length > 0 && !showAttachmentStrip ? (
+                    <CompactAttachments
+                      attachments={attachments}
+                      environmentId={environmentId}
+                      limit={splitExpanded ? 3 : 1}
+                      {...(editable
+                        ? {
+                            onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
+                          }
+                        : {})}
+                      onPreview={(id) => {
+                        if (editable) void previewDraftAttachments(attachments, id);
+                      }}
+                    />
+                  ) : null}
+                  {trailingControls}
+                </>
               )}
             </View>
-            {expanded ? null : (
-              <>
-                {attachments.length > 0 && !showAttachmentStrip ? (
-                  <CompactAttachments
-                    attachments={attachments}
-                    environmentId={environmentId}
-                    limit={splitExpanded ? 3 : 1}
-                    {...(editable
-                      ? {
-                          onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
-                        }
-                      : {})}
-                    onPreview={(id) => {
-                      if (editable) void previewDraftAttachments(attachments, id);
-                    }}
-                  />
-                ) : null}
+            {expanded ? (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                {attachButton}
                 {trailingControls}
-              </>
-            )}
+              </View>
+            ) : null}
           </View>
-          {expanded ? (
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              {attachButton}
-              {trailingControls}
-            </View>
-          ) : null}
-        </View>
+        )}
       </ComposerSurface>
       {operateDenied ? (
         <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>

@@ -354,6 +354,8 @@
     "./pluginRuntime/composerIntent": "./src/pluginRuntime/composerIntent.ts",
     "./pluginRuntime/composerContext": "./src/pluginRuntime/composerContext.ts",
     "./pluginRuntime/contextRules": "./src/pluginRuntime/contextRules.ts",
+    "./pluginRuntime/hostThumbnails": "./src/pluginRuntime/hostThumbnails.ts",
+    "./pluginRuntime/draftThumbnails": "./src/pluginRuntime/draftThumbnails.ts",
     "./pluginRuntime/intentRules": "./src/pluginRuntime/intentRules.ts",
     "./pluginRuntime/contributions": "./src/pluginRuntime/contributions.ts",
     "./pluginRuntime/featureBridge": "./src/pluginRuntime/featureBridge.ts",

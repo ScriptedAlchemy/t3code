@@ -21,7 +21,13 @@ export function commandMayCall(
     case "composer.requestInteractionMode":
     case "composer.requestModelSelection":
     case "composer.select":
+    case "composer.interrupt":
       return true;
+    case "composer.removeAttachment":
+    case "composer.openModelPicker":
+      return composer.canEdit;
+    case "composer.runContextAction":
+      return composer.canEdit;
     case "composer.requestCompact":
       return thread?.compaction != null && thread.compaction.disabledReason === null;
     case "composer.startTurn":
@@ -138,3 +144,21 @@ export function acceptedTurn(
 export const providerOffersCompaction = (
   provider: { readonly slashCommands: ReadonlyArray<{ readonly name: string }> } | null | undefined,
 ) => provider?.slashCommands.some((command) => command.name === "compact") ?? false;
+
+/**
+ * Whether a native sheet a plugin page or a control asks for may open: never over itself while
+ * it is showing or still opening. A second request, such as a double tap or a page that asks
+ * again, would otherwise stack a blank copy of the sheet under a new one.
+ */
+export const sheetMayOpen = (showing: boolean) => !showing;
+
+/**
+ * Whether a sheet asked for on the last frame may still present. A composer that closed meanwhile
+ * cancels it. One drawn by a plugin page never had a native editor, so a missing editor stops only
+ * a sheet that had one when it was asked for.
+ */
+export const sheetMayPresent = (input: {
+  readonly stillOpening: boolean;
+  readonly hadEditor: boolean;
+  readonly hasEditor: boolean;
+}) => input.stillOpening && (!input.hadEditor || input.hasEditor);

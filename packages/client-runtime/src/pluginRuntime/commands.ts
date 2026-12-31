@@ -68,6 +68,14 @@ export interface NativeCommandTarget {
   }) => boolean;
   /** Moves the draft's caret, where the native menus and voice input then act. */
   readonly select?: (selection: { readonly start: number; readonly end: number }) => boolean;
+  /** The native composer's remove on one of its draft attachments. */
+  readonly removeAttachment?: (attachmentId: string) => boolean;
+  /** The native composer's Stop. */
+  readonly interrupt?: () => boolean;
+  /** Opens the native composer's own model picker over the page. */
+  readonly openModelPicker?: () => boolean;
+  /** Runs one of the native composer's context codec actions, as its menu item does. */
+  readonly runContextAction?: (codecId: string) => boolean;
   /** Sends `/compact` on its own, leaving the draft alone. */
   readonly compact?: () => boolean;
   /**
@@ -122,6 +130,17 @@ function composerCommandHandlers(target: NativeCommandTarget): PluginRuntimeComp
         target.select({ start, end })
       );
     },
+    "composer.removeAttachment": ({ attachmentId }) =>
+      target.removeAttachment !== undefined &&
+      mayEdit(target.read()) &&
+      target.removeAttachment(attachmentId),
+    "composer.interrupt": () => target.interrupt !== undefined && target.interrupt(),
+    "composer.openModelPicker": () =>
+      target.openModelPicker !== undefined && mayEdit(target.read()) && target.openModelPicker(),
+    "composer.runContextAction": ({ codecId }) =>
+      target.runContextAction !== undefined &&
+      mayEdit(target.read()) &&
+      target.runContextAction(codecId),
     "composer.requestCompact": () =>
       target.compact !== undefined && mayCompact(target.read()) && target.compact(),
     "composer.startTurn": async (request) => {

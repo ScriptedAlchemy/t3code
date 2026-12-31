@@ -435,6 +435,10 @@ describe("embedded plugin runtime lifecycle", () => {
         "composer.requestCompact": () => true,
         "composer.startTurn": () => true,
         "composer.select": () => true,
+        "composer.removeAttachment": () => true,
+        "composer.interrupt": () => true,
+        "composer.openModelPicker": () => true,
+        "composer.runContextAction": () => true,
       }),
     });
     const append = (text: string) =>

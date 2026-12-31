@@ -12,8 +12,10 @@ import {
   type PreparedSendContext,
   startContextWait,
 } from "@t3tools/client-runtime/pluginRuntime/composerContext";
+import { sheetMayOpen } from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import {
   mayCarryReceipts,
+  pickStillCurrent,
   pinsStillLive,
 } from "@t3tools/client-runtime/pluginRuntime/contextRules";
 import type {
@@ -72,9 +74,15 @@ export function usePluginContextCodecs(input: {
   readonly canEdit: boolean;
   /** Puts a picked record and its chip in the draft; false when the draft holds too many. */
   readonly insert: (record: PluginContextRecord) => boolean;
+  /** The draft the composer shows now, or null once it closed; a pick checks it before inserting. */
+  readonly draftKey: () => string | null;
 }): {
   /** One menu item per admitted codec action, as web's composer offers them. */
   readonly items: ReadonlyArray<MenuItem>;
+  /** The same actions by codec, for a plugin page that draws the composer's context controls. */
+  readonly actions: ReadonlyArray<CodecAction>;
+  /** Runs one codec action's pick, as its menu item does; false when it is not offered now. */
+  readonly runAction: (codecId: string) => boolean;
   readonly runner: ReactNode;
   /**
    * The context a send carries: null when the draft has no plugin records, `refused` when any
@@ -245,6 +253,8 @@ export function usePluginContextCodecs(input: {
   }, [actionsKey]);
 
   const pick = async (action: CodecAction) => {
+    const draftKeyAtStart = input.draftKey();
+    if (draftKeyAtStart === null) return;
     const outcome = await pickPluginContext(action, {
       ask: async (title) =>
         (await prompt({
@@ -263,6 +273,13 @@ export function usePluginContextCodecs(input: {
         ] ?? null,
       select,
       insert: input.insert,
+      // The user may have sent, or left for another draft, while they searched.
+      stillCurrent: () =>
+        pickStillCurrent({
+          draftKeyAtStart,
+          draftKeyNow: latest.current.input.draftKey(),
+          canEditNow: latest.current.input.canEdit,
+        }),
     });
     if (outcome === "unavailable") alert(m(msg("Some context is unavailable")), "");
     else if (outcome === "empty") alert(m(msg("No results")), "");
@@ -272,17 +289,30 @@ export function usePluginContextCodecs(input: {
         m(msg("Remove some context from the draft and try again.")),
       );
   };
-  const items: ReadonlyArray<MenuItem> =
+  const actions: ReadonlyArray<CodecAction> =
     !input.canEdit || actionsKey === null
       ? []
-      : (actionLists.get(actionsKey) ?? [])
-          .filter(({ codecId }) => pinOf(codecId) !== undefined)
-          .map((action) => ({
-            id: `plugin-context:${action.codecId}`,
-            title: action.label,
-            icon: PLUGIN_ICON,
-            onPress: () => void pick(action),
-          }));
+      : (actionLists.get(actionsKey) ?? []).filter(({ codecId }) => pinOf(codecId) !== undefined);
+  // One pick at a time per composer: a second would ask for a search while the first asks.
+  const pickRunning = useRef(false);
+  const startPick = (action: CodecAction) => {
+    if (!sheetMayOpen(pickRunning.current)) return false;
+    pickRunning.current = true;
+    void pick(action).finally(() => {
+      pickRunning.current = false;
+    });
+    return true;
+  };
+  const runAction = (codecId: string) => {
+    const action = actions.find((offered) => offered.codecId === codecId);
+    return action !== undefined && startPick(action);
+  };
+  const items: ReadonlyArray<MenuItem> = actions.map((action) => ({
+    id: `plugin-context:${action.codecId}`,
+    title: action.label,
+    icon: PLUGIN_ICON,
+    onPress: () => void startPick(action),
+  }));
 
   // Each request is its own page: a send never waits behind a search, nor is refused by one.
   const runner = running.map((page) => (
@@ -297,5 +327,5 @@ export function usePluginContextCodecs(input: {
       onFailed={() => page.wait.fail()}
     />
   ));
-  return { items, runner, prepareSend, search, select };
+  return { items, actions, runAction, runner, prepareSend, search, select };
 }

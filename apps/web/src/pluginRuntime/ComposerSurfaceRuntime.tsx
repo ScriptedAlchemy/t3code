@@ -1,51 +1,17 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import type { ComposerSurfaceMount } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { ComposerExtensionSurface, createComposerController } from "@t3tools/plugin-api/ui";
-import type {
-  ComposerUiRegistry,
-  ComposerUiRegistrySnapshot,
-} from "@t3tools/plugin-api/ui-registry";
+import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { useEffect, useState } from "react";
 
 import { ComposerExtensionActionButton } from "../components/chat/ComposerExtensionSurface";
 import { observeResize } from "../lib/observeResize";
 import { bridgedComposerActions, composerSnapshotOf, composerThreadOf } from "./bridgedComposer";
 import { HostComposerEditor, HostEditorCapabilitiesContext } from "./HostComposerEditor";
+import { admittedComposerParts, MOUNT_PARTS } from "./composerPartViews";
+import { HostComposition } from "./HostComposition";
 
 type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onComposerUpdate">;
-
-/**
- * The registry as this mount may draw it: only the admitted releases' parts of the mounted kind.
- * Decorators, replacements and layouts wrap the host's whole composer, which stays native.
- */
-export function admittedComposerParts(
-  registry: ComposerUiRegistry,
-  mount: Pick<ComposerSurfaceMount, "part" | "admitted">,
-): ComposerUiRegistry {
-  const admitted = (entry: { readonly pluginId: string; readonly releaseId: string }) =>
-    mount.admitted.some(
-      (release) => release.pluginId === entry.pluginId && release.releaseId === entry.releaseId,
-    );
-  let source: ComposerUiRegistrySnapshot | null = null;
-  let view: ComposerUiRegistrySnapshot | null = null;
-  const getSnapshot = () => {
-    const next = registry.getSnapshot();
-    if (next !== source || view === null) {
-      source = next;
-      view = Object.freeze({
-        ...next,
-        decorators: [],
-        replacement: null,
-        layout: null,
-        toolbar: mount.part === "toolbar" ? next.toolbar.filter(admitted) : [],
-        editor:
-          mount.part === "editor" && next.editor && admitted(next.editor) ? next.editor : null,
-      });
-    }
-    return view;
-  };
-  return Object.freeze({ ...registry, getSnapshot });
-}
 
 /**
  * A plugin's toolbar, or its editor as the active editor, drawn by plugin-api's own composer
@@ -78,7 +44,9 @@ export function ComposerSurfaceRuntime(props: {
       composerThreadOf(mount.thread),
     ),
   );
-  const [registry] = useState(() => admittedComposerParts(props.registry, mount));
+  const [registry] = useState(() =>
+    admittedComposerParts(props.registry, mount.admitted, MOUNT_PARTS[mount.part]),
+  );
   const [editorState, setEditorState] = useState(mount.editor);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sends each change of its draft
   useEffect(
@@ -101,17 +69,26 @@ export function ComposerSurfaceRuntime(props: {
   }, [bridge]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page that leaves stops editing the draft
   useEffect(() => host.dispose, [host]);
-  const surface = (
-    <ComposerExtensionSurface
-      registry={registry}
-      controller={host.controller}
-      ActionButton={ComposerExtensionActionButton}
-      locale={props.locale}
-      {...(mount.part === "editor" ? { surface: "editor" as const } : {})}
-    >
-      {mount.part === "editor" ? <HostComposerEditor /> : null}
-    </ComposerExtensionSurface>
-  );
+  const surface =
+    mount.part === "composer" ? (
+      <HostComposition
+        registry={props.registry}
+        mount={mount}
+        controller={host.controller}
+        locale={props.locale}
+        bridge={bridge}
+      />
+    ) : (
+      <ComposerExtensionSurface
+        registry={registry}
+        controller={host.controller}
+        ActionButton={ComposerExtensionActionButton}
+        locale={props.locale}
+        {...(mount.part === "editor" ? { surface: "editor" as const } : {})}
+      >
+        {mount.part === "editor" ? <HostComposerEditor /> : null}
+      </ComposerExtensionSurface>
+    );
   if (editorState === null) return surface;
   return (
     <HostEditorCapabilitiesContext

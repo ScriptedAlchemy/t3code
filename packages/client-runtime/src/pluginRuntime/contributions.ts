@@ -16,6 +16,24 @@ import {
 
 const decodeSelection = Schema.decodeUnknownSync(BrowserFeatureSelection);
 
+/** Composer contributions by the part of the native composer they draw. */
+export type ComposerPart = "toolbar" | "editor" | "decorator" | "replacement" | "layout";
+const COMPOSER_PART_OF_KIND = {
+  toolbar: "toolbar",
+  "composer.editor": "editor",
+  decorator: "decorator",
+  replacement: "replacement",
+  "composer.layout": "layout",
+} as const;
+type ComposerPartKind = keyof typeof COMPOSER_PART_OF_KIND;
+const KIND_OF_COMPOSER_PART: { readonly [P in ComposerPart]: ComposerPartKind } = {
+  toolbar: "toolbar",
+  editor: "composer.editor",
+  decorator: "decorator",
+  replacement: "replacement",
+  layout: "composer.layout",
+};
+
 export interface PluginRuntimeContribution {
   /** `<pluginId>/<localId>`, as the runtime's registry names it. */
   readonly id: string;
@@ -27,7 +45,7 @@ export interface PluginRuntimeContribution {
   /** Whether a view adds itself, wraps the host's view or replaces it. */
   readonly viewKind?: "view.contribution" | "view.decorator" | "view.replacement";
   /** Which part a `composer.surface` contribution draws: its toolbar or the active editor. */
-  readonly composerPart?: "toolbar" | "editor";
+  readonly composerPart?: ComposerPart;
   /** The payload schema a `composer.context` codec declares; a record of another one is not its. */
   readonly codecSchemaVersion?: number;
   /** Which composer intent hook a `composer.intent` contribution declares. */
@@ -69,11 +87,14 @@ export function pluginRuntimeContributions(
             ];
           case "toolbar":
           case "composer.editor":
+          case "decorator":
+          case "replacement":
+          case "composer.layout":
             return [
               {
                 ...base(contribution.localId, contribution.order),
                 surface: "composer.surface",
-                composerPart: contribution.kind === "toolbar" ? "toolbar" : "editor",
+                composerPart: COMPOSER_PART_OF_KIND[contribution.kind],
                 title: contribution.localId,
               },
             ];
@@ -176,7 +197,7 @@ export function pluginRuntimeKind(
   if (contribution.surface === "composer.intent")
     return contribution.intentKind ?? "composer.intent";
   if (contribution.surface === "composer.surface")
-    return contribution.composerPart === "editor" ? "composer.editor" : "toolbar";
+    return KIND_OF_COMPOSER_PART[contribution.composerPart ?? "toolbar"];
   if (contribution.surface === "composer.context") return "composer.context.codec";
   return contribution.surface;
 }
@@ -256,8 +277,8 @@ export function pairedRuntimePage(
 export function composerPartsToShow(
   contributions: ReadonlyArray<PluginRuntimeContribution>,
   admitted: ReadonlyArray<{ readonly pluginId: string; readonly releaseId: string }>,
-  kinds: ReadonlyArray<"toolbar" | "composer.editor">,
-): { readonly toolbar: boolean; readonly editor: boolean } {
+  kinds: ReadonlyArray<ComposerPartKind>,
+): { readonly toolbar: boolean; readonly editor: boolean; readonly composer: boolean } {
   const shown = contributions.filter(
     (entry) =>
       (kinds as ReadonlyArray<string>).includes(pluginRuntimeKind(entry)) &&
@@ -265,8 +286,12 @@ export function composerPartsToShow(
         (release) => release.pluginId === entry.pluginId && release.releaseId === entry.releaseId,
       ),
   );
+  const has = (...parts: ReadonlyArray<ComposerPart>) =>
+    shown.some((entry) => entry.composerPart !== undefined && parts.includes(entry.composerPart));
   return {
-    toolbar: shown.some((entry) => entry.composerPart === "toolbar"),
-    editor: shown.some((entry) => entry.composerPart === "editor"),
+    toolbar: has("toolbar"),
+    editor: has("editor"),
+    // Decorators, a replacement or a layout wrap the whole composer, which the page then draws.
+    composer: has("decorator", "replacement", "layout"),
   };
 }

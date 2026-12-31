@@ -72,8 +72,17 @@ function nativeComposerFor(token: object) {
 }
 
 /** The composer parts the runtime hosts; the editor joins once it is verified on devices. */
+type ComposerPartKind = Parameters<typeof composerPartsToShow>[2][number];
+const COMPOSER_PART_KIND_SET: ReadonlySet<string> = new Set<ComposerPartKind>([
+  "toolbar",
+  "composer.editor",
+  "decorator",
+  "replacement",
+  "composer.layout",
+]);
+/** The composer parts the runtime hosts; the rest join once they are verified on devices. */
 const COMPOSER_PART_KINDS = (PLUGIN_RUNTIME_HOSTED_KINDS as ReadonlyArray<string>).filter(
-  (kind): kind is "toolbar" | "composer.editor" => kind === "toolbar" || kind === "composer.editor",
+  (kind): kind is ComposerPartKind => COMPOSER_PART_KIND_SET.has(kind),
 );
 
 let runs = 0;
@@ -101,6 +110,13 @@ export function usePluginCommands(input: {
   readonly editor: ReactNode;
   /** The admitted plugins' composer toolbar, beside the native controls. */
   readonly toolbar: ReactNode;
+  /**
+   * The whole composer as decorators, a replacement or a layout wrap it, drawn on the page from
+   * web's composer parts over the native draft; null for native.
+   */
+  readonly composer: ReactNode;
+  /** Whether the page draws the draft's images, so the native client should make thumbnails. */
+  readonly wantsThumbnails: boolean;
 } {
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(input.environmentId));
@@ -227,13 +243,13 @@ export function usePluginCommands(input: {
     );
   const shownParts = composerPartsToShow(selection.contributions, admitted, COMPOSER_PART_KINDS);
   const partState =
-    !shownParts.toolbar && !shownParts.editor
+    !shownParts.toolbar && !shownParts.editor && !shownParts.composer
       ? null
       : native.snapshotOf(input.composer.draftKey, input.composer.read());
-  const composerPart = (part: "toolbar" | "editor") => {
+  const composerPart = (part: "toolbar" | "editor" | "composer") => {
     if (partState === null || !shownParts[part]) return null;
     const key = JSON.stringify([input.composer.draftKey, part, admitted]);
-    const state = { ...partState, editor: part === "editor" ? input.composer.editor() : null };
+    const state = { ...partState, editor: part === "toolbar" ? null : input.composer.editor() };
     if (failedParts.has(key)) return null;
     return (
       <PluginRuntimeView
@@ -241,7 +257,7 @@ export function usePluginCommands(input: {
         environmentId={input.environmentId}
         mount={{ surface: "composer.surface", part, scope: input.scope, ...state, admitted }}
         handlers={commandRuntimeHandlers}
-        label={part === "editor" ? m(msg("Message editor")) : m(msg("Plugins"))}
+        label={part === "toolbar" ? m(msg("Plugins")) : m(msg("Message editor"))}
         fitContent
         composer={() => native.handlers()}
         composerState={state}
@@ -250,6 +266,9 @@ export function usePluginCommands(input: {
     );
   };
   return {
+    composer: composerPart("composer"),
+    // The page draws the draft's images only where it draws the editor or the whole composer.
+    wantsThumbnails: shownParts.editor || shownParts.composer,
     editor: composerPart("editor"),
     toolbar: composerPart("toolbar"),
     items,

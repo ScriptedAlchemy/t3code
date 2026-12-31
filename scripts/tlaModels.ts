@@ -2427,6 +2427,98 @@ export const guards: ReadonlyArray<Guard> = [
     property: "retriesOnlyWithAccessAndAfterAFailure",
     steps: ["accessRevoked", "clientSends", "pageAsksRetry", "clientHandles"],
   },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        '    case "composer.openModelPicker":\n      return composer.canEdit;',
+        '    case "composer.openModelPicker":\n      return true;',
+      ],
+    ],
+    property: "neverChangesALockedDraft",
+    steps: ["draftLocks", "pageOpensModelPicker"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        '    case "composer.runContextAction":\n      return composer.canEdit;',
+        '    case "composer.runContextAction":\n      return true;',
+      ],
+    ],
+    property: "neverChangesALockedDraft",
+    steps: ["draftLocks", "pageRunsContextAction"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/contextPick.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        "input.draftKeyAtStart === input.draftKeyNow && ",
+        "",
+      ],
+    ],
+    property: "neverInsertsIntoAMovedOrLockedDraft",
+    steps: ["pickStarts", "userSwitchesDraft", "pickLands"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/contextPick.tla.ts",
+    edits: [
+      ["packages/client-runtime/src/pluginRuntime/contextRules.ts", " && input.canEditNow", ""],
+    ],
+    property: "neverInsertsIntoAMovedOrLockedDraft",
+    steps: ["pickStarts", "draftLocks", "pickLands"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/draftThumbnails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/hostThumbnails.ts",
+        "input.draftKeyAtStart === input.draftKeyNow && ",
+        "",
+      ],
+    ],
+    property: "neverKeepsAStaleThumbnail",
+    steps: ["renderStarts", "userSwitchesDraft", "renderFinishes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/draftThumbnails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/hostThumbnails.ts",
+        " && input.attachedNow.includes(input.attachmentId)",
+        "",
+      ],
+    ],
+    property: "neverKeepsAStaleThumbnail",
+    steps: ["renderStarts", "userRemovesImage", "renderFinishes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/sheetPresentation.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "export const sheetMayOpen = (showing: boolean) => !showing;",
+        "export const sheetMayOpen = (showing: boolean) => true || showing;",
+      ],
+    ],
+    property: "opensOnceForAnOpenComposer",
+    steps: ["asksForSheet", "frame", "asksForSheet"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/sheetPresentation.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "input.stillOpening && (!input.hadEditor || input.hasEditor)",
+        "input.stillOpening && input.hasEditor",
+      ],
+    ],
+    property: "opensOnceForAnOpenComposer",
+    steps: ["pageDrawsComposer", "asksForSheet", "frame"],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.

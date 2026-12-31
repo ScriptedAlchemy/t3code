@@ -2,6 +2,7 @@ import type { ComposerEditorState } from "@t3tools/client-runtime/pluginRuntime/
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   FileContextRecord,
+  ImageContextRecord,
   PluginContextRecord,
   PreviewAnnotationContextRecord,
   ReviewCommentContextRecord,
@@ -40,11 +41,13 @@ export const HostEditorCapabilitiesContext = createContext<HostEditorCapabilitie
 /**
  * The records web's editor draws from what a native draft holds, through web's own conversions.
  * A file chip is an attachment the server already holds, so it never asks to be attached again.
- * An image chip needs its picture, which only the native client can read, so it draws unresolved.
+ * An image chip draws the bounded thumbnail the native client made of it, as web draws an image
+ * it has no bytes for when there is none.
  */
 export function hostDraftRecords(
   records: ComposerEditorState["records"],
   threadId: ThreadId | null,
+  attachments: ComposerEditorState["attachments"] = [],
 ): ComposerDraftContextRecords {
   const drawn = new Map<string, ComposerDraftContextRecord>();
   for (const record of records) {
@@ -76,6 +79,26 @@ export function hostDraftRecords(
           record: previewAnnotationFromRecord(record as PreviewAnnotationContextRecord),
         });
         break;
+      case "image": {
+        const image = record as ImageContextRecord;
+        drawn.set(record.contextId, {
+          kind: "image",
+          contextId: image.contextId,
+          record: {
+            type: "image",
+            id: image.attachmentId,
+            name: image.name,
+            mimeType: image.mimeType,
+            sizeBytes: image.sizeBytes,
+            previewUrl:
+              attachments.find(({ attachment }) => attachment.id === image.attachmentId)
+                ?.thumbnail ?? "",
+            file: null,
+            uploadedAttachmentId: image.attachmentId,
+          },
+        });
+        break;
+      }
       case "file": {
         const file = record as FileContextRecord;
         drawn.set(record.contextId, {
@@ -136,6 +159,7 @@ export function HostComposerEditor() {
       contextRecords={hostDraftRecords(
         host?.state.records ?? [],
         snapshot.threadId === null ? null : (snapshot.threadId as ThreadId),
+        host?.state.attachments,
       )}
       skills={host?.state.skills ?? []}
       disabled={!snapshot.canEdit}

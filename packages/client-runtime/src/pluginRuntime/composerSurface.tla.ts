@@ -6,6 +6,7 @@ import { commandMayCall, mayEdit } from "./commandRules.ts";
 let locked = false;
 let revision = 0;
 let editedLocked = false;
+let changedLocked = false;
 
 // The draft as the host last sent it to the page.
 const live = () =>
@@ -55,3 +56,19 @@ export function pageEdits() {
 }
 
 export const neverEditsALockedDraft = () => !editedLocked;
+
+// A page whose whole composer is drawn removes an attachment or opens the model picker; the host
+// lets each through only by the draft the page last heard.
+export function pageRunsContextAction() {
+  if (commandMayCall(live(), "composer.runContextAction", false) && locked) changedLocked = true;
+}
+
+export function pageOpensModelPicker() {
+  if (commandMayCall(live(), "composer.openModelPicker", false) && locked) changedLocked = true;
+}
+
+export function pageRemovesAttachment() {
+  if (commandMayCall(live(), "composer.removeAttachment", false) && locked) changedLocked = true;
+}
+
+export const neverChangesALockedDraft = () => !changedLocked;

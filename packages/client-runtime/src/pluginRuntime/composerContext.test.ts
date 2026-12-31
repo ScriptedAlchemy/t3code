@@ -16,7 +16,7 @@ import {
   pluginContextReceipts,
   pluginContextRecordFromChoice,
 } from "./composerContext.ts";
-import { pinsStillLive } from "./contextRules.ts";
+import { hostContextActions, pickStillCurrent, pinsStillLive } from "./contextRules.ts";
 import { createPluginRuntimeHost } from "./host.ts";
 import {
   type ComposerContextAnswer,
@@ -421,5 +421,42 @@ describe("picking plugin context through the runtime host", () => {
     const full = [record()];
     expect(await pickPluginContext(action, ports(full))).toBe("full");
     expect(full).toEqual([record()]);
+  });
+
+  it("drops a pick whose draft was sent, locked or left while the user searched", async () => {
+    // The composer shows draft "a" when the pick starts; what it shows when the pick lands varies.
+    const landing = (draftKeyNow: string | null, canEditNow: boolean) => {
+      const draft: PluginContextRecord[] = [];
+      const outcome = pickPluginContext(
+        action,
+        ports(draft, {
+          stillCurrent: () => pickStillCurrent({ draftKeyAtStart: "a", draftKeyNow, canEditNow }),
+        }),
+      );
+      return outcome.then((ended) => ({ ended, draft }));
+    };
+    expect(await landing("a", true)).toEqual({ ended: "inserted", draft: [expect.anything()] });
+    for (const [draftKeyNow, canEditNow] of [
+      ["b", true],
+      [null, true],
+      ["a", false],
+    ] as const)
+      expect(await landing(draftKeyNow, canEditNow)).toEqual({ ended: "stale", draft: [] });
+  });
+
+  it("lists only codec ids and bounded labels for a page", () => {
+    expect(
+      hostContextActions([
+        { codecId: "example/issues/issue", label: "  Issue  " },
+        { codecId: "example/blank", label: "   " },
+        { codecId: "", label: "Nameless" },
+        { codecId: "example/long", label: "x".repeat(300) },
+        ...Array.from({ length: 40 }, (_, index) => ({ codecId: `c${index}`, label: "More" })),
+      ]),
+    ).toEqual([
+      { codecId: "example/issues/issue", label: "Issue" },
+      { codecId: "example/long", label: "x".repeat(120) },
+      ...Array.from({ length: 30 }, (_, index) => ({ codecId: `c${index}`, label: "More" })),
+    ]);
   });
 });

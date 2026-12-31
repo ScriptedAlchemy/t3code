@@ -371,7 +371,13 @@ export function startContextWait(settle: (answer: ComposerContextAnswer) => void
 }
 
 /** How one pick of a codec action ended, for the client to tell the user. */
-export type ContextPickOutcome = "cancelled" | "unavailable" | "empty" | "full" | "inserted";
+export type ContextPickOutcome =
+  | "cancelled"
+  | "unavailable"
+  | "empty"
+  | "full"
+  | "inserted"
+  | "stale";
 
 /**
  * One pick of a codec action, as web's context menu runs it: ask for a query, search the codec,
@@ -396,6 +402,8 @@ export async function pickPluginContext(
     ) => Promise<PluginContextRecord | null>;
     /** False when the draft already holds as many records as a message can carry. */
     readonly insert: (record: PluginContextRecord) => boolean;
+    /** Whether the draft the pick started in may still take the record; checked just before. */
+    readonly stillCurrent?: () => boolean;
   },
 ): Promise<ContextPickOutcome> {
   const query = (await ports.ask(action.label))?.trim();
@@ -407,5 +415,6 @@ export async function pickPluginContext(
   if (choice === null) return "cancelled";
   const record = await ports.select(action.codecId, choice);
   if (record === null) return "unavailable";
+  if (ports.stillCurrent?.() === false) return "stale";
   return ports.insert(record) ? "inserted" : "full";
 }

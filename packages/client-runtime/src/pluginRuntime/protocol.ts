@@ -18,6 +18,7 @@ import {
   FeatureInvokeParams,
   FeatureWatchParams,
 } from "./featureBridge.ts";
+import { HOST_DRAFT_ATTACHMENTS_MAX, isHostThumbnail } from "./hostThumbnails.ts";
 import {
   ActivitySnapshotSchema,
   WorkspaceImagePart,
@@ -538,6 +539,36 @@ export const ComposerEditorState = Schema.Struct({
     Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),
   ),
   skills: Schema.Array(ServerProviderSkill).check(Schema.isMaxLength(500)),
+  /**
+   * The draft's attachments as the native composer lists them, with a bounded thumbnail of each
+   * image the host could draw. Never a path: the page reads only what is here.
+   */
+  attachments: Schema.Array(
+    Schema.Struct({
+      attachment: Schema.Struct({
+        type: Schema.Literals(["image", "file"]),
+        id: Id,
+        name: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(255)),
+        mimeType: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(100)),
+        sizeBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      }),
+      thumbnail: Schema.NullOr(
+        Schema.String.check(Schema.makeFilter((value: string) => isHostThumbnail(value))),
+      ),
+    }),
+  ).check(Schema.isMaxLength(HOST_DRAFT_ATTACHMENTS_MAX)),
+  /** Whether the native composer's Stop would interrupt a run now. */
+  canInterrupt: Schema.Boolean,
+  /**
+   * The admitted context codecs' actions the native composer offers now, by label. Running one
+   * opens the native client's own pick; the page never sees a codec's choices or records.
+   */
+  contextActions: Schema.Array(
+    Schema.Struct({
+      codecId: Id,
+      label: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(120)),
+    }),
+  ).check(Schema.isMaxLength(32)),
 });
 export type ComposerEditorState = typeof ComposerEditorState.Type;
 
@@ -548,7 +579,8 @@ export type ComposerEditorState = typeof ComposerEditorState.Type;
  */
 export const ComposerSurfaceMount = Schema.Struct({
   surface: Schema.Literal("composer.surface"),
-  part: Schema.Literals(["toolbar", "editor"]),
+  /** `composer`: the whole composer, which decorators, a replacement or a layout wrap. */
+  part: Schema.Literals(["toolbar", "editor", "composer"]),
   scope: Schema.Struct({
     environmentId: Id,
     projectId: Schema.NullOr(Id),
@@ -855,6 +887,20 @@ export const PluginRuntimeMethods = {
   "composer.select": {
     surfaces: ["composer.surface"],
     params: Schema.Struct({ start: Schema.Int, end: Schema.Int }),
+  },
+  /** The native composer's remove on one of its draft attachments. */
+  "composer.removeAttachment": {
+    surfaces: ["composer.surface"],
+    params: Schema.Struct({ attachmentId: Id }),
+  },
+  /** The native composer's Stop. */
+  "composer.interrupt": { surfaces: ["composer.surface"], params: Schema.Struct({}) },
+  /** Opens the native composer's own model picker; the page never sees the providers. */
+  "composer.openModelPicker": { surfaces: ["composer.surface"], params: Schema.Struct({}) },
+  /** Runs one offered context codec action through the native composer's own pick. */
+  "composer.runContextAction": {
+    surfaces: ["composer.surface"],
+    params: Schema.Struct({ codecId: Id }),
   },
   "composer.requestCompact": {
     surfaces: ["command", "composer.surface"],

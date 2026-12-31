@@ -45,3 +45,26 @@ export const mayCarryReceipts = (input: {
  */
 export const receiptsStillCurrent = (preparedFrom: string, draftNow: string) =>
   preparedFrom === draftNow;
+
+/**
+ * Whether a record a pick chose may join the draft: the draft the pick started in is still the one
+ * the composer shows, and it can still be edited. A send that began, or a switch to another draft,
+ * while the user searched drops the pick rather than writing into a draft that moved on.
+ */
+export const pickStillCurrent = (input: {
+  readonly draftKeyAtStart: string;
+  readonly draftKeyNow: string | null;
+  readonly canEditNow: boolean;
+}) => input.draftKeyAtStart === input.draftKeyNow && input.canEditNow;
+
+/**
+ * The codec actions a native composer lists for a plugin page that draws its context controls:
+ * labels clipped to what the page accepts, at most 32. Only ids and labels; never choices.
+ */
+export const hostContextActions = (
+  actions: ReadonlyArray<{ readonly codecId: string; readonly label: string }>,
+) =>
+  actions
+    .filter(({ codecId, label }) => codecId.length > 0 && codecId.length <= 256 && label.trim())
+    .slice(0, 32)
+    .map(({ codecId, label }) => ({ codecId, label: label.trim().slice(0, 120) }));

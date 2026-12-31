@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 
 import { createPluginRuntimeClient } from "./client.ts";
+import { sheetMayOpen, sheetMayPresent } from "./commandRules.ts";
 import { composerPartsToShow, pluginRuntimeContributions } from "./contributions.ts";
 import {
   commandRuntimeHandlers,
@@ -122,29 +123,114 @@ describe("plugin runtime composer parts", () => {
     });
   });
 
+  it("removes an attachment and stops a run only through the native composer's own controls", async () => {
+    const { client, view, push } = connect();
+    const removed: string[] = [];
+    let stops = 0;
+    const handlers = (actions: Partial<{ removeAttachment: boolean; interrupt: boolean }>) =>
+      nativeCommandComposer({
+        draftKey: () => "env:t",
+        read: () => view,
+        actions: () => ({
+          write: () => {},
+          submit: () => false,
+          ...(actions.removeAttachment
+            ? { removeAttachment: (id: string) => (removed.push(id), true) }
+            : {}),
+          ...(actions.interrupt ? { interrupt: () => (stops++, true) } : {}),
+        }),
+      }).handlers();
+    const native = handlers({ removeAttachment: true, interrupt: true });
+    expect(native["composer.removeAttachment"]({ attachmentId: "img" })).toBe(true);
+    expect(native["composer.interrupt"]({})).toBe(true);
+    // A locked draft keeps its attachments; Stop is still the user's.
+    view.canEdit = false;
+    expect(native["composer.removeAttachment"]({ attachmentId: "file" })).toBe(false);
+    expect(native["composer.interrupt"]({})).toBe(true);
+    expect(removed).toEqual(["img"]);
+    expect(stops).toBe(2);
+    // The page opens the native model picker only while the draft is the user's to change.
+    let pickers = 0;
+    const picker = nativeCommandComposer({
+      draftKey: () => "env:t",
+      read: () => view,
+      actions: () => ({
+        write: () => {},
+        submit: () => false,
+        openModelPicker: () => (pickers++, true),
+      }),
+    }).handlers();
+    expect(picker["composer.openModelPicker"]({})).toBe(false);
+    view.canEdit = true;
+    expect(picker["composer.openModelPicker"]({})).toBe(true);
+    expect(pickers).toBe(1);
+    // A codec action runs through the native composer's own pick, only on an editable draft.
+    const picked: string[] = [];
+    const codecs = nativeCommandComposer({
+      draftKey: () => "env:t",
+      read: () => view,
+      actions: () => ({
+        write: () => {},
+        submit: () => false,
+        runContextAction: (codecId: string) =>
+          codecId === "example/issue" && !!picked.push(codecId),
+      }),
+    }).handlers();
+    expect(codecs["composer.runContextAction"]({ codecId: "example/issue" })).toBe(true);
+    // One the native composer does not offer now is refused there.
+    expect(codecs["composer.runContextAction"]({ codecId: "example/gone" })).toBe(false);
+    view.canEdit = false;
+    expect(codecs["composer.runContextAction"]({ codecId: "example/issue" })).toBe(false);
+    expect(picked).toEqual(["example/issue"]);
+    view.canEdit = true;
+    view.canEdit = false;
+    // A host without those controls refuses them.
+    const bare = handlers({});
+    expect(bare["composer.openModelPicker"]({})).toBe(false);
+    expect(bare["composer.removeAttachment"]({ attachmentId: "img" })).toBe(false);
+    expect(bare["composer.interrupt"]({})).toBe(false);
+    // The page asks by the draft it last heard: locked, so removal is forbidden before the host.
+    push();
+    expect(await client.request("composer.removeAttachment", { attachmentId: "img" })).toEqual({
+      ok: false,
+      code: "forbidden",
+    });
+    expect(await client.request("composer.interrupt", {})).toEqual({ ok: false, code: "refused" });
+    expect(await client.request("composer.openModelPicker", {})).toEqual({
+      ok: false,
+      code: "forbidden",
+    });
+    expect(await client.request("composer.runContextAction", { codecId: "example/issue" })).toEqual(
+      { ok: false, code: "forbidden" },
+    );
+  });
+
   it("shows a part only for admitted releases and only among the kinds the host passes", () => {
+    const release = {
+      format: 1,
+      pluginId: "example/plugin",
+      releaseId: "1",
+      hostApiVersion: "1",
+      reactVersion: "19.3.0",
+      effectVersion: "4.0.0",
+      artifacts: {
+        web: {
+          entry: "/federation/installed/" + "a".repeat(64) + "/web/mf-manifest.json",
+          expose: "./ui",
+        },
+      },
+    } as const;
     const contributions = pluginRuntimeContributions({
       format: 1,
       plugins: [
         {
           enabled: true,
           release: {
-            format: 1,
-            pluginId: "example/plugin",
-            releaseId: "1",
-            hostApiVersion: "1",
-            reactVersion: "19.3.0",
-            effectVersion: "4.0.0",
+            ...release,
             contributions: [
               { localId: "bar", kind: "toolbar", order: 0 },
               { localId: "editor", kind: "composer.editor", order: 1 },
             ],
-            artifacts: {
-              web: {
-                entry: "/federation/installed/" + "a".repeat(64) + "/web/mf-manifest.json",
-                expose: "./ui",
-              },
-            },
           },
         },
       ],
@@ -153,15 +239,74 @@ describe("plugin runtime composer parts", () => {
     expect(composerPartsToShow(contributions, admitted, ["toolbar"])).toEqual({
       toolbar: true,
       editor: false,
+      composer: false,
     });
     // The editor's wiring, exercised while the runtime still leaves it unclaimed.
     expect(composerPartsToShow(contributions, admitted, ["toolbar", "composer.editor"])).toEqual({
       toolbar: true,
       editor: true,
+      composer: false,
     });
     expect(composerPartsToShow(contributions, [], ["toolbar", "composer.editor"])).toEqual({
       toolbar: false,
       editor: false,
+      composer: false,
     });
+    // Decorators, a replacement or a layout draw the whole composer on the page.
+    const wrapped = pluginRuntimeContributions({
+      format: 1,
+      plugins: [
+        {
+          enabled: true,
+          release: {
+            ...release,
+            contributions: [
+              { localId: "frame", kind: "decorator", order: 0 },
+              {
+                localId: "grid",
+                kind: "composer.layout",
+                order: 1,
+                // A layout places every part of the composer, each once.
+                slots: [
+                  "editor",
+                  "attachments",
+                  "context-items",
+                  "toolbar",
+                  "model-controls",
+                  "submit-controls",
+                  "footer",
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(wrapped.map((entry) => entry.composerPart)).toEqual(["decorator", "layout"]);
+    expect(composerPartsToShow(wrapped, admitted, ["toolbar"])).toEqual({
+      toolbar: false,
+      editor: false,
+      composer: false,
+    });
+    expect(composerPartsToShow(wrapped, admitted, ["decorator"])).toEqual({
+      toolbar: false,
+      editor: false,
+      composer: true,
+    });
+    expect(composerPartsToShow(wrapped, admitted, ["composer.layout"]).composer).toBe(true);
+  });
+
+  it("opens a native sheet once, and presents it for a composer a plugin page draws", () => {
+    // A second ask while the sheet opens or shows is refused, so it never stacks on itself.
+    expect(sheetMayOpen(false)).toBe(true);
+    expect(sheetMayOpen(true)).toBe(false);
+    // A page-drawn composer never had a native editor; its sheet still presents.
+    expect(sheetMayPresent({ stillOpening: true, hadEditor: false, hasEditor: false })).toBe(true);
+    expect(sheetMayPresent({ stillOpening: true, hadEditor: true, hasEditor: true })).toBe(true);
+    // A native composer that lost its editor during the frame closed; so did one that unmounted.
+    expect(sheetMayPresent({ stillOpening: true, hadEditor: true, hasEditor: false })).toBe(false);
+    expect(sheetMayPresent({ stillOpening: false, hadEditor: false, hasEditor: false })).toBe(
+      false,
+    );
   });
 });

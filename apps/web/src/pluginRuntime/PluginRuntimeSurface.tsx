@@ -60,7 +60,8 @@ import { observeResize } from "../lib/observeResize";
 import { bridgedComposerActions, composerSnapshotOf, composerThreadOf } from "./bridgedComposer";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
 import { answerContextMount } from "./contextRuntime";
-import { admittedComposerParts, ComposerSurfaceRuntime } from "./ComposerSurfaceRuntime";
+import { admittedComposerParts, MOUNT_PARTS } from "./composerPartViews";
+import { ComposerSurfaceRuntime } from "./ComposerSurfaceRuntime";
 import { startRuntimeSearch } from "./runtimeSearch";
 import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
 import { WorkspacePanelRuntime } from "./WorkspacePanelRuntime";
@@ -152,8 +153,18 @@ export function PluginRuntimeSurface(props: {
       return <ContextRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "composer.surface": {
       // Nothing admitted to draw: the native composer keeps its own editor and controls.
-      const parts = admittedComposerParts(props.registry, mount).getSnapshot();
-      if (mount.part === "editor" ? parts.editor === null : parts.toolbar.length === 0)
+      const parts = admittedComposerParts(
+        props.registry,
+        mount.admitted,
+        MOUNT_PARTS[mount.part],
+      ).getSnapshot();
+      if (
+        parts.toolbar.length === 0 &&
+        parts.editor === null &&
+        parts.decorators.length === 0 &&
+        parts.replacement === null &&
+        parts.layout === null
+      )
         return <Unavailable bridge={props.bridge} />;
       return (
         <Boundary bridge={props.bridge}>
