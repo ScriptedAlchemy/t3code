@@ -1,5 +1,7 @@
 import { mSource, msg, type M } from "gt-i18n";
 import { errorDisplayMessage, translatableMessage } from "../errors/translatable.ts";
+import { sameQueryConnection } from "./queryConnection.ts";
+import { environmentRpcKey } from "./environmentRpcKey.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
@@ -571,13 +573,6 @@ export async function settlePromise<A>(
 export const queryPersistenceKey = (label: string, input: unknown): string =>
   JSON.stringify([label, input]);
 
-function environmentRpcKey<Input>(target: {
-  readonly environmentId: EnvironmentIdType;
-  readonly input: Input;
-}): string {
-  return JSON.stringify([target.environmentId, target.input]);
-}
-
 function parseEnvironmentRpcKey<Input>(key: string): {
   readonly environmentId: EnvironmentIdType;
   readonly input: Input;
@@ -754,11 +749,12 @@ function queryConnectionAtoms<R, ER>(
       if (previous === null || next === null) return next;
       const [{ confirmedResumes: _previous, ...previousState }, previousSession] = previous;
       const [{ confirmedResumes: _next, ...nextState }, nextSession] = next;
-      const same =
-        Option.getOrUndefined(previousSession) === Option.getOrUndefined(nextSession) &&
-        (Object.keys(nextState) as Array<keyof typeof nextState>).every((key) =>
-          Object.is(previousState[key], nextState[key]),
-        );
+      const same = sameQueryConnection(
+        previousState,
+        Option.getOrUndefined(previousSession),
+        nextState,
+        Option.getOrUndefined(nextSession),
+      );
       return same ? previous : next;
     }),
   );

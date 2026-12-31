@@ -1,342 +1,328 @@
-// Exceeds the 100,000 stored values allowed by scripts/tla.test.ts. Run from the repository root:
-// scripts/node_modules/.bin/tla apps/server/src/orchestration-v2/twoSteers.tla.ts
-// Independent model of two messages in one run. With every part on, tla 0.0.22
-// stops making progress. Check parts in pairs with KIND_LOST_REPLY on and off.
-
-// Rules the server follows.
-const ATTEMPTED_IS_REPORTED: boolean = true;
-const RESTART_SETTLES: boolean = true;
-const RESTART_REPORTS_UNRECORDED: boolean = true;
-const FAILED_RUN_SETTLES: boolean = true;
-const REQUEUE_RESPECTS_STOP: boolean = true;
-const LATER_STEER_WAITS: boolean = true;
-const SAME_ID_IS_IGNORED: boolean = true;
-const RETRY_NEEDS_UNSTARTED_RUN: boolean = true;
-const ONE_NOTICE_PER_MESSAGE: boolean = true;
-const STOP_REPORTS_UNASKED: boolean = true;
-const ARCHIVE_REPORTS_UNASKED: boolean = true;
-// Turning either switch off reproduces the original delivery bug.
-// An attempt whose reply was lost is final for its message: it is never declined or resent.
-const UNCERTAIN_IS_NOT_RESENT: boolean = true;
-// A steer the agent kept past its turn, unconfirmed, is reported.
-const KEPT_UNREAD_IS_REPORTED: boolean = true;
-
-// The parts a run explores; every part has two steers.
-const KIND_LOST_REPLY: boolean = true;
-const WITH_STOP: boolean = true;
-const WITH_ARCHIVE: boolean = false;
-const WITH_RESTART: boolean = true;
-const WITH_FAILURE: boolean = false;
-const WITH_DELETE: boolean = false;
-const WITH_SWITCH: boolean = false;
+// Two messages steered into one running turn, a then b. Production code decides what each does next.
+// Modeled: user, agent, effect worker, writer reads, run and restarts; at most two of Stop, restart,
+// run failure, archive, delete and provider switch per behavior, so every pair is explored.
+// Checked by scripts/tla-models-*.test.ts, or `npx tla@0.0.22 <this file> -noTE`.
+import { steerQueuePosition } from "./queuePositions.ts";
+import {
+  closingSignal,
+  decideSteer,
+  isPendingSteer,
+  mayClaimSteer,
+  mayCloseSteerFollowUp,
+  PROCESS_LOSS_SIGNAL,
+  settleSteer,
+  steerFailureSignal,
+  type SteerSignal,
+} from "./steerDeliveryDecisions.ts";
+import { failedRunSteerSignal, steerFollowsUp, steerSettleSignal } from "./steerFollowUpRules.ts";
 
 type Id = "a" | "b";
+type Item = {
+  type: "user_message";
+  status: "pending" | "completed" | "cancelled";
+  inputIntent: "steer" | "queued_turn";
+  steerUnsent?: boolean | undefined;
+};
+type Effect = "none" | "ready" | "sent" | "followUp" | "done";
+// "none" also stands for a copy the agent dropped: it can never be read again.
+type Copy = "none" | "unread" | "read";
+type Next = "none" | "queued" | "started";
 type Steer = {
-  phase: "none" | "waiting" | "asked" | "settled" | "cancelled";
-  attempts: 0 | 1 | 2;
-  uncertain: boolean;
-  copy: "none" | "unread" | "read" | "dropped";
-  item: "completed" | "pending" | "cancelled";
-  next: "none" | "queued" | "held" | "started";
+  item: Item | null;
+  // The outbox effect: waiting for a worker, its message with the agent, or left to the follow-up.
+  effect: Effect;
+  copy: Copy;
+  next: Next;
   notices: 0 | 1 | 2;
 };
-const fresh: Steer = {
-  phase: "none",
-  attempts: 0,
-  uncertain: false,
-  copy: "none",
-  item: "completed",
-  next: "none",
-  notices: 0,
-};
-let steers: { a: Steer; b: Steer } = { a: fresh, b: fresh };
-// OpenCode v2 retries a lost reply under the same ID; the other providers report it.
-const retriesLostReply: boolean = KIND_LOST_REPLY;
-let run: "preparing" | "running" | "completed" | "failed" | "stopped" | "cut" = "preparing";
-let everStarted = false;
-let turnOpen = false;
-let marker = false;
-let archived = false;
+// The item's status, intent and steerUnsent, as one value. The checker's store stays small when
+// each message's state is flat.
+type Code = "none" | `${Item["status"]}/${Item["inputIntent"]}/${"unsent" | "out" | "sent"}`;
+let aItem: Code = "none";
+let aEffect: Effect = "none";
+let aCopy: Copy = "none";
+let aNext: Next = "none";
+let aNotices: 0 | 1 | 2 = 0;
+let bItem: Code = "none";
+let bEffect: Effect = "none";
+let bCopy: Copy = "none";
+let bNext: Next = "none";
+let bNotices: 0 | 1 | 2 = 0;
+// The run has started and its first turn is open.
+let run: "running" | "completed" | "failed" | "stopped" | "cut" = "running";
+let turnOpen = true;
+let stopRequested = false;
+let closed = false;
 let deleted = false;
 // The run moved to another provider or attempt; its first turn is gone.
 let moved = false;
-let sentAfterDelete = false;
-let retried = false;
+let interruptions: 0 | 1 | 2 = 0;
 let twice = false;
 let sentAfterStop = false;
+let sentAfterDelete = false;
 let outOfOrder = false;
 
-const open = (s: Steer) => s.phase === "waiting" || s.phase === "asked";
-const ended = () => run !== "running" && run !== "preparing";
+// Both messages belong to run 1 of the thread, so their items are numbered from 1,000,000.
+const position = (id: Id) => steerQueuePosition(1, id === "a" ? 1_000_001 : 1_000_002);
+const ended = () => run !== "running";
+const encode = (item: Item | null): Code =>
+  item === null
+    ? "none"
+    : `${item.status}/${item.inputIntent}/${
+        item.steerUnsent === undefined ? "out" : item.steerUnsent ? "unsent" : "sent"
+      }`;
+// Every item a message can hold, keyed by its code, built once so a state is not parsed again.
+const ITEMS = new Map<Code, Item>(
+  (["pending", "completed", "cancelled"] as const).flatMap((status) =>
+    (["steer", "queued_turn"] as const).flatMap((inputIntent) =>
+      ([true, false, undefined] as const).map((steerUnsent): [Code, Item] => {
+        const item: Item = { type: "user_message", status, inputIntent };
+        if (steerUnsent !== undefined) item.steerUnsent = steerUnsent;
+        return [encode(item), item];
+      }),
+    ),
+  ),
+);
+const decode = (code: Code): Item | null => ITEMS.get(code) ?? null;
+const get = (id: Id): Steer =>
+  id === "a"
+    ? { item: decode(aItem), effect: aEffect, copy: aCopy, next: aNext, notices: aNotices }
+    : { item: decode(bItem), effect: bEffect, copy: bCopy, next: bNext, notices: bNotices };
 const set = (id: Id, s: Steer) => {
-  if (id === "a") steers = { a: s, b: steers.b };
-  else steers = { a: steers.a, b: s };
+  if (id === "a") {
+    aItem = encode(s.item);
+    aEffect = s.effect;
+    aCopy = s.copy;
+    aNext = s.next;
+    aNotices = s.notices;
+  } else {
+    bItem = encode(s.item);
+    bEffect = s.effect;
+    bCopy = s.copy;
+    bNext = s.next;
+    bNotices = s.notices;
+  }
 };
-const reported = (s: Steer): Steer => ({
-  ...s,
-  notices: s.notices === 0 ? 1 : ONE_NOTICE_PER_MESSAGE ? s.notices : 2,
-});
+const each = (change: (s: Steer, id: Id) => Steer) => {
+  set("a", change(get("a"), "a"));
+  set("b", change(get("b"), "b"));
+};
+const interrupt = () => {
+  interruptions = interruptions === 0 ? 1 : 2;
+};
 
-// EffectWorker's follow-up for a steer that is not asked again.
-const followUp = (s: Steer): Steer => {
-  const done: Steer = { ...s, phase: "settled" };
-  if (UNCERTAIN_IS_NOT_RESENT && s.uncertain)
-    return s.copy === "read"
-      ? { ...done, item: "completed" }
-      : reported({ ...done, item: "completed" });
-  if (deleted) return done;
-  if (marker) return STOP_REPORTS_UNASKED ? reported(done) : done;
-  if (archived) return ARCHIVE_REPORTS_UNASKED ? reported(done) : done;
-  return { ...done, item: "completed", next: "queued" };
+// The write EventSink.steerEvents makes for a signal, with any notice in the same commit.
+const written = (s: Steer, signal: SteerSignal): Steer => {
+  if (s.item === null) return s;
+  const change = settleSteer(s.item, signal);
+  if (change === undefined) return s;
+  const notices = !change.notice ? s.notices : s.notices === 0 ? 1 : 2;
+  return { ...s, item: change.item as Item, notices };
 };
-// EventSink.commitCommand: a steer Stop cancelled stays pending until its run ends.
-const stopped = (s: Steer): Steer =>
-  STOP_REPORTS_UNASKED
-    ? { ...s, phase: "cancelled", item: "pending" }
-    : { ...s, phase: "cancelled" };
-// EventSink.lostSteerEvents.
-const lost = (s: Steer, processLost: boolean): Steer => {
-  const done: Steer = { ...s, phase: "cancelled" };
-  if (UNCERTAIN_IS_NOT_RESENT && s.uncertain && !marker)
-    return reported({ ...done, item: "completed" });
-  if (s.attempts === 0 || marker || !ATTEMPTED_IS_REPORTED) return { ...done, item: "pending" };
-  if (s.item === "pending" && !(processLost && run === "cut")) return done;
-  return reported({ ...done, item: "completed" });
+// EventSink.updateSteer writes only to a steer that is still pending.
+const updated = (s: Steer, signal: SteerSignal): Steer =>
+  s.item !== null && isPendingSteer(s.item) ? written(s, signal) : s;
+// EventSink.closeSteers reads every pending user message.
+const closing = (s: Steer, signal: "end" | "stop" | "archive" | undefined, id: Id, gone: Id[]) => {
+  const ending = closingSignal(id, signal, gone);
+  return s.item?.status === "pending" && ending !== undefined ? written(s, ending) : s;
 };
-const dropCopy = (s: Steer): Steer => (s.copy === "unread" ? { ...s, copy: "dropped" } : s);
-const recordRead = (s: Steer): Steer =>
-  s.copy === "read" && s.item === "pending" ? { ...s, item: "completed" } : s;
+const dropCopy = (s: Steer): Steer => (s.copy === "unread" ? { ...s, copy: "none" } : s);
+const cancelEffect = (s: Steer): Steer =>
+  s.effect === "none" ? s : { ...s, effect: "done" as const };
+const queue = (s: Steer): Steer => {
+  if (stopRequested) sentAfterStop = true;
+  return { ...s, item: { ...s.item!, inputIntent: "queued_turn" }, next: "queued" };
+};
 
-export function startRun() {
-  if (run !== "preparing") return;
-  run = "running";
-  everStarted = true;
-  turnOpen = true;
-}
 export function send(id: Id) {
-  const s = steers[id];
-  if (s.phase !== "none" || run !== "running" || marker || archived || deleted || moved || retried)
-    return;
-  if (id === "b" && steers.a.phase === "none") return;
-  set(id, { ...s, phase: "waiting" });
+  const s = get(id);
+  if (s.item !== null || run !== "running" || stopRequested || closed || moved) return;
+  if (id === "b" && aItem === "none") return;
+  const item: Item = {
+    type: "user_message",
+    status: "pending",
+    inputIntent: "steer",
+    steerUnsent: true,
+  };
+  set(id, { ...s, item, effect: "ready" });
 }
+// A worker claims the message on the writer and hands it to the provider.
 export function ask(id: Id) {
-  const s = steers[id];
-  if (s.phase !== "waiting" || s.attempts === 2) return;
-  const attempts = s.attempts === 0 ? 1 : 2;
-  if (run !== "running" || !turnOpen || moved) {
-    set(id, followUp({ ...s, attempts }));
+  const s = get(id);
+  if (s.effect !== "ready" || s.item === null) return;
+  // The writer refuses a claim once the run ended or moved on, and a closed turn takes no call.
+  const current = { active: run === "running", activeAttemptId: moved ? "replacement" : "first" };
+  if (!turnOpen || !mayClaimSteer(current, "first")) {
+    set(id, { ...s, effect: "followUp" });
     return;
   }
-  if (s.copy !== "none" && !SAME_ID_IS_IGNORED) twice = true;
-  set(id, { ...s, attempts, phase: "asked", copy: s.copy === "none" ? "unread" : s.copy });
+  const offered = decideSteer(s.item, "offer") === "offer";
+  const claimed = updated(s, "offer");
+  if (!offered) {
+    set(id, { ...claimed, effect: "followUp" });
+    return;
+  }
+  if (s.copy !== "none") twice = true;
+  set(id, { ...claimed, effect: "sent", copy: "unread" });
 }
-export function failUnsent(id: Id) {
-  const s = steers[id];
-  if (s.phase !== "waiting" || s.attempts === 2 || run !== "running") return;
-  set(id, s.attempts === 0 ? { ...s, attempts: 1 } : followUp({ ...s, attempts: 2 }));
-}
+// The provider or the agent turns the message down before it is read: nothing was delivered.
 export function refuse(id: Id) {
-  const s = steers[id];
-  if (s.phase !== "asked" || s.copy === "read" || s.uncertain) return;
-  set(id, followUp({ ...s, copy: "dropped" }));
+  const s = get(id);
+  if (s.effect !== "sent" || s.copy !== "unread") return;
+  const signal = steerFailureSignal({ unsent: true, deliveryUnknown: false });
+  const refused = signal === undefined ? s : updated(s, signal);
+  const followsUp = steerFollowsUp({ steerDeclined: true }, false);
+  set(id, { ...refused, copy: "none", effect: followsUp ? "followUp" : "ready" });
 }
 export function accept(id: Id) {
-  const s = steers[id];
-  if (s.phase !== "asked") return;
-  // An agent that kept the message past its turn already had its item completed there.
-  if (!turnOpen && s.copy !== "dropped") {
-    const kept: Steer = { ...s, phase: "settled", item: "completed" };
-    set(id, s.copy === "unread" && KEPT_UNREAD_IS_REPORTED ? reported(kept) : kept);
-    return;
-  }
-  set(id, { ...s, phase: "settled", item: s.copy === "read" ? "completed" : "pending" });
+  const s = get(id);
+  if (s.effect === "sent") set(id, { ...s, effect: "done" });
 }
 export function loseReply(id: Id) {
-  const s = steers[id];
-  if (s.phase !== "asked") return;
-  if (!retriesLostReply) {
-    // The adapter's event and the host's failed request both report it, under one ID.
-    set(id, reported(reported({ ...s, phase: "settled", item: "completed" })));
+  const s = get(id);
+  if (s.effect !== "sent") return;
+  const signal = steerFailureSignal({ unsent: false, deliveryUnknown: true });
+  const unsure = signal === undefined ? s : updated(s, signal);
+  set(id, { ...unsure, effect: signal === "refused" ? "followUp" : "done" });
+}
+// The worker lost the call's outcome, so the same message ID is attempted again.
+export function retryEffect(id: Id) {
+  const s = get(id);
+  if (s.effect === "sent") set(id, { ...s, effect: "ready" });
+}
+// EffectWorker's follow-up, with Orchestrator's recheck of the source.
+export function followUp(id: Id) {
+  const s = get(id);
+  if (s.effect !== "followUp" || s.item === null) return;
+  const done: Steer = { ...s, effect: "done" };
+  // The end of the turn already requeued this steer.
+  if (s.next !== "none") {
+    set(id, done);
     return;
   }
-  const unsure: Steer = {
-    ...s,
-    uncertain: true,
-    item: s.copy === "read" ? "completed" : "pending",
-  };
-  set(id, s.attempts === 2 ? followUp(unsure) : { ...unsure, phase: "waiting" });
+  const signal = steerSettleSignal({ closed, stopped: stopRequested });
+  if (decideSteer(s.item, signal) !== "next") {
+    set(id, mayCloseSteerFollowUp(signal, run === "running") ? written(done, signal) : done);
+    return;
+  }
+  set(id, queue(written(done, signal)));
+}
+// Orchestrator.requeueUnreadSteers, once the run is over.
+export function requeue(id: Id) {
+  const s = get(id);
+  if (s.item === null || !isPendingSteer(s.item) || !ended() || s.next !== "none") return;
+  const signal = steerSettleSignal({ closed, stopped: stopRequested });
+  if (decideSteer(s.item, signal) !== "next") set(id, updated(s, signal));
+  else set(id, queue(s));
+}
+export function startNext(id: Id) {
+  const s = get(id);
+  const other: Id = id === "a" ? "b" : "a";
+  if (s.next !== "queued" || !ended()) return;
+  // Every unread steer of the ended run takes its place before the queue starts.
+  const unplaced = (x: Steer) => x.item !== null && isPendingSteer(x.item);
+  if (unplaced(get("a")) || unplaced(get("b"))) return;
+  if (get(other).next === "queued" && position(other) < position(id)) return;
+  if (id === "b" && aNext === "queued") outOfOrder = true;
+  if (s.copy === "read" || s.copy === "unread") twice = true;
+  if (deleted) sentAfterDelete = true;
+  // The item becomes the prompt of its own run.
+  set(id, { ...s, item: { ...s.item!, status: "completed" }, next: "started", copy: "read" });
 }
 export function read(id: Id) {
-  const s = steers[id];
+  const s = get(id);
   if (s.copy === "unread") set(id, { ...s, copy: "read" });
 }
-export function hostRecordsRead(id: Id) {
-  set(id, recordRead(steers[id]));
+export function receipt(id: Id) {
+  const s = get(id);
+  if (s.copy === "read") set(id, updated(s, "read"));
 }
 // Claude keeps an unread message after its turn; the other agents drop it.
 export function endTurn(agentKeepsUnread: boolean) {
   if (!turnOpen) return;
   turnOpen = false;
-  const end = (s: Steer): Steer => {
-    if (s.copy !== "unread") return recordRead(s);
-    if (!agentKeepsUnread)
-      return {
-        ...s,
-        copy: "dropped",
-        item: s.phase === "settled" && s.notices === 0 && s.next === "none" ? "pending" : s.item,
-      };
-    if (s.phase !== "settled" || s.item !== "pending") return s;
-    return KEPT_UNREAD_IS_REPORTED
-      ? reported({ ...s, item: "completed" })
-      : { ...s, item: "completed" };
-  };
-  steers = { a: end(steers.a), b: end(steers.b) };
+  if (!agentKeepsUnread) each(dropCopy);
 }
 export function completeRun() {
-  if (run === "running" && !turnOpen) run = marker ? "stopped" : "completed";
+  if (run === "running" && !turnOpen) run = stopRequested ? "stopped" : "completed";
 }
 export function failRun() {
-  if (!WITH_FAILURE) return;
-  if (run !== "running" || marker) return;
+  if (interruptions === 2 || run !== "running" || stopRequested) return;
+  interrupt();
   run = "failed";
   turnOpen = false;
-  const fail = (s: Steer): Steer => {
-    const gone = open(s) ? s : dropCopy(recordRead(s));
-    if (!open(s)) return gone;
-    return FAILED_RUN_SETTLES ? lost(gone, false) : { ...gone, phase: "cancelled" };
-  };
-  steers = { a: fail(steers.a), b: fail(steers.b) };
-}
-export function agentExits() {
-  if (turnOpen || !ended()) return;
-  steers = { a: dropCopy(steers.a), b: dropCopy(steers.b) };
+  const signal = failedRunSteerSignal(["provider-turn.steer"]);
+  each((s, id) => cancelEffect(closing(s, signal, id, [])));
 }
 export function restart() {
-  if (!WITH_RESTART) return;
-  if (run === "preparing") return;
+  if (interruptions === 2) return;
+  interrupt();
   if (run === "running") run = "cut";
   turnOpen = false;
-  const settle = (s: Steer): Steer => {
-    const gone = s.copy === "unread" && !s.uncertain ? { ...s, copy: "dropped" as const } : s;
-    if (open(s)) return RESTART_SETTLES ? lost(gone, true) : { ...gone, phase: "cancelled" };
-    if (run !== "cut" || s.phase !== "settled" || s.item !== "pending" || marker) return gone;
-    return RESTART_REPORTS_UNRECORDED ? reported({ ...gone, item: "completed" }) : gone;
-  };
-  steers = { a: settle(steers.a), b: settle(steers.b) };
+  each((s, id) => dropCopy(cancelEffect(closing(s, PROCESS_LOSS_SIGNAL, id, []))));
 }
+// Stop settles the run's waiting steers in the command that records it.
 export function stop() {
-  if (
-    !WITH_STOP ||
-    deleted ||
-    marker ||
-    archived ||
-    retried ||
-    (run !== "running" && run !== "preparing")
-  )
-    return;
-  marker = true;
-  if (run === "preparing") {
-    run = "stopped";
-    return;
-  }
-  // cancelDeferredSteers reaches only a steer parked between attempts.
-  const reach = (s: Steer): Steer => (s.phase === "waiting" && s.attempts > 0 ? stopped(s) : s);
-  steers = { a: reach(steers.a), b: reach(steers.b) };
+  if (interruptions === 2 || stopRequested || closed) return;
+  if (run !== "running") return;
+  interrupt();
+  stopRequested = true;
+  each((s, id) => closing(s, "stop", id, []));
 }
 export function settleStop() {
-  if (!marker || run !== "running") return;
+  if (!stopRequested || run !== "running") return;
   run = "stopped";
   turnOpen = false;
-  const settle = (s: Steer): Steer => {
-    const gone = dropCopy(recordRead(s));
-    if (open(s)) return stopped(gone);
-    return gone;
-  };
-  steers = { a: settle(steers.a), b: settle(steers.b) };
+  each(dropCopy);
 }
-// Retry cancels the Stop marker of the run it reuses.
-export function retryRun() {
-  if (run !== "stopped" || !marker || retried) return;
-  if (RETRY_NEEDS_UNSTARTED_RUN && everStarted) return;
-  marker = false;
-  retried = true;
-  run = everStarted ? "stopped" : "preparing";
-}
-export function deleteThread() {
-  if (!WITH_DELETE || run === "preparing" || deleted) return;
-  deleted = true;
-  const cancel = (s: Steer): Steer => (open(s) ? { ...s, phase: "cancelled" } : s);
-  const drop = (s: Steer): Steer => (s.next === "queued" ? { ...s, next: "none" } : s);
-  steers = { a: drop(cancel(steers.a)), b: drop(cancel(steers.b)) };
-}
-// The user restarts the run on another provider while steers wait.
-export function switchProvider() {
-  if (!WITH_SWITCH || run !== "running" || !turnOpen || marker || archived || deleted || moved)
-    return;
-  moved = true;
-  const leave = (s: Steer): Steer => {
-    const gone = dropCopy(recordRead(s));
-    return gone.phase === "settled" &&
-      gone.copy === "dropped" &&
-      gone.notices === 0 &&
-      gone.next === "none"
-      ? { ...gone, item: "pending" }
-      : gone;
-  };
-  steers = { a: leave(steers.a), b: leave(steers.b) };
+// Archive and delete settle every waiting steer and cancel the thread's effects and queued runs.
+function closeThread() {
+  interrupt();
+  closed = true;
+  each((s, id) => {
+    const settled = cancelEffect(closing(s, "archive", id, []));
+    return settled.next === "queued" ? { ...settled, next: "none" } : settled;
+  });
 }
 export function archive() {
-  if (!WITH_ARCHIVE || marker) return;
-  if (run === "running") archived = true;
+  if (interruptions === 2 || closed) return;
+  closeThread();
 }
-export function requeue(id: Id) {
-  const s = steers[id];
-  if (s.item !== "pending" || !ended() || open(s) || s.next !== "none" || deleted) return;
-  if (archived) {
-    set(id, reported({ ...s, item: "cancelled" }));
-    return;
-  }
-  if (marker && REQUEUE_RESPECTS_STOP) {
-    set(id, reported({ ...s, item: "cancelled" }));
-    return;
-  }
-  if (run === "stopped") sentAfterStop = true;
-  set(id, { ...s, item: "completed", next: "queued" });
+export function deleteThread() {
+  if (interruptions === 2 || deleted) return;
+  deleted = true;
+  closeThread();
 }
-export function startNext(id: Id) {
-  const s = steers[id];
-  if (s.next !== "queued" || !ended() || archived || open(steers.a) || open(steers.b)) return;
-  const before = steers.a;
-  if (id === "b" && (before.next === "queued" || before.item === "pending")) {
-    if (LATER_STEER_WAITS) return;
-    outOfOrder = true;
-  }
-  // cancelStrandedSteers takes back a copy that is still unread before the next prompt.
-  if (s.copy === "read") twice = true;
-  if (deleted) sentAfterDelete = true;
-  set(id, { ...s, next: "started", copy: "read" });
+// The user restarts the run on another provider; unread copies are confirmed dropped.
+export function switchProvider() {
+  if (interruptions === 2 || run !== "running" || !turnOpen) return;
+  if (stopRequested || closed || moved) return;
+  interrupt();
+  moved = true;
+  const gone: Id[] = [];
+  if (aCopy === "unread") gone.push("a");
+  if (bCopy === "unread") gone.push("b");
+  each((s, id) => dropCopy(closing(s, undefined, id, gone)));
 }
 
 export const neverReadTwice = () => !twice;
 const accounted = (s: Steer) =>
-  s.phase === "none" ||
-  open(s) ||
+  s.item === null ||
+  s.item.status === "pending" ||
   s.copy === "read" ||
-  s.copy === "unread" ||
+  (s.copy === "unread" && turnOpen) ||
   s.next !== "none" ||
-  s.item === "pending" ||
   s.notices > 0;
-export const neverLostSilently = () => deleted || (accounted(steers.a) && accounted(steers.b));
-export const atMostOneNotice = () => steers.a.notices < 2 && steers.b.notices < 2;
+export const neverLostSilently = () => deleted || (accounted(get("a")) && accounted(get("b")));
+export const atMostOneNotice = () => aNotices < 2 && bNotices < 2;
 const both = (s: Steer) => s.notices > 0 && s.next !== "none";
-export const noticeMeansNotResent = () => !both(steers.a) && !both(steers.b);
+export const noticeMeansNotResent = () => !both(get("a")) && !both(get("b"));
 export const stoppedSteerIsNotResent = () => !sentAfterStop;
 export const nothingIsSentAfterDelete = () => !sentAfterDelete;
 export const steersKeepOrder = () => !outOfOrder;
+// A failed or lost run leaves no steer claimed, waiting for a receipt that cannot come.
+const stranded = (s: Steer) =>
+  s.item?.status === "pending" && isPendingSteer(s.item) && s.item.steerUnsent !== true;
 export const checkpointNeverWaits = () =>
-  run === "preparing" ||
-  run === "running" ||
-  run === "completed" ||
-  run === "stopped" ||
-  !(open(steers.a) || open(steers.b));
+  (run !== "failed" && run !== "cut") || (!stranded(get("a")) && !stranded(get("b")));

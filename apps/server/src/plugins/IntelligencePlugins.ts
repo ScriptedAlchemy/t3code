@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { clearedCodeSearch } from "./codeSearchChoice.ts";
+import { clearedCodeSearch, failedWith, succeededWith } from "./codeSearchChoice.ts";
 
 const id = Schema.optionalKey(PluginOperationInput.fields.pluginId);
 const Choices = Schema.Struct({ code: id });
@@ -115,11 +115,12 @@ export const withClearedNotice = Effect.fn("IntelligencePlugins.withClearedNotic
   const notice =
     pluginId &&
     `This change cleared your code search choice. After a restart, T3 Code no longer uses ${pluginId} for code search. To choose a plugin again, open it in Settings → Plugins, turn on "Code search in drafts and threads" and restart.`;
-  if (result._tag === "Success") return { value: result.success, ...(notice && { notice }) };
+  if (result._tag === "Success") return succeededWith(result.success, notice || undefined);
   const { failure } = result;
-  return yield* notice
-    ? new ProviderInstallationError({ problem: `${failure.problem} ${notice}`, cause: failure })
-    : failure;
+  const problem = failedWith(failure.problem, notice || undefined);
+  return yield* problem === failure.problem
+    ? failure
+    : new ProviderInstallationError({ problem, cause: failure });
 });
 
 export function resolve(environment: NodeJS.ProcessEnv, saved: Choices = {}) {

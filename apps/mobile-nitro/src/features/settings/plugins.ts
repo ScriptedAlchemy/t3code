@@ -8,6 +8,10 @@ import {
   pluginConfirmation,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
+  maySendPluginChange,
+  rereadsAfterFailedChange,
+} from "@t3tools/client-runtime/pluginCatalog/changeRules";
+import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   isAtomCommandOutcomeUnknown,
@@ -46,11 +50,16 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
     work: () => Promise<AtomCommandResult<A, E>>,
   ) => {
     // A confirmation can be answered after another change began, before this render sees it.
-    if (appAtomRegistry.get(pendingAtom) !== null) return false;
+    if (!maySendPluginChange(appAtomRegistry.get(pendingAtom))) return false;
     appAtomRegistry.set(pendingAtom, key);
     const outcome = await work();
     // Another client may already have changed the plugin that this action targeted.
-    if (outcome._tag === "Failure" && !isAtomCommandOutcomeUnknown(outcome)) refresh();
+    if (
+      rereadsAfterFailedChange(outcome._tag === "Failure", () =>
+        isAtomCommandOutcomeUnknown(outcome),
+      )
+    )
+      refresh();
     appAtomRegistry.set(pendingAtom, null);
     const problem = pluginCommandProblem(outcome, mNow);
     if (problem !== null) void showAlert(failed, [environment, problem].join(" · "));

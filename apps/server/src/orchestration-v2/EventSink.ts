@@ -76,6 +76,7 @@ import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 
 import * as AgentRequest from "../persistence/AgentRequest.ts";
+import { remoteFollowUpSources } from "./capturedStopCleanup.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -86,10 +87,21 @@ import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import { decideSteer, isPendingSteer, steerUpdates, type SteerSignal } from "./unconfirmedSteer.ts";
+import {
+  closingSignal,
+  decideSteer,
+  isPendingSteer,
+  legacySteerSignal,
+  mayClaimSteer,
+  PROCESS_LOSS_SIGNAL,
+  type SteerSignal,
+} from "./steerDeliveryDecisions.ts";
+import { failedRunSteerSignal } from "./steerFollowUpRules.ts";
+import { steerUpdates } from "./unconfirmedSteer.ts";
 import type * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
+import { retryReopensRun } from "./stopDecisions.ts";
 import type {
   CapturedContinuationApproval,
   ContinuationReadSet,
@@ -1421,11 +1433,13 @@ const layerBase: Layer.Layer<
       const updates = steerUpdates(item, signal, now);
       if (updates.length === 0) return [];
       const run = yield* projectionStore.getRun(threadId, runId);
-      // Preparation can outlive the turn. Once its end can queue a waiting message,
-      // an old worker must no longer be able to claim that same message.
       if (
         transition.signal === "offer" &&
-        (!run || !isActiveRun(run) || run.activeAttemptId !== transition.attemptId)
+        (!run ||
+          !mayClaimSteer(
+            { active: isActiveRun(run), activeAttemptId: run.activeAttemptId },
+            transition.attemptId,
+          ))
       )
         return [];
       return yield* Effect.forEach(updates, (payload) =>
@@ -1492,7 +1506,7 @@ const layerBase: Layer.Layer<
       const events: Array<OrchestrationV2DomainEvent> = [];
       for (const item of turnItems) {
         if (item.type !== "user_message") continue;
-        const ending = dropped?.includes(item.messageId) ? "refused" : signal;
+        const ending = closingSignal(item.messageId, signal, dropped);
         if (ending !== undefined) events.push(...(yield* steerEvents(item, { signal: ending })));
       }
       return events;
@@ -1505,9 +1519,7 @@ const layerBase: Layer.Layer<
         [input.threadId],
         Effect.gen(function* () {
           const { threadId } = input;
-          const updates = yield* closeSteers(threadId, "end");
-          // Older servers optimistically completed a steer when they enqueued it.
-          // Only an unclaimed outbox row proves that such a steer was never sent.
+          const updates = yield* closeSteers(threadId, PROCESS_LOSS_SIGNAL);
           for (const { request, attemptCount } of yield* effectOutbox.listUnsettledSteers(
             threadId,
           )) {
@@ -1516,20 +1528,22 @@ const layerBase: Layer.Layer<
               threadId,
               itemId: idAllocator.derive.userTurnItem({ messageId: request.messageId }),
             });
-            if (
-              item?.type !== "user_message" ||
-              item.status !== "completed" ||
-              item.steerUnsent !== undefined ||
-              item.providerTurnId !== request.providerTurnId ||
-              (item.completedAt !== null &&
+            if (item?.type !== "user_message") continue;
+            const signal = legacySteerSignal({
+              status: item.status,
+              steerUnsent: item.steerUnsent,
+              sameProviderTurn: item.providerTurnId === request.providerTurnId,
+              completedLater:
+                item.completedAt !== null &&
                 item.startedAt !== null &&
-                DateTime.isGreaterThan(item.completedAt, item.startedAt))
-            )
-              continue;
+                DateTime.isGreaterThan(item.completedAt, item.startedAt),
+              attemptCount,
+            });
+            if (signal === undefined) continue;
             updates.push(
               ...(yield* steerEvents(
                 { ...item, status: "pending", completedAt: null },
-                { signal: attemptCount === 0 ? "refused" : "unknown" },
+                { signal },
               )),
             );
           }
@@ -1669,13 +1683,12 @@ const layerBase: Layer.Layer<
               });
             }
 
-            const failed =
-              input.cancelUnsettledEffects?.effectTypes.includes("provider-turn.steer");
+            const failed = failedRunSteerSignal(input.cancelUnsettledEffects?.effectTypes);
             const lostSteers =
               failed || input.droppedSteerMessageIds?.length
                 ? yield* closeSteers(
                     input.threadId,
-                    failed ? "end" : undefined,
+                    failed,
                     input.runId,
                     input.droppedSteerMessageIds,
                   )
@@ -2035,18 +2048,11 @@ const layerBase: Layer.Layer<
               for (const runId of capturedSources.keys()) pendingChildSources.add(runId);
               if (sourceId != null) pendingChildSources.add(sourceId);
             }
-            if (
-              !settled &&
-              records.subagents.some(
-                (task) => task.origin === "app_owned" && task.remoteChild !== undefined,
-              )
-            ) {
-              // A remote follow-up may use the last executed run even after it
-              // completes and later queued work makes the cleanup walk skip the child.
-              for (const run of [...records.runs, ...executed.runs]) {
-                if (run.status !== "queued") stopSources.set(run.id, run);
-              }
-            }
+            for (const run of remoteFollowUpSources(settled, records.subagents, [
+              ...records.runs,
+              ...executed.runs,
+            ]))
+              stopSources.set(run.id, run);
           } else {
             const owned = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
               runIds,
@@ -3136,9 +3142,12 @@ const layerBase: Layer.Layer<
                 threadId,
                 input.commandType === "thread.delete" ? "deleted" : "stopped",
               );
-          if (continuations !== undefined && input.commandType === "prepared-run.retry")
+          if (continuations !== undefined)
             for (const event of input.events)
-              if (event.type === "run.updated" && event.payload.status === "preparing")
+              if (
+                event.type === "run.updated" &&
+                retryReopensRun(input.commandType, event.payload.status)
+              )
                 yield* continuations.reopenRun(event.threadId, event.payload.ordinal);
           const domainCancelled =
             domainPlan === undefined || featureDomains === undefined

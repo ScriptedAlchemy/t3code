@@ -52,6 +52,7 @@ import {
   orchestrationProtocolCompatibilityError,
 } from "./compatibility.ts";
 import { credentialConnectionId, lanCredentialConnectionId } from "./routes.ts";
+import { isSameLocalServer, primaryAddress } from "./primaryServer.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 export class ConnectionResolver extends Context.Service<
@@ -90,7 +91,10 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
     const readCurrent = Effect.gen(function* () {
       const bearerToken = yield* auth.bearerToken;
       const address = auth.address === undefined ? Option.none() : yield* auth.address;
-      const { httpBaseUrl, wsBaseUrl } = Option.getOrElse(address, () => target);
+      const { httpBaseUrl, wsBaseUrl } = primaryAddress<{
+        readonly httpBaseUrl: string;
+        readonly wsBaseUrl: string;
+      }>(Option.getOrUndefined(address), target);
       return { bearerToken, httpBaseUrl, wsBaseUrl };
     });
     const { bearerToken, httpBaseUrl, wsBaseUrl } = yield* readCurrent;
@@ -107,11 +111,12 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       } satisfies PreparedConnection;
     }
 
-    // A restarted server can move, and refuses the token of the server before it.
     const confirmSameServer = readCurrent.pipe(
       Effect.flatMap((current) =>
-        current.httpBaseUrl === httpBaseUrl &&
-        Option.getOrUndefined(current.bearerToken) === bearerToken.value
+        isSameLocalServer(
+          { httpBaseUrl: current.httpBaseUrl, token: Option.getOrUndefined(current.bearerToken) },
+          { httpBaseUrl, token: bearerToken.value },
+        )
           ? Effect.void
           : Effect.fail(
               new ConnectionTransientError({

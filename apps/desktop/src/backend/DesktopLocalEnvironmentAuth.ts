@@ -20,6 +20,13 @@ import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { m } from "../i18n/messages.ts";
+import {
+  canReuseOwnToken,
+  hasSharedHomePass,
+  serverKey,
+  sharedHomePassAfter,
+  tokenAfterLogin,
+} from "./bearerTokenRules.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 
@@ -80,12 +87,6 @@ export type DesktopLocalEnvironmentAuthError = typeof DesktopLocalEnvironmentAut
 // The server answers 120 challenges in 10 seconds, for every client together.
 const CHALLENGE_INTERVAL_MS = 1_000;
 const CHALLENGE_GIVE_UP_MS = 15_000;
-/**
- * Nothing tells this app when a server it did not start has stopped, and a challenge for each of a
- * page's requests would pass the server's limit. A token sent to another program within this time
- * is worthless: the home's next server refuses it.
- */
-const SHARED_HOME_PASS_MS = 1_000;
 
 export class DesktopLocalEnvironmentAuth extends Context.Service<
   DesktopLocalEnvironmentAuth,
@@ -115,10 +116,10 @@ export const make = Effect.gen(function* () {
   const readSharedHomeToken = Effect.fn("desktop.localEnvironmentAuth.readSharedHomeToken")(
     function* (session: DesktopHomeOwner.HomeOwnerSession) {
       const { pid, port, token } = session;
-      const server = `${pid}:${port}`;
+      const server = serverKey(pid, port);
       const passed = yield* Ref.get(passedRef);
       const now = yield* Clock.currentTimeMillis;
-      if (passed.server === server && now < passed.until) return token;
+      if (hasSharedHomePass(passed, server, now)) return token;
 
       const saved = yield* Ref.get(failedRef);
       const failed =
@@ -138,8 +139,9 @@ export const make = Effect.gen(function* () {
         Effect.provideContext(services),
       );
       const last = yield* Clock.currentTimeMillis;
-      if (signed) {
-        yield* Ref.set(passedRef, { server, until: last + SHARED_HOME_PASS_MS });
+      const pass = sharedHomePassAfter(signed, server, last);
+      if (pass !== undefined) {
+        yield* Ref.set(passedRef, pass);
         return token;
       }
       const since = failed?.since ?? last;
@@ -151,7 +153,6 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  // A server refuses the tokens of the one before it, so a token belongs to one process.
   const tokenRef = yield* Ref.make(
     Option.none<{ token: string; server: string; refreshAtMs: number }>(),
   );
@@ -171,7 +172,7 @@ export const make = Effect.gen(function* () {
       }
       const { bootstrap, httpBaseUrl } = config.value;
       const pid = Option.getOrUndefined((yield* primary.snapshot).activePid);
-      return { bootstrap, httpBaseUrl, server: `${pid}:${httpBaseUrl.port}` };
+      return { bootstrap, httpBaseUrl, server: serverKey(pid, httpBaseUrl.port) };
     });
     const exchange = Effect.gen(function* () {
       // Each attempt goes only to a backend that is currently ready, at its current port.
@@ -204,8 +205,7 @@ export const make = Effect.gen(function* () {
     const cached = yield* Ref.get(tokenRef);
     if (
       Option.isSome(cached) &&
-      cached.value.server === server &&
-      (yield* Clock.currentTimeMillis) < cached.value.refreshAtMs
+      canReuseOwnToken(cached.value, server, yield* Clock.currentTimeMillis)
     ) {
       return cached.value.token;
     }
@@ -224,7 +224,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* Ref.set(tokenRef, Option.some(session));
-    return (yield* readReadyServer).server === session.server ? session.token : undefined;
+    return tokenAfterLogin(session, (yield* readReadyServer).server);
   });
 
   // Every window waits here in turn, so they share one login, one challenge and one pace.

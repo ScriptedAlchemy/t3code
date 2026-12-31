@@ -68,7 +68,12 @@ import {
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
 } from "./RestartBackgroundNote.ts";
-import { isPendingSteer, recordedAsRead } from "./unconfirmedSteer.ts";
+import {
+  isPendingSteer,
+  promptMayHaveBeenSent,
+  turnAcknowledgesPrompt,
+} from "./steerDeliveryDecisions.ts";
+import { recordedAsRead } from "./unconfirmedSteer.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
   "ProviderRuntimeRecoveryError",
@@ -320,9 +325,9 @@ export const make = Effect.gen(function* () {
       const unaccepted = new Set(runIdByAttempt.values());
       const accept = (turns: ReadonlyArray<{ readonly runAttemptId: RunAttemptId | null }>) => {
         for (const turn of turns) {
-          const runId =
-            turn.runAttemptId === null ? undefined : runIdByAttempt.get(turn.runAttemptId);
-          if (runId !== undefined) unaccepted.delete(runId);
+          for (const [attemptId, runId] of runIdByAttempt) {
+            if (turnAcknowledgesPrompt(turn, attemptId)) unaccepted.delete(runId);
+          }
         }
       };
       accept(projection.providerTurns);
@@ -592,7 +597,7 @@ export const make = Effect.gen(function* () {
       );
       const unconfirmed = new Set(
         stored.runs.flatMap((run) =>
-          (run.status === "running" || stored.possiblySentRunIds?.has(run.id)) &&
+          promptMayHaveBeenSent(run.status, stored.possiblySentRunIds?.has(run.id) === true) &&
           retryableMessageIds.has(run.userMessageId)
             ? [run.id]
             : [],

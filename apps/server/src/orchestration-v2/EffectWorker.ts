@@ -33,6 +33,8 @@ import {
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
+import { hasStopTargets } from "./capturedStopCleanup.ts";
+import { steerFollowsUp } from "./steerFollowUpRules.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import {
   OrchestrationEffectExecutionError,
@@ -507,11 +509,9 @@ export const layerExecutor: Layer.Layer<
                   }
                   // The command rechecks the durable item. Only a proven unsent steer runs next.
                   // A steer held back by its thread's policy keeps waiting whatever its attempt count.
-                  if (
-                    !error.turnCompleted &&
-                    !error.steerDeclined &&
-                    (options?.willRetry !== false || hasThreadPolicyFailure(Cause.fail(error)))
-                  ) {
+                  const lastAttempt =
+                    options?.willRetry === false && !hasThreadPolicyFailure(Cause.fail(error));
+                  if (!steerFollowsUp(error, lastAttempt)) {
                     return yield* error;
                   }
                   const messageId = effect.request.messageId;
@@ -931,8 +931,7 @@ export const layerExecutor: Layer.Layer<
               ),
             );
         case "delegated-tasks.stop":
-          // A legacy Stop without a snapshot has no safe targets after a delayed delivery.
-          if (effect.request.scope === undefined) return Effect.void;
+          if (!hasStopTargets(effect.request.scope)) return Effect.void;
           return threads
             .stopDelegatedTasks({
               threadId: effect.threadId,

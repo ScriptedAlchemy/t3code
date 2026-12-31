@@ -221,6 +221,7 @@ import {
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
 import { resumingMessageCondition } from "./resumingMessage.ts";
+import { policyFenceStops } from "../plugins/threadPolicyStopFence.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
@@ -10398,10 +10399,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const childExempt = yield* decodeOrdinals(row.child_exempt);
         const parentStopped =
           row.parent_interrupted === 1 ||
-          (row.parent_stop >= source.ordinal && !parentExempt.includes(source.ordinal));
+          policyFenceStops(
+            { stoppedRunOrdinal: row.parent_stop, exemptRunOrdinals: parentExempt },
+            source.ordinal,
+          );
         // A parent's Stop marks its child's run too, so then only the child's own fence counts.
         const stopped =
-          (row.child_stop >= work.queuedOrdinal && !childExempt.includes(work.queuedOrdinal)) ||
+          policyFenceStops(
+            { stoppedRunOrdinal: row.child_stop, exemptRunOrdinals: childExempt },
+            work.queuedOrdinal,
+          ) ||
           (row.child_interrupted === 1 && !parentStopped);
         const execution =
           row.execution_json === null ? undefined : yield* decodeRunPayload(row.execution_json);

@@ -72,6 +72,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
 import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
+import { keepsShownDevice, takesListedDevice } from "./deviceListing.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -743,12 +744,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           hosts: hostSummaries,
           ...(ready.hostId === LOCAL_DEVICE_HOST_ID ? { hostStatusDetail: detail } : {}),
           devices: [
-            ...state.devices.filter(
-              (device) =>
-                device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
+            ...state.devices.filter((device) =>
+              keepsShownDevice(device, ready.hostId, incompletePlatforms),
             ),
             ...devices
-              .filter((device) => !incompletePlatforms.includes(device.platform))
+              .filter((device) => takesListedDevice(device, incompletePlatforms))
               .map((device) => {
                 // The listing may have read a device before a boot or shutdown that finished since.
                 const booted = findDevice(state, ready.hostId, device.id)?.booted;

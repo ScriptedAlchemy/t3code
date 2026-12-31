@@ -62,6 +62,13 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
+import {
+  draftsWithUnsentAhead,
+  forgetUnsent,
+  joinDraftText,
+  restoresUnsent,
+  takeSignedOutDrafts,
+} from "@t3tools/client-runtime/side-question-rules";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
@@ -918,7 +925,7 @@ export function migrateLegacyNewTaskDraft(
 }
 
 function mergeSavedComposerDraft(existing: ComposerDraft, saved: ComposerDraft): ComposerDraft {
-  const text = mergeComposerDraftText(existing.text, saved.text);
+  const text = joinDraftText(existing.text, saved.text);
   return {
     ...saved,
     ...existing,
@@ -1078,34 +1085,19 @@ interface SendingSideQuestion extends ComposerDraftContent {
 }
 const sendingSideQuestions = new Set<SendingSideQuestion>();
 
-function putSideQuestionAhead(draft: ComposerDraft, question: ComposerDraftContent): ComposerDraft {
+function putSideQuestionAhead(
+  existing: ComposerDraft | undefined,
+  question: ComposerDraftContent,
+): ComposerDraft {
+  const draft = normalizeDraft(existing);
   // Only a message that starts with `/side` is private, so newer text goes after it.
-  const text = mergeComposerDraftText(question.text, draft.text);
+  const text = joinDraftText(question.text, draft.text);
   return {
     ...draft,
     text,
     context: mergeReferencedComposerContext(text, question.context, draft.context),
     attachments: mergeSavedDraftAttachments(question.attachments, draft.attachments),
   };
-}
-
-function withSendingSideQuestions(
-  drafts: Record<string, ComposerDraft>,
-): Record<string, ComposerDraft> {
-  if (sendingSideQuestions.size === 0) return drafts;
-  const next = { ...drafts };
-  // Newest first, because each goes on top of the one before.
-  for (const question of [...sendingSideQuestions].reverse())
-    next[question.draftKey] = putSideQuestionAhead(
-      normalizeDraft(next[question.draftKey]),
-      question,
-    );
-  return next;
-}
-
-function forgetSendingSideQuestions(ownsDraft: (draftKey: string) => boolean): void {
-  for (const question of sendingSideQuestions)
-    if (ownsDraft(question.draftKey)) sendingSideQuestions.delete(question);
 }
 
 async function writePersistedComposerState(
@@ -1118,7 +1110,9 @@ async function writePersistedComposerState(
     const file = await getComposerDraftsFile();
     operation = "encode";
     const nonEmptyDrafts = Object.fromEntries(
-      Object.entries(withSendingSideQuestions(drafts)).filter(([, draft]) => !isEmptyDraft(draft)),
+      Object.entries(
+        draftsWithUnsentAhead(drafts, sendingSideQuestions, putSideQuestionAhead),
+      ).filter(([, draft]) => !isEmptyDraft(draft)),
     );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
@@ -1507,17 +1501,16 @@ export async function archiveCloudComposerDrafts(
   ).flat();
   const live = appAtomRegistry.get(composerDraftsAtom);
   // A question still being sent goes with its account, and comes back in the composer.
-  const current = withSendingSideQuestions(live);
-  const remaining = { ...live };
-  const savedDrafts = { ...cloud.signedOut[owner]?.drafts };
-  for (const [key, draft] of Object.entries(current)) {
-    const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued, draft);
-    if (environmentId !== null && environmentIds.has(environmentId)) {
-      savedDrafts[key] = draft;
-      delete remaining[key];
-      forgetSendingSideQuestions((draftKey) => draftKey === key);
-    }
-  }
+  const { remaining, saved: savedDrafts } = takeSignedOutDrafts({
+    drafts: live,
+    unsent: sendingSideQuestions,
+    saved: cloud.signedOut[owner]?.drafts,
+    putAhead: putSideQuestionAhead,
+    belongs: (key, draft) => {
+      const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued, draft);
+      return environmentId !== null && environmentIds.has(environmentId);
+    },
+  });
   const archivedUnreadable = unreadableDrafts.filter(({ key, draft }) => {
     const environmentId = composerDraftEnvironmentId(
       key,
@@ -2165,19 +2158,6 @@ function stripAttachmentUploadReference(
   return rest;
 }
 
-function mergeComposerDraftText(existing: string, incoming: string): string {
-  if (incoming.length === 0) {
-    return existing;
-  }
-  if (existing.length === 0) {
-    return incoming;
-  }
-  if (existing === incoming || existing.endsWith(`\n\n${incoming}`)) {
-    return existing;
-  }
-  return `${existing}\n\n${incoming}`;
-}
-
 function mergeReferencedComposerContext(
   text: string,
   first?: OrchestrationMessageContext,
@@ -2225,7 +2205,7 @@ export function mergeComposerDraftContentState(
   const text =
     restored && existing.text !== "" && content.text !== ""
       ? `${existing.text}\n\n${content.text}`
-      : mergeComposerDraftText(existing.text, content.text);
+      : joinDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);
   const importedShareIds = content.sourceShareId
     ? [...(existing.importedShareIds ?? []), content.sourceShareId]
@@ -2244,7 +2224,7 @@ export function mergeComposerDraftContentState(
     // The composer shows documents only as inline chips, so a shared file
     // merged without one would be attached but invisible until sent. Other
     // merges carry their own text, and appending chips to it would defeat
-    // mergeComposerDraftText's duplicate check on a retried merge.
+    // joinDraftText's duplicate check on a retried merge.
     [draftKey]: restoreMissingComposerFileReferences(
       {
         ...existing,
@@ -2412,16 +2392,10 @@ export function takeSendingSideQuestion(draftKey: string): (sent: boolean) => vo
   sendingSideQuestions.add(question);
   clearComposerDraftContent(draftKey, { deferAttachmentCleanup: true });
   return (sent) => {
-    // Signing out keeps it with that account, and removing the server drops it.
-    const kept = sendingSideQuestions.delete(question);
-    if (kept && !sent) {
+    if (restoresUnsent(sendingSideQuestions, question, sent)) {
       markComposerDraftReset(draftKey);
       updateComposerDrafts((current) =>
-        withComposerDraft(
-          current,
-          draftKey,
-          putSideQuestionAhead(normalizeDraft(current[draftKey]), question),
-        ),
+        withComposerDraft(current, draftKey, putSideQuestionAhead(current[draftKey], question)),
       );
     } else {
       schedulePersistComposerState();
@@ -2608,7 +2582,7 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
     persistTimer = null;
   }
   appAtomRegistry.set(composerDraftsAtom, next);
-  forgetSendingSideQuestions((draftKey) => draftKey.startsWith(environmentPrefix));
+  forgetUnsent(sendingSideQuestions, (draftKey) => draftKey.startsWith(environmentPrefix));
   await persistenceQueue.run(() =>
     writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
   );

@@ -1,15 +1,18 @@
 // A plugin worker reads a checkout in batches. T3 proves the checkout around each one, and the proof
-// after a batch also counts as the proof before the next. Access can end at any moment. This checks
-// the protocol, not the server. Each switch is one rule of it; false is a gap the rule closes.
-
-// WorkerQueryChannel "proved": what was read is sent only after another proof.
-const PROVES_AFTER_READ: boolean = true;
-// Same function: a proof that failed is not the proof before a later read.
-const FAILED_PROOF_SERVES_NO_READ: boolean = true;
+// after a batch also counts as the proof before the next. Access can end at any moment. Which proofs
+// and reads each batch takes is the production code of WorkerQueryChannel "proved". Access, the
+// proofs' outcomes, the reads and what is sent are modeled. This checks the protocol, not the server.
+import {
+  finishProvedRead,
+  type ReadProof,
+  startProvedRead,
+} from "../apps/server/src/plugins/workerReadProof.ts";
 
 let granted = true;
-let proven = false;
-let step: "idle" | "proving" | "reading" | "read" = "idle";
+let proof: ReadProof = { proven: false };
+/** The steps the batch in progress still has to take. */
+let steps: Array<"prove" | "read"> = [];
+let hasRead = false;
 let lastProof: "none" | "passed" | "failed" = "none";
 let readWithAccess = true;
 let readAfterFailedProof = false;
@@ -20,32 +23,39 @@ export function revoke() {
 }
 
 export function askForBatch() {
-  if (step === "idle") step = proven ? "reading" : "proving";
+  if (steps.length > 0) return;
+  steps = [...startProvedRead(proof)];
+  hasRead = false;
+}
+
+/** The batch is sent once its last step passed. */
+function passStep() {
+  steps = steps.slice(1);
+  if (steps.length > 0) return;
+  finishProvedRead(proof);
+  if (!readWithAccess) sentWithoutAccess = true;
+}
+
+function prove() {
+  lastProof = granted ? "passed" : "failed";
+  if (granted) passStep();
+  else steps = [];
 }
 
 export function proveBefore() {
-  if (step !== "proving") return;
-  lastProof = granted ? "passed" : "failed";
-  step = granted ? "reading" : "idle";
+  if (steps[0] === "prove" && !hasRead) prove();
 }
 
 export function readBatch() {
-  if (step !== "reading") return;
+  if (steps[0] !== "read") return;
   if (lastProof !== "passed") readAfterFailedProof = true;
-  if (FAILED_PROOF_SERVES_NO_READ) proven = false;
   readWithAccess = granted;
-  step = "read";
+  hasRead = true;
+  passStep();
 }
 
 export function proveAfter() {
-  if (step !== "read") return;
-  const passed = granted || !PROVES_AFTER_READ;
-  lastProof = passed ? "passed" : "failed";
-  if (passed) {
-    proven = true;
-    if (!readWithAccess) sentWithoutAccess = true;
-  }
-  step = "idle";
+  if (steps[0] === "prove" && hasRead) prove();
 }
 
 export const onlySendsWhatWasReadWithAccess = () => !sentWithoutAccess;

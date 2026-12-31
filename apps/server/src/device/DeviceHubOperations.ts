@@ -16,6 +16,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
+import { simulatorsUnlisted } from "./deviceListing.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
 // expo-device-hub 0.26.1 spawns the emulator before its own 180 s adb wait; outlast it so its
@@ -343,15 +344,16 @@ export const makeDeviceHubOperations = (options: {
       }
     }
     // Checked after the direct simctl listing: when that worked, its simulators are the current ones.
-    const simulatorsUnlisted =
-      !devices.some((device) => device.platform === "ios") &&
-      (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
+    const iosUnlisted = simulatorsUnlisted(
+      devices.some((device) => device.platform === "ios"),
+      (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message)),
+    );
     return {
       devices,
       detail: details.join("\n") || undefined,
       iosDiscoveryIncomplete,
       androidDiscoveryIncomplete,
-      ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
+      ...(iosUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));
 

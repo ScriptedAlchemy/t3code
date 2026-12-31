@@ -13,6 +13,8 @@ import {
 import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useRef } from "react";
 
+import { orderStacks, rankOf, withoutHidden } from "./linkedItemsOrder";
+
 const issueId = (issue: ThreadIssueLink) => `issue:${threadIssueKeyOf(issue)}`;
 
 export function linkedItemsViewData({
@@ -53,28 +55,6 @@ export function linkedItemsViewData({
   return { items };
 }
 
-const rankOf = (ids: ReadonlyArray<string>) => {
-  const ranks = new Map<string, number>();
-  for (const id of ids) if (!ranks.has(id)) ranks.set(id, ranks.size);
-  return (id: string) => ranks.get(id) ?? ranks.size;
-};
-
-/** A stack moves as one group, to where its first layer was ordered. Its layers keep their order. */
-function orderLines(
-  lines: ReadonlyArray<PullRequestListLine>,
-  orderedIds: ReadonlyArray<string>,
-): ReadonlyArray<PullRequestListLine> {
-  const rank = rankOf(orderedIds);
-  const chainRanks = new Map<string, number>();
-  for (const line of lines) {
-    if (!chainRanks.has(line.chainKey))
-      chainRanks.set(line.chainKey, rank(threadPullRequestKeyOf(line.link)));
-  }
-  return lines.toSorted(
-    (left, right) => (chainRanks.get(left.chainKey) ?? 0) - (chainRanks.get(right.chainKey) ?? 0),
-  );
-}
-
 function arrangeLinkedItems(
   links: ReadonlyArray<ThreadPullRequestLink>,
   issues: ReadonlyArray<ThreadIssueLink>,
@@ -82,19 +62,19 @@ function arrangeLinkedItems(
 ) {
   const hidden = new Set(arrangement?.hiddenIds);
   const orderedIds = arrangement?.orderedIds;
-  const shownIssues =
-    hidden.size === 0 ? issues : issues.filter((issue) => !hidden.has(issueId(issue)));
+  const shownIssues = withoutHidden(issues, hidden, issueId);
   const rank = orderedIds && rankOf(orderedIds);
   return {
-    shownLinks:
-      hidden.size === 0 ? links : links.filter((link) => !hidden.has(threadPullRequestKeyOf(link))),
+    shownLinks: withoutHidden(links, hidden, threadPullRequestKeyOf),
     issues: rank
       ? shownIssues.toSorted((left, right) => rank(issueId(left)) - rank(issueId(right)))
       : shownIssues,
     /** The arrangement replaces the panel's own sort. */
     ordered: orderedIds !== undefined,
     orderLines: (lines: ReadonlyArray<PullRequestListLine>) =>
-      orderedIds ? orderLines(lines, orderedIds) : lines,
+      orderedIds
+        ? orderStacks(lines, orderedIds, (line) => threadPullRequestKeyOf(line.link))
+        : lines,
   };
 }
 

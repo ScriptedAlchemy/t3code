@@ -12,6 +12,11 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import {
+  agentPathFolder,
+  leftoverCommandTrees,
+  retiredCommandFiles,
+} from "./agentCommandsDecisions.ts";
 import { resolvePluginNodeProcess } from "./pluginNodeProcess.ts";
 
 /** T3 Code releases that built the `gh` launcher in named its folder here. */
@@ -89,7 +94,9 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
   const node = yield* resolvePluginNodeProcess();
   const root = path.join(input.stateDir, "agent-commands");
   // Only startup owns the whole tree. Agents can keep their PATH beyond this server's lifetime.
-  yield* fs.remove(root, { recursive: true, force: true }).pipe(Effect.ignore);
+  for (const leftover of leftoverCommandTrees(root)) {
+    yield* fs.remove(leftover, { recursive: true, force: true }).pipe(Effect.ignore);
+  }
   yield* fs.makeDirectory(root, { recursive: true, mode: 0o700 });
   const folder = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: "server-" });
   const active = new Set<InstalledCommands>();
@@ -141,10 +148,10 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
         // Register before rename so close waits even if publication is still in flight.
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
-            yield* remove(script);
-            if (owners.get(launcher) !== script) return;
-            owners.delete(launcher);
-            yield* remove(launcher);
+            for (const file of retiredCommandFiles(script, launcher, owners.get(launcher))) {
+              if (file === launcher) owners.delete(launcher);
+              yield* remove(file);
+            }
           }).pipe(changes.withPermit),
         );
         commits.push(
@@ -182,7 +189,7 @@ export const make = Effect.fn("AgentCommands.make")(function* (input: {
 
   return AgentCommands.of({
     prepareEnvironment: (environment) =>
-      withAgentCommandsFolder(environment, input.selected ? folder : undefined, platform),
+      withAgentCommandsFolder(environment, agentPathFolder(input.selected, folder), platform),
     ...(input.selected && {
       reviewShellCommand: (command) => {
         for (const { commands, isActive } of active) {

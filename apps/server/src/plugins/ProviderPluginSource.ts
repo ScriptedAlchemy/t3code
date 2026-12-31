@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 
+import { hasLaunchPin } from "./launchSelection.ts";
 import * as ServerConfig from "../config.ts";
 import {
   type AccountRequest,
@@ -64,9 +65,9 @@ export const layer = Layer.effect(
     if (pilot !== undefined) return yield* pilotSource(pilot);
     const { stateDir, providerActivation, packagedPluginDefaults, heldProviderPlugins } =
       yield* ServerConfig.ServerConfig;
-    const pointer =
-      providerActivation ??
-      (yield* readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => "unreadable" as const)));
+    const pointer = hasLaunchPin(providerActivation)
+      ? providerActivation
+      : yield* readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => "unreadable" as const));
     const installation = yield* readProviderInstallation(
       stateDir,
       pointer,

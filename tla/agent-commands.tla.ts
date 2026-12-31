@@ -1,21 +1,24 @@
-// A plugin can answer a program such as `gh` for the agents T3 starts. Provider environments are
-// built once, often before any plugin has started, and an agent keeps the one it began with. This
-// checks the protocol, not the server. Each switch is one rule; false is the gap it closes.
+// Agents keep the environment they started with, often from before any plugin ran. Decisions come
+// from agentCommandsDecisions.ts; servers, files and agents are modeled: the protocol is checked.
 
-// AgentCommands: the saved selection, not the running plugin, puts the folder on PATH.
-const PATH_FOLLOWS_SELECTION: boolean = true;
-// AgentCommands.make: scripts a crashed server left are removed before anything else starts.
-const CLEARS_LEFTOVERS: boolean = true;
-// AgentCommands.install: the scripts go when the plugin's scope closes.
-const REMOVES_ON_STOP: boolean = true;
+import {
+  agentPathFolder,
+  leftoverCommandTrees,
+  retiredCommandFiles,
+} from "../apps/server/src/plugins/agentCommandsDecisions.ts";
 
 let server: "down" | "starting" | "up" = "down";
 let selected = true;
 /** The selection the running server read. A saved change needs a restart. */
 let loaded = false;
 let running = false;
+/** The command's files in this server's folder. Each server makes a fresh folder. */
 let script = false;
-let agent: "none" | "plain" | "with-folder" = "none";
+let launcher = false;
+/** An agent can outlive its server, and then its PATH names that server's folder. */
+let agent: "none" | "plain" | "with-folder" | "earlier" = "none";
+/** Whether that earlier server's folder still has the command. */
+let leftover = false;
 let answered: "none" | "plugin" | "own" = "none";
 let pluginRanAtCall = false;
 
@@ -27,12 +30,18 @@ export function start() {
   if (server !== "down") return;
   server = "starting";
   loaded = selected;
-  if (CLEARS_LEFTOVERS) script = false;
+  if (agent === "with-folder") leftover = script && launcher;
+  if (agent !== "none") agent = "earlier";
+  script = false;
+  launcher = false;
+  for (const _tree of leftoverCommandTrees("agent-commands")) leftover = false;
 }
 
 export function startAgent() {
-  if (server === "down" || agent !== "none") return;
-  agent = (PATH_FOLLOWS_SELECTION ? loaded : running) ? "with-folder" : "plain";
+  if (server === "down" || (agent !== "none" && agent !== "earlier")) return;
+  agent = agentPathFolder(loaded, "server") === undefined ? "plain" : "with-folder";
+  leftover = false;
+  answered = "none";
 }
 
 /** Activation can fail, and then the server is up without the plugin. */
@@ -40,26 +49,33 @@ export function activate(works: boolean) {
   if (server !== "starting") return;
   server = "up";
   running = loaded && works;
-  if (running) script = true;
+  if (running) {
+    script = true;
+    launcher = true;
+  }
 }
 
 export function stopPlugin() {
   if (!running) return;
   running = false;
-  if (REMOVES_ON_STOP) script = false;
+  for (const file of retiredCommandFiles("script", "launcher", "script")) {
+    if (file === "script") script = false;
+    if (file === "launcher") launcher = false;
+  }
 }
 
+/** Nothing is cleaned up, and agents can live on. */
 export function crash() {
   if (server === "down") return;
   server = "down";
   running = false;
-  agent = "none";
   answered = "none";
 }
 
 export function callProgram() {
   if (server !== "up" || agent === "none") return;
-  answered = agent === "with-folder" && script ? "plugin" : "own";
+  const found = agent === "earlier" ? leftover : agent === "with-folder" && script && launcher;
+  answered = found ? "plugin" : "own";
   pluginRanAtCall = running;
 }
 
@@ -67,5 +83,7 @@ export function hangUp() {
   answered = "none";
 }
 
-export const runningPluginAnswersEveryAgent = () => !(answered === "own" && pluginRanAtCall);
+/** Agents this server started. An earlier server's agents keep its folder. */
+export const runningPluginAnswersEveryAgent = () =>
+  !(agent !== "earlier" && answered === "own" && pluginRanAtCall);
 export const stoppedPluginAnswersNobody = () => !(answered === "plugin" && !pluginRanAtCall);

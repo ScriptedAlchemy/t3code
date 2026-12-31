@@ -223,7 +223,9 @@ on:
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
       - packages/shared/src/nodeSqliteClient.ts
-      - scripts/tla.test.ts
+      - scripts/tla*.test.ts
+      - scripts/tlaModels.ts
+      - "**/*.tla.ts"
       - tla/**
       - scripts/package.json
       - scripts/tsconfig.json
@@ -301,7 +303,7 @@ jobs:
         run: pnpm -r --no-sort --workspace-concurrency 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-thread-context run build:federation
 
       - name: Check the repository models and their counterexamples
-        run: pnpm exec rs test run scripts/tla.test.ts
+        run: pnpm exec rs test run scripts/tla.test.ts scripts/tla-models-1.test.ts scripts/tla-models-2.test.ts scripts/tla-models-3.test.ts scripts/tla-models-4.test.ts
 
       - name: Verify provider context from two independent Node plugins
         run: |

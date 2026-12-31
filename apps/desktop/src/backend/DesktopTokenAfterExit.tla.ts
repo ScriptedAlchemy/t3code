@@ -1,11 +1,15 @@
-// Run: npx tla@0.0.22 <this file> -noTE. Turning off any rule set to `true` must break a property.
+// Run: npx tla@0.0.22 <this file> -noTE
 // A stranger may hold any token sent before a server's exit: a browser repeats a waiting request by
 // itself, and a shared home's pass can outlive the server. That token must be worthless afterwards.
-const REVOKES_AT_START: boolean = true;
-const SPARES_OTHER_SESSIONS: boolean = true;
-const TOKEN_PER_PROCESS: boolean = true;
-const RECHECKS_AFTER_LOGIN: boolean = true;
-const REVOKES_THE_OLD_SESSION: boolean = true;
+
+// Production: token reuse (bearerTokenRules.ts) and session revocation (desktopSessionRules.ts).
+// Modeled: server processes, the session store and the stranger. server.ts revokes in a Layer.tap of
+// the auth layer, so before any request can be answered.
+import {
+  endsAtServerStart,
+  replacesEarlierSessions,
+} from "../../../server/src/auth/desktopSessionRules.ts";
+import { canReuseOwnToken, serverKey, tokenAfterLogin } from "./bearerTokenRules.ts";
 
 type Run = 1 | 2 | 3; // a server process on this home; a token carries the number of its server
 let run: Run = 1;
@@ -24,28 +28,37 @@ let held2 = false;
 let handedOutDead = false;
 let oldStillWorked = false;
 
+const SHARED_HOME_SUBJECT = "desktop-shared-home";
 const revokeAll = () => {
   works1 = false;
   works2 = false;
 };
+const endsAtStart = (subject: string) =>
+  endsAtServerStart({ method: "bearer-access-token", subject }, SHARED_HOME_SUBJECT);
+const serverOf = (of: Run) => serverKey(of, 1);
+const sessionOf = (of: Run) => ({ token: `${of}`, server: serverOf(of), refreshAtMs: 1 });
 
 export function exit() {
   up = false;
 }
-// revokeDesktopSessions in the server's EnvironmentAuth.ts, before it answers any request.
+// revokeDesktopSessions, before the server answers any request.
 export function start(older: boolean) {
   if (up || run === 3) return;
   run = (run + 1) as Run;
   up = true;
   revokesAtStart = !older;
   if (older) return;
-  if (REVOKES_AT_START) revokeAll();
-  if (!SPARES_OTHER_SESSIONS) phoneWorks = false;
+  // A token may be of the app's own server or of a shared home.
+  if (endsAtStart("desktop-bootstrap") && endsAtStart(SHARED_HOME_SUBJECT)) {
+    revokeAll();
+  }
+  if (endsAtStart("one-time-token")) phoneWorks = false;
 }
-// The login in DesktopLocalEnvironmentAuth.ts, or logInToHomeOwner in DesktopBackendPool.ts.
+// readOwnToken's login.
 export function logIn() {
-  if (!up || loggingIn || cached === run || (!TOKEN_PER_PROCESS && cached !== 0)) return;
-  if (REVOKES_THE_OLD_SESSION) revokeAll();
+  if (!up || loggingIn) return;
+  if (cached !== 0 && canReuseOwnToken(sessionOf(cached), serverOf(run), 0)) return;
+  if (replacesEarlierSessions("desktop-bootstrap")) revokeAll();
   if (run === 1) works1 = true;
   if (run === 2) works2 = true;
   cached = run;
@@ -54,11 +67,12 @@ export function logIn() {
 // getBearerToken. A server can be replaced while it answers the login.
 export function handOut() {
   if (!up || cached === 0) return;
-  if (cached !== run && TOKEN_PER_PROCESS && (RECHECKS_AFTER_LOGIN || !loggingIn)) {
-    loggingIn = false;
-    return;
-  }
+  const session = sessionOf(cached);
+  const usable = loggingIn
+    ? tokenAfterLogin(session, serverOf(run)) !== undefined
+    : canReuseOwnToken(session, serverOf(run), 0);
   loggingIn = false;
+  if (!usable) return;
   handedOut = cached;
   if (cached !== run && revokesAtStart) handedOutDead = true;
   if ((held1 && works1 && run !== 1) || (held2 && works2 && run !== 2)) oldStillWorked = true;

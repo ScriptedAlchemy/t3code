@@ -29,6 +29,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import { m } from "../i18n/messages.ts";
 import { BACKEND_QUIT_STOP_TIMEOUT } from "./DesktopBackendManager.ts";
+import { afterOwnerLook } from "./ownServerRules.ts";
 
 // The fields of the server's `server-runtime.json` that identify the owner of a T3 home.
 const HomeOwnerRuntimeState = Schema.Struct({
@@ -113,17 +114,18 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
 
 const HOME_OWNER_PUBLISH_GRACE = Duration.seconds(20);
 
-/**
- * Like `readLiveHomeOwner`, for an owner that may still be starting: a server takes the lock first
- * and records itself only once it is ready.
- */
-export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(function* () {
-  while (true) {
-    const owner = yield* readLiveHomeOwner();
-    if (Option.isSome(owner)) return owner.value;
-    yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
-  }
-}, Effect.timeoutOption(HOME_OWNER_PUBLISH_GRACE));
+/** Like `readLiveHomeOwner`, for an owner that may still be starting. */
+export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(
+  function* () {
+    while (true) {
+      const next = afterOwnerLook(Option.getOrUndefined(yield* readLiveHomeOwner()));
+      if (next !== "look-again") return next;
+      yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+    }
+  },
+  Effect.timeoutOption(HOME_OWNER_PUBLISH_GRACE),
+  Effect.map(Option.flatMap(Option.fromNullishOr)),
+);
 
 const decodeSession = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ sessionId: AuthSessionId, token: Schema.String })),

@@ -1,19 +1,25 @@
 // Plugins around the linked items panel can hide its rows and choose their order, and each may fail
-// at any time. This checks how `Original` combines them, not the panel. Each switch is one rule in
-// uiViews.ts; false is the gap it closes.
-
-// ViewBoundary: a failed view falls back to the next one, which leaves out what it asked for.
-const FAILURE_DROPS_ARRANGEMENT: boolean = true;
-// ArrangedView: rows hidden by one view stay hidden, whatever the views inside it ask.
-const HIDDEN_ROWS_ADD_UP: boolean = true;
-// orderLines: a stack moves as one group.
-const KEEPS_STACKS_TOGETHER: boolean = true;
+// at any time. This checks how `Original` combines them, not the panel. The combining, hiding and
+// ordering are the production functions. The two views, what each asks, their failures and the rows
+// are modeled: a failed view's fallback renders `Original` without an arrangement.
+import {
+  orderStacks,
+  withoutHidden,
+} from "../apps/web/src/components/pullRequest/linkedItemsOrder.ts";
+import {
+  combineArrangements,
+  type UiViewArrangement,
+  viewOrFallback,
+} from "../packages/plugin-api/src/uiViewArrangement.ts";
 
 const VIEWS = ["outer", "inner"] as const;
 type View = (typeof VIEWS)[number];
 /** `bottom` and `top` are one stack. */
 const ROWS = ["bottom", "top", "other"] as const;
 type Row = (typeof ROWS)[number];
+
+const chainOf = (row: Row) => (row === "other" ? "other" : "stack");
+const idOf = (line: { id: Row }) => line.id;
 
 let failed: Record<View, boolean> = { outer: false, inner: false };
 let hides: Record<View, Row | "none"> = { outer: "none", inner: "none" };
@@ -29,19 +35,28 @@ export function fail(view: View) {
   failed[view] = true;
 }
 
-const heard = () => VIEWS.filter((view) => !failed[view] || !FAILURE_DROPS_ARRANGEMENT);
-
-function shown(): Row[] {
-  const views = heard();
-  const deciding = HIDDEN_ROWS_ADD_UP ? views : views.slice(-1);
-  const order = views.map((view) => first[view]).find((row) => row !== "none");
-  const rank = (row: Row) => {
-    if (order === undefined) return 0;
-    const same = KEEPS_STACKS_TOGETHER ? (row === "other") === (order === "other") : row === order;
-    return same ? 0 : 1;
+function asked(view: View): UiViewArrangement {
+  const hidden = hides[view];
+  const ordered = first[view];
+  return {
+    hiddenIds: hidden === "none" ? [] : [hidden],
+    ...(ordered !== "none" && { orderedIds: [ordered] }),
   };
-  const visible = ROWS.filter((row) => !deciding.some((view) => hides[view] === row));
-  return [...visible.filter((row) => rank(row) === 0), ...visible.filter((row) => rank(row) === 1)];
+}
+
+function shown(): ReadonlyArray<Row> {
+  let arrangement: UiViewArrangement | null = null;
+  for (const view of VIEWS) {
+    const heard = viewOrFallback<UiViewArrangement | null>(failed[view], asked(view), null);
+    if (heard !== null) arrangement = combineArrangements(arrangement, heard);
+  }
+  const lines = withoutHidden(
+    ROWS.map((id) => ({ id, chainKey: chainOf(id) })),
+    new Set(arrangement?.hiddenIds),
+    idOf,
+  );
+  const orderedIds = arrangement?.orderedIds;
+  return (orderedIds ? orderStacks(lines, orderedIds, idOf) : lines).map(idOf);
 }
 
 export const failedViewsChangeNothing = () =>

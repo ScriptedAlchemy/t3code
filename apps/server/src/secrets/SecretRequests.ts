@@ -34,6 +34,15 @@ import * as Semaphore from "effect/Semaphore";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
 import * as ApprovedSecretUse from "./ApprovedSecretUse.ts";
+import {
+  consumedValueMayBeHandedOut,
+  existingFileIsWithheld,
+  SECRET_REF_TTL_MS,
+  secretRefExpired,
+  sweepKeepsEntry,
+  sweepMayDropEntry,
+  sweepRemovesFileFirst,
+} from "./secretRefRules.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -41,7 +50,6 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 const SECRET_REF_PREFIX = "secret-ref:";
 const storeName = (ref: SecretRef) => `secret-request-${ref.slice(SECRET_REF_PREFIX.length)}`;
 const REF_PATTERN = /^secret-ref:[0-9a-f]{32}$/;
-const SECRET_REF_TTL_MS = 24 * 60 * 60 * 1000;
 const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 
@@ -505,7 +513,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(decoded) || decoded.value.projectId !== input.projectId) {
       return yield* new SecretRequestError({ reason: "ref_unavailable" });
     }
-    if ((yield* Clock.currentTimeMillis) - decoded.value.savedAt > SECRET_REF_TTL_MS) {
+    if (secretRefExpired(decoded.value.savedAt, yield* Clock.currentTimeMillis)) {
       yield* removeLogged(storeName(input.ref));
       return yield* new SecretRequestError({ reason: "ref_expired" });
     }
@@ -519,7 +527,7 @@ const make = Effect.gen(function* () {
     const value = yield* readRef(input);
     // One use: the value moves into whatever consumed it. If it cannot be
     // deleted, it is not handed out, so a ref is never used twice.
-    if (!(yield* removeLogged(storeName(input.ref)))) {
+    if (!consumedValueMayBeHandedOut(yield* removeLogged(storeName(input.ref)))) {
       return yield* new SecretRequestError({ reason: "consume_failed" });
     }
     return value;
@@ -569,21 +577,22 @@ const make = Effect.gen(function* () {
       // same clientRequestId gets the file the first call wrote and finishes that removal.
       const removeStored = removeLogged(storeName(ref)).pipe(
         Effect.flatMap((removed) =>
-          removed ? Effect.succeed(file) : new SecretRequestError({ reason: "consume_failed" }),
+          consumedValueMayBeHandedOut(removed)
+            ? Effect.succeed(file)
+            : new SecretRequestError({ reason: "consume_failed" }),
         ),
       );
       if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
-        // A legacy vault approval could leave a file and its marker after a crash.
-        // Never mistake that file for a retry of a one-use delivery.
+        // Never mistake a leftover approval file for a retry of a one-use delivery.
         const stored = yield* store
           .get(storeName(ref))
           .pipe(
             Effect.mapError((cause) => new SecretRequestError({ reason: "read_failed", cause })),
           );
-        if (
-          Option.isSome(stored) &&
-          Option.isNone(decodeStored(new TextDecoder().decode(stored.value)))
-        )
+        const holdsValue = Option.exists(stored, (bytes) =>
+          Option.isSome(decodeStored(new TextDecoder().decode(bytes))),
+        );
+        if (existingFileIsWithheld({ stored: Option.isSome(stored), holdsValue }))
           return yield* new SecretRequestError({ reason: "ref_unavailable" });
         return yield* removeStored;
       }
@@ -654,25 +663,34 @@ const make = Effect.gen(function* () {
       if (Option.isNone(stored)) continue;
       const raw = new TextDecoder().decode(stored.value);
       const decoded = decodeStored(raw);
-      if (Option.isSome(decoded) && now - decoded.value.savedAt <= SECRET_REF_TTL_MS) continue;
+      if (
+        Option.isSome(decoded) &&
+        sweepKeepsEntry({
+          kind: "value",
+          expired: secretRefExpired(decoded.value.savedAt, now),
+          starting,
+        })
+      )
+        continue;
       const approval = decodeApproval(raw);
       if (Option.isSome(approval)) {
-        if (!starting && now - approval.value.savedAt <= SECRET_REF_TTL_MS) continue;
+        const expired = secretRefExpired(approval.value.savedAt, now);
+        if (sweepKeepsEntry({ kind: "approval", expired, starting })) continue;
         yield* closeCard(approval.value)(starting ? "revoked" : "expired");
       }
-      // Older approvals can lack card IDs. Remove their files before dropping the marker
-      // so a crash or a failed removal cannot turn one into an ordinary file retry.
       if (
         filesDir !== undefined &&
-        Option.isNone(decoded) &&
-        Option.isNone(decodeDeliveredFile(raw))
+        sweepRemovesFileFirst({
+          holdsValue: Option.isSome(decoded),
+          deliveredEarlier: Option.isSome(decodeDeliveredFile(raw)),
+        })
       ) {
         const file = path.join(filesDir, name.slice("secret-request-".length));
         const fileRemoved = yield* fileSystem.remove(file, { force: true }).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         );
-        if (!fileRemoved) continue;
+        if (!sweepMayDropEntry(fileRemoved)) continue;
       }
       if (yield* removeLogged(name)) removed += 1;
     }

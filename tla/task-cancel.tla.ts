@@ -1,13 +1,12 @@
 // An agent cancels a delegated task while the task has two queued follow-ups, and a person may edit
 // either one at any time. A message a person edited is theirs: it stays queued, outside the task.
-// This checks the protocol, not the server. Each switch is one rule of it; false is a race it closes.
+// What the cancel removes and keeps, and whose message an edit makes it, are the server's own
+// functions. The queue, the person and the task's end are modeled.
+import { planCancelledFollowUps } from "../apps/server/src/orchestration-v2/cancelledTaskFollowUps.ts";
+import { withQueuedEditAuthor } from "../apps/server/src/orchestration-v2/queuedMessageAuthor.ts";
 
-// Orchestrator.cancelDelegatedTask: a message a person wrote or edited is not removed.
-const KEEPS_PERSONS_MESSAGES: boolean = true;
-// Same function: every kept message leaves the task, not only the newest.
-const DETACHES_EVERY_KEPT_MESSAGE: boolean = true;
-// Same function: the queued runs go in the cancel's own commit, before a person can edit them.
-const REMOVES_IN_COMMIT: boolean = true;
+const TASK = "task";
+const PARENT = "parent";
 
 let older: "agents" | "persons" | "removed" | "ran" = "agents";
 let newer: "agents" | "persons" | "removed" = "agents";
@@ -26,20 +25,56 @@ export function editNewer() {
   if (newer === "agents") newer = "persons";
 }
 
+function queuedRun(id: string) {
+  return { id, userMessageId: `message:${id}`, delegatedTaskId: TASK };
+}
+
+function queuedMessage(id: string, owner: string) {
+  const sent = {
+    id: `message:${id}`,
+    createdBy: "agent" as const,
+    creationSource: "mcp" as const,
+    senderThreadId: PARENT,
+  };
+  return owner === "persons"
+    ? withQueuedEditAuthor(sent as never, { createdBy: "user", creationSource: "web" })
+    : (sent as never);
+}
+
 export function cancelTask() {
   if (task !== "open") return;
-  if (!KEEPS_PERSONS_MESSAGES && (older === "persons" || newer === "persons"))
-    personsMessageLost = true;
-  if (older === "persons" && (DETACHES_EVERY_KEPT_MESSAGE || newer === "removed"))
-    olderInTask = false;
-  if (REMOVES_IN_COMMIT || newer === "persons") {
-    if (older === "agents") older = "removed";
-    if (newer === "agents") newer = "removed";
-    task = "cancelled";
-    return;
+  const pending = [];
+  const messages = [];
+  if (older === "agents" || older === "persons") {
+    pending.push(queuedRun("older"));
+    messages.push(queuedMessage("older", older));
   }
-  task = "ending";
-  removalPending = true;
+  if (newer === "agents" || newer === "persons") {
+    pending.push(queuedRun("newer"));
+    messages.push(queuedMessage("newer", newer));
+  }
+  const { removed, kept } = planCancelledFollowUps({
+    pending,
+    messages,
+    taskId: TASK,
+    childRunId: undefined,
+    parentThreadId: PARENT,
+    answersOpenTask: false,
+    isProviderNotification: () => false,
+  });
+  for (const run of removed) {
+    if (run.id === "older") {
+      if (older === "persons") personsMessageLost = true;
+      older = "removed";
+    } else {
+      if (newer === "persons") personsMessageLost = true;
+      newer = "removed";
+    }
+  }
+  for (const run of kept) if (run.id === "older") olderInTask = "delegatedTaskId" in run;
+  // An agent's message the commit left queued still has to be removed, after a person could edit it.
+  removalPending = older === "agents" || newer === "agents";
+  task = newer === "agents" ? "ending" : "cancelled";
 }
 
 export function removeQueued() {

@@ -1,7 +1,14 @@
-// Run: npx tla@0.0.22 <this file> -noTE. It has too many states for the checker that reads tla/.
-// Turning off any rule set to `true` must break a property.
-// Two apps with separate T3 homes, where 127.0.0.1 and 0.0.0.0 can share a port (macOS, Windows).
-// App a is local-only; b's mode is chosen.
+// Two apps with separate homes, where 127.0.0.1 and 0.0.0.0 can share a port; a is local-only.
+// Production: claiming and reporting a port (server's desktopPortDecisions.ts) and what the desktop
+// does next (portInUseRules.ts). Modeled: listeners, the free-port scan, the policy and crashes.
+
+import {
+  claimPort,
+  keepsOtherAddress,
+  otherAddressFor,
+  reportsBusyPort,
+} from "../../../server/src/desktopPortDecisions.ts";
+import { planPortInUse, portSearchStart } from "./portInUseRules.ts";
 
 type App = "a" | "b";
 type Port = 1 | 2 | 3 | 4 | 5;
@@ -15,14 +22,6 @@ type State =
   | "ready"
   | "refused"
   | "told";
-const MOVES: boolean = true; // false = main: start again on the same port
-const HOLDS_BOTH: boolean = true;
-const KEEPS_CONFIGURED: boolean = true;
-const NETWORK_KEEPS_LOCAL: boolean = true;
-const DIFFERENT_STEPS: boolean = true;
-const TELLS: boolean = true;
-const POLICY_REPORTS_PORT: boolean = true; // false = a policy refusal, retried on the same port
-const POLICY_LISTENS_LOCALLY: boolean = true;
 const LIMIT = 2; // the code allows 5; two is enough for two apps
 
 let state: { a: State; b: State } = { a: "off", b: "off" };
@@ -43,17 +42,24 @@ let crashed = false;
 const other = (id: App): App => (id === "a" ? "b" : "a");
 const serves = (id: App) => state[id] === "bound" || state[id] === "open" || state[id] === "ready";
 const local = (id: App) => id === "a" || !bIsNetwork;
+// The address an app holds beside the one it binds, while it claims and binds its port.
+const otherAddress = (id: App) =>
+  claimPort(!policy, true) === "hold-other-address" ? otherAddressFor(local(id), true) : undefined;
+const localOther = (id: App) => otherAddress(id) === "127.0.0.1";
+const keepsHeld = (id: App) => {
+  const other = otherAddress(id);
+  return other !== undefined && keepsOtherAddress(other);
+};
 // Does the other app hold this address (local or network) on port p, by serving or by holding?
 const held = (id: App, wantLocal: boolean, p: Port) => {
   const o = other(id);
   if (port[o] !== p) return false;
   return (
     (serves(o) && local(o) === wantLocal) ||
-    (HOLDS_BOTH &&
-      !policy &&
-      (state[o] === "held" || state[o] === "failing" || state[o] === "bound") &&
-      local(o) !== wantLocal) ||
-    (NETWORK_KEEPS_LOCAL && serves(o) && !local(o) && wantLocal)
+    ((state[o] === "held" || state[o] === "failing" || state[o] === "bound") &&
+      otherAddress(o) !== undefined &&
+      localOther(o) === wantLocal) ||
+    (wantLocal && serves(o) && keepsHeld(o))
   );
 };
 const busy = (id: App, p: Port) => held(id, true, p) || held(id, false, p);
@@ -81,14 +87,19 @@ export function scan(id: App) {
 // holdOtherAddress; under a policy refuseAnsweredPort, then closeTailscaleServeTo.
 export function hold(id: App) {
   if (state[id] !== "chosen") return;
-  if (policy) {
-    if (!POLICY_LISTENS_LOCALLY) listenedWide = true;
-    if (!busy(id, port[id])) state[id] = "held";
-    else if (POLICY_REPORTS_PORT) state[id] = "refused";
-    else stuck = true;
+  const claim = claimPort(!policy, true);
+  const taken = busy(id, port[id]);
+  if (claim === "hold-other-address") {
+    const other = otherAddressFor(local(id), true);
+    if (policy && other === "0.0.0.0") listenedWide = true;
+    if (other !== undefined && held(id, other === "127.0.0.1", port[id])) state[id] = "refused";
+    else state[id] = "held";
     return;
   }
-  state[id] = HOLDS_BOTH && held(id, !local(id), port[id]) ? "refused" : "held";
+  if (!taken) state[id] = "held";
+  // closeTailscaleServeTo finds the port busy too, should refuseAnsweredPort let it through.
+  else if (claim === "refuse-if-answered" || reportsBusyPort(true)) state[id] = "refused";
+  else stuck = true;
 }
 // The HTTP server listens; EADDRINUSE only for the same address.
 export function bind(id: App) {
@@ -110,34 +121,30 @@ export function becomeReady(id: App) {
 }
 // answerOn keeps 127.0.0.1 for a server on 0.0.0.0. Other programs need not hold both addresses.
 export function strangerTakesLocalAddress() {
-  if (state.b === "ready" && bIsNetwork && !NETWORK_KEEPS_LOCAL) strangerAnswers = true;
+  if (state.b === "ready" && bIsNetwork && !keepsHeld("b")) strangerAnswers = true;
 }
 // handlePrimaryPortInUse in DesktopBackendPool.ts.
 export function react(id: App) {
   if (state[id] !== "refused") return;
-  if (configured[id] && KEEPS_CONFIGURED) {
-    if (TELLS) state[id] = "told";
-    else stuck = true;
-    return;
-  }
-  if (!MOVES) {
+  const plan = planPortInUse(configured[id], moves[id], LIMIT);
+  if (plan === "configured") {
+    state[id] = "told";
+  } else if (plan === "out-of-ports") {
+    if (!crashed) toldWithFreePorts = true;
+    state[id] = "told";
+  } else if (plan === "move") {
+    if (configured[id]) changedConfigured = true;
+    const bindHost = local(id) ? "127.0.0.1" : "0.0.0.0";
+    let next = portSearchStart(port[id], bindHost) as Port;
+    if (next < 5 && busy(id, next)) next = (next + 1) as Port;
+    port[id] = next > 5 ? 5 : next;
+    moves[id] = (moves[id] + 1) as 0 | 1 | 2;
+    state[id] = "chosen";
+  } else {
+    // Started again on the same port, with nothing said.
     stuck = true;
     state[id] = "chosen";
-    return;
   }
-  if (moves[id] === LIMIT) {
-    if (!crashed) toldWithFreePorts = true;
-    if (TELLS) state[id] = "told";
-    else stuck = true;
-    return;
-  }
-  if (configured[id]) changedConfigured = true;
-  const step = DIFFERENT_STEPS && id === "b" && bIsNetwork ? 2 : 1;
-  let next = (port[id] + step) as Port;
-  if (next < 5 && busy(id, next)) next = (next + 1) as Port;
-  port[id] = next > 5 ? 5 : next;
-  moves[id] = (moves[id] + 1) as 0 | 1 | 2;
-  state[id] = "chosen";
 }
 // The app keeps trying in the background after telling the user.
 export function tryAgain(id: App) {

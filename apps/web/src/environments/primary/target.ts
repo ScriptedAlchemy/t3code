@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { msg } from "gt-react";
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
+import { keepsRequestAddress } from "./keepsRequestAddress.ts";
 
 const PrimaryEnvironmentTargetSource = Schema.Literals([
   "configured",
@@ -305,10 +306,9 @@ export function atCurrentPrimaryAddress(requestUrl: string): string {
   if (!primaryTarget) throw new PrimaryEnvironmentDisabledError();
   const url = new URL(requestUrl);
   const current = new URL(primaryTarget.target.httpBaseUrl);
-  if (
-    url.origin === current.origin ||
-    url.origin === new URL(resolveHttpRequestBaseUrl(primaryTarget), window.location.href).origin
-  ) {
+  const resolvedOrigin = () =>
+    new URL(resolveHttpRequestBaseUrl(primaryTarget), window.location.href).origin;
+  if (keepsRequestAddress(url.origin, current.origin, resolvedOrigin)) {
     return requestUrl;
   }
   return new URL(`${url.pathname}${url.search}`, current).toString();

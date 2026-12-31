@@ -1,47 +1,53 @@
-// Stop reaches every run of a thread, and the user then retries one whose workspace preparation
-// ended. Run `a` prepares a workspace. Run `b` is a later message, whose queued policy child work
-// Stop's cleanup ends only later. This checks the protocol, not the server. Each switch is one rule
-// of it; false is a race the rule closes.
-
-// EventSink "prepared-run.retry": Retry lifts the thread's Stop limit from the run it reuses.
-const RETRY_LIFTS_LIMIT: boolean = true;
-// ThreadPolicyContinuationStore.reopenRun: the limit stays when it covers a later run that started.
-const RETRY_SPARES_LATER_RUNS: boolean = true;
-// Same function: when the limit stays, the retried run alone is exempt from it.
-const RETRY_EXEMPTS_RUN: boolean = true;
-// ThreadPolicyContinuationStore.cancelThread: the next Stop removes every exemption.
-const STOP_CLEARS_EXEMPTION: boolean = true;
-// Orchestrator.dispatchPreparedRunRetry: Retry cancels the Stop marker of the run it reuses.
-const RETRY_CANCELS_MARKER: boolean = true;
-// Orchestrator.preparedRunState: only an ended preparation can be retried.
-const RETRY_NEEDS_ENDED_RUN: boolean = true;
-// ThreadPolicyContinuationStore.cancelThread: Stop covers every run so far, not only the live one.
-const STOP_RAISES_LIMIT: boolean = true;
+// Stop reaches every run of a thread, then the user retries run `a`, whose workspace preparation
+// ended; later run `b` has queued policy work. Stop's target, the policy fence and Retry's rules are
+// the server's functions. The runs, queued work, markers and restarts are modeled.
+import {
+  liveStopTarget,
+  preparedRunAccepts,
+  retryCancelsItem,
+  retryReopensRun,
+} from "../apps/server/src/orchestration-v2/stopDecisions.ts";
+import {
+  policyFenceStops,
+  reopenPolicyFence,
+  stopPolicyFence,
+} from "../apps/server/src/plugins/threadPolicyStopFence.ts";
 
 let a: "preparing" | "running" | "ended" | "finished" | "retriedLive" = "preparing";
 let b: "none" | "running" | "completed" | "interrupted" = "none";
 let workOfB: "none" | "queued" | "started" | "startedAfterStop" | "stopped" = "none";
 // Policy work run `a` queued, which it may still start after it finishes.
 let workOfA: "none" | "queued" | "started" | "startedAfterStop" | "stopped" = "none";
-// Runs up to this ordinal may not do policy work, except the exempt one.
-let limit: 0 | 1 | 2 = 0;
-let exempt: 0 | 1 = 0;
+// The thread's policy Stop. Run `a` has ordinal 1 and `b` ordinal 2.
+let fence: { stoppedRunOrdinal: number; exemptRunOrdinals: ReadonlyArray<number> } = {
+  stoppedRunOrdinal: 0,
+  exemptRunOrdinals: [],
+};
 let markedA = false;
 // Stop reached the run, and the user has not retried it since.
 let stoppedA = false;
 // The same for `b`, and whether Stop also marked it.
 let stopOfB: "none" | "reached" | "marked" = "none";
 
+function statusOfA(): "preparing" | "running" | "interrupted" | "completed" {
+  if (a === "preparing" || a === "running") return a;
+  return a === "ended" ? "interrupted" : "completed";
+}
+
 export function stopThread() {
   // Stop marks the live run, or else the last one that ran.
-  const marksA = a === "preparing" || a === "running" || b === "none";
+  const runs: Array<{ id: "a" | "b"; status: ReturnType<typeof statusOfA> }> = [
+    { id: "a", status: statusOfA() },
+  ];
+  if (b !== "none") runs.push({ id: "b", status: b });
+  const live = liveStopTarget(runs);
+  const marksA = live === undefined ? b === "none" : live.id === "a";
   if (marksA) markedA = true;
   else stopOfB = "marked";
   if (b !== "none" && stopOfB === "none") stopOfB = "reached";
   if (a === "preparing") a = "ended";
   stoppedA = true;
-  if (STOP_RAISES_LIMIT) limit = b === "none" ? 1 : 2;
-  if (STOP_CLEARS_EXEMPTION) exempt = 0;
+  fence = stopPolicyFence(fence, b === "none" ? 1 : 2);
 }
 
 export function deliverInterrupt() {
@@ -66,17 +72,18 @@ export function startPreparedRun() {
 }
 
 export function retryPreparation() {
-  if (b === "running" || a === "finished") return;
+  // Another active run blocks a Retry.
+  if (b === "running" || !preparedRunAccepts("prepared-run.retry", statusOfA())) return;
   if (a !== "ended") {
-    if (!RETRY_NEEDS_ENDED_RUN) a = "retriedLive";
+    a = "retriedLive";
     return;
   }
   a = "preparing";
   stoppedA = false;
-  if (RETRY_CANCELS_MARKER) markedA = false;
-  if (!RETRY_LIFTS_LIMIT) return;
-  if (!(RETRY_SPARES_LATER_RUNS && limit === 2)) limit = 0;
-  else if (RETRY_EXEMPTS_RUN) exempt = 1;
+  if (retryCancelsItem({ type: "run_interrupt_request" }, undefined)) markedA = false;
+  // `b` starts as soon as it is sent.
+  if (retryReopensRun("prepared-run.retry", "preparing"))
+    fence = reopenPolicyFence(fence, 1, b === "none" ? [] : [2]);
 }
 
 export function sendLaterMessage() {
@@ -89,26 +96,25 @@ export function completeRun() {
   if (b === "running") b = "completed";
 }
 
-// ProjectionStore.assertThreadPolicyWork: the marker and the limit, then the run's status. Every
-// reader of the limit honors the exemption, which only the retried run `a` can hold.
+// ProjectionStore.assertThreadPolicyWork: the marker and the fence, then the run's status.
 export function delegate() {
-  if (stopOfB === "marked" || limit === 2) return;
+  if (stopOfB === "marked" || policyFenceStops(fence, 2)) return;
   if (b === "running" && workOfB === "none") workOfB = "queued";
 }
 
 export function startWork() {
-  if (stopOfB === "marked" || limit === 2) return;
+  if (stopOfB === "marked" || policyFenceStops(fence, 2)) return;
   if (workOfB !== "queued" || b === "interrupted") return;
   workOfB = stopOfB === "none" ? "started" : "startedAfterStop";
 }
 
 export function delegateFromA() {
-  if (markedA || (limit !== 0 && exempt !== 1)) return;
+  if (markedA || policyFenceStops(fence, 1)) return;
   if (a === "running" && workOfA === "none") workOfA = "queued";
 }
 
 export function startWorkOfA() {
-  if (markedA || (limit !== 0 && exempt !== 1) || workOfA !== "queued") return;
+  if (markedA || policyFenceStops(fence, 1) || workOfA !== "queued") return;
   workOfA = stoppedA ? "startedAfterStop" : "started";
 }
 
@@ -121,5 +127,5 @@ export function onlyAnEndedPreparationIsRetried() {
 }
 
 export function retriedRunCanDelegate() {
-  return a !== "running" || stoppedA || (!markedA && !(limit !== 0 && exempt !== 1));
+  return a !== "running" || stoppedA || (!markedA && !policyFenceStops(fence, 1));
 }

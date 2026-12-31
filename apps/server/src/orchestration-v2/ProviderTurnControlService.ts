@@ -49,7 +49,7 @@ import { isNativeMaintenanceCommand, parseNativeGoalCommand } from "./CommandPol
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as EventSink from "./EventSink.ts";
-import { isPendingSteer } from "./unconfirmedSteer.ts";
+import { isPendingSteer, steerFailureSignal } from "./steerDeliveryDecisions.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -999,17 +999,16 @@ export const layer: Layer.Layer<
                 const unsent = ProviderAdapter.providerInputWasNotSent(cause);
                 // Child results and other wakes are offered until read, so those may repeat.
                 if (userSteer) {
-                  if (unsent) yield* updateSteer({ signal: "refused" });
-                  else {
-                    // A transport can still deliver a read event after an unclassified error.
-                    // Leave the offer claimed until that receipt or the run's end. Never retry it.
-                    if (
+                  // A transport can still deliver a read event after an unclassified error.
+                  // Leave the offer claimed until that receipt or the run's end. Never retry it.
+                  const signal = steerFailureSignal({
+                    unsent,
+                    deliveryUnknown:
                       Predicate.isTagged(cause, "ProviderAdapterSteerRunError") &&
-                      cause.deliveryUnknown === true
-                    )
-                      yield* updateSteer({ signal: "unknown" });
-                    return;
-                  }
+                      cause.deliveryUnknown === true,
+                  });
+                  if (signal !== undefined) yield* updateSteer({ signal });
+                  if (!unsent) return;
                 }
                 if (refused)
                   return yield* new ProviderTurnControlError({

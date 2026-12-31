@@ -1,14 +1,13 @@
-// One plugin's page on a phone: taps, confirmations and a second client that changes the same
-// plugin. See usePlugins in apps/mobile and apps/mobile-nitro (features/settings/plugins.ts).
+// One plugin's page on a phone, with a second client changing the same plugin. Imports the rules
+// usePlugins (both apps), serverEnvironment.changePlugins and environment queries call. Modeled
+// here: server, other client, user, and the buttons that wait while a change is in flight.
 
-// `run` starts nothing while a change is in flight, also when an open question is answered.
-const GUARD_WHEN_STARTING: boolean = true;
-// A refused change re-reads the list: another client may have changed the plugin first.
-const REFUSAL_REREADS: boolean = true;
-// A finished change settles only after the list has its answer.
-const SUCCESS_REREADS: boolean = true;
-// The list is read again on a new connection, so a lost answer does not leave it stale.
-const RECONNECT_REREADS: boolean = true;
+import {
+  changeRereadsCatalog,
+  maySendPluginChange,
+  rereadsAfterFailedChange,
+} from "../packages/client-runtime/src/pluginCatalog/changeRules.ts";
+import { sameQueryConnection } from "../packages/client-runtime/src/state/queryConnection.ts";
 
 type Plugin = "absent" | "disabled" | "enabled";
 type Action = "none" | "install" | "enable" | "disable" | "uninstall";
@@ -16,6 +15,10 @@ type Action = "none" | "install" | "enable" | "disable" | "uninstall";
 let server: Plugin = "disabled";
 let shown: Plugin = "disabled";
 let connected = true;
+// The session of the connection, and the one the list's query last read.
+let session = 1;
+let readSession = 1;
+let readPhase = "connected";
 let inFlight = false;
 // A question that stays open, and the request the page waits for.
 let question: Action = "none";
@@ -37,7 +40,7 @@ const offered = (action: Action) =>
         : action === "uninstall" && shown !== "absent";
 
 const start = (action: Action) => {
-  if (inFlight && GUARD_WHEN_STARTING) return;
+  if (!maySendPluginChange(inFlight ? "change" : null)) return;
   if (request !== "none") overlapped = true;
   inFlight = true;
   request = action;
@@ -82,12 +85,25 @@ export function serverHandles() {
 
 export function settle() {
   if (!connected || handled === "no") return;
-  if (handled === "done" ? SUCCESS_REREADS : REFUSAL_REREADS) reread();
+  const rereads =
+    handled === "done"
+      ? changeRereadsCatalog(request)
+      : rereadsAfterFailedChange(true, () => false);
+  if (rereads) reread();
   request = "none";
   handled = "no";
   inFlight = false;
   if (shown !== server) unconfirmed = true;
 }
+
+// The list's query reads the connection, and runs again when it is not the one it last read.
+const readConnection = () => {
+  const phase = connected ? "connected" : "offline";
+  const same = sameQueryConnection({ phase: readPhase }, readSession, { phase }, session);
+  readPhase = phase;
+  readSession = session;
+  if (!same && connected) reread();
+};
 
 // The answer is lost: the change may or may not have happened.
 export function disconnect() {
@@ -98,10 +114,13 @@ export function disconnect() {
   inFlight = false;
 }
 
+// The query may not see the drop before the new session is up.
 export function reconnect() {
   if (connected) return;
   connected = true;
-  if (RECONNECT_REREADS) reread();
+  // A new session. Two ids are enough, because only the one last read is compared.
+  session = 3 - readSession;
+  readConnection();
 }
 
 export function otherClient(next: Plugin) {

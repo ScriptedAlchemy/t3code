@@ -264,11 +264,12 @@ const stores = Layer.mergeAll(
 const check = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v5/09abe5eb5a02/";
-  const pin = "09abe5eb5a02ada93eade085baf19e08d75316f136f794cb5419cb3030f601e7";
+  // t3-plugins publishes only a companion's two newest builds, so these move with each release.
+  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v6/00fb0d2d5ebb/";
+  const pin = "00fb0d2d5ebbd9573c0b5372e9e2ed8aa9fbf4ac2ae54b387057a263d87bce2c";
   const priorDist =
-    "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v4/51bb302f3d37/";
-  const priorPin = "51bb302f3d37a8938d275debf83e7f93551c0f6362e60ae9460874d198c84dae";
+    "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v5/09abe5eb5a02/";
+  const priorPin = "09abe5eb5a02ada93eade085baf19e08d75316f136f794cb5419cb3030f601e7";
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
     const unsupported = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
@@ -310,7 +311,7 @@ const check = Effect.gen(function* () {
   yield* fs.copyFile(path.join(store, "locks", priorPin + ".json"), manifest);
   yield* installer.enable(previous, priorPin);
   const prior = yield* readFeatureInstallation(root);
-  NodeAssert.equal(prior?.selection.plugins[0]?.release.releaseId, "peekaboo-v4");
+  NodeAssert.equal(prior?.selection.plugins[0]?.release.releaseId, "peekaboo-v5");
   const accessFile = path.join(root, PEEKABOO_ACCESS_FILE);
   const savedGrant = yield* encodeGrant({
     id: "prior",
@@ -893,7 +894,7 @@ const check = Effect.gen(function* () {
     });
     NodeAssert.deepEqual(
       saved(yield* PeekabooAccess.manageCompanions({ action: "rollback" }, companions)),
-      companion("peekaboo-v4", priorPin),
+      companion("peekaboo-v5", priorPin),
     );
     // Without publisher records, rollback cannot establish continuity of trust.
     NodeAssert.equal(access.current(), undefined);

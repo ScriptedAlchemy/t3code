@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES } from "../provider/CodexDeveloperInstructions.ts";
+import { duringCall } from "./codexSessionDecisions.ts";
 
 /** Fails with the error's tag. It stops working when the call it was passed to ends. */
 type CodexRequest = (method: string, params: unknown) => Effect.Effect<unknown, string>;
@@ -120,9 +121,12 @@ export const make = Effect.gen(function* () {
             ...input,
             request: (method, params) =>
               Effect.suspend(() =>
-                open
-                  ? client.raw.request(method, params).pipe(Effect.mapError((error) => error._tag))
-                  : Effect.fail("CodexSessionCallEnded"),
+                duringCall<Effect.Effect<unknown, string>>(
+                  open,
+                  () =>
+                    client.raw.request(method, params).pipe(Effect.mapError((error) => error._tag)),
+                  () => Effect.fail("CodexSessionCallEnded"),
+                ),
               ),
           }).pipe(
             Effect.timeout(CALL_TIMEOUT),
