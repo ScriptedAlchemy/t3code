@@ -1007,6 +1007,49 @@ describe("a project folder that only holds repositories", () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   );
 
+  it.live("pages through every linked checkout once at any limit", () =>
+    Effect.gen(function* () {
+      const { checkouts, query, tmp, git } = yield* folder();
+      const root = checkouts.sibling!;
+      const names = ["one", "three", "two"];
+      yield* git(root, "commit", "--allow-empty", "-m", "start");
+      for (const name of names) {
+        yield* git(root, "worktree", "add", "-b", name, (yield* Path.Path).join(tmp, name));
+      }
+      const page = (limit?: number, offset?: number) =>
+        query({
+          query: {
+            operation: "worktrees",
+            ...(limit !== undefined && { limit }),
+            ...(offset !== undefined && { offset }),
+          },
+        });
+      for (const [limit, sizes] of [
+        [1, [1, 1, 1]],
+        [2, [2, 1]],
+        [3, [3]],
+        [200, [3]],
+        [undefined, [3]],
+      ] as const) {
+        const pages: Array<Array<string>> = [];
+        let offset: number | undefined;
+        do {
+          const { worktrees, nextOffset } = JSON.parse(yield* page(limit, offset));
+          pages.push(worktrees.map(({ name }: { name: string }) => name));
+          offset = nextOffset ?? undefined;
+        } while (offset !== undefined && pages.length <= names.length);
+        expect(
+          pages.map((rows) => rows.length),
+          `limit ${limit}`,
+        ).toEqual(sizes);
+        expect(pages.flat().toSorted(), `limit ${limit}`).toEqual(names);
+      }
+      for (const limit of [0, 201]) {
+        expect((yield* Effect.exit(page(limit)))._tag, `limit ${limit}`).toBe("Failure");
+      }
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  );
+
   it.live.each([
     ["project", undefined],
     ["thread", threadId],
