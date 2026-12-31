@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions } from "@react-navigation/native";
 import {
-  pluginScreenEntries,
-  type PluginScreenEntry,
+  pluginSidebarEntries,
+  type PluginSidebarScope,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -23,7 +23,7 @@ const projectPluginEntries = Atom.family(
     readonly selectedEnvironmentId: EnvironmentId | null;
   }) =>
     Atom.make((get) => {
-      const entries = new Map<string, PluginScreenEntry & { subtitle: string }>();
+      const scopes: PluginSidebarScope[] = [];
       for (const environment of get(workspaceConnections.environmentsAtom)) {
         const { environmentId, environmentLabel } = environment;
         if (
@@ -36,20 +36,14 @@ const projectPluginEntries = Atom.family(
           (project) => project.environmentId === environmentId && isPickableProjectMember(project),
         ) ?? [null];
         if (members.length === 0) continue;
-        const config = get(serverEnvironment.configValueAtom(environmentId));
-        for (const member of members) {
-          const projectId = member && !member.isScratch ? member.id : null;
-          const label = members.length > 1 ? member?.workspaceRoot : member?.title;
-          const screens = pluginScreenEntries(config, "sidebar", { environmentId, projectId });
-          for (const entry of screens) {
-            const subtitle = entry.target.projectId
-              ? `${environmentLabel} · ${label}`
-              : environmentLabel;
-            entries.set(entry.id, { ...entry, subtitle });
-          }
-        }
+        scopes.push({
+          environmentId,
+          environmentLabel,
+          config: get(serverEnvironment.configValueAtom(environmentId)),
+          members: members.map((member) => (member && !member.isScratch ? member : null)),
+        });
       }
-      return Array.from(entries.values());
+      return pluginSidebarEntries(scopes);
     }).pipe(Atom.withEquality(Equal.equals)),
 );
 

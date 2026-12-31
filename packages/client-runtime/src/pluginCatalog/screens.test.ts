@@ -33,6 +33,7 @@ import {
   pluginScreenModelOptions,
   pluginScreenReading,
   pluginScreenRecordKey,
+  pluginSidebarEntries,
   pluginSurfaceUsesProjects,
   pluginThreadMenuEntries,
   submittedScreenParameters,
@@ -263,6 +264,52 @@ describe("plugin screen entries", () => {
     expect(otherAll).toEqual(all);
     expect(otherHere!.target.projectId).toBe(other);
     expect(otherHere!.id).not.toBe(here!.id);
+  });
+
+  it("lists the same sidebar screens on every mobile client for a scope", () => {
+    const checkout = { id: projectId, title: "App", workspaceRoot: "/src/app" };
+    const second = { id: ProjectId.make("second"), title: "App", workspaceRoot: "/src/app-2" };
+    const other = EnvironmentId.make("laptop");
+    const laptop = { environment: { environmentId: other }, featurePlugins: [placed] };
+    const listed = (scopes: Parameters<typeof pluginSidebarEntries>[0]) =>
+      pluginSidebarEntries(scopes).map(({ title, subtitle, target }) => [
+        title,
+        subtitle,
+        target.environmentId,
+        target.projectId ?? null,
+      ]);
+    const remote = { environmentId, environmentLabel: "Remote", config };
+    const away = { environmentId: other, environmentLabel: "Laptop", config: laptop };
+
+    // A whole environment offers only its environment screens.
+    expect(listed([{ ...remote, members: [null] }])).toEqual([
+      ["Search", "Remote", environmentId, null],
+    ]);
+    // One member per environment is named by title, even when the project spans environments.
+    expect(
+      listed([
+        { ...remote, members: [checkout] },
+        { ...away, members: [checkout] },
+      ]),
+    ).toEqual([
+      ["Search", "Remote", environmentId, null],
+      ["Notes", "Remote · App", environmentId, projectId],
+      ["Search", "Laptop", other, null],
+      ["Notes", "Laptop · App", other, projectId],
+    ]);
+    // Several members on one environment share its environment screen and are named by folder.
+    expect(listed([{ ...remote, members: [checkout, second] }])).toEqual([
+      ["Search", "Remote", environmentId, null],
+      ["Notes", "Remote · /src/app", environmentId, projectId],
+      ["Notes", "Remote · /src/app-2", environmentId, second.id],
+    ]);
+    // A scratch member offers no project screens but still counts toward naming by folder.
+    expect(listed([{ ...remote, members: [null, checkout] }])).toEqual([
+      ["Search", "Remote", environmentId, null],
+      ["Notes", "Remote · /src/app", environmentId, projectId],
+    ]);
+    // A config for another environment offers nothing there.
+    expect(listed([{ ...remote, config: laptop, members: [checkout] }])).toEqual([]);
   });
 
   it("rejects stale destinations when a plugin leaves, restarts or changes what it offers", () => {
