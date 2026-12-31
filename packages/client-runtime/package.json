@@ -371,6 +371,8 @@
     "./pluginRuntime/workspacePanel": "./src/pluginRuntime/workspacePanel.ts",
     "./pluginRuntime/workspacePanelFiles": "./src/pluginRuntime/workspacePanelFiles.ts",
     "./pluginRuntime/workspacePanelMedia": "./src/pluginRuntime/workspacePanelMedia.ts",
+    "./pluginRuntime/workspacePanelActivity": "./src/pluginRuntime/workspacePanelActivity.ts",
+    "./pluginRuntime/workspacePanelFrames": "./src/pluginRuntime/workspacePanelFrames.ts",
     "./externalHistory": "./src/externalHistory/index.ts",
     "./projectCode": "./src/projectCode/index.ts",
     "./provider-plugins": "./src/providerPlugins.ts",

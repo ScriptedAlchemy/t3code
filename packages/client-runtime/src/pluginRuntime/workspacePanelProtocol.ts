@@ -121,6 +121,8 @@ export const WorkspacePanelMount = Schema.Struct({
   activity: ActivitySnapshotSchema,
   /** Whether this connection may read the project's files, as web's panel checks before showing one. */
   canReadFiles: Schema.Boolean,
+  /** Set when the host relays preview and device frames and this session may read screens. */
+  screens: Schema.optionalKey(Schema.Literal(true)),
   /**
    * Present when the host can add context to the panel's thread composer: the largest attachment
    * it accepts, so the page refuses a larger one at once, as web's panel answers synchronously.

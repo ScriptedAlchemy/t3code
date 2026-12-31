@@ -750,6 +750,14 @@ export const PluginRuntimeMethods = {
     surfaces: ["workspace.panel"],
     params: Schema.Struct({ resource: WorkspaceResourceSchema }),
   },
+  /**
+   * A preview's or device's frames as the host relays them. Frames arrive as `feed`; the response
+   * ends the watch. The page gets images only, never the stream's address, access or controls.
+   */
+  "workspace.watchFrames": {
+    surfaces: ["workspace.panel"],
+    params: Schema.Struct({ resource: WorkspaceResourceSchema }),
+  },
   /** Adds an observation the panel captured to its thread's composer draft. */
   "workspace.attachObservation": {
     surfaces: ["workspace.panel"],
@@ -812,14 +820,22 @@ export const PluginRuntimeMethods = {
 >;
 export type PluginRuntimeMethod = keyof typeof PluginRuntimeMethods;
 /** Methods that stream frames to the page before their response. */
-export type PluginRuntimeFeedMethod = "feature.watch" | "feature.watchProjectCollection";
+export type PluginRuntimeFeedMethod =
+  | "feature.watch"
+  | "feature.watchProjectCollection"
+  | "workspace.watchFrames";
 export const isPluginRuntimeFeedMethod = (
   method: PluginRuntimeMethod,
 ): method is PluginRuntimeFeedMethod =>
-  method === "feature.watch" || method === "feature.watchProjectCollection";
+  method === "feature.watch" ||
+  method === "feature.watchProjectCollection" ||
+  method === "workspace.watchFrames";
 /** Methods whose calls the host authorizes as a feature caller. */
 export const isPluginRuntimeFeatureMethod = (method: PluginRuntimeMethod) =>
-  method === "feature.invoke" || method === "feature.command" || isPluginRuntimeFeedMethod(method);
+  method === "feature.invoke" ||
+  method === "feature.command" ||
+  method === "feature.watch" ||
+  method === "feature.watchProjectCollection";
 /** Methods that edit the host's composer; only a command mount with a composer may call them. */
 export type PluginRuntimeComposerMethod = Extract<PluginRuntimeMethod, `composer.${string}`>;
 export const isPluginRuntimeComposerMethod = (

@@ -4,10 +4,14 @@ import {
 } from "@t3tools/client-runtime/pluginRuntime/workspacePanelMedia";
 import { useEffect, useState } from "react";
 import { createVerifiedRevisionStore } from "@t3tools/client-runtime/pluginRuntime/workspacePanel";
+import { fetch as expoFetch } from "expo/fetch";
+import { createWorkspaceActivityReader } from "@t3tools/client-runtime/pluginRuntime/workspacePanelActivity";
 import { createWorkspaceFileReader } from "@t3tools/client-runtime/pluginRuntime/workspacePanelFiles";
+import { createWorkspaceFramesBinding } from "@t3tools/client-runtime/pluginRuntime/workspacePanelFrames";
 import { createWorkspacePanelStore } from "@t3tools/client-runtime/pluginRuntime/workspacePanels";
 import { createWorkspaceActivityAtoms } from "@t3tools/client-runtime/state/workspace-activity";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopedThreadKey as previewThreadKey } from "@t3tools/client-runtime/environment";
 import * as SecureStore from "expo-secure-store";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -18,6 +22,11 @@ import {
 } from "../../lib/composerImages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { deviceEnvironment, deviceHubAccessAtom } from "../../state/device";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { previewStreamAccessAtom, serverBrowserTabsAtom } from "../../state/preview";
+import { serverEnvironment } from "../../state/server";
+import { environmentSession } from "../../state/session";
 import { environmentThreadDetails } from "../../state/threads";
 import {
   appendComposerDraftAttachments,
@@ -107,3 +116,25 @@ export function useWorkspacePanelMedia(identity: string | null): WorkspacePanelM
   useEffect(() => () => holder.dispose(), [holder]);
   return holder.for(identity);
 }
+
+/** Reads a recorded change or a command's output for a panel's viewer, as the timeline reads it. */
+export const readWorkspaceActivity = createWorkspaceActivityReader({
+  registry: appAtomRegistry,
+  turnItem: orchestrationEnvironment.turnItem,
+});
+
+/** Relays a panel's preview and device frames from streams this client opens with its own access. */
+export const workspaceFrames = createWorkspaceFramesBinding({
+  registry: appAtomRegistry,
+  previewAccess: (environmentId) => previewStreamAccessAtom(EnvironmentId.make(environmentId)),
+  deviceAccess: (environmentId, viewer) =>
+    deviceHubAccessAtom(EnvironmentId.make(environmentId))(viewer),
+  fetch: expoFetch as never,
+  session: (environmentId) =>
+    environmentSession.sessionStateAtom(EnvironmentId.make(environmentId)),
+  config: (environmentId) => serverEnvironment.configValueAtom(EnvironmentId.make(environmentId)),
+  previewTabs: (environmentId, threadId) =>
+    serverBrowserTabsAtom(previewThreadKey({ environmentId, threadId } as never)),
+  deviceState: (environmentId) =>
+    deviceEnvironment.state({ environmentId: EnvironmentId.make(environmentId), input: {} }),
+});

@@ -18,6 +18,16 @@ import {
   type WorkspaceOpenResult,
   type WorkspaceResourceText,
 } from "./workspacePanelProtocol.ts";
+import type { WorkspaceActivityFailure, WorkspaceActivityRead } from "./workspacePanelActivity.ts";
+import {
+  relayWorkspaceFrames,
+  type WorkspaceFrameOpen,
+  type WorkspaceFrameResource,
+} from "./workspacePanelFrames.ts";
+
+/** Screens one panel may watch at once; each holds one frame in flight. */
+export const WORKSPACE_FRAME_MAX_WATCHES = 4;
+const frameWatches = new WeakMap<WorkspacePanelMount, number>();
 
 const decodeMount = Schema.decodeUnknownSync(WorkspacePanelMount, { onExcessProperty: "error" });
 
@@ -45,6 +55,8 @@ export function workspacePanelMount(input: {
   readonly activity: ActivitySnapshot;
   readonly canReadFiles: boolean;
   readonly attach: { readonly maxBytes: number } | null;
+  /** True when this client relays preview and device frames and the session may read screens. */
+  readonly screens?: boolean;
   readonly feature?: FeatureBridgeContext;
 }): WorkspacePanelMount | null {
   try {
@@ -56,6 +68,7 @@ export function workspacePanelMount(input: {
       activity: input.activity,
       canReadFiles: input.canReadFiles,
       attach: input.attach,
+      ...(input.screens === true ? { screens: true } : {}),
       ...(input.feature ? { feature: input.feature } : {}),
     });
   } catch {
@@ -488,6 +501,21 @@ export function workspacePanelHandlers(input: {
     readonly label: string;
     readonly capturedAt: string;
   }) => boolean | Promise<boolean>;
+
+  /** Reads a recorded change or a command's output for the panel's viewer. */
+  readonly readActivity?: (
+    resource: Extract<WorkspaceResource, { kind: "diff" | "command" }>,
+    signal: AbortSignal,
+  ) => Promise<WorkspaceActivityRead | WorkspaceActivityFailure>;
+  /**
+   * Relays preview and device frames: `open` starts a trusted stream, and `permitted` says whether
+   * the resource may still be shown, checked before every frame and on every `watch` notice.
+   */
+  readonly frames?: {
+    readonly open: WorkspaceFrameOpen;
+    readonly permitted: (resource: WorkspaceFrameResource) => boolean;
+    readonly watch?: (resource: WorkspaceFrameResource, recheck: () => void) => () => void;
+  };
   readonly feature?: PluginRuntimeHandlers["feature.invoke"];
 }): PluginRuntimeHandlers {
   /** Attaches an image the host holds, after checking the panel's current grants again. */
@@ -577,10 +605,17 @@ export function workspacePanelHandlers(input: {
     "workspace.readResource": async (
       { resource }: PluginRuntimeParams<"workspace.readResource">,
       signal,
-    ): Promise<WorkspaceResourceText | { readonly ok: false; readonly code: string }> => {
+    ): Promise<
+      WorkspaceResourceText | WorkspaceActivityRead | { readonly ok: false; readonly code: string }
+    > => {
       const access = input.access();
       if (!workspacePanelOwnsResource(input.mount, access, resource))
         return { ok: false, code: "forbidden" };
+      if (resource.kind === "diff" || resource.kind === "command") {
+        if (!input.readActivity) return { ok: false, code: "unavailable" };
+        const read = await input.readActivity(resource, signal);
+        return signal.aborted ? { ok: false, code: "cancelled" } : read;
+      }
       if (resource.kind !== "file") return { ok: false, code: "unavailable" };
       if (!access.canReadFiles) return { ok: false, code: "forbidden" };
       if (!isWorkspaceCheckoutPath(resource.path)) return { ok: false, code: "unavailable" };
@@ -660,6 +695,40 @@ export function workspacePanelHandlers(input: {
           : refused("unavailable");
       } catch {
         return { status: "failed" };
+      }
+    },
+    "workspace.watchFrames": async ({ resource }, signal, feed) => {
+      const frames = input.frames;
+      if (resource.kind !== "preview" && resource.kind !== "device")
+        return { ok: false, code: "unavailable" };
+      const allowed = () =>
+        workspacePanelOwnsResource(input.mount, input.access(), resource) &&
+        frames !== undefined &&
+        frames.permitted(resource);
+      if (!workspacePanelOwnsResource(input.mount, input.access(), resource))
+        return { ok: false, code: "forbidden" };
+      if (frames === undefined) return { ok: false, code: "unavailable" };
+      // Clients rebuild handlers each render; the mount is the same for the page's whole life.
+      const watching = frameWatches.get(input.mount) ?? 0;
+      if (watching >= WORKSPACE_FRAME_MAX_WATCHES) return { ok: false, code: "busy" };
+      frameWatches.set(input.mount, watching + 1);
+      try {
+        return await relayWorkspaceFrames({
+          resource,
+          signal,
+          feed,
+          open: frames.open,
+          permitted: allowed,
+          ...(frames.watch
+            ? { watch: (recheck: () => void) => frames.watch!(resource, recheck) }
+            : {}),
+          // A capture of a relayed image attaches these bytes by reference, not by upload.
+          ...(input.media
+            ? { put: (frame) => input.media!.frames.put({ resource, ...frame }) }
+            : {}),
+        });
+      } finally {
+        frameWatches.set(input.mount, (frameWatches.get(input.mount) ?? 1) - 1);
       }
     },
     ...(input.feature ? { "feature.invoke": input.feature } : {}),

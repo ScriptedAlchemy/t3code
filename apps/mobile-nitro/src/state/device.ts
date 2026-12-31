@@ -52,7 +52,7 @@ export function useThreadDevicePreviewCount(input: {
 
 // Hub tickets are single use, so each viewer resolves its own access: a new viewer
 // (a reload, a device switch, a return to the screen) never reuses a spent ticket.
-const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+export const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.family((_viewer: string) =>
     connectionAtomRuntime
       .atom((get) => {

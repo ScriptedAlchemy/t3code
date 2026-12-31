@@ -11,6 +11,8 @@ import {
   workspaceObservationAttachment,
   type WorkspaceImageMimeType,
 } from "@t3tools/client-runtime/pluginRuntime/workspacePanel";
+import { WorkspaceActivityRead } from "@t3tools/client-runtime/pluginRuntime/workspacePanelActivity";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { FeatureClientProvider } from "@t3tools/plugin-api/feature-client";
 import {
   createActivityController,
@@ -38,17 +40,22 @@ import {
   WorkspaceActionButton,
 } from "../components/plugins/workspacePanelParts";
 import {
+  CommandSnapshot,
   ResourceNotice,
+  WorkspaceDiffContent,
+  WorkspaceFrameView,
   WorkspaceResourceFrame,
   WorkspaceSourceSnapshot,
 } from "../components/plugins/WorkspaceResourceView";
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
+import { type FrameResource, relayedFrameSource } from "./relayedFrames";
 
 type Bridge = Pick<PluginRuntimeClient, "request" | "onActivity">;
 
 const decodeOpen = Schema.decodeUnknownOption(WorkspaceOpenResult);
 const decodeText = Schema.decodeUnknownOption(WorkspaceResourceText);
+const decodeActivity = Schema.decodeUnknownOption(WorkspaceActivityRead);
 
 /** The kinds the native client opens in its own screens; the rest stay in the panel's viewer. */
 const opensNatively = new Set<WorkspaceResource["kind"]>(["thread", "pull-request", "url", "file"]);
@@ -180,7 +187,8 @@ export function WorkspacePanelRuntime(props: {
     // The native client attaches captured context to the panel's thread composer when it can.
     canCapture: mount.attach !== null,
     canReadFiles: mount.canReadFiles,
-    canReadScreens: false,
+    // The native client relays preview and device frames; the page never opens a stream itself.
+    canReadScreens: mount.screens === true,
     captures,
     resourceAllowed,
   };
@@ -323,7 +331,15 @@ function RuntimeResourceView(props: WorkspaceResourceViewProps) {
     // A viewer can draw other plugins' file views, which must not see this panel's scope.
     <PluginHostProvider surface={null}>
       <WorkspaceResourceFrame {...props}>
-        <RuntimeResource key={workspaceResourceKey(props.resource)} {...props} />
+        {props.resource.kind === "preview" || props.resource.kind === "device" ? (
+          <RelayedFrames
+            key={workspaceResourceKey(props.resource)}
+            {...props}
+            resource={props.resource}
+          />
+        ) : (
+          <RuntimeResource key={workspaceResourceKey(props.resource)} {...props} />
+        )}
       </WorkspaceResourceFrame>
     </PluginHostProvider>
   );
@@ -332,42 +348,103 @@ function RuntimeResourceView(props: WorkspaceResourceViewProps) {
 type Read =
   | { readonly status: "loading" }
   | { readonly status: "unavailable" }
+  | { readonly status: "too-large" }
   | {
       readonly status: "read";
       readonly name: string;
       readonly text: string;
       readonly truncated: boolean;
-    };
+    }
+  | { readonly status: "change"; readonly change: WorkspaceActivityRead & { kind: "diff" } }
+  | { readonly status: "command"; readonly text: string; readonly truncated: boolean };
+
+/** The kinds whose content the native client reads for the page's viewer. */
+const readsContent = new Set<WorkspaceResource["kind"]>(["file", "diff", "command"]);
+
+function readOf(answer: unknown): Read | null {
+  const text = decodeText(answer);
+  if (text._tag === "Some") return { status: "read", ...text.value };
+  const activity = decodeActivity(answer);
+  if (activity._tag === "Some") {
+    const read = activity.value;
+    return read.kind === "diff"
+      ? { status: "change", change: read }
+      : {
+          status: "command",
+          text: `${read.input}\n\n${read.output}`,
+          truncated: read.truncated,
+        };
+  }
+  return isTooLarge(answer) ? { status: "too-large" } : null;
+}
+
+const isTooLarge = (answer: unknown) =>
+  typeof answer === "object" && answer !== null && "code" in answer && answer.code === "too-large";
 
 function RuntimeResource(props: WorkspaceResourceViewProps) {
   const gt = useGT();
   const bridge = use(RuntimeBridgeContext);
   const { resource } = props;
   const [read, setRead] = useState<Read>(
-    resource.kind === "file" && bridge ? { status: "loading" } : { status: "unavailable" },
+    readsContent.has(resource.kind) && bridge ? { status: "loading" } : { status: "unavailable" },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the file through the native client; the viewer holds it while paused
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the resource through the native client; the viewer holds it while paused
   useEffect(() => {
-    if (resource.kind !== "file" || !bridge) return;
+    if (!readsContent.has(resource.kind) || !bridge) return;
     const controller = new AbortController();
     void bridge
       .request("workspace.readResource", { resource }, controller.signal)
       .then((answer) => {
         if (controller.signal.aborted) return;
-        const text = decodeText(answer);
+        const next = readOf(answer);
         setRead(
-          text._tag === "Some"
-            ? { status: "read", ...text.value }
-            : (current) => (current.status === "read" ? current : { status: "unavailable" }),
+          (current) => next ?? (current.status === "loading" ? { status: "unavailable" } : current),
         );
       });
     return () => controller.abort();
   }, [bridge, resource]);
-  if (read.status === "loading") return <ResourceNotice>{gt`Loading file…`}</ResourceNotice>;
+  if (read.status === "loading")
+    return (
+      <ResourceNotice>
+        {resource.kind === "file" ? gt`Loading file…` : <T>Loading activity…</T>}
+      </ResourceNotice>
+    );
+  if (read.status === "too-large")
+    return (
+      <ResourceNotice>
+        <T>This recorded change is too large to show here.</T>
+      </ResourceNotice>
+    );
+  if (read.status === "change")
+    return (
+      // Web's own change renderer, over the fields of the item the native client read.
+      <WorkspaceDiffContent
+        {...props}
+        cwd={undefined}
+        pending={false}
+        item={{ ...read.change.change, type: "file_change" } as OrchestrationV2TurnItem}
+      />
+    );
+  if (read.status === "command")
+    return (
+      <CommandSnapshot
+        {...props}
+        label={gt`Command output`}
+        text={read.text}
+        truncated={read.truncated}
+        notice={<T>Command output unavailable</T>}
+      />
+    );
   if (read.status === "unavailable")
     return (
       <ResourceNotice>
-        <T>Open this activity to see it on this device.</T>
+        {resource.kind === "diff" ? (
+          <T>This recorded change is unavailable.</T>
+        ) : resource.kind === "command" ? (
+          <T>Command output unavailable</T>
+        ) : (
+          <T>Open this activity to see it on this device.</T>
+        )}
       </ResourceNotice>
     );
   return (
@@ -376,6 +453,30 @@ function RuntimeResource(props: WorkspaceResourceViewProps) {
       name={read.name}
       label={gt`Workspace file snapshot: ${{ path: read.name }}`}
       snapshot={{ text: read.text, truncated: read.truncated }}
+    />
+  );
+}
+
+function RelayedFrames(props: WorkspaceResourceViewProps & { readonly resource: FrameResource }) {
+  const gt = useGT();
+  const bridge = use(RuntimeBridgeContext);
+  const { resource } = props;
+  if (!bridge)
+    return (
+      <ResourceNotice>
+        <T>This screen is unavailable. Open its existing session to continue.</T>
+      </ResourceNotice>
+    );
+  return (
+    <WorkspaceFrameView
+      {...props}
+      label={
+        resource.kind === "device"
+          ? gt`Device frame: ${{ name: resource.name }}`
+          : gt`Browser frame: ${{ url: resource.tabId }}`
+      }
+      sourceKey={workspaceResourceKey(resource)}
+      source={relayedFrameSource(bridge, resource)}
     />
   );
 }

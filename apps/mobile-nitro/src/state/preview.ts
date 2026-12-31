@@ -155,7 +155,7 @@ const sameServerBrowserTabs = (previous: ServerBrowserTabs, next: ServerBrowserT
 
 // A list or event that leaves the thread's server tabs as they were notifies no one, so the
 // thread screen does not re-render each time it reads the list again.
-const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
+export const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
   Atom.make((get): ServerBrowserTabs => {
     const tabs = get(threadPreviewTabsAtom(threadKey));
     return {
@@ -225,7 +225,7 @@ const previewStreamNotBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(0).pipe(Atom.withLabel(`nitro-preview-stream-retry:${environmentId}`)),
 );
 
-const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+export const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime
     .atom((get) => {
       const prepared = Option.getOrNull(

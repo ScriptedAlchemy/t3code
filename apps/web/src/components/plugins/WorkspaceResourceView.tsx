@@ -316,7 +316,7 @@ function workspaceDiffTarget(
   };
 }
 
-function WorkspaceDiffContent({
+export function WorkspaceDiffContent({
   item,
   pending,
   ...props
@@ -419,7 +419,7 @@ function StreamingCommandResource(
   );
 }
 
-function CommandSnapshot(
+export function CommandSnapshot(
   props: WorkspaceResourceViewProps & {
     readonly label: string;
     readonly text: string | null;

@@ -41,6 +41,8 @@ import {
   attachWorkspaceImage,
   verifiedRevisions,
   useWorkspacePanelMedia,
+  readWorkspaceActivity,
+  workspaceFrames,
   workspaceActivityAtom,
   workspaceFiles,
   workspacePanelStore,
@@ -101,6 +103,7 @@ export function WorkspacePanelsScreen() {
         scope,
         canReadFiles,
         attach,
+        canRead,
         bridge.context ?? null,
       ])
     : null;
@@ -118,6 +121,8 @@ export function WorkspacePanelsScreen() {
             activity: activity.snapshot,
             canReadFiles,
             attach,
+            // Frames are relayed from this client's own streams; the page never opens one.
+            screens: canRead,
             ...(bridge.context ? { feature: bridge.context } : {}),
           })
         : null,
@@ -296,6 +301,11 @@ export function WorkspacePanelsScreen() {
                       }),
                   }
                 : {}),
+              readActivity: readWorkspaceActivity,
+              frames: workspaceFrames(environmentId, {
+                pluginId: active.pluginId,
+                releaseId: active.releaseId,
+              }),
             }),
           }}
         />
