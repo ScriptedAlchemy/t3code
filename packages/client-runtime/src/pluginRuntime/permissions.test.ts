@@ -6,11 +6,13 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 
+import { answerFeatureInvoke, type FeatureBridgeContext } from "./featureBridge.ts";
 import { createPluginRuntimeHost, type PluginRuntimeHandlers } from "./host.ts";
 import type {
   PluginRuntimeInbound,
   PluginRuntimeOperation,
   PullRequestCodeViewMount,
+  ViewMount,
 } from "./protocol.ts";
 import {
   pullRequestCodeViewHandlers,
@@ -433,5 +435,120 @@ describe("project code read permission", () => {
         permitted: () => true,
       }),
     ).toEqual({ ok: false, code: "unavailable" });
+  });
+});
+
+describe("view mount permissions", () => {
+  const owner = { environmentId: "env", projectId: "p", threadId: "t" };
+  const identity = { pluginId: "t3/linked-items", releaseId: "r1", hostApiVersion: "1" };
+  const context = (overrides: Partial<FeatureBridgeContext> = {}): FeatureBridgeContext => ({
+    owner,
+    config: {
+      environment: { environmentId: "env" },
+      featurePlugins: [
+        {
+          ...identity,
+          available: true,
+          generation: "g1",
+          operations: [{ localId: "graph", version: "1", scope: "thread", access: "read" }],
+        },
+      ] as unknown as FeatureBridgeContext["config"]["featurePlugins"],
+    },
+    canRead: true,
+    canReadFiles: false,
+    canOperate: false,
+    ...overrides,
+  });
+  const viewMount = (feature?: FeatureBridgeContext): ViewMount => ({
+    surface: "view",
+    view: "thread.linked-items",
+    scope: owner,
+    data: { items: [] },
+    admitted: [{ pluginId: identity.pluginId, releaseId: identity.releaseId }],
+    ...(feature ? { feature } : {}),
+  });
+  const invoke = (scope: unknown) => ({
+    identity,
+    operation: { localId: "graph", version: "1", scope: "thread", access: "read" },
+    input: null,
+    scope,
+  });
+  const drive = (mounted: ViewMount, current: () => FeatureBridgeContext | null) => {
+    const reads: unknown[] = [];
+    const sent: PluginRuntimeInbound[] = [];
+    const host = createPluginRuntimeHost({
+      mount: mounted,
+      theme: "light",
+      locale: "en",
+      handlers: () => ({
+        "feature.invoke": (params, signal) =>
+          answerFeatureInvoke(current(), params, signal, async (input, generation) => {
+            reads.push([input.scope, generation]);
+            return { ok: true, value: "answer" };
+          }),
+        "pullRequest.readRevisionFile": async () => ({ status: "ok", revision: null, text: "x" }),
+      }),
+      send: (message) => sent.push(message),
+      onState: () => {},
+    });
+    const request = (id: number, method: string, params: unknown) =>
+      host.receive(JSON.stringify({ _tag: "request", id, method, params }));
+    const answers = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      // Answers arrive as each request settles; compare them in request order.
+      return sent
+        .flatMap((message) => (message._tag === "response" ? [message] : []))
+        .sort((left, right) => left.id - right.id)
+        .map(({ result }) => result);
+    };
+    return { request, answers, reads };
+  };
+
+  it("refuses another surface's methods and every read when the view carries no feature scope", async () => {
+    const page = drive(viewMount(), () => context());
+    page.request(0, "pullRequest.readRevisionFile", { path: "a" });
+    page.request(1, "feature.invoke", invoke({ ...owner }));
+    expect(await page.answers()).toEqual([
+      { ok: false, code: "forbidden" },
+      { ok: false, code: "forbidden" },
+    ]);
+    expect(page.reads).toEqual([]);
+  });
+
+  it("reads only in the owner's thread and refuses another thread or project", async () => {
+    const page = drive(viewMount(context()), () => context());
+    page.request(0, "feature.invoke", invoke({ ...owner }));
+    page.request(1, "feature.invoke", invoke({ ...owner, threadId: "other" }));
+    page.request(2, "feature.invoke", invoke({ ...owner, projectId: "q" }));
+    expect(await page.answers()).toEqual([
+      { ok: true, value: "answer" },
+      { ok: false, code: "invalid-scope", retryable: false },
+      { ok: false, code: "invalid-scope", retryable: false },
+    ]);
+    expect(page.reads).toEqual([[{ ...owner }, "g1"]]);
+  });
+
+  it("checks each read against the host's current grant and release, not the one it mounted with", async () => {
+    let current: FeatureBridgeContext | null = context();
+    const page = drive(viewMount(context()), () => current);
+    current = context({ canRead: false });
+    page.request(0, "feature.invoke", invoke({ ...owner }));
+    current = context({
+      config: {
+        environment: { environmentId: "env" },
+        featurePlugins: [
+          { ...identity, releaseId: "r2", available: true, generation: "g2", operations: [] },
+        ] as unknown as FeatureBridgeContext["config"]["featurePlugins"],
+      },
+    });
+    page.request(1, "feature.invoke", invoke({ ...owner }));
+    current = null;
+    page.request(2, "feature.invoke", invoke({ ...owner }));
+    expect(await page.answers()).toEqual([
+      { ok: false, code: "forbidden", retryable: false },
+      { ok: false, code: "incompatible", retryable: false },
+      { ok: false, code: "cancelled", retryable: false },
+    ]);
+    expect(page.reads).toEqual([]);
   });
 });
