@@ -121,6 +121,23 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        'mount.surface === "navigation.page" || mount.surface === "workspace.panel";',
+        'mount.surface === "navigation.page";',
+      ],
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        ': mount.surface === "view" || mount.surface === "settings.page";',
+        ': mount.surface !== "search.source";',
+      ],
+    ],
+    property: "noCallToAnotherPlugin",
+    steps: ["openAsWorkspacePanel", "pageCallsAnotherPlugin"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
         "return null;",
         "return true;",
       ],

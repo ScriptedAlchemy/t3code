@@ -28,6 +28,7 @@ import { useThreadListNow } from "./use-thread-list-now";
 import { useCodeIndexAction } from "../files/useCodeIndexAction";
 import { useThreadPluginActions } from "./useThreadPluginActions";
 import { usePluginSearchAction } from "../plugins/usePluginSearchAction";
+import { useWorkspacePanelsAction } from "../plugins/useWorkspacePanelsAction";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -74,6 +75,11 @@ export function ThreadHeader(props: {
     projectId: props.projectId,
   });
   const pluginSearch = usePluginSearchAction(
+    environmentId,
+    props.projectId,
+    props.draft ? undefined : props.thread?.id,
+  );
+  const workspacePanels = useWorkspacePanelsAction(
     environmentId,
     props.projectId,
     props.draft ? undefined : props.thread?.id,
@@ -187,6 +193,7 @@ export function ThreadHeader(props: {
   if (indexAction) moreItems.push(indexAction);
   moreItems.push(...pluginActions);
   if (pluginSearch) moreItems.push(pluginSearch);
+  if (workspacePanels) moreItems.push(workspacePanels);
   if (moreItems.length) menus.push({ title: gt`More actions`, icon: "ellipsis", items: moreItems });
 
   const bar = (

@@ -922,6 +922,8 @@ async function importPastedText(
     readonly text: string;
     /** A queued message being edited keeps its attachments outside the draft. */
     readonly existingAttachmentNames?: ReadonlyArray<string>;
+    /** A generated file's own name, such as a workspace panel's context; else `pasted-text.txt`. */
+    readonly name?: string;
   },
   readTarget: () => ImportTarget<typeof input> | null,
   addition: AttachmentAddition,
@@ -937,10 +939,12 @@ async function importPastedText(
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  const name = nextPastedTextFileName([
-    ...(input.existingAttachmentNames ?? []),
-    ...existing.map((attachment) => attachment.name),
-  ]);
+  const name =
+    input.name ??
+    nextPastedTextFileName([
+      ...(input.existingAttachmentNames ?? []),
+      ...existing.map((attachment) => attachment.name),
+    ]);
   const sizeBytes = new TextEncoder().encode(input.text).byteLength;
   const limit = clampFileAttachmentUploadBytes(maxUploadBytes);
   if (sizeBytes > limit) {

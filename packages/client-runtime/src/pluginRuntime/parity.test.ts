@@ -121,6 +121,7 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   "browser.toolbar": probe({ kind: "browser.toolbar" }),
   "browser.menu": probe({ kind: "browser.menu" }),
   "browser.panel": probe({ kind: "browser.panel" }),
+  "workspace.panel": probe({ kind: "workspace.panel", title: "Probe" }),
 };
 
 const listed = (contribution: Record<string, unknown>, enabled = true) =>

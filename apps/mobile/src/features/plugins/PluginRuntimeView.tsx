@@ -24,6 +24,7 @@ import {
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
   type SearchResults,
+  type WorkspacePanelMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -87,6 +88,8 @@ export function PluginRuntimeView(props: {
   readonly query?: string;
   /** A search mount's results, with the query they answer. */
   readonly onSearchResults?: (results: SearchResults, query: string) => void;
+  /** A workspace panel's current activity; sent whenever the work it shows changes. */
+  readonly activity?: WorkspacePanelMount["activity"];
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -189,6 +192,17 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (composerJson !== null) host.current?.updateComposer(JSON.parse(composerJson));
   }, [composerJson]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel shows the project's work as it changes; the page keeps its own state
+  useEffect(() => {
+    if (props.activity !== undefined) host.current?.activity(props.activity);
+  }, [props.activity]);
+  const connectionValue = Option.getOrNull(connection);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a panel's calls answered by an earlier connection end with it; the page stays mounted
+  useEffect(() => {
+    if (props.mount.surface !== "workspace.panel" || connectionValue === null) return;
+    return () => host.current?.cancelRequests();
+  }, [connectionValue, props.mount.surface]);
+
   const viewJson = props.viewData === undefined ? null : JSON.stringify(props.viewData);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page holds its own copy of the host view's rows
   useEffect(() => {

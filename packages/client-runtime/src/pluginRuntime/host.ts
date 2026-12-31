@@ -1,3 +1,4 @@
+import type { ActivitySnapshot } from "@t3tools/plugin-api/activity";
 import * as Schema from "effect/Schema";
 
 import { filePreviewQuoteRange, type FilePreviewQuoteRange } from "./filePreviewQuote.ts";
@@ -214,6 +215,25 @@ export function createPluginRuntimeHost(input: {
       mount.surface === "file.preview"
     )
       return false;
+    if (mount.surface === "workspace.panel") {
+      // A panel opens, reads, attaches or reveals only what is in its own environment; its
+      // handlers check its threads and grants.
+      // Later image parts name only their transfer, which the first part's checks admitted.
+      if (method === "workspace.imagePart") {
+        const { header } = params as PluginRuntimeParams<"workspace.imagePart">;
+        return (
+          header === undefined ||
+          header.observation.resource.environmentId === mount.scope.environmentId
+        );
+      }
+      const named =
+        method === "workspace.attachObservation"
+          ? (params as PluginRuntimeParams<"workspace.attachObservation">).observation.resource
+          : method === "workspace.openSource"
+            ? (params as PluginRuntimeParams<"workspace.openSource">).location
+            : (params as PluginRuntimeParams<"workspace.openResource">).resource;
+      return named.environmentId === mount.scope.environmentId;
+    }
     if (method === "feature.read") {
       const { operation } = params as PluginRuntimeParams<"feature.read">;
       return (
@@ -405,6 +425,14 @@ export function createPluginRuntimeHost(input: {
       send({ _tag: "update", data });
     },
     /**
+     * The connection that answered the page's calls changed: cancel what it was asked. The page stays
+     * mounted and keeps its own state; each cancelled call answers `cancelled`.
+     */
+    cancelRequests() {
+      if (disposed) return;
+      for (const controller of controllers.values()) controller.abort();
+    },
+    /**
      * The page is gone, reloading or crashed: cancel its work. The host stays usable, and the next
      * page load mounts afresh when it posts `ready`.
      */
@@ -433,6 +461,22 @@ export function createPluginRuntimeHost(input: {
       if (disposed || next === theme) return;
       theme = next;
       if (ready) send({ _tag: "theme", theme: next });
+    },
+    /**
+     * Sends a mounted panel its activity. A snapshot of another scope is dropped; a reloaded page
+     * mounts with the latest one, so the panel never shows older work than the host has.
+     */
+    activity(snapshot: ActivitySnapshot) {
+      if (disposed || latest.surface !== "workspace.panel") return;
+      const { scope } = latest;
+      if (
+        snapshot.scope.environmentId !== scope.environmentId ||
+        snapshot.scope.projectId !== scope.projectId ||
+        snapshot.scope.threadId !== scope.threadId
+      )
+        return;
+      latest = { ...latest, activity: snapshot };
+      if (ready) send({ _tag: "activity", snapshot });
     },
     /** Sends a mounted settings page what now applies, after a save from this client or another. */
     settings(values: SettingsPageMount["values"]) {

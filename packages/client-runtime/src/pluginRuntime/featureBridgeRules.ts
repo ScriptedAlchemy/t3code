@@ -15,7 +15,7 @@ interface CallerFeature {
 /** What the host knows about a mounted page when it authorizes a feature call. */
 export type FeatureCallerMount =
   | {
-      readonly surface: "navigation.page" | "settings.page";
+      readonly surface: "navigation.page" | "settings.page" | "workspace.panel";
       readonly contributionId: string;
       readonly feature?: CallerFeature | undefined;
     }
@@ -40,7 +40,9 @@ export type FeatureCallerMount =
  */
 function boundTo(mount: FeatureCallerMount, identity: Release): boolean | null {
   if (
-    (mount.surface === "navigation.page" || mount.surface === "settings.page") &&
+    (mount.surface === "navigation.page" ||
+      mount.surface === "settings.page" ||
+      mount.surface === "workspace.panel") &&
     "contributionId" in mount
   )
     return ownedBy(mount.contributionId, identity.pluginId);
@@ -79,8 +81,11 @@ export function mayCallFeature(
       )
     );
   const bound = boundTo(mount, identity);
+  // A workspace panel, like a page, reads only as its own plugin.
+  const readsAsOwnPlugin =
+    mount.surface === "navigation.page" || mount.surface === "workspace.panel";
   if (kind === "read")
-    return mount.surface === "navigation.page"
+    return readsAsOwnPlugin
       ? bound === true
       : mount.surface === "view" || mount.surface === "settings.page";
   if (!mount.feature.canOperate) return false;

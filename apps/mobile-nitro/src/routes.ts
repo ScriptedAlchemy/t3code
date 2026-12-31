@@ -93,6 +93,14 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly title: string;
     readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
   };
+  /** A project's plugin workspace panels, each run by the plugin runtime. */
+  PluginWorkspacePanels: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: string;
+    readonly threadId?: string;
+  };
+  /** A reviewed revision a workspace panel opened, verified and shown read-only. */
+  PluginWorkspaceRevision: { readonly revisionId: string };
   /** The plugins' own search in a project or thread, run by the plugin runtime. */
   PluginSearch: PluginSearchScope & { readonly environmentId: EnvironmentId };
   /** A plugin's code view, such as PR Lens, over the pull request's changes. */

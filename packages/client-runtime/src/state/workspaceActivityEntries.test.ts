@@ -5,7 +5,7 @@ import {
   mergeWorkspaceActivityEntries,
   visitWorkspaceActivityChildren,
   workspaceActivitySourceThreadIds,
-} from "./workspaceActivityEntries";
+} from "./workspaceActivityEntries.ts";
 
 const entry = (id: string, actorId: string, second: number): ActivityEntry => ({
   id,

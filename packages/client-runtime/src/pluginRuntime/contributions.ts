@@ -117,6 +117,7 @@ export function pluginRuntimeContributions(
               },
             ];
           case "navigation.page":
+          case "workspace.panel":
             return [
               {
                 ...base(contribution.localId, contribution.order),

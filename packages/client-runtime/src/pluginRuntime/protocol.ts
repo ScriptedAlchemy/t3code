@@ -16,6 +16,21 @@ import {
   FeatureInvokeParams,
   FeatureWatchParams,
 } from "./featureBridge.ts";
+import {
+  ActivitySnapshotSchema,
+  WorkspaceImagePart,
+  WorkspaceObservationContext,
+  WorkspacePanelMount,
+  WorkspaceResourceSchema,
+  WorkspaceSourceLocationSchema,
+} from "./workspacePanelProtocol.ts";
+
+export {
+  WORKSPACE_IMAGE_PART_BYTES,
+  WorkspaceOpenResult,
+  WorkspacePanelMount,
+  WorkspaceResourceText,
+} from "./workspacePanelProtocol.ts";
 
 /**
  * The embedded plugin runtime renders a plugin's browser remote in a page with no session. It
@@ -514,6 +529,7 @@ export const PluginRuntimeMount = Schema.Union([
   SidebarCollectionMount,
   SearchMount,
   BrowserMount,
+  WorkspacePanelMount,
 ]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
@@ -548,6 +564,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "browser.toolbar",
   "browser.menu",
   "browser.panel",
+  "workspace.panel",
 ] as const satisfies ReadonlyArray<PluginSurfaceKind>;
 export type PluginRuntimeHostedKind = (typeof PLUGIN_RUNTIME_HOSTED_KINDS)[number];
 
@@ -586,22 +603,29 @@ export const PluginRuntimeMethods = {
   },
   /** On a search, only an admitted release's reads; on a page, only its own plugin's. */
   "feature.invoke": {
-    surfaces: ["view", "settings.page", "search.source", "navigation.page", "file.preview"],
+    surfaces: [
+      "view",
+      "settings.page",
+      "search.source",
+      "navigation.page",
+      "file.preview",
+      "workspace.panel",
+    ],
     params: FeatureInvokeParams,
   },
   /** A plugin domain command, only with the operate grant the host gave the mount. */
   "feature.command": {
-    surfaces: ["view", "settings.page", "navigation.page"],
+    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel"],
     params: FeatureCommandParams,
   },
   /** A live domain subscription. Frames arrive as `feed`; the response ends the watch. */
   "feature.watch": {
-    surfaces: ["view", "settings.page", "navigation.page"],
+    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel"],
     params: FeatureWatchParams,
   },
   /** A declared project collection. Frames arrive as `feed`; the response ends the watch. */
   "feature.watchProjectCollection": {
-    surfaces: ["view", "settings.page", "navigation.page"],
+    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel"],
     params: FeatureCollectionWatchParams,
   },
   "settings.set": {
@@ -624,6 +648,31 @@ export const PluginRuntimeMethods = {
   "page.open": {
     surfaces: ["navigation.page", "settings.page"],
     params: Schema.Struct({ pageId: Id }),
+  },
+  /** Opens a resource from the panel's activity in the client's own screen for it. */
+  "workspace.openResource": {
+    surfaces: ["workspace.panel"],
+    params: Schema.Struct({ resource: WorkspaceResourceSchema }),
+  },
+  /** Reads a resource's text for the panel's viewer; the client reads it as its own viewer would. */
+  "workspace.readResource": {
+    surfaces: ["workspace.panel"],
+    params: Schema.Struct({ resource: WorkspaceResourceSchema }),
+  },
+  /** Adds an observation the panel captured to its thread's composer draft. */
+  "workspace.attachObservation": {
+    surfaces: ["workspace.panel"],
+    params: Schema.Struct({ observation: WorkspaceObservationContext }),
+  },
+  /** One part of a captured image; the last attaches it to the panel's thread draft. */
+  "workspace.imagePart": {
+    surfaces: ["workspace.panel"],
+    params: WorkspaceImagePart,
+  },
+  /** Opens a source location after the host proves it is the one the panel saw. */
+  "workspace.openSource": {
+    surfaces: ["workspace.panel"],
+    params: Schema.Struct({ location: WorkspaceSourceLocationSchema }),
   },
   "composer.appendText": {
     surfaces: ["command", "composer.surface"],
@@ -771,6 +820,8 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("browser", { data: BrowserViewData }),
   /** New threads for a mounted sidebar collection page. */
   Schema.TaggedStruct("collection", { input: SidebarCollectionRuntimeInput }),
+  /** A workspace panel's activity, each time the work it shows changes. */
+  Schema.TaggedStruct("activity", { snapshot: ActivitySnapshotSchema }),
   /** A search mount's query. An empty query only cancels the previous one. */
   Schema.TaggedStruct("query", {
     seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

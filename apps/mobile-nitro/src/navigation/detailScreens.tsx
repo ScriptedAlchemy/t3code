@@ -26,6 +26,8 @@ import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
 import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
 import { PluginSearchScreen } from "../features/plugins/PluginSearchScreen.tsx";
+import { WorkspacePanelsScreen } from "../features/plugins/WorkspacePanelsScreen.tsx";
+import { WorkspaceRevisionScreen } from "../features/plugins/WorkspaceRevisionScreen.tsx";
 import { PullRequestCodeViewScreen } from "../features/pull-requests/PullRequestCodeViewScreen.tsx";
 import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
 import { PullRequestDiscussionScreen } from "../features/pull-requests/PullRequestDiscussionScreen.tsx";
@@ -148,6 +150,16 @@ export function detailScreens(m: MessageResolver) {
         name="PluginSearch"
         component={PluginSearchScreen}
         options={{ title: m(msg("Search plugins")) }}
+      />
+      <DetailStack.Screen
+        name="PluginWorkspacePanels"
+        component={WorkspacePanelsScreen}
+        options={{ title: m(msg("Workspace panels")) }}
+      />
+      <DetailStack.Screen
+        name="PluginWorkspaceRevision"
+        component={WorkspaceRevisionScreen}
+        options={{ title: m(msg("Revision")) }}
       />
       <DetailStack.Screen
         name="PullRequestCodeView"

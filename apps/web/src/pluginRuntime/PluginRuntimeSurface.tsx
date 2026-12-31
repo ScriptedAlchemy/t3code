@@ -60,6 +60,7 @@ import { createBridgedFeatureClient } from "./bridgedFeatureClient";
 import { admittedComposerParts, ComposerSurfaceRuntime } from "./ComposerSurfaceRuntime";
 import { startRuntimeSearch } from "./runtimeSearch";
 import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
+import { WorkspacePanelRuntime } from "./WorkspacePanelRuntime";
 
 type Bridge = Pick<
   PluginRuntimeClient,
@@ -72,6 +73,7 @@ type Bridge = Pick<
   | "onBrowser"
   | "onComposerUpdate"
   | "onSection"
+  | "onActivity"
 >;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
@@ -267,6 +269,28 @@ export function PluginRuntimeSurface(props: {
             <NavigationPageReads bridge={props.bridge} mount={mount}>
               <NavigationPage bridge={props.bridge} mount={mount} Page={page.Component} />
             </NavigationPageReads>
+          </Mounted>
+        </Boundary>
+      );
+    }
+    case "workspace.panel": {
+      // The panel renders from exactly the admitted release it was listed from.
+      const panel = snapshot.workspacePanels.find(
+        (entry) =>
+          entry.id === mount.contributionId &&
+          entry.pluginId === mount.release.pluginId &&
+          entry.releaseId === mount.release.releaseId,
+      );
+      if (!panel) return <Unavailable bridge={props.bridge} />;
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <WorkspacePanelRuntime
+              bridge={props.bridge}
+              mount={mount}
+              registry={props.registry}
+              fallback={<Unavailable bridge={props.bridge} />}
+            />
           </Mounted>
         </Boundary>
       );

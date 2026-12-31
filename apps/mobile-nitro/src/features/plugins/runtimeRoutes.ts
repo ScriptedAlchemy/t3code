@@ -38,5 +38,7 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "browser.toolbar": "ThreadBrowserPreview",
   "browser.menu": "ThreadBrowserPreview",
   "browser.panel": "ThreadBrowserPreview",
+  // A project's workspace panels: one page per panel, switched, closed and reopened there.
+  "workspace.panel": "PluginWorkspacePanels",
   // Settings sections sit on the Settings tab's own stack.
 } as const satisfies Record<PluginRuntimeHostedKind, keyof TabStackRoutes | keyof SettingsRoutes>;

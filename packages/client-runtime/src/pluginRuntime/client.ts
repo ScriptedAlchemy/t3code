@@ -52,8 +52,18 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const queryListeners = new Set<
     (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void
   >();
+  const activityListeners = new Set<
+    (snapshot: Extract<PluginRuntimeInbound, { _tag: "activity" }>["snapshot"]) => void
+  >();
   return {
     post,
+    /** A mounted workspace panel's activity, each time the host's changes. */
+    onActivity(
+      listener: (snapshot: Extract<PluginRuntimeInbound, { _tag: "activity" }>["snapshot"]) => void,
+    ) {
+      activityListeners.add(listener);
+      return () => void activityListeners.delete(listener);
+    },
     /** A search mount's queries, in the order the host sent them. */
     onQuery(listener: (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void) {
       queryListeners.add(listener);
@@ -185,6 +195,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "browser") {
         for (const listener of browserListeners) listener(message.data);
+        return;
+      }
+      if (message._tag === "activity") {
+        for (const listener of activityListeners) listener(message.snapshot);
         return;
       }
       if (message._tag === "update") {

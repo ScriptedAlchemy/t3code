@@ -25,8 +25,10 @@ const feature = () => ({
     ],
   },
 });
+/** `a/b`'s page is its navigation page or its workspace panel, which the same rule binds. */
+let surface: "navigation.page" | "workspace.panel" = "navigation.page";
 const mount = () => ({
-  surface: "navigation.page",
+  surface,
   contributionId: "a/b/page",
   feature: feature(),
 });
@@ -81,6 +83,10 @@ export function pageCommands() {
 }
 
 /** `a/b/c` is another plugin whose ID starts like `a/b`'s. */
+export function openAsWorkspacePanel() {
+  surface = "workspace.panel";
+}
+
 export function pageCallsAnotherPlugin() {
   if (mayCallFeature(mount(), { pluginId: "a/b/c", releaseId: "r" }, "read"))
     calledAnotherPlugin = true;

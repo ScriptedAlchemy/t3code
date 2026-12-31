@@ -37,4 +37,6 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "browser.toolbar": "ThreadBrowserPreview",
   "browser.menu": "ThreadBrowserPreview",
   "browser.panel": "ThreadBrowserPreview",
+  // A project's workspace panels: one page per panel, switched, closed and reopened there.
+  "workspace.panel": "WorkspacePanels",
 } as const satisfies Record<PluginRuntimeHostedKind, keyof ReactNavigation.RootParamList>;
