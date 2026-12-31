@@ -91,28 +91,6 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
               .workspaceAccess(scope.projectId, input.worktreePath)
               .pipe(Effect.catchIf(isUnproven, () => refused))
           : undefined;
-        if (grant !== undefined && grant.checkout === undefined) {
-          // A plain project folder has no Git checkout to capture. Its grant proves the folder instead.
-          const verify = grant.verify.pipe(Effect.andThen(admitted));
-          const result = yield* Effect.result(
-            query(
-              scope.projectId,
-              input.worktreePath,
-              workerId,
-              resourceId,
-              value,
-              undefined,
-              verify,
-            ).pipe(
-              Effect.provideService(CheckoutGit.InvocationScope, {
-                verify,
-                association: { threadId: scope.threadId },
-              }),
-            ),
-          );
-          yield* verify;
-          return yield* deliver(input, result);
-        }
         const checkout = yield* checkouts
           .capture(input.worktreePath ?? input.workspaceRoot)
           .pipe(

@@ -144,48 +144,15 @@ const fixture = Effect.gen(function* () {
     yield* git(a.workspaceRoot, "worktree", "add", "--detach", worktreePath, "HEAD");
     return yield* createThread(a.scope.projectId, a.workspaceRoot, "worktree-a", worktreePath);
   });
-  const query = (
-    thread: Pick<typeof a, "scope" | "workspaceRoot" | "worktreePath">,
-    projectFolder = false,
-  ) =>
+  const query = (thread: Pick<typeof a, "scope" | "workspaceRoot" | "worktreePath">) =>
     makeThreadWorkerQuery({
       ...thread,
       query: worker,
-      projectFolder,
       checkouts,
       repositories,
       verifyScope: Effect.void,
     });
-  // A project folder that is no Git checkout, holding one repository of its own.
-  const createPlainProject = Effect.gen(function* () {
-    const projectId = ProjectId.make("project:worker-routing:plain");
-    const workspaceRoot = path.join(tmp, "plain");
-    yield* fs.makeDirectory(path.join(workspaceRoot, "inner"), { recursive: true });
-    yield* git(path.join(workspaceRoot, "inner"), "init", "--template=", "-b", "main");
-    yield* projects.apply({
-      aggregateKind: "project",
-      aggregateId: projectId,
-      occurredAt: at,
-      sequence: 3,
-      eventId: EventId.make("event:worker-routing:project:plain"),
-      commandId: null,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      type: "project.created",
-      payload: {
-        projectId,
-        title: "plain",
-        workspaceRoot,
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: at,
-        updatedAt: at,
-      },
-    });
-    return yield* createThread(projectId, workspaceRoot, "plain", null);
-  });
-  return { a, b, checkouts, createPlainProject, createWorktree, query, worker };
+  return { a, b, checkouts, createWorktree, query, worker };
 });
 
 it.live.each(["foreign", "non-string"] as const)(
@@ -230,30 +197,6 @@ it.live.each(["worktree", "workspace"] as const)(
       expect(worker).toHaveBeenCalledExactlyOnceWith(
         a.scope.projectId,
         thread.worktreePath,
-        "project",
-        "engine",
-        input,
-        undefined,
-        expect.anything(),
-      );
-    }).pipe(Effect.provide(testLayer)),
-);
-
-it.live(
-  "reads a plain project folder through its grant, and only when the release reads plain folders",
-  () =>
-    Effect.gen(function* () {
-      const { checkouts, createPlainProject, query, worker } = yield* fixture;
-      const plain = yield* createPlainProject;
-      const refused = yield* query(plain)("project", "engine", input).pipe(Effect.flip);
-      assert.instanceOf(refused, FeatureProjectWorkerError);
-      expect(worker).not.toHaveBeenCalled();
-      using capture = rs.spyOn(checkouts, "capture");
-      expect(yield* query(plain, true)("project", "engine", input)).toEqual(result);
-      expect(capture).not.toHaveBeenCalled();
-      expect(worker).toHaveBeenCalledExactlyOnceWith(
-        plain.scope.projectId,
-        null,
         "project",
         "engine",
         input,
