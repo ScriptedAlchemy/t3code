@@ -82,8 +82,8 @@ native scanner.
 
 TLA-ts models cover the steering, Stop, restart and side question rules.
 
-Keep the device discovery fix until `expo-device-hub` lists simulators that were never used. Version 0.26.1
-hides them. Upstream’s `incompletePlatforms` cannot replace `iosDiscoveryIncomplete`: it drops the
+Keep the device discovery fix until `expo-device-hub` lists simulators that were never used. Version 0.30.0
+still hides them. Upstream’s `incompletePlatforms` cannot replace `iosDiscoveryIncomplete`: it drops the
 simulators that the hub did list. When the hub fails and the direct lookup works, the direct list is used.
 `tla/device-listing.tla.ts` checks this.
 
