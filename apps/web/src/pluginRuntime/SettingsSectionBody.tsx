@@ -37,14 +37,16 @@ type StartupBody = Extract<Body, { readonly _tag: "plugins-startup" }>;
 function PluginsStartup({ body, act }: { readonly body: StartupBody; readonly act: Act }) {
   const gt = useGT();
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   if (body.plugins.length === 0) return null;
   const retry = async (pluginId: string) => {
     setBusy(true);
-    try {
-      await act({ _tag: "retryPlugin", pluginId });
-    } finally {
-      setBusy(false);
-    }
+    setFailed(false);
+    const result = await act({ _tag: "retryPlugin", pluginId }).catch(() => undefined);
+    setBusy(false);
+    // The client already told the user why a retry it made failed; anything else shows here.
+    const outcome = result as { readonly ok?: unknown; readonly code?: unknown } | undefined;
+    if (outcome?.ok !== true && outcome?.code !== "failed") setFailed(true);
   };
   return (
     <SettingsSection id="plugins-startup" title={gt`Needs attention`}>
@@ -65,6 +67,11 @@ function PluginsStartup({ body, act }: { readonly body: StartupBody; readonly ac
         onReload={noReload}
         onOpenWebsite={(pluginId) => void act({ _tag: "openPluginWebsite", pluginId })}
       />
+      {failed ? (
+        <p role="alert" className="px-4 py-3 text-xs text-destructive">
+          {gt`Could not start the plugin.`}
+        </p>
+      ) : null}
     </SettingsSection>
   );
 }

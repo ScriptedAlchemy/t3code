@@ -638,6 +638,7 @@ async function openSettingsSection(
 ) {
   const originals: OriginalPlacement[] = [];
   const acts: SettingsSectionAction[] = [];
+  let answer: unknown = { ok: true };
   const base = settingsSectionMount({
     app: "mobile",
     environmentId: "env",
@@ -658,7 +659,7 @@ async function openSettingsSection(
     handlers: () => ({
       "settingsSection.act": async ({ action }) => {
         acts.push(action);
-        return { ok: true };
+        return answer as never;
       },
     }),
     send: (message: PluginRuntimeInbound) => {
@@ -686,6 +687,9 @@ async function openSettingsSection(
     screen,
     host,
     acts,
+    answerActs: (next: unknown) => {
+      answer = next;
+    },
     originals,
     /** How the native client draws its section after the page's latest report. */
     drawn: () =>
@@ -802,6 +806,21 @@ describe("plugin runtime settings sections", () => {
       ]);
     // Nothing native sits over the page, so it reports no placement for one.
     expect(page.originals).toEqual([]);
+    const tryAgain = page.screen.getByRole("button", {
+      name: "Try again: Flaky page",
+      exact: true,
+    });
+    const problem = page.screen.getByText("Could not start the plugin.");
+    await expect.element(problem).not.toBeAttached();
+    // A retry the client refused shows here, and the button works again.
+    page.answerActs({ ok: false, code: "forbidden" });
+    await tryAgain.click();
+    await expect.element(problem).toBeVisible();
+    // The client already told the user about a retry that failed there.
+    page.answerActs({ ok: false, code: "failed" });
+    await tryAgain.click();
+    await expect.element(problem).not.toBeAttached();
+    await expect.poll(() => page.acts.length).toBe(4);
     // The connection lost the right to start plugins: the client's new data takes the button away.
     page.host.sectionBody({ ...body, canRetry: false });
     await expect

@@ -10,13 +10,18 @@ import {
 } from "@t3tools/client-runtime/pluginRuntime/workspacePanel";
 import { createWorkspaceActivityReader } from "@t3tools/client-runtime/pluginRuntime/workspacePanelActivity";
 import type { WorkspaceFrameSink } from "@t3tools/client-runtime/pluginRuntime/workspacePanelFrames";
-import type { ActivitySnapshot, WorkspacePanelProps } from "@t3tools/plugin-api/ui";
+import { createWorkspacePanelMedia } from "@t3tools/client-runtime/pluginRuntime/workspacePanelMedia";
+import type {
+  ActivitySnapshot,
+  WorkspaceObservation,
+  WorkspacePanelProps,
+} from "@t3tools/plugin-api/ui";
 import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "@t3tools/plugin-api/ui-registry";
 import { describe, expect, it } from "@rstest/core";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { render } from "../../test/render";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
@@ -209,5 +214,126 @@ describe("workspace panel resources in the runtime page", () => {
     expect(screen.container.textContent).not.toContain("This screen is unavailable");
     await screen.unmount();
     await expect.poll(() => streams[0]!.signal.aborted).toBe(true);
+  });
+
+  it("attaches the relayed frame the user paused on even after a newer frame of that screen arrives", async () => {
+    const tab = { kind: "preview", environmentId: "env", threadId: "t", tabId: "tab" } as const;
+    const pngOf = async (width: number, height: number) => {
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext("2d")!.fillRect(0, 0, width, height);
+      return new Uint8Array(
+        await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer(),
+      );
+    };
+    const seen = await pngOf(3, 2);
+    const newer = await pngOf(5, 4);
+    // Two viewers of one screen: the first pauses on what it shows, the second stays live.
+    function TwoViewers({ parts, actions }: WorkspacePanelProps) {
+      const [live, setLive] = useState(true);
+      const [observation, setObservation] = useState<WorkspaceObservation | null>(null);
+      return (
+        <div>
+          <button type="button" onClick={() => setLive(false)}>
+            Hold
+          </button>
+          <button
+            type="button"
+            disabled={observation === null}
+            onClick={() => observation && actions.attachObservation(observation)}
+          >
+            Attach held
+          </button>
+          <div data-testid="held">
+            <parts.ResourceView resource={tab} live={live} onObservationChange={setObservation} />
+          </div>
+          <div data-testid="live">
+            <parts.ResourceView resource={tab} live />
+          </div>
+        </div>
+      );
+    }
+    const panel: RegisteredWorkspacePanel = {
+      ...entry,
+      id: "t3/frames/pane",
+      Component: TwoViewers,
+    };
+    const panelRegistrations = { workspacePanels: [panel] };
+    const panelRegistry = {
+      getSnapshot: () => panelRegistrations,
+      subscribe: () => () => {},
+      reportRenderFailure: () => {},
+    } as unknown as ComposerUiRegistry;
+    const attach = { maxBytes: 65_536 };
+    const mount = workspacePanelMount({
+      contributionId: panel.id,
+      release: { pluginId: "t3/follow", releaseId: "1" },
+      activity: { ...activity, entries: [] },
+      canReadFiles: false,
+      attach,
+      screens: true,
+    })!;
+    const media = createWorkspacePanelMedia();
+    const streams: Array<{ sink: WorkspaceFrameSink; signal: AbortSignal }> = [];
+    const attached: Array<{ name: string; mimeType: string; bytes: Uint8Array }> = [];
+    const methods: string[] = [];
+    let client: ReturnType<typeof createPluginRuntimeClient>;
+    const host = createPluginRuntimeHost({
+      mount,
+      theme: "light",
+      locale: "en",
+      handlers: () =>
+        workspacePanelHandlers({
+          mount,
+          access: () => ({ sourceThreadIds: ["t"], canReadFiles: false, attach }),
+          open: () => false,
+          readFile: async () => null,
+          media,
+          attachImage: (image) => (attached.push(image), true),
+          frames: {
+            open: (_resource, sink, signal) => void streams.push({ sink, signal }),
+            permitted: () => true,
+          },
+        }),
+      send: (message: PluginRuntimeInbound) => {
+        const script = pluginRuntimeDelivery(message);
+        client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));
+      },
+      onState: () => {},
+    });
+    client = createPluginRuntimeClient((message) => {
+      if (message._tag === "request" && message.method !== "workspace.watchFrames")
+        methods.push(message.method);
+      host.receive(JSON.stringify(message));
+    });
+    client.post({ _tag: "ready" });
+    await using screen = await render(
+      <PluginRuntimeSurface bridge={client} mount={mount} registry={panelRegistry} locale="en" />,
+    );
+    const size = (testId: string) => () => {
+      const canvas = screen.container.querySelector(`[data-testid="${testId}"] canvas`);
+      return canvas instanceof HTMLCanvasElement ? [canvas.width, canvas.height] : null;
+    };
+    await expect.poll(() => streams.length).toBe(2);
+    for (const stream of streams) stream.sink.frame(seen);
+    await expect.poll(size("held")).toEqual([3, 2]);
+    await expect.poll(size("live")).toEqual([3, 2]);
+
+    // The user holds what they see; the held view stops its stream and offers that frame.
+    await screen.getByRole("button", { name: "Hold" }).click();
+    const attachButton = screen.getByRole("button", { name: "Attach held" });
+    await expect.element(attachButton).toBeEnabled();
+    await expect.poll(() => streams.filter((stream) => stream.signal.aborted).length).toBe(1);
+
+    // A newer frame of the same screen reaches the host and paints in the live view.
+    streams.find((stream) => !stream.signal.aborted)!.sink.frame(newer);
+    await expect.poll(size("live")).toEqual([5, 4]);
+    expect(size("held")()).toEqual([3, 2]);
+
+    await attachButton.click();
+    await expect.poll(() => attached.length).toBe(1);
+    // The host's own bytes of the held frame, by reference, not the newer one or a re-encode.
+    expect(attached[0]!.bytes).toEqual(seen);
+    expect(attached[0]!.mimeType).toBe("image/png");
+    expect(methods).toEqual(["workspace.attachObservation"]);
   });
 });
