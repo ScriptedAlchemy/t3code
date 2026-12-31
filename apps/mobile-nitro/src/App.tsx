@@ -36,6 +36,8 @@ import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputContro
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WrappedScreen } from "./features/wrapped/WrappedScreen.tsx";
+import { PluginDraftHistories } from "./features/plugins/PluginDraftHistories.tsx";
+import { APP_ROOT } from "./features/plugins/runtimeRoutes.ts";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
@@ -291,6 +293,7 @@ function TabsScreen() {
   return (
     <>
       {Platform.OS === "android" ? <NativeChromeSync /> : null}
+      <PluginDraftHistories placement={APP_ROOT} />
       <Tabs.Navigator key={visibleTabsKey} initialRouteName={initialRouteName}>
         {visibleTabs.map((tab) => {
           switch (tab) {

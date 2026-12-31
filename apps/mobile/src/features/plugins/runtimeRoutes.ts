@@ -9,6 +9,9 @@ import {
  */
 export const WORKSPACE_SIDEBAR = "workspace-sidebar";
 
+/** The app's root, beside every route: only `PluginDraftHistories` mounts there. */
+export const APP_ROOT = "app-root";
+
 /**
  * Every real place each hosted kind mounts: the routes whose screens mount it, and any named place
  * beside them. A kind the runtime hosts fails type checking until it has one.
@@ -51,6 +54,8 @@ export const PLUGIN_RUNTIME_PLACEMENTS = {
   // Sidebar collections run out of sight beside the thread list they arrange: Home's, and the
   // workspace sidebar's on a wide screen.
   "sidebar.collection": ["Home", WORKSPACE_SIDEBAR],
+  // Each environment's draft history runs headless at the app's root, for every composer.
+  "composer.drafts": [APP_ROOT],
   // A search runs in its own sheet and opens each result through the page route above.
   "search.source": ["PluginSearch"],
   // Browser extensions open beside the thread browser's stream, from its bar.
@@ -58,7 +63,7 @@ export const PLUGIN_RUNTIME_PLACEMENTS = {
   "browser.menu": ["ThreadBrowserPreview"],
   "browser.panel": ["ThreadBrowserPreview"],
 } as const satisfies PluginRuntimePlacements<
-  keyof ReactNavigation.RootParamList | typeof WORKSPACE_SIDEBAR
+  keyof ReactNavigation.RootParamList | typeof WORKSPACE_SIDEBAR | typeof APP_ROOT
 >;
 
 /** The route that opens each hosted kind: its first placement. */

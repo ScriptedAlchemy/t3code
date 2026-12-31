@@ -82,6 +82,15 @@ const placementsOf = (member: MountMember): ReadonlyArray<string> => {
 const MOUNT_PLACEMENTS = (PluginRuntimeMount.members as ReadonlyArray<MountMember>).flatMap(
   placementsOf,
 );
+/**
+ * Placements of a mount the runtime accepts but no client hosts yet: the batched rows page, until
+ * both apps' lists render it on device. Nothing may list them as hosted meanwhile.
+ */
+const PENDING_PLACEMENTS: ReadonlySet<string> = new Set([
+  "view:timeline.message",
+  "view:timeline.actions",
+  "view:sidebar.thread",
+]);
 const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");
   // Both intent hooks run under one headless mount per send.
@@ -136,6 +145,7 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   "composer.intent.prepare": probe({ kind: "composer.intent.prepare", fields: ["text"] }),
   "composer.intent.validate": probe({ kind: "composer.intent.validate", required: true }),
   "composer.context.codec": probe({ kind: "composer.context.codec", schemaVersion: 2 }),
+  "composer.drafts": probe({ kind: "composer.drafts" }),
   toolbar: probe({ kind: "toolbar" }),
   "sidebar.collection": probe({ kind: "sidebar.collection", fields: ["visibility"] }),
   "search.source": probe({ kind: "search.source" }),
@@ -154,7 +164,20 @@ const listed = (contribution: Record<string, unknown>, enabled = true) =>
 describe("plugin runtime placement gate", () => {
   it("mounts every hosted kind and hosts every mount", () => {
     const hosted = [...new Set(PLUGIN_RUNTIME_HOSTED_KINDS.map(placementOf))].sort();
-    expect(hosted).toEqual([...new Set(MOUNT_PLACEMENTS)].sort());
+    expect(hosted).toEqual(
+      [...new Set(MOUNT_PLACEMENTS)]
+        .filter((placement) => !PENDING_PLACEMENTS.has(placement))
+        .sort(),
+    );
+  });
+
+  it("hosts nothing a mount awaiting device evidence places", () => {
+    for (const placement of PENDING_PLACEMENTS) {
+      expect(MOUNT_PLACEMENTS).toContain(placement);
+      expect(PLUGIN_RUNTIME_HOSTED_KINDS.map(placementOf)).not.toContain(placement);
+      for (const kind of PLUGIN_SURFACE_KINDS.filter((entry) => placementOf(entry) === placement))
+        expect({ kind, mobile: PLUGIN_SURFACE_HOSTS[kind].mobile }).toEqual({ kind, mobile: null });
+    }
   });
 
   it("has a probe for exactly the hosted kinds", () => {

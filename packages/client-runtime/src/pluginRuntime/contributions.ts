@@ -101,6 +101,14 @@ export function pluginRuntimeContributions(
                 title: contribution.localId,
               },
             ];
+          case "composer.drafts":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: "composer.drafts",
+                title: contribution.localId,
+              },
+            ];
           case "composer.context.codec":
             return [
               {

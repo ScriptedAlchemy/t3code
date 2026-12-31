@@ -12,7 +12,13 @@ import { commandMayCall, takesCommandResult } from "./commandRules.ts";
 import { takesContextAnswer } from "./contextRules.ts";
 import { mayCallFeature } from "./featureBridgeRules.ts";
 import { type IntentAnswer, takesIntentAnswer } from "./intentRules.ts";
-import type { ComposerContextAnswer } from "./protocol.ts";
+import type {
+  ComposerContextAnswer,
+  DraftsResult,
+  DraftsRewind,
+  DraftsRewindResult,
+  DraftsTick,
+} from "./protocol.ts";
 import {
   type BrowserViewData,
   isPluginRuntimeComposerMethod,
@@ -32,6 +38,8 @@ import {
   type SettingsPageMount,
   type SettingsSectionBody,
   type ComposerSurfaceMount,
+  type PluginRowSizes,
+  type PluginRowsLayout,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
   type SearchResults,
@@ -127,6 +135,8 @@ export function createPluginRuntimeHost(input: {
   readonly onOriginal?: (placement: OriginalPlacement) => void;
   /** A sidebar collection page's answer; the host checks its revision before applying it. */
   readonly onCollection?: (result: SidebarCollectionRuntimeResult) => void;
+  /** A rows page's sizes; the host checks their revision against the layout it sent. */
+  readonly onRowSizes?: (sizes: PluginRowSizes) => void;
   /** The page's content height, for a host that sizes the page to its content. */
   readonly onSize?: (height: number) => void;
   /** A file preview's quoted lines, checked against the text the host sent. */
@@ -139,6 +149,12 @@ export function createPluginRuntimeHost(input: {
   readonly onIntentResult?: (result: IntentAnswer) => void;
   /** A composer context mount's answer, reported once. */
   readonly onContextResult?: (result: ComposerContextAnswer) => void;
+  /** How a drafts history's recovery of an outbox message ended; informational only. */
+  readonly onDraftsSettle?: (id: string, arrived: boolean) => void;
+  /** A drafts mount's answer to one step; the driver decides which answers count. */
+  readonly onDraftsResult?: (result: DraftsResult) => void;
+  /** A drafts mount's answer to one rewind question; the driver decides which answers count. */
+  readonly onDraftsRewindResult?: (result: DraftsRewindResult) => void;
   /** A search mount's results, with the query they answer. Each opens a page of its own plugin. */
   readonly onSearchResults?: (results: SearchResults, query: string) => void;
 }) {
@@ -430,6 +446,9 @@ export function createPluginRuntimeHost(input: {
         case "collection":
           if (mount.surface === "sidebar.collection") input.onCollection?.(message.result);
           return;
+        case "rowSizes":
+          if (mount.surface === "rows") input.onRowSizes?.(message.sizes);
+          return;
         case "size":
           return input.onSize?.(message.height);
         case "quote": {
@@ -437,6 +456,19 @@ export function createPluginRuntimeHost(input: {
           const range = filePreviewQuoteRange(mount, message.startLine, message.endLine);
           if (range !== null) input.onQuote?.(range);
           return;
+        }
+        case "draftsSettle":
+          if (mount.surface !== "composer.drafts") return;
+          return input.onDraftsSettle?.(message.id, message.arrived);
+        case "draftsResult": {
+          if (mount.surface !== "composer.drafts") return;
+          const { _tag: _draftsTag, ...result } = message;
+          return input.onDraftsResult?.(result);
+        }
+        case "draftsRewindResult": {
+          if (mount.surface !== "composer.drafts") return;
+          const { _tag: _rewindTag, ...result } = message;
+          return input.onDraftsRewindResult?.(result);
         }
         case "contextResult":
           if (mount.surface !== "composer.context" || !takesContextAnswer(contextSettled)) return;
@@ -569,10 +601,26 @@ export function createPluginRuntimeHost(input: {
       latest = { ...latest, data };
       if (ready) send({ _tag: "browser", data });
     },
+    /** Sends a rows page the rows now on screen. A page that loads later mounts with them. */
+    rows(layout: PluginRowsLayout) {
+      if (disposed || latest.surface !== "rows") return;
+      latest = { ...latest, layout };
+      if (ready) send({ _tag: "rows", layout });
+    },
     /** Sends a mounted sidebar collection page the threads of a new revision. */
     updateCollection(collection: SidebarCollectionRuntimeInput) {
       if (!disposed && mount.surface === "sidebar.collection")
         send({ _tag: "collection", input: collection });
+    },
+    /** Sends a drafts mount its next step. */
+    draftsTick(tick: DraftsTick) {
+      if (disposed || mount.surface !== "composer.drafts") return;
+      send({ _tag: "draftsTick", ...tick });
+    },
+    /** Asks a drafts mount's history about the host's rewind copies. */
+    draftsRewind(rewind: DraftsRewind) {
+      if (disposed || mount.surface !== "composer.drafts") return;
+      send({ _tag: "draftsRewind", ...rewind });
     },
     /** Sends a search mount's next query. Results of earlier queries are dropped from now on. */
     query(query: string) {

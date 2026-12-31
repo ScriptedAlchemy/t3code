@@ -21,18 +21,24 @@ import {
   type PluginRuntimeArrangement,
   type PluginRuntimeMount,
   type SettingsPageMount,
+  type PluginRowSizes,
+  type PluginRowsLayout,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
   type SearchResults,
   type WorkspacePanelMount,
   type ComposerContextAnswer,
   type SettingsSectionBody,
+  type DraftsResult,
+  type DraftsRewind,
+  type DraftsRewindResult,
+  type DraftsTick,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { useGT, useLocale } from "gt-react-native";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Platform, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
@@ -51,6 +57,12 @@ const HEADLESS = { position: "absolute", width: 1, height: 1, opacity: 0 } as co
  * session: it reaches this client only through the bridge, which answers what the mounted surface
  * may ask and nothing else. Give it a key per mount; a new mount needs a new page.
  */
+/** How the host sends a mounted drafts page its steps and its questions about rewind copies. */
+export interface DraftsChannel {
+  readonly tick: (tick: DraftsTick) => void;
+  readonly rewind: (rewind: DraftsRewind) => void;
+}
+
 export function PluginRuntimeView(props: {
   readonly environmentId: EnvironmentId;
   readonly mount: PluginRuntimeMount;
@@ -76,6 +88,12 @@ export function PluginRuntimeView(props: {
   readonly onIntentResult?: (result: IntentAnswer) => void;
   /** A composer context mount's answer, once. */
   readonly onContextResult?: (result: ComposerContextAnswer) => void;
+  /** A drafts mount's answers to its steps. */
+  readonly onDraftsResult?: (result: DraftsResult) => void;
+  /** A drafts mount's answers to questions about the host's rewind copies. */
+  readonly onDraftsRewindResult?: (result: DraftsRewindResult) => void;
+  /** Hands over how to send a drafts mount its steps and questions once mounted; null after. */
+  readonly onDraftsChannel?: (channel: DraftsChannel | null) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
   /** A file preview's quoted lines, already checked against the text the mount carries. */
@@ -88,6 +106,17 @@ export function PluginRuntimeView(props: {
   readonly headless?: boolean;
   /** Fills a box the host already placed clear of the bar, home indicator and keyboard. */
   readonly boxed?: boolean;
+  /**
+   * Lays the page over the host's own views, filling the parent, and takes touches only in these
+   * host-placed regions (flat x, y, width, height groups in points). Elsewhere touches reach the
+   * views behind. A page that cannot load leaves them as they are.
+   */
+  readonly touchRegions?: ReadonlyArray<number>;
+  /** Hides an overlay page, as while the list under it moves and its slots are stale. */
+  readonly overlayHidden?: boolean;
+  /** The rows a rows page shows now; sent whenever they change. */
+  readonly rowsLayout?: PluginRowsLayout;
+  readonly onRowSizes?: (sizes: PluginRowSizes) => void;
   /** Each list's current threads on a mounted sidebar collection; sent whenever they change. */
   readonly collectionInputs?: ReadonlyArray<SidebarCollectionRuntimeInput>;
   /** The page's answer, or null once it fails and arranges nothing. */
@@ -133,11 +162,19 @@ export function PluginRuntimeView(props: {
   const collect = useEffectEvent((result: SidebarCollectionRuntimeResult | null) =>
     props.onCollection?.(result),
   );
+  const rowSizes = useEffectEvent((sizes: PluginRowSizes) => props.onRowSizes?.(sizes));
   const host = useRef<PluginRuntimeHost | null>(null);
   const commandResult = useEffectEvent((result: PluginRuntimeCommandResult) =>
     props.onCommandResult?.(result),
   );
   const intentResult = useEffectEvent((result: IntentAnswer) => props.onIntentResult?.(result));
+  const draftsResult = useEffectEvent((result: DraftsResult) => props.onDraftsResult?.(result));
+  const draftsRewindResult = useEffectEvent((result: DraftsRewindResult) =>
+    props.onDraftsRewindResult?.(result),
+  );
+  const draftsChannel = useEffectEvent((channel: DraftsChannel | null) =>
+    props.onDraftsChannel?.(channel),
+  );
   const contextResult = useEffectEvent((result: ComposerContextAnswer) =>
     props.onContextResult?.(result),
   );
@@ -157,12 +194,15 @@ export function PluginRuntimeView(props: {
       onArrangement: (arrangement) => arrange(arrangement),
       onOriginal: (placement) => original(placement),
       onCollection: (result) => collect(result),
+      onRowSizes: (sizes) => rowSizes(sizes),
       onSize: setHeight,
       ...(props.composer ? { composer: () => props.composer!() } : {}),
       onCommandResult: (result) => commandResult(result),
       onQuote: (range) => quote(range),
       onIntentResult: (result) => intentResult(result),
       onContextResult: (result) => contextResult(result),
+      onDraftsResult: (result) => draftsResult(result),
+      onDraftsRewindResult: (result) => draftsRewindResult(result),
       onSearchResults: (results, query) => searchResults(results, query),
     }),
   );
@@ -198,6 +238,15 @@ export function PluginRuntimeView(props: {
     if (settingsJson !== null) host.current?.settings(JSON.parse(settingsJson));
   }, [settingsJson]);
   const mounted = state.status === "mounted";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a drafts mount takes steps only while its page is mounted
+  useEffect(() => {
+    if (!mounted) return;
+    draftsChannel({
+      tick: (tick) => host.current?.draftsTick(tick),
+      rewind: (rewind) => host.current?.draftsRewind(rewind),
+    });
+    return () => draftsChannel(null);
+  }, [mounted]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page answers queries once it has mounted; a new query cancels the last one there
   useEffect(() => {
     if (mounted && props.query !== undefined) host.current?.query(props.query);
@@ -239,6 +288,11 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (browserJson !== null) host.current?.browser(JSON.parse(browserJson));
   }, [browserJson]);
+  const rowsJson = props.rowsLayout === undefined ? null : JSON.stringify(props.rowsLayout);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page lays out the rows the native list shows now
+  useEffect(() => {
+    if (rowsJson !== null) host.current?.rows(JSON.parse(rowsJson));
+  }, [rowsJson]);
   const collectionJson =
     props.collectionInputs === undefined ? null : JSON.stringify(props.collectionInputs);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page answers the host's latest threads, including any sent before it loaded
@@ -262,7 +316,11 @@ export function PluginRuntimeView(props: {
   }, [unreachable]);
 
   // A strip that cannot load leaves the native view as it is, like a failed view on the web.
-  if ((props.fitContent || props.headless) && (runtimeUrl === null || state.status === "failed"))
+  const overlay = props.touchRegions !== undefined;
+  if (
+    (props.fitContent || props.headless || overlay) &&
+    (runtimeUrl === null || state.status === "failed")
+  )
     return null;
   if (runtimeUrl === null || state.status === "failed")
     return (
@@ -281,10 +339,18 @@ export function PluginRuntimeView(props: {
   const origin = new URL(runtimeUrl).origin;
   return (
     <View
-      className={props.fitContent || props.headless ? undefined : "flex-1"}
+      className={props.fitContent || props.headless || overlay ? undefined : "flex-1"}
       // A strip sits inside the host's list; a full page clears the bar, home indicator and keyboard.
-      style={props.headless ? HEADLESS : props.fitContent ? { height } : frame}
-      pointerEvents={props.headless ? "none" : "auto"}
+      style={
+        props.headless
+          ? HEADLESS
+          : overlay
+            ? [StyleSheet.absoluteFill, { opacity: props.overlayHidden ? 0 : 1 }]
+            : props.fitContent
+              ? { height }
+              : frame
+      }
+      pointerEvents={props.headless ? "none" : overlay ? "box-none" : "auto"}
       accessibilityElementsHidden={props.headless}
       importantForAccessibility={props.headless ? "no-hide-descendants" : "auto"}
     >
@@ -310,7 +376,8 @@ export function PluginRuntimeView(props: {
         mediaCapturePermissionGrantType="deny"
         allowsLinkPreview={false}
         allowsBackForwardNavigationGestures={false}
-        scrollEnabled={!props.fitContent}
+        scrollEnabled={!props.fitContent && !overlay}
+        {...(overlay ? { touchRegions: props.touchRegions, touchRegionsEnabled: true } : {})}
         // The frame is padded clear of the bar, home indicator and keyboard; a scroll view inset on
         // top of that would leave a second gap.
         contentInsetAdjustmentBehavior="never"
@@ -327,7 +394,7 @@ export function PluginRuntimeView(props: {
         }}
         onRenderProcessGone={() => failLoad("crashed")}
       />
-      {state.status === "mounted" || props.fitContent || props.headless ? null : (
+      {state.status === "mounted" || props.fitContent || props.headless || overlay ? null : (
         <View
           accessible
           accessibilityRole="progressbar"

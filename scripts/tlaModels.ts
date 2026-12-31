@@ -149,6 +149,78 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ["openPageKeepingOriginal", "firstPageLays", "firstPageDelivers"],
   },
   {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "export const draftShowApplies = (draftAtStep: string, draftNow: string) => draftAtStep === draftNow;",
+        "export const draftShowApplies = (_draftAtStep: string, _draftNow: string) => true;",
+      ],
+    ],
+    property: "neverOverwritesATypedDraft",
+    steps: ["hostSendsStep", "userTypes", "pageAnswers"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "  revisionAtStep === revisionNow;",
+        "  revisionAtStep >= 0 && revisionNow >= 0;",
+      ],
+    ],
+    property: "neverWritesOverNewerStorage",
+    steps: ["hostSendsStep", "storageWritten", "pageAnswers"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "export const takesDraftsResult = (sentSeq: number, resultSeq: number) => resultSeq === sentSeq;",
+        "export const takesDraftsResult = (sentSeq: number, resultSeq: number) => resultSeq <= sentSeq;",
+      ],
+    ],
+    property: "takesOnlyTheCurrentAnswer",
+    steps: ["hostSendsStep", "hostSendsStep", "pageAnswersLate"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        " && now.generation === started.generation",
+        "",
+      ],
+    ],
+    property: "nothingLandsAfterAReload",
+    steps: ["releaseReloads", "pageAnswersRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "  live && pinned === answered;",
+        "  live || pinned === answered;",
+      ],
+    ],
+    property: "rewindCardsOnlyFromTheOwner",
+    steps: ["otherReleaseAnswersRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "  live && pinned === answered;",
+        "  pinned === answered;",
+      ],
+    ],
+    property: "nothingLandsAfterAReload",
+    steps: ["releaseReloads", "pageAnswersRewind"],
+  },
+  {
     model: "packages/client-runtime/src/state/draftVersionRetention.tla.ts",
     edits: [
       [

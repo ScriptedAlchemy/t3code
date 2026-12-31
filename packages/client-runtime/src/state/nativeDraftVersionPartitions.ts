@@ -11,6 +11,31 @@ import {
 const LOCAL_PARTITION = "";
 
 /** What one environment's draft versions answer, kept by the app's engine or by a plugin's page. */
+/** A rewind copy as a history sees it: the message, without the files the host keeps. */
+export interface RewindCardCopy {
+  readonly commandId: string;
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly message: unknown;
+}
+
+/**
+ * What an environment's plugin history says about the host's rewind copies. Null cards, or the
+ * `failed` text, mean the history did not answer, as when its page went away.
+ */
+export interface RewindQuestions {
+  readonly cards: (
+    copies: ReadonlyArray<RewindCardCopy>,
+    inHand: ReadonlySet<string>,
+    thread: { readonly environmentId: string; readonly threadId: string },
+  ) => Promise<ReadonlyArray<{ readonly commandId: string; readonly usable: boolean }> | null>;
+  readonly act: (
+    kind: "use" | "discard",
+    copy: RewindCardCopy,
+    failed: string,
+  ) => Promise<string | null>;
+}
+
 export interface DraftVersionPartition<Content> {
   readonly open: () => void;
   readonly sync: () => void;
@@ -18,7 +43,14 @@ export interface DraftVersionPartition<Content> {
   readonly showOther: (key: string, id: string) => void;
   readonly discard: (key: string, id: string) => void;
   readonly erase: (keys: ReadonlyArray<string>) => void;
+  /** A message entered the client's outbox; `endSend` when it left, delivered or removed. */
+  readonly beginSend: (id: string) => void;
+  readonly endSend: (id: string) => void;
+  /** Runs the history's recovery for a message the outbox held at start; the outbox still sends. */
+  readonly recoverSend: (id: string, timeout: number) => void;
   readonly offered: () => Readonly<Record<string, NativeDraftVersion<Content>>>;
+  /** A plugin history's answers about rewind copies; absent for the host's own history. */
+  readonly rewind?: RewindQuestions;
 }
 
 /**
@@ -47,6 +79,10 @@ export function createNativeDraftVersionPartitions<
   const partitions = new Map<string, DraftVersionPartition<Content>>();
   const drivers = new Map<string, DraftVersionPartition<Content>>();
   const offered = new Map<string, Readonly<Record<string, NativeDraftVersion<Content>>>>();
+  // The outbox messages each environment's history has heard of, replayed to a new driver.
+  const sending = new Map<string, Set<string>>();
+  // Messages whose recovery started, replayed to a driver while the outbox still holds them.
+  const recovering = new Map<string, Map<string, number>>();
   let opened = false;
 
   const entriesOf = () =>
@@ -91,6 +127,7 @@ export function createNativeDraftVersionPartitions<
         publish();
       },
     });
+    const sends = new Map<string, () => void>();
     return {
       open: engine.open,
       sync: engine.sync,
@@ -98,6 +135,15 @@ export function createNativeDraftVersionPartitions<
       showOther: (key, id) => void engine.showOther(key, id),
       discard: engine.discard,
       erase: (keys) => engine.erase(keys),
+      beginSend: (id) => {
+        if (!sends.has(id)) sends.set(id, input.nativeHistory.beginSend(id));
+      },
+      endSend: (id) => {
+        sends.get(id)?.();
+        sends.delete(id);
+      },
+      // The host's own history recovers nothing on native: the outbox already does.
+      recoverSend: () => {},
       offered: () => offered.get(partition) ?? {},
     };
   };
@@ -141,6 +187,22 @@ export function createNativeDraftVersionPartitions<
     },
     showOther: (key: string, id: string) => partitionFor(partitionOfKey(key)).showOther(key, id),
     discard: (key: string, id: string) => partitionFor(partitionOfKey(key)).discard(key, id),
+    /** Tells an environment's history a message entered or left the outbox. */
+    beginSend: (partition: string, id: string) => {
+      const ids = sending.get(partition) ?? new Set<string>();
+      sending.set(partition, ids.add(id));
+      partitionFor(partition).beginSend(id);
+    },
+    endSend: (partition: string, id: string) => {
+      sending.get(partition)?.delete(id);
+      recovering.get(partition)?.delete(id);
+      partitionFor(partition).endSend(id);
+    },
+    recoverSend: (partition: string, id: string, timeout: number) => {
+      const ids = recovering.get(partition) ?? new Map<string, number>();
+      recovering.set(partition, ids.set(id, timeout));
+      partitionFor(partition).recoverSend(id, timeout);
+    },
     /** Drops an environment's versions with it. */
     erasePartition: (partition: string) => {
       partitions.delete(partition);
@@ -161,6 +223,8 @@ export function createNativeDraftVersionPartitions<
           return content === undefined ? [] : [[key, content] as const];
         }),
       ),
+    /** The plugin history that answers about an environment's rewind copies; null for the app's. */
+    rewindOf: (partition: string): RewindQuestions | null => drivers.get(partition)?.rewind ?? null,
     /**
      * Hands an environment's versions to a selected plugin's page, or back to the app's engine
      * with null. The storage stays the same, so either picks up where the other left.
@@ -171,7 +235,12 @@ export function createNativeDraftVersionPartitions<
       partitions.delete(partition);
       offered.delete(partition);
       publish();
-      if (opened) partitionFor(partition).open();
+      if (!opened) return;
+      const next = partitionFor(partition);
+      next.open();
+      // The history taking over hears of every message the outbox still holds.
+      for (const id of sending.get(partition) ?? []) next.beginSend(id);
+      for (const [id, timeout] of recovering.get(partition) ?? []) next.recoverSend(id, timeout);
     },
     /** A selected plugin's page tells what it offers for its environment. */
     setOffered: (

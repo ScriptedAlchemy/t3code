@@ -1,4 +1,5 @@
 import { appAtomRegistry } from "./atom-registry";
+import { followOutboxSends } from "./composer-draft-versions";
 import { createThreadOutboxManager } from "./thread-outbox-manager";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import { expoThreadOutboxStorage, flushThreadOutboxWrites } from "./thread-outbox-storage";
@@ -15,6 +16,15 @@ export async function flushThreadOutbox(): Promise<void> {
   await threadOutboxManager.serialize(async () => {});
   await flushThreadOutboxWrites();
 }
+
+// The drafts' histories hear of each message the outbox holds; the outbox stays the only sender.
+followOutboxSends((listener) =>
+  appAtomRegistry.subscribe(
+    threadOutboxManager.queuedMessagesByThreadKeyAtom,
+    (queued) => listener(Object.values(queued).flat()),
+    { immediate: true },
+  ),
+);
 
 export function enqueueThreadOutboxMessage(message: QueuedThreadMessage): Promise<void> {
   return threadOutboxManager.enqueue(message);

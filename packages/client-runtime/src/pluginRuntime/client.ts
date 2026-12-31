@@ -36,6 +36,9 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const collectionListeners = new Set<
     (input: Extract<PluginRuntimeInbound, { _tag: "collection" }>["input"]) => void
   >();
+  const rowsListeners = new Set<
+    (layout: Extract<PluginRuntimeInbound, { _tag: "rows" }>["layout"]) => void
+  >();
   const latestCollections = new Map<
     string,
     Extract<PluginRuntimeInbound, { _tag: "collection" }>["input"]
@@ -50,6 +53,12 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   let latestOriginalHeight: number | null = null;
   type SectionBody = Extract<PluginRuntimeInbound, { _tag: "sectionBody" }>["body"];
   const sectionBodyListeners = new Set<(body: SectionBody) => void>();
+  const draftsListeners = new Set<
+    (tick: Extract<PluginRuntimeInbound, { _tag: "draftsTick" }>) => void
+  >();
+  const rewindListeners = new Set<
+    (rewind: Extract<PluginRuntimeInbound, { _tag: "draftsRewind" }>) => void
+  >();
   const queryListeners = new Set<
     (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void
   >();
@@ -64,6 +73,18 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     ) {
       activityListeners.add(listener);
       return () => void activityListeners.delete(listener);
+    },
+    /** A drafts mount's steps, in the order the host sent them. */
+    onDraftsTick(listener: (tick: Extract<PluginRuntimeInbound, { _tag: "draftsTick" }>) => void) {
+      draftsListeners.add(listener);
+      return () => void draftsListeners.delete(listener);
+    },
+    /** A drafts mount's questions about the host's rewind copies. */
+    onDraftsRewind(
+      listener: (rewind: Extract<PluginRuntimeInbound, { _tag: "draftsRewind" }>) => void,
+    ) {
+      rewindListeners.add(listener);
+      return () => void rewindListeners.delete(listener);
     },
     /** A search mount's queries, in the order the host sent them. */
     onQuery(listener: (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void) {
@@ -114,6 +135,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     ) {
       settingsListeners.add(listener);
       return () => void settingsListeners.delete(listener);
+    },
+    onRows(listener: (layout: Extract<PluginRuntimeInbound, { _tag: "rows" }>["layout"]) => void) {
+      rowsListeners.add(listener);
+      return () => void rowsListeners.delete(listener);
     },
     onCollection(
       listener: (input: Extract<PluginRuntimeInbound, { _tag: "collection" }>["input"]) => void,
@@ -185,9 +210,21 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
         for (const listener of themeListeners) listener(message.theme);
         return;
       }
+      if (message._tag === "rows") {
+        for (const listener of rowsListeners) listener(message.layout);
+        return;
+      }
       if (message._tag === "collection") {
         latestCollections.set(message.input.channel, message.input);
         for (const listener of collectionListeners) listener(message.input);
+        return;
+      }
+      if (message._tag === "draftsTick") {
+        for (const listener of draftsListeners) listener(message);
+        return;
+      }
+      if (message._tag === "draftsRewind") {
+        for (const listener of rewindListeners) listener(message);
         return;
       }
       if (message._tag === "query") {

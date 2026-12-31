@@ -183,6 +183,7 @@ import { codeIndexLabels, supportsCodeIndex } from "@t3tools/client-runtime/proj
 import { projectCode } from "../../state/projectCode.ts";
 import type { MenuItem as ThreadMenuItem } from "../../ui/NavigationBar.tsx";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
+import { PluginRowScope, ScopedPluginRowFrame, usePluginRows } from "../plugins/PluginRows.tsx";
 import { usePluginSearchAction } from "../plugins/usePluginSearchAction.ts";
 import { useWorkspacePanelsAction } from "../plugins/useWorkspacePanelsAction.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
@@ -301,8 +302,27 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   lifecycle: { readonly threadRef: ScopedThreadRef; readonly lifecycle: ThreadLifecycle };
 };
 
+/** A message row under its plugin views, with the web timeline's data in its thread's scope. */
+function PluginTimelineEntry(props: { readonly row: TimelineRow }) {
+  const { entry } = props.row;
+  if (entry.type !== "message") return <TimelineEntry row={props.row} />;
+  return (
+    <ScopedPluginRowFrame
+      id={entry.message.id}
+      data={{
+        messageId: entry.message.id,
+        role: entry.message.role,
+        text: entry.message.text,
+        streaming: entry.message.streaming,
+      }}
+    >
+      <TimelineEntry row={props.row} />
+    </ScopedPluginRowFrame>
+  );
+}
+
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
-  <TimelineEntry row={item.data} />
+  <PluginTimelineEntry row={item.data} />
 );
 
 const sameEntryRow = (
@@ -1680,6 +1700,14 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
   const { environmentId, threadId } = threadRef;
+  const pluginRows = usePluginRows({
+    environmentIds: [environmentId],
+    views: ["timeline.message", "timeline.actions"],
+  });
+  const pluginScope = useMemo(
+    () => ({ environmentId, projectId: projection?.thread.projectId ?? null, threadId }),
+    [environmentId, projection?.thread.projectId, threadId],
+  );
   const theme = useTheme();
   const m = useMessages();
   const locale = useLocale();
@@ -2359,9 +2387,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           bottom: 12,
         }}
         layout={{ flex: 1 }}
+        onScroll={pluginRows.onScroll}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight, pluginRows.onScroll],
   );
 
   const showEmptyPlaceholder =
@@ -2377,7 +2406,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      {timeline}
+      <PluginRowScope value={pluginScope}>{pluginRows.wrap(timeline)}</PluginRowScope>
+      {pluginRows.overlay}
       {loadError !== null && pendingEntry === null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}

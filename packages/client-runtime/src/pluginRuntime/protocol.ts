@@ -627,6 +627,120 @@ export type PluginContextChoice = typeof ContextChoice.Type;
  * one picked choice. The native client keeps the draft and the send and builds every receipt; the
  * page only decodes and prepares, reading through the feature bridge.
  */
+/**
+ * One environment's draft versions, run by its selected composer.drafts plugin: the page keeps web's
+ * draft-version engine with that plugin's history, and the host sends each step as `draftsTick`. The
+ * native client keeps the drafts and the storage, and applies what the page answers only while
+ * neither changed since it asked.
+ */
+export const ComposerDraftsMount = Schema.Struct({
+  surface: Schema.Literal("composer.drafts"),
+  environmentId: Id,
+  /**
+   * The releases with a composer.drafts history this environment serves. The page runs the one its
+   * registry selects, as web does, and only if it is one of these; every answer names it.
+   */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+});
+export type ComposerDraftsMount = typeof ComposerDraftsMount.Type;
+
+const DraftKey = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024));
+const DraftsOp = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["open", "sync", "edited"]) }),
+  Schema.Struct({ kind: Schema.Literals(["showOther", "discard"]), key: DraftKey, id: Id }),
+  Schema.Struct({
+    kind: Schema.Literal("erase"),
+    keys: Schema.Array(DraftKey).check(Schema.isMaxLength(1000)),
+  }),
+  /** A message entered or left the client's outbox; the history hears of it, the outbox sends. */
+  Schema.Struct({ kind: Schema.Literals(["beginSend", "endSend"]), id: Id }),
+  /**
+   * A message the outbox already held when the app started: the history's own recovery runs for
+   * it. Its answer is reported as `draftsSettle`; the outbox stays the only sender either way.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("recoverSend"),
+    id: Id,
+    timeout: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 600_000 })),
+  }),
+]);
+export type DraftsOp = typeof DraftsOp.Type;
+
+/** One step of a drafts mount: the drafts and stored versions as the host has them now. */
+export const DraftsTick = Schema.Struct({
+  seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  op: DraftsOp,
+  /** Each draft's content as a version would hold it; an empty composer is absent. */
+  drafts: Schema.Record(DraftKey, Schema.Unknown),
+  entries: Schema.Record(Schema.String.check(Schema.isMaxLength(1024)), Schema.String),
+  now: Schema.Number,
+});
+export type DraftsTick = typeof DraftsTick.Type;
+
+/** What a step did: storage writes (null removes), versions to show (null empties) and offers. */
+export const DraftsResult = Schema.Struct({
+  seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** The release whose history decided this answer. */
+  owner: Schema.Struct({ pluginId: Id, releaseId: Id }),
+  writes: Schema.Record(
+    Schema.String.check(Schema.isMaxLength(1024)),
+    Schema.NullOr(Schema.String),
+  ),
+  shown: Schema.Array(Schema.Struct({ key: DraftKey, content: Schema.Unknown })).check(
+    Schema.isMaxLength(1000),
+  ),
+  offered: Schema.Record(DraftKey, Schema.Unknown),
+});
+export type DraftsResult = typeof DraftsResult.Type;
+
+/** A rewind copy as a page sees it: the message, never its files, which the host keeps. */
+const RewindCardCopy = Schema.Struct({
+  commandId: Id,
+  environmentId: Id,
+  threadId: Id,
+  message: Schema.Unknown,
+});
+/**
+ * A question to the history about the host's rewind copies: which a thread shows as cards, or what
+ * using or discarding one does. The page answers with the history's own `rewindCards` and
+ * `rewindActions`; putting back and discarding are the host's, through `drafts.rewind*`.
+ */
+export const DraftsRewind = Schema.Struct({
+  seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  request: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("cards"),
+      copies: Schema.Array(RewindCardCopy).check(Schema.isMaxLength(500)),
+      inHand: Schema.Array(Id).check(Schema.isMaxLength(500)),
+      thread: Schema.Struct({ environmentId: Id, threadId: Id }),
+    }),
+    Schema.Struct({
+      kind: Schema.Literals(["use", "discard"]),
+      copy: RewindCardCopy,
+      /** What to say when discarding fails, in the user's language. */
+      failed: Schema.String.check(Schema.isMaxLength(2000)),
+    }),
+  ]),
+});
+export type DraftsRewind = typeof DraftsRewind.Type;
+
+/** The answer to one rewind question, by its `seq`, from the release that decided it. */
+export const DraftsRewindResult = Schema.Struct({
+  seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  owner: Schema.Struct({ pluginId: Id, releaseId: Id }),
+  /** For `cards`: the copies to show, each with whether it can be put back. */
+  cards: Schema.NullOr(
+    Schema.Array(Schema.Struct({ commandId: Id, usable: Schema.Boolean })).check(
+      Schema.isMaxLength(500),
+    ),
+  ),
+  /** For `use` and `discard`: the error to show, if any. */
+  error: Schema.NullOr(Schema.String.check(Schema.isMaxLength(2000))),
+});
+export type DraftsRewindResult = typeof DraftsRewindResult.Type;
+
 export const ComposerContextMount = Schema.Struct({
   surface: Schema.Literal("composer.context"),
   /** A codec reads a thread: web binds it only to a project's live thread. */
@@ -682,6 +796,86 @@ export const ComposerContextAnswer = Schema.Union([
 ]);
 export type ComposerContextAnswer = typeof ComposerContextAnswer.Type;
 
+/** Bounds one rows message: the rows on screen, never the whole list. */
+export const PLUGIN_ROWS_MAX = 64;
+export const PLUGIN_ROW_TEXT_MAX = 64 * 1024;
+
+const RowCoordinate = Schema.Number.check(
+  Schema.isBetween({ minimum: -100_000, maximum: 100_000 }),
+);
+const RowLength = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 }));
+const RowRect = Schema.Struct({
+  x: RowCoordinate,
+  y: RowCoordinate,
+  width: RowLength,
+  height: RowLength,
+});
+
+const MessageRowData = Schema.Struct({
+  messageId: Id,
+  role: Schema.Literals(["user", "assistant", "system"]),
+  text: Schema.String.check(Schema.isMaxLength(PLUGIN_ROW_TEXT_MAX)),
+  streaming: Schema.Boolean,
+});
+const SidebarThreadRowData = Schema.Struct({
+  title: Schema.String.check(Schema.isMaxLength(1024)),
+  active: Schema.Boolean,
+});
+
+const RowView = Schema.Literals(["timeline.message", "timeline.actions", "sidebar.thread"]);
+
+/**
+ * The rows a host shows now and where it placed each one's plugin views, in the page's own
+ * coordinates. Each row keeps its own scope, so one row's views never see another's thread.
+ */
+export const PluginRowsLayout = Schema.Struct({
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  rows: Schema.Array(
+    Schema.Struct({
+      id: Id,
+      rect: RowRect,
+      /** The host's own row height; the page leaves exactly this much room wherever it shows. */
+      originalHeight: RowLength,
+      /**
+       * The view this row's slot belongs to, when one page serves several on a screen, as a
+       * message and its actions do. The mount's view otherwise.
+       */
+      view: Schema.optionalKey(RowView),
+      scope: Schema.Struct({ projectId: Schema.NullOr(Id), threadId: Schema.NullOr(Id) }),
+      data: Schema.Union([MessageRowData, SidebarThreadRowData]),
+    }),
+  ).check(Schema.isMaxLength(PLUGIN_ROWS_MAX)),
+});
+export type PluginRowsLayout = typeof PluginRowsLayout.Type;
+
+/**
+ * One page for every visible row of a list on one screen, instead of one page per row. The host
+ * draws its rows natively and takes touches back everywhere but the slots it placed.
+ */
+export const RowsMount = Schema.Struct({
+  surface: Schema.Literal("rows"),
+  view: RowView,
+  environmentId: Id,
+  /** Releases the host admits for this environment; the page renders no other plugin's view. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+  layout: PluginRowsLayout,
+});
+export type RowsMount = typeof RowsMount.Type;
+
+/**
+ * What each row's views now take: their whole height, whether they still show the host's row, and
+ * where the room left for it starts, so decorators truly wrap the host's row.
+ */
+export const PluginRowSizes = Schema.Struct({
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  rows: Schema.Array(
+    Schema.Struct({ id: Id, height: RowLength, original: Schema.Boolean, originalTop: RowLength }),
+  ).check(Schema.isMaxLength(PLUGIN_ROWS_MAX)),
+});
+export type PluginRowSizes = typeof PluginRowSizes.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
@@ -698,6 +892,8 @@ export const PluginRuntimeMount = Schema.Union([
   BrowserMount,
   WorkspacePanelMount,
   ComposerContextMount,
+  ComposerDraftsMount,
+  RowsMount,
 ]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
@@ -732,6 +928,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "composer.intent.prepare",
   "composer.intent.validate",
   "composer.context.codec",
+  "composer.drafts",
   "toolbar",
   "sidebar.collection",
   "search.source",
@@ -795,6 +992,21 @@ export const PluginRuntimeMethods = {
     params: Schema.Struct({ operation: PluginRuntimeOperation, input: Schema.Unknown }),
   },
   /** On a search, only an admitted release's reads; on a page, only its own plugin's. */
+  /** Whether the outbox no longer holds a message: it arrived, or the outbox settled it. */
+  "drafts.askDelivery": {
+    surfaces: ["composer.drafts"],
+    params: Schema.Struct({ id: Id }),
+  },
+  /** Puts back a rewind copy of the mount's environment; answers the error to show, or null. */
+  "drafts.rewindPutBack": {
+    surfaces: ["composer.drafts"],
+    params: Schema.Struct({ commandId: Id }),
+  },
+  /** Removes a rewind copy of the mount's environment; fails when it could not. */
+  "drafts.rewindDiscard": {
+    surfaces: ["composer.drafts"],
+    params: Schema.Struct({ commandId: Id }),
+  },
   "feature.invoke": {
     surfaces: [
       "view",
@@ -1012,6 +1224,12 @@ export const PluginRuntimeOutbound = Schema.Union([
   }),
   /** How the codecs answered a composer context mount, once. */
   Schema.TaggedStruct("contextResult", { result: ComposerContextAnswer }),
+  /** How a drafts history's recovery of one outbox message ended. Nothing is sent because of it. */
+  Schema.TaggedStruct("draftsSettle", { id: Id, arrived: Schema.Boolean }),
+  /** A drafts mount's answer to one step, by its `seq`. */
+  Schema.TaggedStruct("draftsResult", DraftsResult.fields),
+  /** A drafts mount's answer to one rewind question, by its `seq`. */
+  Schema.TaggedStruct("draftsRewindResult", DraftsRewindResult.fields),
   Schema.TaggedStruct("commandResult", {
     result: Schema.Literals(["completed", "unavailable", "changed", "failed"]),
   }),
@@ -1022,6 +1240,8 @@ export const PluginRuntimeOutbound = Schema.Union([
     startLine: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     endLine: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   }),
+  /** A rows page's sizes for one layout revision. */
+  Schema.TaggedStruct("rowSizes", { sizes: PluginRowSizes }),
   Schema.TaggedStruct("size", {
     height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
   }),
@@ -1063,6 +1283,12 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("collection", { input: SidebarCollectionRuntimeInput }),
   /** A workspace panel's activity, each time the work it shows changes. */
   Schema.TaggedStruct("activity", { snapshot: ActivitySnapshotSchema }),
+  /** One step of a drafts mount, with the drafts and stored versions as they are now. */
+  Schema.TaggedStruct("draftsTick", DraftsTick.fields),
+  /** A question about the host's rewind copies for a drafts mount's history. */
+  Schema.TaggedStruct("draftsRewind", DraftsRewind.fields),
+  /** The rows a rows page now shows, and where. */
+  Schema.TaggedStruct("rows", { layout: PluginRowsLayout }),
   /** A search mount's query. An empty query only cancels the previous one. */
   Schema.TaggedStruct("query", {
     seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

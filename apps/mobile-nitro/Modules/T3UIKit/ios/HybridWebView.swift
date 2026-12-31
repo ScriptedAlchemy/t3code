@@ -21,6 +21,8 @@ final class HybridWebView: HybridWebViewSpec {
   var scrollEnabled = true { didSet { view.scrollEnabled = scrollEnabled } }
   var injectedScript = ""
   var mediaPlaybackRequiresUserAction = true
+  var touchRegions: [Double] = [] { didSet { view.touchRegions = touchRegions } }
+  var touchRegionsEnabled = false { didSet { view.touchRegionsEnabled = touchRegionsEnabled } }
 
   private var loadedSource: WebViewSource?
 
@@ -79,6 +81,9 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   var opensLinksExternally = false
   var nested = false { didSet { applyScrollStyle() } }
   var scrollEnabled = true { didSet { webView?.scrollView.isScrollEnabled = scrollEnabled } }
+  /// x, y, width and height per rect. With regions on, touches elsewhere fall through.
+  var touchRegions: [Double] = []
+  var touchRegionsEnabled = false
   var onMessage: (any Callback<(String), Void>)?
   var onLoadEnd: (any Callback<(String), Void>)?
   var onLoadError: (any Callback<(Double, String), Void>)?
@@ -104,6 +109,24 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   override func layoutSubviews() {
     super.layoutSubviews()
     webView?.frame = bounds
+  }
+
+  /// Outside the host's regions the touch belongs to the views behind, as if the view were absent.
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    if touchRegionsEnabled && !touchRegionsContain(point) { return nil }
+    return super.hitTest(point, with: event)
+  }
+
+  private func touchRegionsContain(_ point: CGPoint) -> Bool {
+    var index = 0
+    while index + 3 < touchRegions.count {
+      let rect = CGRect(
+        x: touchRegions[index], y: touchRegions[index + 1],
+        width: touchRegions[index + 2], height: touchRegions[index + 3])
+      if rect.contains(point) { return true }
+      index += 4
+    }
+    return false
   }
 
   func load(_ source: WebViewSource, configuration: Configuration) {

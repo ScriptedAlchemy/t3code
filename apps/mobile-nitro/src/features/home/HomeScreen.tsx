@@ -207,6 +207,7 @@ import {
   type ThreadRowContext,
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
+import { PluginRowFrame, usePluginRows } from "../plugins/PluginRows.tsx";
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -277,13 +278,28 @@ const SHELF_PREFERENCE = {
   settled: "threadListSettledShelfExpanded",
 } as const;
 
+/** A thread row under its plugin views, with the web sidebar's data in the thread's own scope. */
+function PluginThreadRow(props: { readonly data: ThreadRowData }) {
+  const { thread } = props.data.item.item;
+  return (
+    <PluginRowFrame
+      id={`${thread.environmentId}:${thread.id}`}
+      environmentId={thread.environmentId}
+      scope={{ projectId: thread.projectId, threadId: thread.id }}
+      data={{ title: thread.title, active: props.data.context.selected }}
+    >
+      <ThreadListRow {...props.data} />
+    </PluginRowFrame>
+  );
+}
+
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
-  thread: ({ item }) => <ThreadListRow {...item.data} />,
-  threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
-  threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
+  thread: ({ item }) => <PluginThreadRow data={item.data} />,
+  threadGroup: ({ item }) => <PluginThreadRow data={item.data} />,
+  threadSlim: ({ item }) => <PluginThreadRow data={item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
       task={item.data.task}
@@ -683,6 +699,10 @@ function ChatsContent() {
   );
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
+  const pluginRows = usePluginRows({
+    environmentIds: [...new Set(threads.map((thread) => thread.environmentId))].sort(),
+    views: ["sidebar.thread"],
+  });
   const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
     inSidebar && selectedSplitDetail?.name === "NewChat" && draft !== null
       ? `${draft.environmentId}:${draft.threadId}`
@@ -1500,9 +1520,17 @@ function ChatsContent() {
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
+        onScroll={pluginRows.onScroll}
       />
     ),
-    [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
+    [
+      rows,
+      renderers,
+      horizontalInsets.left,
+      horizontalInsets.right,
+      listBottomPadding,
+      pluginRows.onScroll,
+    ],
   );
 
   const hasAnyThreads =
@@ -1934,7 +1962,10 @@ function ChatsContent() {
         railCompose
       />
       {hasAnyThreads ? (
-        chatsList
+        <View layout={{ flex: 1 }}>
+          {pluginRows.wrap(chatsList)}
+          {pluginRows.overlay}
+        </View>
       ) : (
         <HomeEmptyState
           title={emptyState.title}

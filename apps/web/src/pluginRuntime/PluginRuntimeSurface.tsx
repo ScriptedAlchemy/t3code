@@ -1,5 +1,6 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import { answerComposerIntent } from "@t3tools/client-runtime/pluginRuntime/composerIntent";
+import { createDraftsPageRunner } from "@t3tools/client-runtime/pluginRuntime/composerDrafts";
 import { serveSidebarCollection } from "@t3tools/client-runtime/pluginRuntime/sidebarCollection";
 import {
   type BrowserMount,
@@ -8,6 +9,7 @@ import {
   type FilePreviewMount,
   type CommandMount,
   type ComposerContextMount,
+  type ComposerDraftsMount,
   type ComposerIntentMount,
   type HostViewData,
   PluginSettingState,
@@ -62,6 +64,7 @@ import { createBridgedFeatureClient } from "./bridgedFeatureClient";
 import { answerContextMount } from "./contextRuntime";
 import { admittedComposerParts, MOUNT_PARTS } from "./composerPartViews";
 import { ComposerSurfaceRuntime } from "./ComposerSurfaceRuntime";
+import { RowsRuntime } from "./RowsRuntime";
 import { startRuntimeSearch } from "./runtimeSearch";
 import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
 import { WorkspacePanelRuntime } from "./WorkspacePanelRuntime";
@@ -75,11 +78,14 @@ type Bridge = Pick<
   | "onSettings"
   | "onCollection"
   | "onQuery"
+  | "onDraftsTick"
+  | "onDraftsRewind"
   | "onBrowser"
   | "onComposerUpdate"
   | "onActivity"
   | "onOriginalHeight"
   | "onSectionBody"
+  | "onRows"
 >;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
@@ -151,6 +157,8 @@ export function PluginRuntimeSurface(props: {
       return <IntentRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "composer.context":
       return <ContextRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
+    case "composer.drafts":
+      return <DraftsRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "composer.surface": {
       // Nothing admitted to draw: the native composer keeps its own editor and controls.
       const parts = admittedComposerParts(
@@ -324,6 +332,19 @@ export function PluginRuntimeSurface(props: {
         <Boundary bridge={props.bridge}>
           <Mounted bridge={props.bridge}>
             <BrowserRuntime
+              bridge={props.bridge}
+              mount={mount}
+              registry={props.registry}
+              locale={props.locale}
+            />
+          </Mounted>
+        </Boundary>
+      );
+    case "rows":
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <RowsRuntime
               bridge={props.bridge}
               mount={mount}
               registry={props.registry}
@@ -520,6 +541,85 @@ function FilePreviewActions(props: {
  * revision the command saw; the result is reported once every edit has been answered.
  */
 /** Answers one use of the admitted releases' context codecs, headless. */
+/**
+ * Runs an environment's draft versions with its selected composer.drafts history, headless. The
+ * page refuses unless that history is the admitted release's, and stops once it no longer is.
+ */
+function DraftsRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: ComposerDraftsMount;
+  readonly registry: ComposerUiRegistry;
+}) {
+  const { bridge, mount, registry } = props;
+  // A layout effect, so the listener exists before `mounted` tells the host to send steps.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the native host's draft steps for as long as the page is mounted
+  useLayoutEffect(() => {
+    // The registry's own choice, as web's composer uses it, if this environment admits it.
+    const selected = registry.getSnapshot().draftHistoryOwner;
+    const owns = () => {
+      const owner = registry.getSnapshot().draftHistoryOwner;
+      return (
+        owner !== null &&
+        owner.pluginId === selected?.pluginId &&
+        owner.releaseId === selected.releaseId &&
+        mount.admitted.some(
+          (release) => release.pluginId === owner.pluginId && release.releaseId === owner.releaseId,
+        )
+      );
+    };
+    if (selected === null || !owns()) {
+      bridge.post({ _tag: "failed", reason: "unavailable" });
+      return;
+    }
+    const runner = createDraftsPageRunner(
+      () => {
+        const history = registry.getSnapshot().draftHistory;
+        if (!owns() || history === null) throw new Error("The composer.drafts history changed.");
+        return history;
+      },
+      selected,
+      {
+        askDelivery: async (id) => (await bridge.request("drafts.askDelivery", { id })) === true,
+        settle: (id, arrived) => bridge.post({ _tag: "draftsSettle", id, arrived }),
+        rewindPutBack: async (commandId) => {
+          const error = await bridge.request("drafts.rewindPutBack", { commandId });
+          return typeof error === "string" ? error : null;
+        },
+        rewindDiscard: async (commandId) => {
+          await bridge.request("drafts.rewindDiscard", { commandId });
+        },
+      },
+    );
+    const stopRewind = bridge.onDraftsRewind(({ seq, request }) => {
+      void runner.rewind(request).then(
+        (answer) =>
+          bridge.post({
+            _tag: "draftsRewindResult",
+            seq,
+            owner: { pluginId: selected.pluginId, releaseId: selected.releaseId },
+            ...answer,
+          }),
+        // A history that throws, or one replaced under the page, decides nothing more.
+        () => bridge.post({ _tag: "failed", reason: "crashed" }),
+      );
+    });
+    const stop = bridge.onDraftsTick(({ _tag: _ignored, ...tick }) => {
+      try {
+        bridge.post({ _tag: "draftsResult", ...runner.step(tick) });
+      } catch {
+        // A history that throws, or one replaced under the page, decides nothing more.
+        bridge.post({ _tag: "failed", reason: "crashed" });
+      }
+    });
+    bridge.post({ _tag: "mounted" });
+    return () => {
+      stop();
+      stopRewind();
+    };
+  }, [bridge, mount, registry]);
+  return null;
+}
+
 function ContextRuntime(props: {
   readonly bridge: Bridge;
   readonly mount: ComposerContextMount;

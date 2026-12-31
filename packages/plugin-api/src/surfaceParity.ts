@@ -141,7 +141,7 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   decorator: webOnly,
   replacement: webOnly,
   "composer.editor": webOnly,
-  "composer.drafts": webOnly,
+  "composer.drafts": embedded,
   "composer.layout": webOnly,
   "composer.intent.prepare": embedded,
   "composer.intent.validate": embedded,

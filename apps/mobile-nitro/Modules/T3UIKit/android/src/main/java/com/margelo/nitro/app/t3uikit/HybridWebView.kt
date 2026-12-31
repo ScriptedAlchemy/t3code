@@ -1,11 +1,13 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -21,9 +23,40 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 
+/** A web view that, with regions on, lets a gesture starting outside them reach the views behind. */
+class RegionWebView(context: Context) : WebView(context) {
+  /** x, y, width and height per rect, in dp. */
+  var touchRegions: DoubleArray = DoubleArray(0)
+  var touchRegionsEnabled = false
+  private var passingTouchThrough = false
+
+  private fun touchRegionsContain(pixelX: Float, pixelY: Float): Boolean {
+    val density = resources.displayMetrics.density
+    val x = pixelX / density
+    val y = pixelY / density
+    var index = 0
+    while (index + 3 < touchRegions.size) {
+      val left = touchRegions[index]
+      val top = touchRegions[index + 1]
+      if (x >= left && x < left + touchRegions[index + 2] && y >= top && y < top + touchRegions[index + 3]) {
+        return true
+      }
+      index += 4
+    }
+    return false
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      passingTouchThrough = touchRegionsEnabled && !touchRegionsContain(event.x, event.y)
+    }
+    return if (passingTouchThrough) false else super.dispatchTouchEvent(event)
+  }
+}
+
 class HybridWebView
 private constructor(
-  private val webView: WebView,
+  private val webView: RegionWebView,
   override val nativeState: ViewState,
 ) : HybridWebViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -61,6 +94,18 @@ private constructor(
     }
 
   override var injectedScript: String = ""
+
+  override var touchRegions: DoubleArray = DoubleArray(0)
+    set(value) {
+      field = value
+      webView.touchRegions = value
+    }
+
+  override var touchRegionsEnabled: Boolean = false
+    set(value) {
+      field = value
+      webView.touchRegionsEnabled = value
+    }
 
   override var mediaPlaybackRequiresUserAction: Boolean = true
     set(value) {
@@ -197,7 +242,7 @@ private constructor(
 
   companion object : HybridWebViewSpec.Companion {
     override fun constructor(): HybridWebView {
-      val webView = WebView(AndroidHost.context)
+      val webView = RegionWebView(AndroidHost.context)
       return HybridWebView(webView, ViewState(webView))
     }
   }

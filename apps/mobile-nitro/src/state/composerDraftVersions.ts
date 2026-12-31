@@ -4,6 +4,7 @@ import {
   createNativeDraftHistory,
   type NativeDraftVersion,
 } from "@t3tools/client-runtime/state/native-draft-versions";
+import { outboxSendChanges } from "@t3tools/client-runtime/pluginRuntime/composerDrafts";
 import * as Atom from "effect/reactivity/Atom";
 
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
@@ -49,6 +50,17 @@ async function readEntries(): Promise<Entries> {
 
 type Versions = ReturnType<typeof createNativeDraftVersionPartitions<never, DraftVersionContent>>;
 let versions: Versions | null = null;
+const outboxReady = Promise.withResolvers<{
+  readonly beginSend: (environmentId: string, id: string) => void;
+  readonly endSend: (environmentId: string, id: string) => void;
+  readonly recoverSend: (environmentId: string, id: string, timeout: number) => void;
+}>();
+/** How long a recovered message's history waits for an answer, as web waits for the server. */
+const RECOVER_TIMEOUT_MS = 10_000;
+/** The messages the outbox holds now, by id, with their environment. */
+let inOutbox = new Map<string, string>();
+/** Whether the outbox still holds a message; false once it arrived or the outbox settled it. */
+export const outboxHolds = (id: string) => inOutbox.has(id);
 const started = Promise.withResolvers<Versions>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -98,6 +110,7 @@ export async function startComposerDraftVersions<Draft>(store: {
       ),
   );
   engine.open();
+  outboxReady.resolve(engine);
   started.resolve(versions);
 }
 
@@ -105,3 +118,33 @@ export async function startComposerDraftVersions<Draft>(store: {
 export const composerDraftVersions = () => versions;
 /** Resolves with the app's draft versions once the drafts have loaded. */
 export const whenComposerDraftVersions = () => started.promise;
+
+/**
+ * Lets each environment's history hear of every message the outbox holds, from when the drafts
+ * load. The outbox stays the only sender; it registers itself here, so this module never imports it.
+ */
+export function followOutboxSends(
+  subscribe: (
+    listener: (
+      messages: ReadonlyArray<{ readonly messageId: string; readonly environmentId: string }>,
+    ) => void,
+  ) => void,
+): void {
+  void outboxReady.promise.then((engine) => {
+    let first = true;
+    subscribe((messages) => {
+      const now = new Map(
+        messages.map((message) => [message.messageId, message.environmentId] as const),
+      );
+      const { began, ended } = outboxSendChanges(inOutbox, now);
+      inOutbox = now;
+      for (const [id, environmentId] of ended) engine.endSend(environmentId, id);
+      for (const [id, environmentId] of began) {
+        engine.beginSend(environmentId, id);
+        // Held since before this start: the history recovers it as a reloaded web page would.
+        if (first) engine.recoverSend(environmentId, id, RECOVER_TIMEOUT_MS);
+      }
+      first = false;
+    });
+  });
+}

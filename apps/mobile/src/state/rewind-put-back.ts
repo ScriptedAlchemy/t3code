@@ -1,10 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import { createNativeDraftHistory } from "@t3tools/client-runtime/state/native-draft-versions";
+import type { RewindQuestions } from "@t3tools/client-runtime/state/native-draft-version-partitions";
 import type { NativeRewindCopy } from "@t3tools/client-runtime/state/rewind-copies";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { getMessages, msg } from "gt-react-native";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { composerDraftVersions, composerDraftVersionsAtom } from "./composer-draft-versions";
 import { restoreHeldMessage } from "./restore-held-message";
 import { rewindCopies } from "./rewind-copies";
 
@@ -53,12 +56,56 @@ export interface RewindCard {
   readonly onDiscard: () => Promise<string | null>;
 }
 
-/** The copies a thread shows as cards, each with what using and discarding it do. */
+/**
+ * The copies a thread shows as cards, each with what using and discarding it do. An environment
+ * whose drafts a plugin runs asks that plugin's history; the others use the app's own.
+ */
 export function useRewindCards(
   thread: ScopedThreadRef,
   discardFailed: () => string,
 ): ReadonlyArray<RewindCard> {
   const state = useSyncExternalStore(subscribe, rewindCopies.snapshot);
+  // Read again whenever the versions go to or from a plugin's page.
+  useAtomValue(composerDraftVersionsAtom);
+  const plugin = composerDraftVersions()?.rewindOf(thread.environmentId) ?? null;
+  const [answered, setAnswered] = useState<{
+    readonly plugin: RewindQuestions;
+    readonly cards: ReadonlyArray<{ readonly commandId: string; readonly usable: boolean }>;
+  } | null>(null);
+  const { environmentId, threadId } = thread;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the plugin's page, which answers asynchronously, each time the copies change
+  useEffect(() => {
+    if (plugin === null) return;
+    let current = true;
+    void plugin.cards(state.copies, state.inHand, { environmentId, threadId }).then((cards) => {
+      // No answer, as from a page that went away, shows nothing rather than another history's cards.
+      if (current) setAnswered({ plugin, cards: cards ?? [] });
+    });
+    return () => {
+      current = false;
+    };
+  }, [plugin, state, environmentId, threadId]);
+  if (plugin !== null) {
+    const cards = answered?.plugin === plugin ? answered.cards : [];
+    return cards.flatMap(({ commandId, usable }) => {
+      const copy = state.copies.find((each) => each.commandId === commandId);
+      if (copy === undefined || state.inHand.has(commandId)) return [];
+      return [
+        {
+          copy,
+          onUse: usable
+            ? async () =>
+                plugin.act(
+                  "use",
+                  copy,
+                  (await getMessages())(msg("Could not put the message back.")),
+                )
+            : undefined,
+          onDiscard: () => plugin.act("discard", copy, discardFailed()),
+        },
+      ];
+    });
+  }
   return history.rewindCards(state.copies, state.inHand, thread).map((copy) => ({
     copy,
     ...history.rewindActions(

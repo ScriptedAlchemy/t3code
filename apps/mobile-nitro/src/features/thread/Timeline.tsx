@@ -1,5 +1,6 @@
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { ThreadPolicyApprovalCard } from "./ThreadPolicyApprovalCard.tsx";
+import { ScopedPluginRowFrame } from "../plugins/PluginRows.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -767,22 +768,33 @@ const AutomationMessage = memo(function AutomationMessage(props: {
           />
         ) : null}
         {props.expanded ? (
-          <View layout={AUTOMATION_META_LAYOUT}>
-            {scheduledTaskId !== undefined ? (
-              <Pressable
-                onPress={() => openScheduledTask(threadRef.environmentId, scheduledTaskId)}
-                layout={AUTOMATION_LINK_LAYOUT}
-              >
-                <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-                  {m(msg("Open automation"))}
-                </Text>
-              </Pressable>
-            ) : null}
-            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-              {formatMessageTime(message.createdAt)}
-            </Text>
-            {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
-          </View>
+          <ScopedPluginRowFrame
+            id={`${message.id}:actions`}
+            surface="timeline.actions"
+            data={{
+              messageId: message.id,
+              role: message.role,
+              text: message.text,
+              streaming: message.streaming,
+            }}
+          >
+            <View layout={AUTOMATION_META_LAYOUT}>
+              {scheduledTaskId !== undefined ? (
+                <Pressable
+                  onPress={() => openScheduledTask(threadRef.environmentId, scheduledTaskId)}
+                  layout={AUTOMATION_LINK_LAYOUT}
+                >
+                  <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                    {m(msg("Open automation"))}
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                {formatMessageTime(message.createdAt)}
+              </Text>
+              {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
+            </View>
+          </ScopedPluginRowFrame>
         ) : null}
       </View>
     </View>
@@ -960,14 +972,25 @@ const UserMessage = memo(function UserMessage(props: {
             modelSwitch={modelSwitch}
           />
         ) : null}
-        <View layout={USER_META_LAYOUT}>
-          <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
-          </Text>
-          <RewindButton messageId={message.id} />
-          {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
-        </View>
+        <ScopedPluginRowFrame
+          id={`${message.id}:actions`}
+          surface="timeline.actions"
+          data={{
+            messageId: message.id,
+            role: message.role,
+            text: message.text,
+            streaming: message.streaming,
+          }}
+        >
+          <View layout={USER_META_LAYOUT}>
+            <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {formatMessageTime(message.createdAt)}
+            </Text>
+            <RewindButton messageId={message.id} />
+            {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
+          </View>
+        </ScopedPluginRowFrame>
       </View>
     </View>
   );
@@ -1057,40 +1080,51 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         ),
       )}
       {props.showMeta ? (
-        <View layout={ASSISTANT_META_LAYOUT}>
-          <CopyButton text={text} size={30} />
-          {hasText && !message.streaming ? (
-            <ReadAloudButton
-              threadKey={scopedThreadKey(threadRef)}
-              id={message.id}
-              text={text}
-              layout={COPY_LAYOUT_30}
-            />
-          ) : null}
-          {canQuote && hasText ? (
-            <Pressable
-              onPress={() =>
-                openQuoteAssistantMessageSheet({
-                  environmentId: threadRef.environmentId,
-                  threadId: threadRef.threadId,
-                  messageId: message.id,
-                  markdown: text,
-                  onCite: onQuote,
-                })
-              }
-              accessibilityTitle={m(msg("Quote message"))}
-              layout={COPY_LAYOUT_30}
-            >
-              <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
-            </Pressable>
-          ) : null}
-          {message.projectedItem ? (
-            <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
-          ) : null}
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.updatedAt)}
-          </Text>
-        </View>
+        <ScopedPluginRowFrame
+          id={`${message.id}:actions`}
+          surface="timeline.actions"
+          data={{
+            messageId: message.id,
+            role: message.role,
+            text: message.text,
+            streaming: message.streaming,
+          }}
+        >
+          <View layout={ASSISTANT_META_LAYOUT}>
+            <CopyButton text={text} size={30} />
+            {hasText && !message.streaming ? (
+              <ReadAloudButton
+                threadKey={scopedThreadKey(threadRef)}
+                id={message.id}
+                text={text}
+                layout={COPY_LAYOUT_30}
+              />
+            ) : null}
+            {canQuote && hasText ? (
+              <Pressable
+                onPress={() =>
+                  openQuoteAssistantMessageSheet({
+                    environmentId: threadRef.environmentId,
+                    threadId: threadRef.threadId,
+                    messageId: message.id,
+                    markdown: text,
+                    onCite: onQuote,
+                  })
+                }
+                accessibilityTitle={m(msg("Quote message"))}
+                layout={COPY_LAYOUT_30}
+              >
+                <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
+              </Pressable>
+            ) : null}
+            {message.projectedItem ? (
+              <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
+            ) : null}
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {formatMessageTime(message.updatedAt)}
+            </Text>
+          </View>
+        </ScopedPluginRowFrame>
       ) : null}
     </View>
   );
