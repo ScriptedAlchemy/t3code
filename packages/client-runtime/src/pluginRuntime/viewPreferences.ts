@@ -10,9 +10,10 @@ export type ViewPreferenceSnapshot = Readonly<Record<string, ViewPreferenceValue
 
 type Saved = Readonly<Record<string, Readonly<Record<string, ViewPreferenceValues>>>>;
 
+/** A plugin may keep, say, recent threads' filters under one key, but not grow without bound. */
 export const VIEW_PREFERENCE_LIMITS = {
   keyChars: 128,
-  valueChars: 4096,
+  valueChars: 32_768,
   keysPerPlugin: 64,
 } as const;
 

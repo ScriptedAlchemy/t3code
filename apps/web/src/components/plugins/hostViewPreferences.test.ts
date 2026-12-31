@@ -79,7 +79,7 @@ describe("host view preferences", () => {
     // A plugin view outside an environment keeps nothing.
     expect(source("a/one", { environmentId: null })).toBeUndefined();
     // A refused value is dropped, and removing the last key leaves nothing stored.
-    source("a/one", scope)!.set("big", "x".repeat(5000));
+    source("a/one", scope)!.set("big", "x".repeat(40_000));
     expect(source("a/one", scope)!.get("big")).toBeUndefined();
     source("a/one", { ...scope, environmentId: "other" })!.set("sort", undefined);
     expect(storage.values.size).toBe(1);

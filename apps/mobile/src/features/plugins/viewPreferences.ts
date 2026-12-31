@@ -11,6 +11,8 @@ import { writeFileAtomically } from "../../lib/atomic-file";
 
 const DIRECTORY = "plugins";
 const FILE = "view-preferences.json";
+const SAVE_DELAY_MS = 250;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function preferencesFile() {
   const { Directory, File, Paths } = await import("expo-file-system");
@@ -28,12 +30,16 @@ export const viewPreferenceStore = createViewPreferenceStore({
     const file = await preferencesFile();
     return file.exists ? await file.text() : null;
   },
+  // A plugin may save as the user types, so the file is written once typing pauses.
   save: (text) => {
-    void preferencesFile()
-      .then((file) => writeFileAtomically(file, text))
-      .catch((error: unknown) =>
-        console.warn("[plugin-view-preferences] could not save view choices", error),
-      );
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      void preferencesFile()
+        .then((file) => writeFileAtomically(file, text))
+        .catch((error: unknown) =>
+          console.warn("[plugin-view-preferences] could not save view choices", error),
+        );
+    }, SAVE_DELAY_MS);
   },
 });
 
