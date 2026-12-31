@@ -26,6 +26,7 @@ import {
   contextChipLabel,
   contextChipPresentation,
   contextRecordFileName,
+  contextReferenceChipPresentation,
 } from "../lib/composerChipPresentation";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
@@ -192,10 +193,10 @@ export function ComposerEditor({
           token.type === "context"
             ? props.context?.records.find((record) => record.contextId === token.contextId)
             : undefined;
-        const presentation = contextChipPresentation(
-          token.type === "context" ? token.kind : token.type,
-          record,
-        );
+        const presentation =
+          token.type === "context"
+            ? contextReferenceChipPresentation(token.kind, record)
+            : contextChipPresentation(token.type);
         const icon = contextChipIcon(
           presentation,
           token.type === "mention" ? token.value : contextRecordFileName(record),

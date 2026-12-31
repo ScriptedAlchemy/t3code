@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@rstest/core";
 
 import { createPluginRuntimeClient } from "./client.ts";
-import { createPluginRuntimeHost, type PluginRuntimeHostState } from "./host.ts";
+import {
+  createPluginRuntimeHost,
+  pluginRuntimeFrameInsets,
+  type PluginRuntimeHostState,
+} from "./host.ts";
 import type { PluginRuntimeInbound, PullRequestCodeViewMount } from "./protocol.ts";
 import { pluginRuntimeDelivery } from "./protocol.ts";
 import { pullRequestCodeViewHandlers } from "./pullRequestCodeView.ts";
@@ -37,7 +41,11 @@ const mount = (overrides: Partial<PullRequestCodeViewMount> = {}): PullRequestCo
 });
 
 /** Connects a real runtime client to a real host, as the WebView would. */
-function connect(input: { readonly mount: PullRequestCodeViewMount; readonly reads?: unknown[] }) {
+function connect(input: {
+  readonly mount: PullRequestCodeViewMount;
+  readonly reads?: unknown[];
+  readonly shown?: () => boolean;
+}) {
   const states: PluginRuntimeHostState[] = [];
   const reveals: unknown[] = [];
   const pendingReads: Array<() => void> = [];
@@ -53,6 +61,7 @@ function connect(input: { readonly mount: PullRequestCodeViewMount; readonly rea
         readChangedFile: async (path) =>
           path === "src/a.ts" ? { text: "export {};\n", newObjectId: undefined } : null,
         reveal: async (path, position) => {
+          if (input.shown?.() === false) return "stale";
           reveals.push({ path, position });
           return "accepted";
         },
@@ -140,6 +149,17 @@ describe("plugin runtime bridge", () => {
     expect(() => host.receive("not json")).not.toThrow();
   });
 
+  it("answers stale to a reveal once the view is no longer shown", async () => {
+    let shown = true;
+    const { client, reveals } = connect({ mount: mount(), shown: () => shown });
+    client.post({ _tag: "ready" });
+    shown = false;
+    expect(await client.request("pullRequest.revealLocation", { path: "src/a.ts" })).toEqual({
+      status: "stale",
+    });
+    expect(reveals).toEqual([]);
+  });
+
   it("cancels pending work when the page aborts or the view leaves", async () => {
     const reads: unknown[] = [];
     const { client, host } = connect({ mount: mount(), reads });
@@ -154,5 +174,47 @@ describe("plugin runtime bridge", () => {
     await Promise.resolve();
     // A disposed host never answers: the page that asked is gone with it.
     expect(settled).toBe(false);
+  });
+});
+
+describe("pluginRuntimeFrameInsets", () => {
+  // Measured on iOS: a phone's stack (compact width) and an iPad split view's detail column
+  // (expanded width), whose bar is shorter and whose bottom is only the home indicator.
+  const compact = { barOverlap: 103, bottomInset: 34 };
+  const expanded = { barOverlap: 74, bottomInset: 20 };
+
+  it.each([
+    ["compact", compact, 0, { paddingTop: 103, paddingBottom: 34 }],
+    ["compact with the keyboard up", compact, 336, { paddingTop: 103, paddingBottom: 336 }],
+    ["expanded", expanded, 0, { paddingTop: 74, paddingBottom: 20 }],
+    ["expanded with the keyboard up", expanded, 398, { paddingTop: 74, paddingBottom: 398 }],
+    // A hardware or floating keyboard reports no height and covers nothing.
+    ["expanded with a hardware keyboard", expanded, 0, { paddingTop: 74, paddingBottom: 20 }],
+  ] as const)(
+    "keeps the page clear of the bar and bottom edge at %s",
+    (_, frame, keyboard, expected) => {
+      expect(pluginRuntimeFrameInsets({ ...frame, keyboardHeight: keyboard })).toStrictEqual(
+        expected,
+      );
+    },
+  );
+
+  it("leaves the sides to the page at every width", () => {
+    for (const frame of [compact, expanded])
+      expect(Object.keys(pluginRuntimeFrameInsets({ ...frame, keyboardHeight: 0 }))).toStrictEqual([
+        "paddingTop",
+        "paddingBottom",
+      ]);
+  });
+
+  it("pads the page's sides by the web view's own safe area", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const page = await readFile(
+      new URL("../../../../apps/web/plugin-runtime.html", import.meta.url),
+      "utf8",
+    );
+    expect(page).toContain("viewport-fit=cover");
+    expect(page).toMatch(/id="t3-plugin-runtime"[^>]*padding-left: env\(safe-area-inset-left\)/);
+    expect(page).toMatch(/id="t3-plugin-runtime"[^>]*padding-right: env\(safe-area-inset-right\)/);
   });
 });

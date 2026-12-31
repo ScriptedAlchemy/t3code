@@ -21,6 +21,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useAppearance, useTheme } from "../../ui/theme.ts";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 
@@ -53,6 +54,8 @@ export function PluginRuntimeView(props: {
   useLayoutEffect(() => {
     handlers.current = props.handlers;
   });
+  // iOS web views inset themselves by the safe area and keyboard; Android's leave it to the host.
+  const bottomInset = useUnadjustedBottomInset();
   const run = useRef<RunScript | null>(null);
   const host = useRef<PluginRuntimeHost | null>(null);
   const [state, setState] = useState<PluginRuntimeHostState>({ status: "loading" });
@@ -109,7 +112,7 @@ export function PluginRuntimeView(props: {
       </View>
     );
   return (
-    <View layout={props.fitContent ? { height } : { flex: 1 }}>
+    <View layout={props.fitContent ? { height } : { flex: 1, paddingBottom: bottomInset }}>
       <WebView
         source={{ url: runtimeUrl }}
         ephemeral

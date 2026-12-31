@@ -61,11 +61,12 @@ export interface PullRequestCodeViewHost {
     path: string,
     signal: AbortSignal,
   ) => Promise<{ readonly text: string; readonly newObjectId: string | undefined } | null>;
+  /** `stale` when the view is no longer the one shown, so the page cannot open a file over it. */
   readonly reveal: (
     path: string,
     position: { readonly side: "left" | "right"; readonly line: number } | undefined,
     pathSide: "left" | "right" | undefined,
-  ) => Promise<"accepted" | "unavailable" | "invalid-line">;
+  ) => Promise<"accepted" | "unavailable" | "invalid-line" | "stale">;
   readonly projectCode: {
     readonly freshness: boolean;
     readonly affected: boolean;

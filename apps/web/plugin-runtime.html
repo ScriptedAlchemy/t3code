@@ -7,6 +7,11 @@
     <title>Plugin</title>
   </head>
   <body>
-    <div id="t3-plugin-runtime" class="flex min-h-dvh flex-col bg-background text-foreground"></div>
+    <!-- The host pads the top and bottom; only the web view knows whether its sides meet the notch. -->
+    <div
+      id="t3-plugin-runtime"
+      class="flex min-h-dvh flex-col bg-background text-foreground"
+      style="padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right)"
+    ></div>
   </body>
 </html>

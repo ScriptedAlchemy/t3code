@@ -68,6 +68,9 @@ export function PullRequestCodeViewScreen() {
       return { text: result.value.newContents, newObjectId: file.newObjectId };
     },
     reveal: async (path, position) => {
+      // A page still answering while Back removes this screen, or while a diff covers it, must
+      // not push a diff: Back would seem to go forward, and diffs would stack under the one shown.
+      if (!navigation.isFocused()) return "stale";
       const reveal = pullRequestRevealTarget(files, path, position);
       if (reveal.status !== "accepted") return reveal.status;
       navigation.push("PullRequestDiff", {

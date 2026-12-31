@@ -1,5 +1,6 @@
 import {
   createPluginRuntimeHost,
+  pluginRuntimeFrameInsets,
   type PluginRuntimeHandlers,
   type PluginRuntimeHost,
   type PluginRuntimeHostState,
@@ -17,10 +18,13 @@ import * as Option from "effect/Option";
 import { useGT, useLocale } from "gt-react-native";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
+import { useBarOverlap, useContentBottomInset } from "../../components/ui/useBarInset";
 import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
@@ -47,6 +51,16 @@ export function PluginRuntimeView(props: {
   const runtimeUrl = Option.isSome(connection)
     ? pluginRuntimeUrl(connection.value.httpBaseUrl)
     : null;
+  const insets = useSafeAreaInsets();
+  // The column's own insets on iOS, so a split view's detail column and a phone's stack each get theirs.
+  const iosBottomInset = useContentBottomInset();
+  const barOverlap = useBarOverlap();
+  const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+  const frame = pluginRuntimeFrameInsets({
+    barOverlap,
+    bottomInset: Platform.OS === "ios" ? iosBottomInset : insets.bottom,
+    keyboardHeight,
+  });
   const webView = useRef<WebView>(null);
   const handlers = useRef(props.handlers);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers reach the latest review data, not the data at mount
@@ -95,7 +109,7 @@ export function PluginRuntimeView(props: {
   if (props.fitContent && (runtimeUrl === null || state.status === "failed")) return null;
   if (runtimeUrl === null || state.status === "failed")
     return (
-      <View className="flex-1 items-center justify-center p-6">
+      <View className="flex-1 items-center justify-center p-6" style={frame}>
         <AppText className="text-center text-base text-foreground-muted">
           {runtimeUrl === null
             ? gt`Connect to this environment to open ${props.label}.`
@@ -109,7 +123,8 @@ export function PluginRuntimeView(props: {
   return (
     <View
       className={props.fitContent ? undefined : "flex-1"}
-      style={props.fitContent ? { height } : undefined}
+      // A strip sits inside the host's list; a full page clears the bar, home indicator and keyboard.
+      style={props.fitContent ? { height } : frame}
     >
       <WebView<object>
         ref={webView}
@@ -134,6 +149,10 @@ export function PluginRuntimeView(props: {
         allowsLinkPreview={false}
         allowsBackForwardNavigationGestures={false}
         scrollEnabled={!props.fitContent}
+        // The frame is padded clear of the bar, home indicator and keyboard; a scroll view inset on
+        // top of that would leave a second gap.
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         onMessage={({ nativeEvent }) => host.current?.receive(nativeEvent.data)}
         onError={() => setState({ status: "failed", reason: "load-failed" })}
         onHttpError={() => setState({ status: "failed", reason: "load-failed" })}

@@ -170,3 +170,19 @@ export function createPluginRuntimeHost(input: {
 }
 
 export type PluginRuntimeHost = ReturnType<typeof createPluginRuntimeHost>;
+
+/**
+ * How far the host pads the runtime page's native frame: clear of a bar above, and of the keyboard
+ * or else the bottom safe area. The page pads its own sides by `env(safe-area-inset-*)`; screen-wide
+ * insets would also pad a split view's detail column, which never reaches the notch.
+ */
+export function pluginRuntimeFrameInsets(input: {
+  readonly barOverlap: number;
+  readonly bottomInset: number;
+  readonly keyboardHeight: number;
+}): { readonly paddingTop: number; readonly paddingBottom: number } {
+  return {
+    paddingTop: input.barOverlap,
+    paddingBottom: Math.max(input.bottomInset, input.keyboardHeight),
+  };
+}

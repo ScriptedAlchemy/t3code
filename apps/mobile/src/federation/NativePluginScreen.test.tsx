@@ -45,6 +45,8 @@ rs.mock("../components/ui/EmptyState", () => ({
 }));
 rs.mock("../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 rs.mock("./navigation", () => ({ openNativePage: () => true }));
+// The runtime page answers only when no native page does; these cases are native pages.
+rs.mock("./RuntimeNavigationPage", () => ({ RuntimeNavigationPage: () => null }));
 rs.mock("./serverReads", () => ({ bindNativeServerRead: () => undefined }));
 rs.mock("./composerTokens", () => ({
   createNativeComposerTokenInserter: () => ({
