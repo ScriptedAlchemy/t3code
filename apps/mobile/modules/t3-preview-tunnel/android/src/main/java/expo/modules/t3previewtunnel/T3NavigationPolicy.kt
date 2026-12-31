@@ -37,7 +37,11 @@ internal class T3NavigationPolicy {
       val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
       val shown = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
       val defaultPort = if (scheme == "http") 80 else 443
-      return if (uri.port == -1 || uri.port == defaultPort) "$scheme://$shown" else "$scheme://$shown:${uri.port}"
+      return if (uri.port == -1 || uri.port == defaultPort) {
+        "$scheme://$shown"
+      } else {
+        "$scheme://$shown:${uri.port}"
+      }
     }
   }
 }
