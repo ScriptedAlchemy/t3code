@@ -1,12 +1,19 @@
-import type { PluginRuntimeSurface } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import type { PluginRuntimeHostedKind } from "@t3tools/client-runtime/pluginRuntime/protocol";
 
 import type { TabStackRoutes } from "../../routes.ts";
 
-/** The screen that mounts each runtime surface. A new surface fails type checking until it has one. */
+/**
+ * The screen that places each hosted kind. A kind the runtime hosts fails type checking until a
+ * real screen here places it.
+ */
 export const PLUGIN_RUNTIME_ROUTES = {
   "pull-request.code-view": "PullRequestCodeView",
   // Host views mount beside the native view they arrange: the thread's linked pull requests.
-  view: "ThreadPullRequests",
+  "view.contribution:thread.linked-items": "ThreadPullRequests",
+  "view.decorator:thread.linked-items": "ThreadPullRequests",
+  "view.replacement:thread.linked-items": "ThreadPullRequests",
+  // A file's actions open one contribution at a time over the file it read.
+  "view.contribution:file.preview.actions": "FilePreviewActions",
   "settings.page": "PluginSettingsPage",
   "navigation.page": "PluginPage",
   // Commands run headless from the thread composer's plugin menu, against its draft.
@@ -15,4 +22,4 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "sidebar.collection": "Chats",
   // A search runs in its own screen and opens each result through the page route above.
   "search.source": "PluginSearch",
-} as const satisfies Record<PluginRuntimeSurface, keyof TabStackRoutes>;
+} as const satisfies Record<PluginRuntimeHostedKind, keyof TabStackRoutes>;

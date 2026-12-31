@@ -6,8 +6,16 @@ import {
   pluginParityGaps,
 } from "@t3tools/plugin-api/surface-parity";
 
-import { pluginRuntimeContributions } from "./contributions.ts";
-import { PLUGIN_RUNTIME_HOSTED_KINDS } from "./protocol.ts";
+import {
+  isPluginRuntimeKind,
+  pluginRuntimeContributions,
+  pluginRuntimeKind,
+} from "./contributions.ts";
+import {
+  PLUGIN_RUNTIME_HOSTED_KINDS,
+  PluginRuntimeMount,
+  type PluginRuntimeHostedKind,
+} from "./protocol.ts";
 
 const prLens = {
   format: 1,
@@ -53,6 +61,94 @@ const traceDecay = {
   contexts: [{ localId: "recall" }],
   artifacts: { node: {}, web: {} },
 };
+
+/** What each mount the runtime page accepts places: its surface, or a host view by name. */
+const MOUNT_PLACEMENTS = PluginRuntimeMount.members.map((member) => {
+  const { surface, view } = member.fields as {
+    readonly surface: { readonly literal: string };
+    readonly view?: { readonly literal: string };
+  };
+  return view ? `view:${view.literal}` : surface.literal;
+});
+const placementOf = (kind: string) => {
+  const [head, view] = kind.split(":");
+  return head?.startsWith("view.") ? `view:${view}` : kind;
+};
+
+const probe = (contribution: Record<string, unknown>) => ({
+  localId: "probe",
+  order: 3,
+  ...contribution,
+});
+const linkedItems = (kind: string) => probe({ kind, surface: "thread.linked-items" });
+
+/**
+ * One schema-valid declaration per hosted kind. Typed over the hosted kinds, so a kind the runtime
+ * claims fails type checking until the runtime is shown to list it.
+ */
+const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, unknown> } = {
+  "pull-request.code-view": probe({ kind: "pull-request.code-view", label: "Probe" }),
+  "view.contribution:thread.linked-items": linkedItems("view.contribution"),
+  "view.decorator:thread.linked-items": linkedItems("view.decorator"),
+  "view.replacement:thread.linked-items": linkedItems("view.replacement"),
+  "view.contribution:file.preview.actions": probe({
+    kind: "view.contribution",
+    surface: "file.preview.actions",
+  }),
+  "settings.page": probe({ kind: "settings.page", title: "Probe" }),
+  "navigation.page": probe({ kind: "navigation.page", title: "Probe" }),
+  command: probe({ kind: "command", title: "Probe", scope: "thread" }),
+  "sidebar.collection": probe({ kind: "sidebar.collection", fields: ["visibility"] }),
+  "search.source": probe({ kind: "search.source" }),
+};
+
+const listed = (contribution: Record<string, unknown>, enabled = true) =>
+  pluginRuntimeContributions({
+    format: 1,
+    plugins: [{ enabled, release: { ...prLens, contributions: [contribution] } }],
+  });
+
+describe("plugin runtime placement gate", () => {
+  it("mounts every hosted kind and hosts every mount", () => {
+    const hosted = [...new Set(PLUGIN_RUNTIME_HOSTED_KINDS.map(placementOf))].sort();
+    expect(hosted).toEqual([...new Set(MOUNT_PLACEMENTS)].sort());
+  });
+
+  it("has a probe for exactly the hosted kinds", () => {
+    expect(Object.keys(RUNTIME_PROBES).sort()).toEqual([...PLUGIN_RUNTIME_HOSTED_KINDS].sort());
+  });
+
+  it.each([...PLUGIN_RUNTIME_HOSTED_KINDS])("lists an enabled %s for its placement", (kind) => {
+    const contribution = RUNTIME_PROBES[kind];
+    expect(() =>
+      assertPluginSurfaceParity({ ...prLens, contributions: [contribution] }),
+    ).not.toThrow();
+    const entries = listed(contribution);
+    expect(entries.map((entry) => [entry.id, pluginRuntimeKind(entry)])).toEqual([
+      ["t3/pr-lens/probe", kind],
+    ]);
+    expect(entries.every((entry) => isPluginRuntimeKind(entry, kind))).toBe(true);
+    expect(listed(contribution, false)).toEqual([]);
+  });
+
+  it("keeps a listed view the parity table does not host off every mobile placement", () => {
+    const unhosted = PLUGIN_SURFACE_KINDS.filter(
+      (kind) =>
+        kind.startsWith("view.") &&
+        !(PLUGIN_RUNTIME_HOSTED_KINDS as ReadonlyArray<string>).includes(kind),
+    );
+    expect(unhosted.length).toBeGreaterThan(0);
+    for (const kind of unhosted) {
+      const [viewKind, surface] = kind.split(":");
+      const entries = listed(probe({ kind: viewKind, surface }));
+      expect(entries.map(pluginRuntimeKind)).toEqual([kind]);
+      expect(
+        entries.filter((entry) => isPluginRuntimeKind(entry, ...PLUGIN_RUNTIME_HOSTED_KINDS)),
+      ).toEqual([]);
+      expect(PLUGIN_SURFACE_HOSTS[kind].mobile).toBeNull();
+    }
+  });
+});
 
 describe("plugin runtime parity", () => {
   it("claims a mobile runtime host exactly for the surfaces the runtime mounts", () => {

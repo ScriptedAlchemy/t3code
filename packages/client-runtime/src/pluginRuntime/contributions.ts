@@ -5,7 +5,11 @@ import {
 import type { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
 
-import type { PluginRuntimeSurface } from "./protocol.ts";
+import {
+  PLUGIN_RUNTIME_HOSTED_KINDS,
+  type PluginRuntimeHostedKind,
+  type PluginRuntimeSurface,
+} from "./protocol.ts";
 
 const decodeSelection = Schema.decodeUnknownSync(BrowserFeatureSelection);
 
@@ -106,6 +110,30 @@ export function pluginRuntimeContributions(
       });
     })
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+}
+
+/** The surface parity kind a listed contribution declares, such as `view.contribution:file.preview.actions`. */
+export function pluginRuntimeKind(
+  contribution: Pick<PluginRuntimeContribution, "surface" | "view" | "viewKind">,
+): string {
+  return contribution.surface === "view"
+    ? `${contribution.viewKind}:${contribution.view}`
+    : contribution.surface;
+}
+
+/**
+ * Whether a listed contribution is one of these hosted kinds. Hosts place a contribution only through
+ * this, so a kind the parity table does not host on mobile never reaches a mobile screen.
+ */
+export function isPluginRuntimeKind(
+  contribution: Pick<PluginRuntimeContribution, "surface" | "view" | "viewKind">,
+  ...kinds: ReadonlyArray<PluginRuntimeHostedKind>
+): boolean {
+  const kind = pluginRuntimeKind(contribution);
+  return (
+    (PLUGIN_RUNTIME_HOSTED_KINDS as ReadonlyArray<string>).includes(kind) &&
+    (kinds as ReadonlyArray<string>).includes(kind)
+  );
 }
 
 /** Reads the public selection the web app and the runtime page both compose. */

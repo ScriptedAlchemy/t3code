@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
@@ -20,8 +21,8 @@ export function FilePreviewActionsEntries(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const actions = usePluginRuntimeContributions(props.environmentId, "view").filter(
-    (view) => view.view === "file.preview.actions" && view.viewKind === "view.contribution",
+  const actions = usePluginRuntimeContributions(props.environmentId, "view").filter((view) =>
+    isPluginRuntimeKind(view, "view.contribution:file.preview.actions"),
   );
   if (actions.length === 0) return null;
   return (

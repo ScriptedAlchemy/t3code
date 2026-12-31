@@ -5,6 +5,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
+import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import {
   fileBasename,
   isAbsolutePath,
@@ -317,7 +318,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   });
   const config = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
   const fileActions = usePluginRuntimeContributions(threadRef.environmentId, "view").filter(
-    (view) => view.view === "file.preview.actions" && view.viewKind === "view.contribution",
+    (view) => isPluginRuntimeKind(view, "view.contribution:file.preview.actions"),
   );
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(

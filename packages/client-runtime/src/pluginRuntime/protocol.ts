@@ -342,7 +342,8 @@ export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
 
 /**
  * The parity kinds the runtime mounts on mobile. The parity table's `web-runtime` rows must match
- * it, and each app's route or placement registry must cover every mount surface.
+ * it, every kind must reach a mount above, and each app's `PLUGIN_RUNTIME_ROUTES` names the
+ * screen that places each kind.
  */
 export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "pull-request.code-view",
@@ -356,6 +357,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "sidebar.collection",
   "search.source",
 ] as const;
+export type PluginRuntimeHostedKind = (typeof PLUGIN_RUNTIME_HOSTED_KINDS)[number];
 
 const Arrangement = Schema.Struct({
   hiddenIds: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(1000))),

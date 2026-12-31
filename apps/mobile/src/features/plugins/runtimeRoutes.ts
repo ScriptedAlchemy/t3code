@@ -1,10 +1,17 @@
-import type { PluginRuntimeSurface } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import type { PluginRuntimeHostedKind } from "@t3tools/client-runtime/pluginRuntime/protocol";
 
-/** The screen that mounts each runtime surface. A new surface fails type checking until it has one. */
+/**
+ * The screen that places each hosted kind. A kind the runtime hosts fails type checking until a
+ * real screen here places it.
+ */
 export const PLUGIN_RUNTIME_ROUTES = {
   "pull-request.code-view": "PullRequestCodeView",
   // Host views mount beside the native view they arrange: the thread's linked pull requests.
-  view: "ThreadPullRequests",
+  "view.contribution:thread.linked-items": "ThreadPullRequests",
+  "view.decorator:thread.linked-items": "ThreadPullRequests",
+  "view.replacement:thread.linked-items": "ThreadPullRequests",
+  // A file's actions open one contribution at a time over the file it read.
+  "view.contribution:file.preview.actions": "FilePreviewActions",
   "settings.page": "SettingsPluginPage",
   // The native page route: one deep link and back stack, whichever remote draws the page.
   "navigation.page": "NativePluginPage",
@@ -14,4 +21,4 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "sidebar.collection": "Home",
   // A search runs in its own sheet and opens each result through the page route above.
   "search.source": "PluginSearch",
-} as const satisfies Record<PluginRuntimeSurface, keyof ReactNavigation.RootParamList>;
+} as const satisfies Record<PluginRuntimeHostedKind, keyof ReactNavigation.RootParamList>;

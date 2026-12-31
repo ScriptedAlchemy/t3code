@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { PullRequestListLine } from "@t3tools/client-runtime/thread-pull-requests";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -33,8 +34,13 @@ export function useLinkedItemsPlugins(
   const gt = useGT();
   const environmentId = EnvironmentId.make(thread?.environmentId ?? "");
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const views = usePluginRuntimeContributions(environmentId, "view").filter(
-    (view) => view.view === "thread.linked-items",
+  const views = usePluginRuntimeContributions(environmentId, "view").filter((view) =>
+    isPluginRuntimeKind(
+      view,
+      "view.contribution:thread.linked-items",
+      "view.decorator:thread.linked-items",
+      "view.replacement:thread.linked-items",
+    ),
   );
   const [arrangement, setArrangement] = useState<PluginRuntimeArrangement | null>(null);
   const admitted = admittedRuntimeReleases(config, environmentId).filter(({ pluginId }) =>
