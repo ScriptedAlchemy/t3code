@@ -12,6 +12,7 @@ import * as FileHistory from "../../../project/knowledge/FileHistory.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { ProjectCodeToolkit } from "./tools.ts";
+import { worktreePage } from "./worktreePage.ts";
 
 const describeRepositories = ({
   owner,
@@ -144,14 +145,16 @@ const handlers = (
                 : queryFailure(error),
             ),
           );
-          const offset = query.offset ?? 0;
-          const page = listing.worktrees.slice(offset, offset + 32);
-          const next = offset + page.length;
+          const { end, nextOffset } = worktreePage(
+            listing.worktrees.length,
+            query.offset,
+            query.limit,
+          );
           return {
             ...listing,
             operation: "worktrees" as const,
-            worktrees: page,
-            nextOffset: next < listing.worktrees.length ? next : null,
+            worktrees: listing.worktrees.slice(query.offset ?? 0, end),
+            nextOffset,
           };
         }
         const read = code
