@@ -1095,14 +1095,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           void handleSend();
           return true;
         },
-        ...(props.onChooseInteractionMode
-          ? {
-              chooseMode: (mode: ProviderInteractionMode) => {
-                props.onChooseInteractionMode?.(mode);
-                return true;
-              },
-            }
-          : {}),
+        // A composer that cannot change mode here says so; the host still checks plan mode first.
+        chooseMode: (mode: ProviderInteractionMode) => {
+          if (!props.onChooseInteractionMode) return false;
+          props.onChooseInteractionMode(mode);
+          return true;
+        },
         chooseModel: (choice) => {
           const option = modelOptions.find(
             ({ selection }) =>
@@ -1121,41 +1119,37 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           );
           return true;
         },
-        ...(props.onSendCommand
-          ? {
-              // Web's `onCompactContext`: `/compact` on its own, as the provider's command.
-              compact: () => {
-                void props.onSendCommand?.("/compact");
-                return true;
-              },
-              startTurn: async (turn) => {
-                // A plain turn queues like `/goal` commands do; a plan or a new thread starts
-                // through the server commands web uses for them.
-                if (turn.implementsPlanId === null && turn.newThreadTitle === null) {
-                  const sent = await props.onSendCommand?.(
-                    turn.text,
-                    turn.interactionMode === null
-                      ? undefined
-                      : { interactionMode: turn.interactionMode },
-                  );
-                  return sent != null;
-                }
-                const threadId = await startCommandTurn({
-                  ref: threadRef,
-                  turn,
-                  modelSelection: currentModelSelection,
-                  runtimeMode: props.selectedThread.runtimeMode,
-                });
-                if (threadId === null) return false;
-                if (turn.newThreadTitle !== null) {
-                  const destination = { environmentId: props.environmentId, threadId };
-                  await waitForThreadShell(destination);
-                  navigation.dispatch(StackActions.push("Thread", destination));
-                }
-                return true;
-              },
-            }
-          : {}),
+        // Web's `onCompactContext`: `/compact` on its own, as the provider's command.
+        compact: () => {
+          if (!props.onSendCommand) return false;
+          void props.onSendCommand("/compact");
+          return true;
+        },
+        startTurn: async (turn) => {
+          if (!props.onSendCommand) return false;
+          // A plain turn queues like `/goal` commands do; a plan or a new thread starts through
+          // the server commands web uses for them.
+          if (turn.implementsPlanId === null && turn.newThreadTitle === null) {
+            const sent = await props.onSendCommand(
+              turn.text,
+              turn.interactionMode === null ? undefined : { interactionMode: turn.interactionMode },
+            );
+            return sent != null;
+          }
+          const threadId = await startCommandTurn({
+            ref: threadRef,
+            turn,
+            modelSelection: currentModelSelection,
+            runtimeMode: props.selectedThread.runtimeMode,
+          });
+          if (threadId === null) return false;
+          if (turn.newThreadTitle !== null) {
+            const destination = { environmentId: props.environmentId, threadId };
+            await waitForThreadShell(destination);
+            navigation.dispatch(StackActions.push("Thread", destination));
+          }
+          return true;
+        },
       },
     },
   });

@@ -19,6 +19,14 @@ import { render } from "../../test/render";
 import { hostDraftRecords } from "./HostComposerEditor";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
 
+/** A composer with none of web's mode, model, compact or turn controls: each answers false. */
+const NO_CONTROLS = {
+  chooseMode: () => false,
+  chooseModel: () => false,
+  compact: () => false,
+  startTurn: async () => false,
+};
+
 const entry = (pluginId: string, Component: ComponentType<ComposerSurfaceProps>) => ({
   id: `${pluginId}/part`,
   pluginId,
@@ -93,6 +101,7 @@ async function show(
       proposedPlan: null,
     }),
     actions: () => ({
+      ...NO_CONTROLS,
       write: (text) => {
         draft.text = text;
         wrote(text);

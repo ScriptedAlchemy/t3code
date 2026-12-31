@@ -76,12 +76,17 @@ export interface NativeCommandTarget {
   readonly write: (text: string) => void;
   /** Sends the draft; false when the composer cannot send it now. */
   readonly submit: () => boolean;
-  /** Each below is absent where the composer has no such control; the request is then refused. */
-  readonly chooseMode?: (mode: "default" | "plan") => boolean;
-  readonly chooseModel?: (choice: {
+  /**
+   * Mode, model, compact and turn are web's command operations, which every client must carry out.
+   * A composer with no such control answers false itself, so a client that leaves one out fails
+   * type checking instead of silently refusing what web does.
+   */
+  readonly chooseMode: (mode: "default" | "plan") => boolean;
+  readonly chooseModel: (choice: {
     readonly instanceId: string;
     readonly model: string;
   }) => boolean;
+  /** Each below is absent where the composer has no such control; the request is then refused. */
   /** Moves the draft's caret, where the native menus and voice input then act. */
   readonly select?: (selection: { readonly start: number; readonly end: number }) => boolean;
   /** The native composer's remove on one of its draft attachments. */
@@ -92,13 +97,13 @@ export interface NativeCommandTarget {
   readonly openModelPicker?: () => boolean;
   /** Runs one of the native composer's context codec actions, as its menu item does. */
   readonly runContextAction?: (codecId: string) => boolean;
-  /** Sends `/compact` on its own, leaving the draft alone. */
-  readonly compact?: () => boolean;
+  /** Sends `/compact` on its own, leaving the draft alone. Required, as `chooseMode` is. */
+  readonly compact: () => boolean;
   /**
    * Starts the turn the composer took, leaving the draft alone: on this thread, or in a new one
-   * from the same checkout. Settles with whether the server took it.
+   * from the same checkout. Settles with whether the server took it. Required, as `chooseMode` is.
    */
-  readonly startTurn?: (turn: PluginTurn) => Promise<boolean>;
+  readonly startTurn: (turn: PluginTurn) => Promise<boolean>;
 }
 
 /**
@@ -128,13 +133,9 @@ function composerCommandHandlers(target: NativeCommandTarget): PluginRuntimeComp
       return now !== null && now.canSubmit && target.submit();
     },
     "composer.requestInteractionMode": ({ mode, expectedRevision }) =>
-      target.chooseMode !== undefined &&
-      mayChooseMode(target.read(), mode, expectedRevision) &&
-      target.chooseMode(mode),
+      mayChooseMode(target.read(), mode, expectedRevision) && target.chooseMode(mode),
     "composer.requestModelSelection": ({ choice, expectedRevision }) =>
-      target.chooseModel !== undefined &&
-      mayChooseModel(target.read(), choice, expectedRevision) &&
-      target.chooseModel(choice),
+      mayChooseModel(target.read(), choice, expectedRevision) && target.chooseModel(choice),
     "composer.select": ({ start, end }) => {
       const { text } = target.read();
       // A caret outside the draft the host has now belongs to an older draft.
@@ -157,12 +158,10 @@ function composerCommandHandlers(target: NativeCommandTarget): PluginRuntimeComp
       target.runContextAction !== undefined &&
       mayEdit(target.read()) &&
       target.runContextAction(codecId),
-    "composer.requestCompact": () =>
-      target.compact !== undefined && mayCompact(target.read()) && target.compact(),
+    "composer.requestCompact": () => mayCompact(target.read()) && target.compact(),
     "composer.startTurn": async (request) => {
       const turn = acceptedTurn(target.read(), request);
-      if (turn === null || target.startTurn === undefined) return false;
-      return target.startTurn(turn);
+      return turn !== null && target.startTurn(turn);
     },
   };
 }

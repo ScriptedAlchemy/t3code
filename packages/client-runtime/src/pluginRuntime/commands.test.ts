@@ -20,6 +20,14 @@ import {
   pluginRuntimeDelivery,
 } from "./protocol.ts";
 
+/** A composer with none of web's mode, model, compact or turn controls: each answers false. */
+const NO_CONTROLS = {
+  chooseMode: () => false,
+  chooseModel: () => false,
+  compact: () => false,
+  startTurn: async () => false,
+};
+
 const scope = { environmentId: "env", projectId: "p", threadId: "t" };
 const models = [
   { instanceId: "codex", model: "gpt-6", label: "GPT-6" },
@@ -420,7 +428,7 @@ describe("plugin runtime commands", () => {
     const bare = nativeCommandComposer({
       draftKey: () => "env:t",
       read: () => native.view,
-      actions: () => ({ write: () => {}, submit: () => false }),
+      actions: () => ({ ...NO_CONTROLS, write: () => {}, submit: () => false }),
     });
     const handlers = bare.handlers();
     expect(handlers["composer.requestInteractionMode"]({ mode: "default" })).toBe(false);

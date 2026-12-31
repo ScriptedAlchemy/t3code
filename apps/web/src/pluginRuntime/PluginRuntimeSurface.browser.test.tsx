@@ -66,6 +66,14 @@ import { page as browserPage } from "@rstest/browser";
 import { act, render } from "../../test/render";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
 
+/** A composer with none of web's mode, model, compact or turn controls: each answers false. */
+const NO_CONTROLS = {
+  chooseMode: () => false,
+  chooseModel: () => false,
+  compact: () => false,
+  startTurn: async () => false,
+};
+
 function command(execute: (invocation: UiCommandInvocation) => void | Promise<void>) {
   return {
     id: "example/plugin/tidy",
@@ -108,6 +116,7 @@ async function run(entry: RegisteredUiCommand, releaseId = "1") {
       proposedPlan: null,
     }),
     actions: () => ({
+      ...NO_CONTROLS,
       write: (text) => (draft.text = text),
       submit: () => ((draft.sent += 1), true),
       chooseModel: (choice) => (draft.calls.push(["model", choice.model]), true),

@@ -15,6 +15,14 @@ import {
   pluginRuntimeDelivery,
 } from "./protocol.ts";
 
+/** A composer with none of web's mode, model, compact or turn controls: each answers false. */
+const NO_CONTROLS = {
+  chooseMode: () => false,
+  chooseModel: () => false,
+  compact: () => false,
+  startTurn: async () => false,
+};
+
 /** A composer part over a native draft whose actions only record; nothing is sent. */
 function connect() {
   const view: { -readonly [K in keyof NativeComposerView]: NativeComposerView[K] } = {
@@ -38,7 +46,11 @@ function connect() {
   const native = nativeCommandComposer({
     draftKey: () => "env:t",
     read: () => view,
-    actions: () => ({ write: (text) => void (view.text = text), submit: () => false }),
+    actions: () => ({
+      ...NO_CONTROLS,
+      write: (text) => void (view.text = text),
+      submit: () => false,
+    }),
   });
   const mount: ComposerSurfaceMount = {
     surface: "composer.surface",
@@ -104,6 +116,7 @@ describe("plugin runtime composer parts", () => {
       draftKey: () => "env:t",
       read: () => view,
       actions: () => ({
+        ...NO_CONTROLS,
         write: () => {},
         submit: () => false,
         select: (range: { readonly start: number; readonly end: number }) => (
@@ -132,6 +145,7 @@ describe("plugin runtime composer parts", () => {
         draftKey: () => "env:t",
         read: () => view,
         actions: () => ({
+          ...NO_CONTROLS,
           write: () => {},
           submit: () => false,
           ...(actions.removeAttachment
@@ -155,6 +169,7 @@ describe("plugin runtime composer parts", () => {
       draftKey: () => "env:t",
       read: () => view,
       actions: () => ({
+        ...NO_CONTROLS,
         write: () => {},
         submit: () => false,
         openModelPicker: () => (pickers++, true),
@@ -170,6 +185,7 @@ describe("plugin runtime composer parts", () => {
       draftKey: () => "env:t",
       read: () => view,
       actions: () => ({
+        ...NO_CONTROLS,
         write: () => {},
         submit: () => false,
         runContextAction: (codecId: string) =>

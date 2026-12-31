@@ -1249,6 +1249,8 @@ export function NewTaskDraftScreen(props: {
         onReconnectEnvironment={() => onReconnectEnvironment(selectedProject.environmentId)}
         canSwitchThreadProvider
         onUpdateThreadInteractionMode={flow.planModeEnabled ? flow.setInteractionMode : undefined}
+        // A plugin command picks the draft's mode as the mode control does, where plan mode is on.
+        {...(flow.planModeEnabled ? { onChooseInteractionMode: flow.setInteractionMode } : {})}
         onRespondToApproval={async () => {}}
         onSelectUserInputOption={() => {}}
         onChangeUserInputCustomAnswer={() => {}}
