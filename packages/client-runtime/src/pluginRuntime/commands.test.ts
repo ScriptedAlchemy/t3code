@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 
 import { createPluginRuntimeClient } from "./client.ts";
+import { planModeOffered } from "./commandRules.ts";
 import {
   availablePluginCommands,
   commandRuntimeHandlers,
@@ -215,6 +216,43 @@ describe("plugin runtime commands", () => {
       "Project",
     ]);
     expect(ids(scope, { canEdit: false })).toEqual(["Env", "Project", "Thread"]);
+  });
+
+  it("offers plan mode by the legacy opt-in, where the provider can plan", async () => {
+    const offered = (preference: boolean, providerCanPlan: boolean, plan: boolean) =>
+      planModeOffered({ preference, providerCanPlan, interactionMode: plan ? "plan" : "default" });
+    // Off by default: a thread in build mode stays there.
+    expect(offered(false, true, false)).toBe(false);
+    expect(offered(true, true, false)).toBe(true);
+    expect(offered(true, false, false)).toBe(false);
+    // A thread already in plan mode keeps it offered, so a command can still leave it.
+    expect(offered(false, true, true)).toBe(true);
+    expect(offered(false, false, true)).toBe(false);
+    const enabled = run({
+      interactionMode: "default",
+      planModeAvailable: offered(true, true, false),
+    });
+    expect(
+      await enabled.client.request("composer.requestInteractionMode", { mode: "plan" }),
+    ).toEqual(ok);
+    expect(
+      await enabled.client.request("composer.startTurn", {
+        text: "Plan it",
+        interactionMode: "plan",
+      }),
+    ).toEqual(ok);
+    const off = run({ interactionMode: "default", planModeAvailable: offered(false, true, false) });
+    expect(await off.client.request("composer.requestInteractionMode", { mode: "plan" })).toEqual(
+      refused,
+    );
+    expect(
+      await off.client.request("composer.requestInteractionMode", { mode: "default" }),
+    ).toEqual(ok);
+    expect(enabled.calls.map((call) => (Array.isArray(call) ? call[0] : call))).toEqual([
+      "mode",
+      "turn",
+    ]);
+    expect(off.calls).toEqual([["mode", "default"]]);
   });
 
   it("chooses a listed model and an offered mode, as web's composer does", async () => {

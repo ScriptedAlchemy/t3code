@@ -313,6 +313,8 @@ const Preferences = Schema.Struct({
   streamingHapticsEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
   resizeImageAttachments: Schema.Boolean,
+  /** apps/mobile's and web's legacy plan mode: offers plan mode where the provider can plan. */
+  planModeEnabled: Schema.Boolean,
   /** Open a thread at its last user message instead of its end. */
   openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
@@ -378,6 +380,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
+  planModeEnabled: false,
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
 };
@@ -651,6 +654,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.resizeImageAttachments,
       DEFAULT_PREFERENCES.resizeImageAttachments,
     ),
+    planModeEnabled: boolOr(record.planModeEnabled, DEFAULT_PREFERENCES.planModeEnabled),
     openThreadsAtLastUserMessage: boolOr(
       record.openThreadsAtLastUserMessage,
       DEFAULT_PREFERENCES.openThreadsAtLastUserMessage,

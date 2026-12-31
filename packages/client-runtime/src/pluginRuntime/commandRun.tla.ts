@@ -6,7 +6,9 @@ import {
   commandMayCall,
   mayChooseModel,
   mayCompact,
+  mayChooseMode,
   mayEdit,
+  planModeOffered,
   takesCommandResult,
 } from "./commandRules.ts";
 
@@ -24,6 +26,9 @@ let plan = "first";
 let pageSawPlan = "";
 let implementedAnotherPlan = false;
 let projectKnown = true;
+let planOptIn = false;
+let mode = "default";
+let enteredPlanWithoutOptIn = false;
 let openedThreadWithoutProject = false;
 
 // The composer as the host reads it for each request.
@@ -33,7 +38,11 @@ const composer = () => ({
   canEdit: true,
   canSubmit: true,
   canChoose: true,
-  planModeAvailable: false,
+  planModeAvailable: planModeOffered({
+    preference: planOptIn,
+    providerCanPlan: true,
+    interactionMode: mode === "plan" ? "plan" : "default",
+  }),
   availableModels: [{ instanceId: "codex", model: "listed" }],
   compactionAvailable: idle,
   canStartTurn: idle,
@@ -71,6 +80,18 @@ export function start() {
   mounted = true;
   pageSaw = revision;
   pageSawPlan = plan;
+}
+
+// The user turns on the legacy plan-mode setting.
+export function userOptsIntoPlan() {
+  planOptIn = true;
+}
+
+// A command asks to switch the thread from build into plan mode.
+export function pageEntersPlan() {
+  if (!mounted || mode === "plan" || !mayChooseMode(composer(), "plan", pageSaw)) return;
+  if (!planOptIn) enteredPlanWithoutOptIn = true;
+  mode = "plan";
 }
 
 // The thread's project goes, so a new thread has nowhere to start.
@@ -134,6 +155,7 @@ export function pageOpensThread() {
 
 export const keepsWhatTheUserTyped = () => !overwroteTyping;
 export const noEditAfterResult = () => !editedAfterResult;
+export const entersPlanOnlyWhenOptedIn = () => !enteredPlanWithoutOptIn;
 export const reportsOnce = () => results <= 1;
 export const compactsOnlyWhenIdle = () => !compactedWhileBusy;
 export const choosesOnlyListedModels = () => !choseUnlistedModel;

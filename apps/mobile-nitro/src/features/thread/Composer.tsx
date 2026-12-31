@@ -138,7 +138,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -165,7 +165,10 @@ import {
   selectThreadModel,
   sendMessage,
 } from "../../state/threads.ts";
-import { providerOffersCompaction } from "@t3tools/client-runtime/pluginRuntime/commandRules";
+import {
+  planModeOffered,
+  providerOffersCompaction,
+} from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1634,9 +1637,11 @@ export const Composer = memo(function Composer(props: {
           isRunning: running,
           // Messages here take the thread's own mode, which a command sets on the server.
           interactionMode: mode,
-          // Like apps/mobile's legacy plan mode, which this client has no preference for: plan
-          // mode stays offered only on a thread already in it, where the provider can plan.
-          planModeAvailable: mode === "plan" && local.provider?.showInteractionModeToggle !== false,
+          planModeAvailable: planModeOffered({
+            preference: readPreferences().planModeEnabled,
+            providerCanPlan: local.provider?.showInteractionModeToggle !== false,
+            interactionMode: mode,
+          }),
           modelSelection: picks.selection && {
             instanceId: picks.selection.instanceId,
             model: picks.selection.model,

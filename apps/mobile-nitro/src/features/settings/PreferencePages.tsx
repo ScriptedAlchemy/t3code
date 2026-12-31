@@ -250,6 +250,19 @@ export function ChatScreen() {
           onChange={(resizeImageAttachments) => void savePreferences({ resizeImageAttachments })}
         />
       </GroupedSection>
+      <GroupedSection title={m(msg("Legacy"))}>
+        <ToggleRow
+          title={m(msg("Plan mode (legacy)"))}
+          description={m(
+            msg(
+              "Let plugin commands switch a thread into plan mode where its model can plan. Off keeps build mode.",
+            ),
+          )}
+          value={preferences.planModeEnabled}
+          disabled={!preferencesLoaded}
+          onChange={(planModeEnabled) => void savePreferences({ planModeEnabled })}
+        />
+      </GroupedSection>
       <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>
         <ToggleRow
           title={m(msg("Streaming haptics"))}

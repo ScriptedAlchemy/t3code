@@ -31,6 +31,17 @@ export function commandMayCall(
 /** The host takes a command's first result and ignores any later one. */
 export const takesCommandResult = (settled: boolean) => !settled;
 
+/**
+ * Whether a composer offers plan mode, by the rule of web's and apps/mobile's legacy plan mode:
+ * only where the provider can plan, and then where the user turned plan mode on or the thread is
+ * already in it, so leaving it stays possible.
+ */
+export const planModeOffered = (input: {
+  readonly preference: boolean;
+  readonly providerCanPlan: boolean;
+  readonly interactionMode: "default" | "plan";
+}) => input.providerCanPlan && (input.preference || input.interactionMode === "plan");
+
 /** A native composer as a running command sees it now. */
 export interface NativeComposerState {
   readonly text: string;

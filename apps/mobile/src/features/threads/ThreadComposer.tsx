@@ -84,7 +84,10 @@ import { usePluginCommands } from "../plugins/usePluginCommands";
 import { readCommandPlan, startCommandTurn } from "../plugins/pluginCommandTurns";
 import { useLegacyPlanModeState } from "./use-legacy-plan-mode-enabled";
 import { waitForThreadShell } from "./threadForkNavigation";
-import { providerOffersCompaction } from "@t3tools/client-runtime/pluginRuntime/commandRules";
+import {
+  planModeOffered,
+  providerOffersCompaction,
+} from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadPluginActions } from "./useThreadPluginActions";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
@@ -903,8 +906,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           // The new-task flow's rule: the legacy plan-mode preference, or a thread already in plan.
           planModeAvailable:
             props.onChooseInteractionMode !== undefined &&
-            selectedProviderStatus?.showInteractionModeToggle !== false &&
-            (legacyPlanMode.enabled || props.selectedThread.interactionMode === "plan"),
+            planModeOffered({
+              preference: legacyPlanMode.enabled,
+              providerCanPlan: selectedProviderStatus?.showInteractionModeToggle !== false,
+              interactionMode: props.selectedThread.interactionMode === "plan" ? "plan" : "default",
+            }),
           modelSelection: {
             instanceId: currentModelSelection.instanceId,
             model: currentModelSelection.model,

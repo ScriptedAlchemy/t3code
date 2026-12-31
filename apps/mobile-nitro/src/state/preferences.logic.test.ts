@@ -13,6 +13,8 @@ describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
+    // Plan mode stays an opt-in, as web's and apps/mobile's legacy setting is.
+    expect(DEFAULT_PREFERENCES.planModeEnabled).toBe(false);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
     expect(decodePreferences("{not json")).toEqual(DEFAULT_PREFERENCES);
@@ -30,6 +32,7 @@ describe("decodePreferences", () => {
           baseFontSize: 99,
           codeWordBreak: true,
           usageLimitsShowUsed: true,
+          planModeEnabled: true,
         }),
       ),
     ).toEqual({
@@ -41,7 +44,11 @@ describe("decodePreferences", () => {
       baseFontSize: 22,
       codeWordBreak: true,
       usageLimitsShowUsed: true,
+      planModeEnabled: true,
     });
+    expect(decodePreferences(JSON.stringify({ planModeEnabled: "yes" })).planModeEnabled).toBe(
+      false,
+    );
   });
 
   it("round-trips what it writes", () => {
@@ -157,6 +164,7 @@ describe("decodePreferences", () => {
       notificationsOnlyWhenNeeded: true,
       streamingHapticsEnabled: true,
       resizeImageAttachments: false,
+      planModeEnabled: true,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
     } as const;

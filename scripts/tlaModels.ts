@@ -2021,6 +2021,18 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        '(input.preference || input.interactionMode === "plan")',
+        "true",
+      ],
+    ],
+    property: "entersPlanOnlyWhenOptedIn",
+    steps: ["start", "pageEntersPlan"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
         "if (settled || composer === null) return false;",
         "if (composer === null) return false;",
       ],
