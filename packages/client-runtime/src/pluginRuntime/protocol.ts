@@ -4,7 +4,13 @@ import { ExtensionSettingValue } from "@t3tools/contracts/settings";
 import type { PluginSurfaceKind } from "@t3tools/plugin-api/surface-parity";
 import * as Schema from "effect/Schema";
 
-import { FeatureBridgeContext, FeatureInvokeParams } from "./featureBridge.ts";
+import {
+  FeatureBridgeContext,
+  FeatureCollectionWatchParams,
+  FeatureCommandParams,
+  FeatureInvokeParams,
+  FeatureWatchParams,
+} from "./featureBridge.ts";
 
 /**
  * The embedded plugin runtime renders a plugin's browser remote in a page with no session. It
@@ -527,6 +533,21 @@ export const PluginRuntimeMethods = {
     surfaces: ["view", "settings.page", "search.source", "navigation.page", "file.preview"],
     params: FeatureInvokeParams,
   },
+  /** A plugin domain command, only with the operate grant the host gave the mount. */
+  "feature.command": {
+    surfaces: ["view", "settings.page", "navigation.page"],
+    params: FeatureCommandParams,
+  },
+  /** A live domain subscription. Frames arrive as `feed`; the response ends the watch. */
+  "feature.watch": {
+    surfaces: ["view", "settings.page", "navigation.page"],
+    params: FeatureWatchParams,
+  },
+  /** A declared project collection. Frames arrive as `feed`; the response ends the watch. */
+  "feature.watchProjectCollection": {
+    surfaces: ["view", "settings.page", "navigation.page"],
+    params: FeatureCollectionWatchParams,
+  },
   "settings.set": {
     surfaces: ["settings.page"],
     params: Schema.Struct({ fieldId: Id, value: ExtensionSettingValue }),
@@ -586,6 +607,15 @@ export const PluginRuntimeMethods = {
   }
 >;
 export type PluginRuntimeMethod = keyof typeof PluginRuntimeMethods;
+/** Methods that stream frames to the page before their response. */
+export type PluginRuntimeFeedMethod = "feature.watch" | "feature.watchProjectCollection";
+export const isPluginRuntimeFeedMethod = (
+  method: PluginRuntimeMethod,
+): method is PluginRuntimeFeedMethod =>
+  method === "feature.watch" || method === "feature.watchProjectCollection";
+/** Methods whose calls the host authorizes as a feature caller. */
+export const isPluginRuntimeFeatureMethod = (method: PluginRuntimeMethod) =>
+  method === "feature.invoke" || method === "feature.command" || isPluginRuntimeFeedMethod(method);
 /** Methods that edit the host's composer; only a command mount with a composer may call them. */
 export type PluginRuntimeComposerMethod = Extract<PluginRuntimeMethod, `composer.${string}`>;
 export const isPluginRuntimeComposerMethod = (
@@ -598,6 +628,7 @@ const Method = Schema.Literals(
   Object.keys(PluginRuntimeMethods) as [PluginRuntimeMethod, ...PluginRuntimeMethod[]],
 );
 const RequestId = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const FeedSeq = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** From the runtime page to the host. */
 export const PluginRuntimeOutbound = Schema.Union([
@@ -608,6 +639,8 @@ export const PluginRuntimeOutbound = Schema.Union([
   }),
   Schema.TaggedStruct("request", { id: RequestId, method: Method, params: Schema.Unknown }),
   Schema.TaggedStruct("cancel", { id: RequestId }),
+  /** The page applied a watch's frame; the host sends the next one only after this. */
+  Schema.TaggedStruct("feedAck", { id: RequestId, seq: FeedSeq }),
   /** What the plugins around a host view ask of its rows; null once none does. */
   Schema.TaggedStruct("arrangement", { arrangement: Schema.NullOr(Arrangement) }),
   /** The page's content height in CSS pixels, for a host that sizes the page to it. */
@@ -649,6 +682,8 @@ export const PluginRuntimeInbound = Schema.Union([
     locale: Schema.String.check(Schema.isMaxLength(64)),
   }),
   Schema.TaggedStruct("response", { id: RequestId, result: Schema.Unknown }),
+  /** One frame of a running watch, in order. The page answers `feedAck` once it applied it. */
+  Schema.TaggedStruct("feed", { id: RequestId, seq: FeedSeq, update: Schema.Unknown }),
   /** New data for a mounted host view. */
   Schema.TaggedStruct("update", { data: LinkedItemsViewData }),
   /** What now applies to each field of a mounted settings page, after a save from anywhere. */

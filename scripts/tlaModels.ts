@@ -69,6 +69,78 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ["hostSendsQuery", "pageHearsQuery", "sourceNamesAnotherPlugin", "hostReceives"],
   },
   {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        'return now.generation === startedOn ? null : "incompatible";',
+        "return null;",
+      ],
+    ],
+    property: "noFrameFromAnotherRelease",
+    steps: ["startWatch", "replaceRelease", "serverEmitsFrame"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "if (!now.available) return now.code;",
+        "if (!now.available) return null;",
+      ],
+    ],
+    property: "noFrameWithoutGrant",
+    steps: ["startWatch", "withdrawRelease", "serverEmitsFrame"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "if (!mount.feature.canOperate) return false;",
+        "",
+      ],
+    ],
+    property: "noCommandWithoutOperate",
+    steps: ["loseOperate", "pageCommands"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "return ownedBy(mount.contributionId, identity.pluginId);",
+        "return true;",
+      ],
+    ],
+    property: "noCallToAnotherPlugin",
+    steps: ["pageCallsAnotherPlugin"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "return null;",
+        "return true;",
+      ],
+    ],
+    property: "noCommandAsAnotherRelease",
+    steps: ["stripCommandsAsAnotherPlugin"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "return (mount.feature.config?.featurePlugins ?? []).some(",
+        "return [{ pluginId: identity.pluginId, releaseId: identity.releaseId }].some(",
+      ],
+    ],
+    property: "noCommandAsAnotherRelease",
+    steps: ["pageCommandsAsOldRelease"],
+  },
+  {
     model: "apps/server/src/orchestration-v2/wakeDelivery.tla.ts",
     edits: [["apps/server/src/orchestration-v2/wakeDelivery.ts", 'delivery === "text" || ', ""]],
     property: "sourceIsReleased",

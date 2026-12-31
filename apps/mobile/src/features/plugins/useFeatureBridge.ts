@@ -1,19 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  answerFeatureInvoke,
   createFeatureBridgeInvoker,
+  createFeatureBridgeRunners,
   featureBridgeContext,
+  featureBridgeHandlers,
   type FeatureBridgeContext,
 } from "@t3tools/client-runtime/pluginRuntime/featureBridge";
 import type { PluginRuntimeHandlers } from "@t3tools/client-runtime/pluginRuntime/host";
-import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
 /** The client's one bridged-read runner, shared by every runtime page it hosts. */
 export const invokeFeature = createFeatureBridgeInvoker({
@@ -22,7 +27,16 @@ export const invokeFeature = createFeatureBridgeInvoker({
   requestId: uuidv4,
 });
 
-/** Lets a mounted page read its admitted plugins' operations in `owner`'s scope, checked here. */
+const featureRunners = createFeatureBridgeRunners({
+  connectionAtomRuntime,
+  registry: appAtomRegistry,
+  requestId: uuidv4,
+});
+
+/**
+ * Lets a mounted page read, command and watch its admitted plugins in `owner`'s scope. Every call
+ * and watch frame is checked here against the current release catalog and grants.
+ */
 export function useFeatureBridge(
   owner: FeatureBridgeContext["owner"] | null,
   admitted: ReadonlyArray<{ readonly pluginId: string; readonly releaseId: string }>,
@@ -31,21 +45,41 @@ export function useFeatureBridge(
   readonly handlers: PluginRuntimeHandlers;
 } {
   const environmentId = owner === null ? null : EnvironmentId.make(owner.environmentId);
-  const config = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId ?? EnvironmentId.make("")),
-  );
+  const configAtom = serverEnvironment.configValueAtom(environmentId ?? EnvironmentId.make(""));
+  const config = useAtomValue(configAtom);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const context =
     owner === null
       ? undefined
-      : featureBridgeContext({ owner, config, admitted, canRead, canReadFiles });
+      : featureBridgeContext({ owner, config, admitted, canRead, canReadFiles, canOperate });
   return {
     context,
-    // Each read is checked against the context of the render that answers it.
-    handlers: {
-      "feature.invoke": (params, signal) =>
-        answerFeatureInvoke(context ?? null, params, signal, invokeFeature),
-    },
+    handlers: featureBridgeHandlers({
+      context: () =>
+        owner === null || environmentId === null
+          ? null
+          : (featureBridgeContext({
+              owner,
+              config: appAtomRegistry.get(configAtom),
+              admitted,
+              canRead: readEnvironmentScope(environmentId, AuthOrchestrationReadScope),
+              canReadFiles: readEnvironmentScope(environmentId, AuthFilesystemReadScope),
+              canOperate: readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+            }) ?? null),
+      changes: (listener) => {
+        if (environmentId === null) return () => {};
+        const stops = [
+          appAtomRegistry.subscribe(configAtom, listener),
+          appAtomRegistry.subscribe(environmentSession.sessionStateAtom(environmentId), listener),
+        ];
+        return () => {
+          for (const stop of stops) stop();
+        };
+      },
+      invoke: invokeFeature,
+      runners: featureRunners,
+    }),
   };
 }

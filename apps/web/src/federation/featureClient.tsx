@@ -19,6 +19,11 @@ import {
   watchProjectCollection as watchCollection,
   watchFeatureSubscription,
 } from "@t3tools/client-runtime/rpc/feature-subscriptions";
+import {
+  ownsFeatureReadScope,
+  ownsFeatureScope,
+  ownsFeatureThread,
+} from "@t3tools/client-runtime/pluginRuntime/featureBridge";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   createThreadPolicyTransports,
@@ -102,29 +107,16 @@ export function createHostFeatureClient(
   canOperate = false,
   pluginId?: string,
 ): FeatureClient {
-  const projectId = owner.projectId ?? null;
-  const threadId = owner.threadId ?? null;
-  const ownsProject = (scope: FeatureReadScope) =>
-    projectId !== null &&
-    scope.environmentId === owner.environmentId &&
-    scope.projectId === projectId;
-  const ownsThread = (scope: FeatureReadScope) =>
-    threadId !== null &&
-    ownsProject(scope) &&
-    "threadId" in scope &&
-    scope.threadId === threadId &&
-    (!("type" in scope) || scope.type === undefined || scope.type === "thread");
-  // A panel may reach its containing project without sending its thread to a project handler.
-  const owns = (scope: FeatureInvocationScope) =>
-    "type" in scope && scope.type === "environment"
-      ? !("projectId" in scope) &&
-        !("threadId" in scope) &&
-        scope.environmentId === owner.environmentId
-      : ownsInProject(scope);
-  const ownsInProject = (scope: FeatureReadScope) =>
-    "type" in scope && scope.type === "project" && !("threadId" in scope)
-      ? ownsProject(scope)
-      : ownsThread(scope);
+  // The same scope rules the runtime bridge applies for mobile pages. A panel may reach its
+  // containing project without sending its thread to a project handler.
+  const scopeOwner = {
+    environmentId: owner.environmentId,
+    projectId: owner.projectId ?? null,
+    threadId: owner.threadId ?? null,
+  };
+  const owns = (scope: FeatureInvocationScope) => ownsFeatureScope(scopeOwner, scope);
+  const ownsThread = (scope: FeatureReadScope) => ownsFeatureThread(scopeOwner, scope);
+  const ownsInProject = (scope: FeatureReadScope) => ownsFeatureReadScope(scopeOwner, scope);
   const environmentId = EnvironmentId.make(owner.environmentId);
   const runPolicyRequest = async <Value,>(
     operation: Effect.Effect<

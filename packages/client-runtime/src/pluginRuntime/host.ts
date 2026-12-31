@@ -1,10 +1,14 @@
 import * as Schema from "effect/Schema";
 
 import { commandMayCall, takesCommandResult } from "./commandRules.ts";
+import { mayCallFeature } from "./featureBridgeRules.ts";
 import { type IntentAnswer, takesIntentAnswer } from "./intentRules.ts";
 import {
   type BrowserViewData,
   isPluginRuntimeComposerMethod,
+  isPluginRuntimeFeatureMethod,
+  isPluginRuntimeFeedMethod,
+  type PluginRuntimeFeedMethod,
   type LinkedItemsViewData,
   decodePluginRuntimeOutbound,
   type PluginRuntimeArrangement,
@@ -21,7 +25,7 @@ import {
   type SidebarCollectionRuntimeResult,
   type SearchResults,
 } from "./protocol.ts";
-import { acceptsSearchResults, ownedBy, ownPages, searchResultsOwner } from "./searchRules.ts";
+import { acceptsSearchResults, ownPages, searchResultsOwner } from "./searchRules.ts";
 import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
 import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
 import {
@@ -37,11 +41,20 @@ import {
  * and scope, and answers `unavailable` for a method the client does not handle.
  */
 export type PluginRuntimeHandlers = {
-  readonly [M in Exclude<PluginRuntimeMethod, PluginRuntimeComposerMethod>]?: (
+  readonly [
+    M in Exclude<PluginRuntimeMethod, PluginRuntimeComposerMethod | PluginRuntimeFeedMethod>
+  ]?: (params: PluginRuntimeParams<M>, signal: AbortSignal) => Promise<unknown>;
+} & {
+  /** `feed` resolves once the page has applied the frame, or at once when the request ended. */
+  readonly [M in PluginRuntimeFeedMethod]?: (
     params: PluginRuntimeParams<M>,
     signal: AbortSignal,
+    feed: (update: unknown) => Promise<void>,
   ) => Promise<unknown>;
 };
+
+/** Bounds one feed frame inside the page's message limit, with room for JSON escaping. */
+const MAX_FEED_FRAME_CHARS = 1_500_000;
 
 /** Edits to the composer a command mount names; each answers whether the composer took it. */
 export type PluginRuntimeComposerHandlers = {
@@ -115,6 +128,18 @@ export function createPluginRuntimeHost(input: {
   // the next load sent under the same id.
   let ledger = EMPTY_LEDGER;
   const controllers = new Map<number, AbortController>();
+  /** Each running watch's frame awaiting the page's `feedAck`. */
+  const feeds = new Map<
+    number,
+    { readonly controller: AbortController; readonly seq: number; readonly resolve: () => void }
+  >();
+  const releaseFeed = (id: number, controller?: AbortController) => {
+    const pending = feeds.get(id);
+    if (pending === undefined || (controller !== undefined && pending.controller !== controller))
+      return;
+    feeds.delete(id);
+    pending.resolve();
+  };
   let disposed = false;
   let commandSettled = false;
   let intentSettled = false;
@@ -170,29 +195,18 @@ export function createPluginRuntimeHost(input: {
         opensOwnPluginPage(mount.contributionId, pageId)
       );
     }
-    if (mount.surface === "navigation.page") {
-      // A page reads only its own plugin's operations, and only when the host gave it a context.
-      if (method !== "feature.invoke" || mount.feature === undefined) return false;
+    // A page reaches only its own plugin, a host view only its admitted releases and a search only
+    // its admitted sources, and only when the host gave the mount a context.
+    if (isPluginRuntimeFeatureMethod(method)) {
       const { identity } = params as PluginRuntimeParams<"feature.invoke">;
-      return ownedBy(mount.contributionId, identity.pluginId);
+      return mayCallFeature(mount, identity, method === "feature.command" ? "command" : "read");
     }
-    if (mount.surface === "file.preview") {
-      // A file preview reads only for the views the host listed, and only with a context.
-      if (method !== "feature.invoke" || mount.feature === undefined) return false;
-      const { identity } = params as PluginRuntimeParams<"feature.invoke">;
-      return mount.views.some(
-        (view) => view.pluginId === identity.pluginId && view.releaseId === identity.releaseId,
-      );
-    }
-    if (mount.surface === "search.source") {
-      // A search reads only the releases it was admitted to query.
-      if (method !== "feature.invoke") return false;
-      const { identity } = params as PluginRuntimeParams<"feature.invoke">;
-      return mount.admitted.some(
-        (release) =>
-          release.pluginId === identity.pluginId && release.releaseId === identity.releaseId,
-      );
-    }
+    if (
+      mount.surface === "navigation.page" ||
+      mount.surface === "search.source" ||
+      mount.surface === "file.preview"
+    )
+      return false;
     if (method === "feature.read") {
       const { operation } = params as PluginRuntimeParams<"feature.read">;
       return (
@@ -200,11 +214,6 @@ export function createPluginRuntimeHost(input: {
         mount.featureContext?.operations.some((entry) => sameOperation(entry, operation)) === true
       );
     }
-    if (method === "feature.invoke")
-      return (
-        (mount.surface === "view" || mount.surface === "settings.page") &&
-        mount.feature !== undefined
-      );
     if (method === "projectCode.query")
       return mount.surface === "pull-request.code-view" && mount.canQueryProjectCode;
     if (method === "settings.set" || method === "settings.reset") {
@@ -250,7 +259,11 @@ export function createPluginRuntimeHost(input: {
       return;
     }
     const handle = handlers()[method as Exclude<M, PluginRuntimeComposerMethod>] as
-      | ((params: PluginRuntimeParams<M>, signal: AbortSignal) => Promise<unknown>)
+      | ((
+          params: PluginRuntimeParams<M>,
+          signal: AbortSignal,
+          feed: (update: unknown) => Promise<void>,
+        ) => Promise<unknown>)
       | undefined;
     if (!handle) return answer(id, { ok: false, code: "unavailable" });
     const controller = new AbortController();
@@ -261,9 +274,30 @@ export function createPluginRuntimeHost(input: {
       const settled = settleRequest(ledger, key);
       ledger = settled.ledger;
       if (controllers.get(id) === controller) controllers.delete(id);
+      releaseFeed(id);
       if (settled.answer) answer(id, result());
     };
-    handle(params, controller.signal).then(
+    let seq = 0;
+    // A timeout, reload, detach, dispose or the page's cancel aborts the request: a frame still
+    // waiting for its acknowledgement stops holding the watch open.
+    if (isPluginRuntimeFeedMethod(method))
+      controller.signal.addEventListener("abort", () => releaseFeed(id, controller), {
+        once: true,
+      });
+    // One frame at a time: the next waits until the page applied this one, or the request ended.
+    const feed = (update: unknown): Promise<void> => {
+      if (!isPluginRuntimeFeedMethod(method) || controller.signal.aborted || disposed)
+        return Promise.resolve();
+      if (JSON.stringify(update).length > MAX_FEED_FRAME_CHARS)
+        return Promise.reject(new RangeError("plugin runtime feed frame too large"));
+      const frame = seq++;
+      return new Promise<void>((resolve) => {
+        releaseFeed(id);
+        feeds.set(id, { controller, seq: frame, resolve });
+        send({ _tag: "feed", id, seq: frame, update });
+      });
+    };
+    handle(params, controller.signal, feed).then(
       (result) =>
         settle(() => (controller.signal.aborted ? { ok: false, code: "cancelled" } : result)),
       () =>
@@ -297,6 +331,9 @@ export function createPluginRuntimeHost(input: {
           return input.onState({ status: "failed", reason: message.reason });
         case "cancel":
           controllers.get(message.id)?.abort();
+          return;
+        case "feedAck":
+          if (feeds.get(message.id)?.seq === message.seq) releaseFeed(message.id);
           return;
         case "arrangement":
           if (isLinkedItems) input.onArrangement?.(message.arrangement);

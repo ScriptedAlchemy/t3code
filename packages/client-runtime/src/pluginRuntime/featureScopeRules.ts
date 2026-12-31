@@ -24,3 +24,13 @@ export function ownsFeatureScope(owner: FeatureOwner, scope: FeatureInvocationSc
     (!("type" in scope) || scope.type === undefined || scope.type === "thread")
   );
 }
+
+/** Whether a client bound to `owner` may name `scope` for a project or thread read. */
+export function ownsFeatureReadScope(owner: FeatureOwner, scope: FeatureInvocationScope): boolean {
+  return !("type" in scope && scope.type === "environment") && ownsFeatureScope(owner, scope);
+}
+
+/** Whether `scope` is exactly the owner's thread. Live domain subscriptions are thread-scoped. */
+export function ownsFeatureThread(owner: FeatureOwner, scope: FeatureInvocationScope): boolean {
+  return "threadId" in scope && ownsFeatureReadScope(owner, scope);
+}

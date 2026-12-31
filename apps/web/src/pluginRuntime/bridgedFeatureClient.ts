@@ -2,9 +2,20 @@ import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/
 import type { PluginRuntimeParams } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import {
   featureBridgeAvailability,
+  featureBridgeCollectionAvailability,
+  featureBridgeCommandAvailability,
+  featureBridgeSubscriptionAvailability,
   type FeatureBridgeContext,
 } from "@t3tools/client-runtime/pluginRuntime/featureBridge";
-import type { FeatureClient, FeatureResult } from "@t3tools/plugin-api/feature-client";
+import type {
+  FeatureAvailability,
+  FeatureClient,
+  FeatureCommandResult,
+  FeatureProjectCollectionUpdate,
+  FeatureResult,
+  FeatureSubscriptionResult,
+} from "@t3tools/plugin-api/feature-client";
+import type { FeatureSubscriptionUpdate } from "@t3tools/plugin-api/feature-subscription";
 import * as Schema from "effect/Schema";
 
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
@@ -27,6 +38,30 @@ function codec(schema: Codec) {
 
 const isResult = (value: unknown): value is FeatureResult<unknown, unknown> =>
   typeof value === "object" && value !== null && "ok" in value;
+
+const availability = (selected: { readonly available: boolean }): FeatureAvailability =>
+  selected.available ? { available: true } : (selected as FeatureAvailability);
+
+/**
+ * The bridge refuses before the host's handler runs with a bare `{ ok: false, code }`: `forbidden`,
+ * `invalid-input`, `unavailable`, `busy` (no room, try again) or the page's own `cancelled`.
+ */
+type BridgeRefusal = { readonly ok: false; readonly code: string; readonly retryable?: boolean };
+const bridgeRefusal = (answer: unknown) => {
+  if (!isResult(answer) || answer.ok) return null;
+  const { code, retryable } = answer as BridgeRefusal;
+  if (code === "busy") return { code: "unavailable" as const, retryable: true };
+  return { code: code as "forbidden", retryable: retryable ?? false };
+};
+
+const watchEnded = (answer: unknown): FeatureSubscriptionResult => {
+  if (!isResult(answer)) return { ok: false, code: "unavailable", retryable: false };
+  if (answer.ok) return { ok: true, value: undefined };
+  return { ok: false, ...bridgeRefusal(answer)! };
+};
+
+/** The signal a watch's updates see: the caller's, or one that never aborts. */
+const updateSignal = (signal: AbortSignal | undefined) => signal ?? new AbortController().signal;
 
 /**
  * The runtime page's feature client. Availability is answered from the host's snapshot; each read
@@ -91,6 +126,128 @@ export function createBridgedFeatureClient(
       } catch {
         return { ok: false, code: "unavailable", retryable: false };
       }
+    },
+    commandAvailability: (identity, domainId, command, scope) =>
+      availability(featureBridgeCommandAvailability(context, identity, domainId, command, scope)),
+    command: async (identity, domainId, command, input, options) => {
+      const { commandId } = options;
+      const failed = (code: "invalid-input" | "unavailable" | "internal", uncertain = false) =>
+        ({ ok: false, commandId, code, retryable: uncertain, uncertain }) as const;
+      let encoded: unknown;
+      try {
+        encoded = codec(command.input as Codec).encode(input);
+      } catch {
+        return failed("invalid-input");
+      }
+      const answer = await bridge.request(
+        "feature.command",
+        {
+          identity: {
+            pluginId: identity.pluginId,
+            releaseId: identity.releaseId,
+            hostApiVersion: identity.hostApiVersion,
+          },
+          domainId,
+          command: {
+            localId: command.localId,
+            version: command.version,
+            ...(command.scope === undefined ? {} : { scope: command.scope }),
+          },
+          input: encoded,
+          // The host decodes and checks the scope again.
+          scope: options.scope as PluginRuntimeParams<"feature.command">["scope"],
+          commandId,
+          ...(options.confirmed && { confirmed: options.confirmed }),
+          ...(options.expectedRevision === undefined
+            ? {}
+            : { expectedRevision: options.expectedRevision }),
+          ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+        },
+        options.signal,
+      );
+      // The host may have sent it: an answer the page cannot read leaves the outcome uncertain.
+      if (!isResult(answer)) return failed("unavailable", true);
+      const result = answer as unknown as FeatureCommandResult<unknown, unknown>;
+      if (!("commandId" in result)) {
+        // Cancelled by this page after sending: the server may still have run it.
+        if (options.signal?.aborted)
+          return { ok: false, commandId, code: "cancelled", retryable: true, uncertain: true };
+        const refusal = bridgeRefusal(answer);
+        return refusal === null
+          ? failed("internal", true)
+          : { ok: false, commandId, ...refusal, uncertain: false };
+      }
+      if (result.commandId !== commandId) return failed("internal", true);
+      try {
+        if (!result.ok)
+          return result.pluginError === undefined
+            ? (result as never)
+            : {
+                ...result,
+                pluginError: codec(command.error as Codec).decode(result.pluginError) as never,
+              };
+        return { ...result, value: codec(command.output as Codec).decode(result.value) as never };
+      } catch {
+        return failed("internal", true);
+      }
+    },
+    subscriptionAvailability: (identity, subscription, scope) =>
+      availability(featureBridgeSubscriptionAvailability(context, identity, subscription, scope)),
+    watch: async (identity, subscription, options) => {
+      const signal = updateSignal(options.signal);
+      const decodeState = codec(subscription.state as Codec).decode;
+      const answer = await bridge.request(
+        "feature.watch",
+        {
+          identity: {
+            pluginId: identity.pluginId,
+            releaseId: identity.releaseId,
+            hostApiVersion: identity.hostApiVersion,
+          },
+          subscription: {
+            localId: subscription.localId,
+            version: subscription.version,
+            domainId: subscription.domainId,
+          },
+          scope: options.scope as PluginRuntimeParams<"feature.watch">["scope"],
+          ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+        },
+        options.signal,
+        (frame) => {
+          const update = frame as FeatureSubscriptionUpdate<unknown>;
+          return options.onUpdate(
+            (update.type === "resync"
+              ? update
+              : {
+                  ...update,
+                  snapshot: { ...update.snapshot, state: decodeState(update.snapshot.state) },
+                }) as Parameters<typeof options.onUpdate>[0],
+            { signal },
+          );
+        },
+      );
+      return watchEnded(answer);
+    },
+    projectCollectionAvailability: (identity, collectionId, scope) =>
+      availability(featureBridgeCollectionAvailability(context, identity, collectionId, scope)),
+    watchProjectCollection: async (identity, collectionId, options) => {
+      const signal = updateSignal(options.signal);
+      const answer = await bridge.request(
+        "feature.watchProjectCollection",
+        {
+          identity: {
+            pluginId: identity.pluginId,
+            releaseId: identity.releaseId,
+            hostApiVersion: identity.hostApiVersion,
+          },
+          collectionId,
+          scope: options.scope as PluginRuntimeParams<"feature.watchProjectCollection">["scope"],
+          ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+        },
+        options.signal,
+        (frame) => options.onUpdate(frame as FeatureProjectCollectionUpdate, { signal }),
+      );
+      return watchEnded(answer);
     },
   };
 }

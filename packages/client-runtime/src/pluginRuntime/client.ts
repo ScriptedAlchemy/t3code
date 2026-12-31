@@ -21,6 +21,8 @@ function tagOf(raw: string): unknown {
 export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound) => void) {
   let nextId = 0;
   const pending = new Map<number, (result: unknown) => void>();
+  /** Running watches' frame handlers, by request. */
+  const feeds = new Map<number, (seq: number, update: unknown) => Promise<void>>();
   const updateListeners = new Set<
     (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void
   >();
@@ -80,25 +82,43 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       for (const input of latestCollections.values()) listener(input);
       return () => void collectionListeners.delete(listener);
     },
-    /** Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. */
+    /**
+     * Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. A watch
+     * passes `onFeed`: each frame is applied before the host sends the next, and a frame that fails
+     * to apply ends the watch with `internal`.
+     */
     request<M extends PluginRuntimeMethod>(
       method: M,
       params: PluginRuntimeParams<M>,
       signal?: AbortSignal,
+      onFeed?: (update: unknown) => void | Promise<void>,
     ): Promise<unknown> {
       const cancelled = { ok: false, code: "cancelled" } as const;
       if (signal?.aborted) return Promise.resolve(cancelled);
       const id = nextId++;
       return new Promise((resolve) => {
-        const abort = () => {
+        const stop = (result: unknown) => {
           if (!pending.delete(id)) return;
+          feeds.delete(id);
+          signal?.removeEventListener("abort", abort);
           post({ _tag: "cancel", id });
-          resolve(cancelled);
+          resolve(result);
         };
+        const abort = () => stop(cancelled);
         pending.set(id, (result) => {
+          feeds.delete(id);
           signal?.removeEventListener("abort", abort);
           resolve(result);
         });
+        if (onFeed)
+          feeds.set(id, async (seq, update) => {
+            try {
+              await onFeed(update);
+            } catch {
+              return stop({ ok: false, code: "internal", retryable: false });
+            }
+            if (feeds.has(id)) post({ _tag: "feedAck", id, seq });
+          });
         signal?.addEventListener("abort", abort, { once: true });
         post({ _tag: "request", id, method, params });
       });
@@ -135,6 +155,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "update") {
         for (const listener of updateListeners) listener(message.data);
+        return;
+      }
+      if (message._tag === "feed") {
+        void feeds.get(message.id)?.(message.seq, message.update);
         return;
       }
       const settle = pending.get(message.id);
