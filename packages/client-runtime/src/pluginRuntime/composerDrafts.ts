@@ -310,11 +310,12 @@ export function createDraftsPageDriver<Content extends DraftVersionContent>(inpu
     recoverSend: (id, timeout) => enqueue({ kind: "recoverSend", id, timeout }),
     offered: () => offered,
     rewind: {
+      // A page hears only of its own environment's copies; the app keeps every environment's.
       cards: async (copies, inHand, thread) =>
         (
           await ask({
             kind: "cards",
-            copies: copies.map(sent),
+            copies: copies.filter((copy) => copy.environmentId === thread.environmentId).map(sent),
             inHand: [...inHand],
             thread: { environmentId: thread.environmentId, threadId: thread.threadId },
           })

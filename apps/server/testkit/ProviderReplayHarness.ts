@@ -17,6 +17,7 @@ import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type * as Migrator from "effect/sql/Migrator";
 import type * as SqlError from "effect/sql/SqlError";
+import * as TestClock from "effect/testing/TestClock";
 
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -197,6 +198,11 @@ export interface ProviderReplayLayerOptions {
   >;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
+  /**
+   * Runs Git on the live clock. Under a test clock that nothing advances, the backoff before Git
+   * retries a transient failure, such as a held index.lock, would never end.
+   */
+  readonly liveGitClock?: boolean;
   readonly recoverOnStartup?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
@@ -299,6 +305,15 @@ export function layerWithRegistry<Error>(
     ServerConfig.ServerConfig,
     makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
   ).pipe(Layer.provide(NodeServices.layer));
+  const layerVcsProcess =
+    options.liveGitClock === true
+      ? Layer.effect(
+          VcsProcess.VcsProcess,
+          Effect.map(VcsProcess.VcsProcess, (vcs) =>
+            VcsProcess.VcsProcess.of({ run: (input) => TestClock.withLive(vcs.run(input)) }),
+          ),
+        ).pipe(Layer.provide(VcsProcess.layer))
+      : VcsProcess.layer;
   // A thread without a worktree would otherwise fall back to process.cwd(), so checkpoints
   // would run git against the checkout running the tests and race its other users.
   const layerScenarioWorkspacePolicy = Layer.effect(
@@ -391,7 +406,7 @@ export function layerWithRegistry<Error>(
           ).pipe(
             Layer.provide(
               Layer.mergeAll(
-                VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer)),
+                VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess)),
                 TestSourceControlHost.layer(),
               ),
             ),
@@ -428,7 +443,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       CheckpointStore.layer.pipe(
         Layer.provide(VcsDriverRegistry.layer),
-        Layer.provide(VcsProcess.layer),
+        Layer.provide(layerVcsProcess),
       ),
     ),
     Layer.provide(

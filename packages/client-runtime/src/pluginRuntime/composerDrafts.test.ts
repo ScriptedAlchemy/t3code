@@ -282,6 +282,25 @@ describe("rewind copies under a plugin's history", () => {
     expect(env.rewound).toEqual(["put a", "discard c"]);
   });
 
+  it("sends the page only its own environment's copies", async () => {
+    const seen: string[] = [];
+    const env = environment({
+      ...native,
+      rewindCards: (copies, inHand, at) => {
+        seen.push(...copies.map((each) => each.commandId));
+        return native.rewindCards(copies, inHand, at);
+      },
+    });
+    env.driver.open();
+    const cards = await env.driver.rewind.cards(
+      [copy("a", "kept"), { ...copy("b", "other"), environmentId: "elsewhere" }],
+      new Set(),
+      thread,
+    );
+    expect(cards).toEqual([{ commandId: "a", usable: true }]);
+    expect(seen).toEqual(["a"]);
+  });
+
   it("takes no answer before the page's release is known, or once it changed", async () => {
     const env = environment(picky);
     expect(await env.driver.rewind.cards([copy("a", "kept")], new Set(), thread)).toBeNull();

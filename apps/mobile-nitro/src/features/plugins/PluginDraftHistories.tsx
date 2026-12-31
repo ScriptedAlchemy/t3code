@@ -37,7 +37,7 @@ const ownCopy = async (environmentId: string, commandId: string) => {
  * of its environment's rewind copies. The outbox sends, and the app keeps the copies' files.
  */
 const draftsHandlers = (environmentId: string) => ({
-  "drafts.askDelivery": async ({ id }: { readonly id: string }) => !outboxHolds(id),
+  "drafts.askDelivery": async ({ id }: { readonly id: string }) => !outboxHolds(environmentId, id),
   "drafts.rewindPutBack": async ({ commandId }: { readonly commandId: string }) => {
     const copy = await ownCopy(environmentId, commandId);
     return copy === undefined ? null : putBackRewindCopy(copy);

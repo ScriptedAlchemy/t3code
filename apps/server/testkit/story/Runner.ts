@@ -120,6 +120,7 @@ const run = Effect.fn("Story.run")(function* (
           ...harnessOptions,
           databaseLayer: layerDatabase,
           runEffectWorker: false,
+          liveGitClock: true,
           settings: {
             ...settings,
             providerInstances: Object.fromEntries(

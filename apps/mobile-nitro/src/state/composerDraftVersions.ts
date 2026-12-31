@@ -59,8 +59,9 @@ const outboxReady = Promise.withResolvers<{
 const RECOVER_TIMEOUT_MS = 10_000;
 /** The messages the outbox holds now, by id, with their environment. */
 let inOutbox = new Map<string, string>();
-/** Whether the outbox still holds a message; false once it arrived or the outbox settled it. */
-export const outboxHolds = (id: string) => inOutbox.has(id);
+/** Whether the outbox still holds an environment's message; false once it arrived or the outbox settled it. */
+export const outboxHolds = (environmentId: string, id: string) =>
+  inOutbox.get(id) === environmentId;
 const started = Promise.withResolvers<Versions>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
