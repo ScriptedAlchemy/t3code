@@ -27,11 +27,26 @@ const native = rs.hoisted(() => ({
   injected: [] as string[],
   reloads: 0,
   connection: { current: null as null | { httpBaseUrl: string } },
+  layout: { bar: 0, bottom: 0, keyboard: 0, os: "ios" as "ios" | "android" },
+  frames: [] as Array<Record<string, unknown> | undefined>,
 }));
 
 rs.mock("react-native", () => {
-  const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
-  return { View: Slot, Platform: { OS: "ios" } };
+  const Slot = (props: {
+    readonly children?: ReactNode;
+    readonly style?: Record<string, unknown>;
+  }) => {
+    native.frames.push(props.style);
+    return <div>{props.children}</div>;
+  };
+  return {
+    View: Slot,
+    Platform: {
+      get OS() {
+        return native.layout.os;
+      },
+    },
+  };
 });
 rs.mock("react-native-webview", () => ({
   WebView: (props: WebViewProps) => {
@@ -43,16 +58,16 @@ rs.mock("react-native-webview", () => ({
     return null;
   },
 }));
-// Layout inputs only; these tests cover the bridge lifecycle, not the frame.
 rs.mock("react-native-keyboard-controller", () => ({
-  useKeyboardState: (select: (keyboard: { height: number }) => number) => select({ height: 0 }),
+  useKeyboardState: (select: (keyboard: { height: number }) => number) =>
+    select({ height: native.layout.keyboard }),
 }));
 rs.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: native.layout.bottom, left: 0 }),
 }));
 rs.mock("../../components/ui/useBarInset", () => ({
-  useBarOverlap: () => 0,
-  useContentBottomInset: () => 0,
+  useBarOverlap: () => native.layout.bar,
+  useContentBottomInset: () => native.layout.bottom,
 }));
 rs.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 rs.mock("../../components/ui/AppText", () => ({
@@ -126,6 +141,8 @@ function setup() {
   native.props = null;
   native.injected = [];
   native.reloads = 0;
+  native.layout = { bar: 0, bottom: 0, keyboard: 0, os: "ios" };
+  native.frames = [];
   native.connection.current = { httpBaseUrl: "https://env.example/" };
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -382,4 +399,61 @@ it("cancels a page's work when it fails to load or its renderer is lost", async 
     await flush();
     expect(delivered().filter((message) => message._tag === "response")).toEqual([]);
   }
+});
+
+it.each([
+  [
+    "iOS compact",
+    { bar: 103, bottom: 34, keyboard: 0, os: "ios" },
+    { paddingTop: 103, paddingBottom: 34 },
+  ],
+  [
+    "iOS with the keyboard up",
+    { bar: 103, bottom: 34, keyboard: 336, os: "ios" },
+    { paddingTop: 103, paddingBottom: 336 },
+  ],
+  [
+    "Android with the navigation bar",
+    { bar: 56, bottom: 48, keyboard: 0, os: "android" },
+    { paddingTop: 56, paddingBottom: 48 },
+  ],
+  [
+    "Android with the keyboard up",
+    { bar: 56, bottom: 48, keyboard: 290, os: "android" },
+    { paddingTop: 56, paddingBottom: 290 },
+  ],
+] as const)("pads a full page clear of the bar and bottom edge (%s)", (_, layout, frame) => {
+  const { root } = setup();
+  native.layout = { ...layout };
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers([])}
+        label="Page"
+      />,
+    ),
+  );
+  expect(native.frames.at(-2)).toEqual(frame);
+});
+
+it("sizes a strip to its page and never pads it, so a nested strip gets no second inset", async () => {
+  const { root } = setup();
+  native.layout = { bar: 103, bottom: 34, keyboard: 336, os: "ios" };
+  const render = () =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers([])}
+        label="Strip"
+        fitContent
+      />,
+    );
+  act(render);
+  expect(native.frames.at(-1)).toEqual({ height: 0 });
+  await post({ _tag: "size", height: 148 });
+  expect(native.frames.at(-1)).toEqual({ height: 148 });
+  expect(native.frames.some((style) => style !== undefined && "paddingTop" in style)).toBe(false);
 });
