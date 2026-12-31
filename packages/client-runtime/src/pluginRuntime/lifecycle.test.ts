@@ -126,6 +126,29 @@ const flush = async () => {
 };
 
 describe("embedded plugin runtime lifecycle", () => {
+  it("restyles a mounted page in place, keeping its pending work, and mounts later loads in the new theme", async () => {
+    const t = harness();
+    const page = t.load();
+    const themes: string[] = [];
+    page.onMount((message) => themes.push(`mount:${message.theme}`));
+    page.onTheme((theme) => themes.push(theme));
+    t.host.setTheme("dark");
+    page.post({ _tag: "ready" });
+    const pending = page.request("feature.read", { operation, input: "held" });
+    t.host.setTheme("light");
+    t.host.setTheme("light");
+    t.host.setTheme("dark");
+    expect(themes).toEqual(["mount:dark", "light", "dark"]);
+    expect(t.reads[0]!.signal.aborted).toBe(false);
+    t.reads[0]!.settle({ ok: true, value: "kept" });
+    expect(await pending).toEqual({ ok: true, value: "kept" });
+
+    const reloaded = t.load();
+    reloaded.onMount((message) => themes.push(`reload:${message.theme}`));
+    reloaded.post({ _tag: "ready" });
+    expect(themes.at(-1)).toBe("reload:dark");
+  });
+
   it("leaves nothing running and answers nothing once the view unmounts", async () => {
     const t = harness();
     const page = t.load();
@@ -411,6 +434,7 @@ describe("embedded plugin runtime lifecycle", () => {
         "composer.requestModelSelection": () => true,
         "composer.requestCompact": () => true,
         "composer.startTurn": () => true,
+        "composer.select": () => true,
       }),
     });
     const append = (text: string) =>

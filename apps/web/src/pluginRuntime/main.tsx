@@ -12,10 +12,9 @@ import "../index.css";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { startI18n, whenLocaleReady } from "../i18n/runtime";
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
-import { initializeInstalledFeatures } from "../federation/featurePlugins";
-import { getUiComposition } from "../federation/uiComposition";
-import { setAppearanceMode } from "../hooks/useTheme";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
+import { composeRuntimePlugins } from "./runtimeComposition";
+import { followRuntimeTheme } from "./runtimeTheme";
 
 declare global {
   interface Window {
@@ -38,12 +37,7 @@ async function composeInstalledPlugins() {
     redirect: "error",
   });
   if (response.status !== 200) throw new Error("No installed plugins.");
-  // The same UI selection the web app composes with, so a selected view replacement shows here too.
-  await initializeInstalledFeatures(
-    import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim() || undefined,
-    await response.json(),
-  );
-  return getUiComposition();
+  return composeRuntimePlugins(await response.json());
 }
 
 const root = document.getElementById("t3-plugin-runtime");
@@ -56,9 +50,7 @@ if (root) {
   bridge.onMount((message: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => {
     if (rendered) return;
     rendered = true;
-    // The app's own appearance, including its override, rather than the web view's system default.
-    if (!setAppearanceMode(message.theme))
-      document.documentElement.classList.toggle("dark", message.theme === "dark");
+    followRuntimeTheme(bridge, message.theme);
     void Promise.all([composition, whenLocaleReady()]).then(
       ([registry]) =>
         createRoot(root).render(

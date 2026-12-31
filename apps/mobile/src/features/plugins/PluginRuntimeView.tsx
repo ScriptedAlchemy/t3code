@@ -161,6 +161,11 @@ export function PluginRuntimeView(props: {
       host.current = null;
     };
   }, []);
+  const appearance = themeAppearance === "dark" ? "dark" : "light";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a mounted page restyles in place when the app's appearance or override changes, keeping its selection and pending work
+  useEffect(() => {
+    host.current?.setTheme(appearance);
+  }, [appearance]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page keeps a slot as tall as the native section it measured
   useEffect(() => {

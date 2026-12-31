@@ -29,6 +29,7 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const updateListeners = new Set<
     (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void
   >();
+  const themeListeners = new Set<(theme: "light" | "dark") => void>();
   const settingsListeners = new Set<
     (values: Extract<PluginRuntimeInbound, { _tag: "settings" }>["values"]) => void
   >();
@@ -79,6 +80,11 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     ) {
       browserListeners.add(listener);
       return () => void browserListeners.delete(listener);
+    },
+    /** The app's appearance whenever it changes after the page mounted. */
+    onTheme(listener: (theme: "light" | "dark") => void) {
+      themeListeners.add(listener);
+      return () => void themeListeners.delete(listener);
     },
     /** What now applies to a mounted settings page's fields, whoever saved them. */
     onSettings(
@@ -162,6 +168,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "settings") {
         for (const listener of settingsListeners) listener(message.values);
+        return;
+      }
+      if (message._tag === "theme") {
+        for (const listener of themeListeners) listener(message.theme);
         return;
       }
       if (message._tag === "collection") {

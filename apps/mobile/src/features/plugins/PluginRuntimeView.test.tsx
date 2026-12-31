@@ -29,6 +29,7 @@ const native = rs.hoisted(() => ({
   connection: { current: null as null | { httpBaseUrl: string } },
   layout: { bar: 0, bottom: 0, keyboard: 0, os: "ios" as "ios" | "android" },
   frames: [] as Array<Record<string, unknown> | undefined>,
+  theme: "dark" as "light" | "dark",
 }));
 
 rs.mock("react-native", () => {
@@ -78,7 +79,7 @@ rs.mock("../../state/session", () => ({
     native.connection.current === null ? Option.none() : Option.some(native.connection.current),
 }));
 rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
+  useAppearancePreferences: () => ({ themeAppearance: native.theme }),
 }));
 
 import { PluginRuntimeView } from "./PluginRuntimeView";
@@ -143,6 +144,7 @@ function setup() {
   native.reloads = 0;
   native.layout = { bar: 0, bottom: 0, keyboard: 0, os: "ios" };
   native.frames = [];
+  native.theme = "dark";
   native.connection.current = { httpBaseUrl: "https://env.example/" };
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -479,4 +481,39 @@ it.each([
     }),
   );
   expect(container.textContent).toBe(text);
+});
+
+it("restyles the mounted page when the app's appearance changes, without remounting it or dropping its work", async () => {
+  const { root } = setup();
+  const reads: Read[] = [];
+  const render = () =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers(reads)}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render();
+  await post({ _tag: "ready" });
+  await request(0, "held");
+  native.theme = "light";
+  render();
+  native.theme = "dark";
+  render();
+  expect(
+    delivered().map((message) => (message._tag === "theme" ? message.theme : message._tag)),
+  ).toEqual(["mount", "light", "dark"]);
+  expect(native.reloads).toBe(0);
+  expect(reads[0]!.signal.aborted).toBe(false);
+  reads[0]!.settle({ ok: true, value: "kept" });
+  await flush();
+  expect(delivered().at(-1)).toEqual({
+    _tag: "response",
+    id: 0,
+    result: { ok: true, value: "kept" },
+  });
 });

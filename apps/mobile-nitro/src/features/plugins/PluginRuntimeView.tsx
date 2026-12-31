@@ -147,6 +147,11 @@ export function PluginRuntimeView(props: {
       events.setHost(null);
     };
   }, [events]);
+  // A mounted page restyles in place when the app's appearance or override changes, keeping its
+  // selection and pending work.
+  useEffect(() => {
+    host.current?.setTheme(appearance);
+  }, [appearance]);
 
   // The page keeps a slot as tall as the native section measured here.
   useEffect(() => {

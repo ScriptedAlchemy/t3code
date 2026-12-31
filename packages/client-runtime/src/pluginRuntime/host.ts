@@ -152,6 +152,8 @@ export function createPluginRuntimeHost(input: {
   // replayed by the view once the page mounts.
   let latest = mount;
   let ready = false;
+  // The app's latest appearance: sent to a mounted page as it changes, and to every later load.
+  let theme = input.theme;
   let latestSection: number | null = null;
   /** The search query the host last sent. Results for any other are stale. */
   let currentSeq = -1;
@@ -331,7 +333,7 @@ export function createPluginRuntimeHost(input: {
           // mounts with the rows and values that apply now.
           startNextPage();
           ready = true;
-          send({ _tag: "mount", mount: latest, theme: input.theme, locale: input.locale });
+          send({ _tag: "mount", mount: latest, theme, locale: input.locale });
           if (latestSection !== null) send({ _tag: "section", height: latestSection });
           return input.onState({ status: "loading" });
         case "mounted":
@@ -422,6 +424,15 @@ export function createPluginRuntimeHost(input: {
       stopDeadline();
       startNextPage();
       input.onState({ status: "failed", reason });
+    },
+    /**
+     * The app's appearance, override included. A mounted page restyles in place, keeping its
+     * selection and pending work; a page that loads later mounts with it.
+     */
+    setTheme(next: "light" | "dark") {
+      if (disposed || next === theme) return;
+      theme = next;
+      if (ready) send({ _tag: "theme", theme: next });
     },
     /** Sends a mounted settings page what now applies, after a save from this client or another. */
     settings(values: SettingsPageMount["values"]) {

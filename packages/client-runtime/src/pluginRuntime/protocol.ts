@@ -751,6 +751,8 @@ export const PluginRuntimeInbound = Schema.Union([
     locale: Schema.String.check(Schema.isMaxLength(64)),
   }),
   Schema.TaggedStruct("response", { id: RequestId, result: Schema.Unknown }),
+  /** The app's appearance changed while the page is mounted, override included. */
+  Schema.TaggedStruct("theme", { theme: Schema.Literals(["light", "dark"]) }),
   /** One frame of a running watch, in order. The page answers `feedAck` once it applied it. */
   Schema.TaggedStruct("feed", { id: RequestId, seq: FeedSeq, update: Schema.Unknown }),
   /** New data for a mounted host view. */
