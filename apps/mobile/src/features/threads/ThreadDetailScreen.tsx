@@ -377,7 +377,12 @@ export interface ThreadDetailScreenProps {
     onWillEnqueue?: () => void,
   ) => Promise<MessageId | null>;
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
-  readonly onSendCommand: (text: string) => Promise<MessageId | null>;
+  readonly onSendCommand: (
+    text: string,
+    options?: { readonly interactionMode?: ProviderInteractionMode },
+  ) => Promise<MessageId | null>;
+  /** Sets the draft's interaction mode, for a plugin command that asks to. */
+  readonly onChooseInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
   readonly onUpdateThreadInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
@@ -2470,6 +2475,10 @@ function ThreadDetailBody(
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
                         onUpdateInteractionMode={props.onUpdateThreadInteractionMode}
+                        onSendCommand={props.onSendCommand}
+                        {...(props.onChooseInteractionMode
+                          ? { onChooseInteractionMode: props.onChooseInteractionMode }
+                          : {})}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />

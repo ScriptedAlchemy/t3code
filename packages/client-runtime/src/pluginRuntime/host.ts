@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { commandMayCall, takesCommandResult } from "./commandRules.ts";
 import {
   isPluginRuntimeComposerMethod,
   type LinkedItemsViewData,
@@ -31,7 +32,9 @@ export type PluginRuntimeHandlers = {
 
 /** Edits to the composer a command mount names; each answers whether the composer took it. */
 export type PluginRuntimeComposerHandlers = {
-  readonly [M in PluginRuntimeComposerMethod]: (params: PluginRuntimeParams<M>) => boolean;
+  readonly [M in PluginRuntimeComposerMethod]: (
+    params: PluginRuntimeParams<M>,
+  ) => boolean | Promise<boolean>;
 };
 
 export type PluginRuntimeCommandResult = "completed" | "unavailable" | "changed" | "failed";
@@ -130,11 +133,8 @@ export function createPluginRuntimeHost(input: {
       return mount.surface === "settings.page" && settingsPageMayWrite(mount, fieldId);
     }
     if (isPluginRuntimeComposerMethod(method)) {
-      if (mount.surface !== "command" || commandSettled || input.composer === undefined)
-        return false;
-      const composer = mount.composer;
-      if (composer === null || !composer.canEdit) return false;
-      return method !== "composer.requestSubmit" || composer.canSubmit;
+      if (mount.surface !== "command" || input.composer === undefined) return false;
+      return commandMayCall(mount, method, commandSettled);
     }
     return true;
   };
@@ -150,14 +150,19 @@ export function createPluginRuntimeHost(input: {
     if (!authorize(method, params)) return answer(id, { ok: false, code: "forbidden" });
     if (inFlight.size >= MAX_IN_FLIGHT) return answer(id, { ok: false, code: "busy" });
     if (isPluginRuntimeComposerMethod(method)) {
-      // Composer edits apply in the order the page sent them, so they never wait on other work.
-      let applied = false;
+      // Composer edits apply in the order the page sent them, so they never wait on other work. A
+      // new turn settles later; disposing the page drops its answer.
+      let applied: boolean | Promise<boolean>;
       try {
         applied = input.composer!()[method](params as never);
       } catch {
         applied = false;
       }
-      return answer(id, applied ? { ok: true } : { ok: false, code: "refused" });
+      const settle = (ok: boolean) =>
+        answer(id, ok ? { ok: true } : { ok: false, code: "refused" });
+      if (typeof applied === "boolean") return settle(applied);
+      applied.then(settle, () => settle(false));
+      return;
     }
     const handle = handlers()[method as Exclude<M, PluginRuntimeComposerMethod>] as
       | ((params: PluginRuntimeParams<M>, signal: AbortSignal) => Promise<unknown>)
@@ -203,7 +208,7 @@ export function createPluginRuntimeHost(input: {
         case "size":
           return input.onSize?.(message.height);
         case "commandResult":
-          if (mount.surface !== "command" || commandSettled) return;
+          if (mount.surface !== "command" || !takesCommandResult(commandSettled)) return;
           commandSettled = true;
           return input.onCommandResult?.(message.result);
         case "request":

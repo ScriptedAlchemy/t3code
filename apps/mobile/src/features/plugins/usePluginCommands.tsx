@@ -3,15 +3,13 @@ import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/a
 import {
   availablePluginCommands,
   commandRuntimeHandlers,
-  composerCommandHandlers,
-  draftRevision,
+  type NativeCommandTarget,
+  type NativeComposerView,
+  nativeCommandComposer,
   type PluginCommandScope,
   pluginCommandMount,
 } from "@t3tools/client-runtime/pluginRuntime/commands";
-import type {
-  CommandMount,
-  PluginRuntimeComposer,
-} from "@t3tools/client-runtime/pluginRuntime/protocol";
+import type { CommandMount } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
@@ -22,13 +20,12 @@ import { serverEnvironment } from "../../state/server";
 import { PluginRuntimeView } from "./PluginRuntimeView";
 import { usePluginRuntimeContributions } from "./usePluginRuntimeContributions";
 
-/** The composer a command may edit, read when it starts and on each edit. */
+/** The composer a command may act on, read when it starts and on each request. */
 export interface PluginCommandComposer {
   readonly draftKey: string;
-  readonly read: () => Omit<PluginRuntimeComposer, "draftKey" | "revision">;
-  readonly write: (text: string) => void;
-  /** Sends the draft; false when the composer cannot send it now. */
-  readonly submit: () => boolean;
+  readonly read: () => NativeComposerView;
+  /** The actions this composer supports; one left out refuses its request. */
+  readonly actions: Omit<NativeCommandTarget, "read">;
 }
 
 let runs = 0;
@@ -52,21 +49,18 @@ export function usePluginCommands(input: {
     readonly mount: CommandMount;
   } | null>(null);
   const latest = useRef(input.composer);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a running command edits the draft as it is now, not as it was at the press
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a running command acts on the composer as it is now, not as it was at the press
   useLayoutEffect(() => {
     latest.current = input.composer;
   });
-  const revisions = useRef(new Map<string, (text: string) => number>());
-  const readComposer = (): PluginRuntimeComposer => {
-    const { draftKey } = latest.current;
-    let revision = revisions.current.get(draftKey);
-    if (revision === undefined) {
-      revision = draftRevision();
-      revisions.current.set(draftKey, revision);
-    }
-    const draft = latest.current.read();
-    return { ...draft, draftKey, revision: revision(draft.text) };
-  };
+  // Made on first use, outside render: it reads the composer as it is when a command asks.
+  const native = useRef<ReturnType<typeof nativeCommandComposer> | null>(null);
+  const composer = () =>
+    (native.current ??= nativeCommandComposer({
+      draftKey: () => latest.current.draftKey,
+      read: () => latest.current.read(),
+      actions: () => latest.current.actions,
+    }));
   const admitted = admittedRuntimeReleases(config, input.environmentId);
   const items = availablePluginCommands(
     commands.filter(({ pluginId, releaseId }) =>
@@ -84,7 +78,7 @@ export function usePluginCommands(input: {
       setRunning({
         key: runs,
         title: command.title,
-        mount: pluginCommandMount(command, input.scope, readComposer(), admitted),
+        mount: pluginCommandMount(command, input.scope, composer().snapshot(), admitted),
       });
     },
   }));
@@ -99,13 +93,7 @@ export function usePluginCommands(input: {
         handlers={commandRuntimeHandlers}
         label={running.title}
         fitContent
-        composer={() =>
-          composerCommandHandlers({
-            read: readComposer,
-            write: (text) => latest.current.write(text),
-            submit: () => latest.current.submit(),
-          })
-        }
+        composer={() => composer().handlers()}
         onCommandResult={(result) => {
           setRunning(null);
           if (result === "failed") report(running.title);

@@ -1808,6 +1808,7 @@ function ThreadRouteContent(
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}
+        onChooseInteractionMode={composer.onUpdateInteractionMode}
         onReconnectEnvironment={handleReconnectEnvironment}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onUpdateThreadInteractionMode={

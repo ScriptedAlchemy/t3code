@@ -3,15 +3,13 @@ import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/a
 import {
   availablePluginCommands,
   commandRuntimeHandlers,
-  composerCommandHandlers,
-  draftRevision,
+  type NativeCommandTarget,
+  type NativeComposerView,
+  nativeCommandComposer,
   type PluginCommandScope,
   pluginCommandMount,
 } from "@t3tools/client-runtime/pluginRuntime/commands";
-import type {
-  CommandMount,
-  PluginRuntimeComposer,
-} from "@t3tools/client-runtime/pluginRuntime/protocol";
+import type { CommandMount } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
@@ -24,13 +22,12 @@ import { PLUGIN_ICON } from "../settings/PluginIcon.tsx";
 import { PluginRuntimeView } from "./PluginRuntimeView.tsx";
 import { usePluginRuntimeContributions } from "./usePluginRuntimeContributions.ts";
 
-/** The composer a command may edit, read when it starts and on each edit. */
+/** The composer a command may act on, read when it starts and on each request. */
 export interface PluginCommandComposer {
   readonly draftKey: string;
-  readonly read: () => Omit<PluginRuntimeComposer, "draftKey" | "revision">;
-  readonly write: (text: string) => void;
-  /** Sends the draft; false when the composer cannot send it now. */
-  readonly submit: () => boolean;
+  readonly read: () => NativeComposerView;
+  /** The actions this composer supports; one left out refuses its request. */
+  readonly actions: Omit<NativeCommandTarget, "read">;
 }
 
 let runs = 0;
@@ -57,17 +54,14 @@ export function usePluginCommands(input: {
   useLayoutEffect(() => {
     latest.current = input.composer;
   });
-  const revisions = useRef(new Map<string, (text: string) => number>());
-  const readComposer = (): PluginRuntimeComposer => {
-    const { draftKey } = latest.current;
-    let revision = revisions.current.get(draftKey);
-    if (revision === undefined) {
-      revision = draftRevision();
-      revisions.current.set(draftKey, revision);
-    }
-    const draft = latest.current.read();
-    return { ...draft, draftKey, revision: revision(draft.text) };
-  };
+  // Made on first use, outside render: it reads the composer as it is when a command asks.
+  const native = useRef<ReturnType<typeof nativeCommandComposer> | null>(null);
+  const composer = () =>
+    (native.current ??= nativeCommandComposer({
+      draftKey: () => latest.current.draftKey,
+      read: () => latest.current.read(),
+      actions: () => latest.current.actions,
+    }));
   const admitted = admittedRuntimeReleases(config, input.environmentId);
   const items = availablePluginCommands(
     commands.filter(({ pluginId, releaseId }) =>
@@ -85,7 +79,7 @@ export function usePluginCommands(input: {
       setRunning({
         key: runs,
         title: command.title,
-        mount: pluginCommandMount(command, input.scope, readComposer(), admitted),
+        mount: pluginCommandMount(command, input.scope, composer().snapshot(), admitted),
       });
     },
   }));
@@ -103,13 +97,7 @@ export function usePluginCommands(input: {
         handlers={commandRuntimeHandlers}
         label={running.title}
         fitContent
-        composer={() =>
-          composerCommandHandlers({
-            read: readComposer,
-            write: (text) => latest.current.write(text),
-            submit: () => latest.current.submit(),
-          })
-        }
+        composer={() => composer().handlers()}
         onCommandResult={(result) => {
           setRunning(null);
           if (result === "failed") report(running.title);

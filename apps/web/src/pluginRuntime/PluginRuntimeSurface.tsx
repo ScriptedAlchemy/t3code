@@ -266,13 +266,8 @@ function CommandRuntime(props: {
   return null;
 }
 
-/** Native composers do not share their thread's plan or context window with plugins yet. */
-const NO_THREAD = Object.freeze({
-  contextWindow: null,
-  proposedPlan: null,
-  compaction: null,
-  canStartTurn: false,
-});
+const answered = (result: unknown) =>
+  typeof result === "object" && result !== null && "ok" in result && result.ok === true;
 
 function commandComposer(
   mount: CommandMount,
@@ -280,21 +275,26 @@ function commandComposer(
   edit: (request: () => Promise<unknown>) => boolean,
   bridge: Bridge,
 ): ComposerController {
+  const { planModeAvailable, ...fields } = composer;
   const snapshot: ComposerSnapshot = Object.freeze({
-    ...composer,
+    ...fields,
     environmentId: mount.scope.environmentId,
     projectId: mount.scope.projectId,
     threadId: mount.scope.threadId,
-    // The native composer offers no model choice to plugins yet.
-    modelSelection: null,
-    availableModels: [],
+  });
+  // Native composers do not share the thread's context window or proposed plan with plugins.
+  const thread = Object.freeze({
+    contextWindow: null,
+    proposedPlan: null,
+    compaction: mount.thread?.compaction ?? null,
+    canStartTurn: mount.thread?.canStartTurn ?? false,
   });
   const revision = (options?: { readonly expectedRevision?: number }) =>
     options?.expectedRevision === undefined ? {} : { expectedRevision: options.expectedRevision };
   return {
     getSnapshot: () => snapshot,
     subscribe: () => () => {},
-    thread: { getSnapshot: () => NO_THREAD, subscribe: () => () => {} },
+    thread: { getSnapshot: () => thread, subscribe: () => () => {} },
     actions: {
       supportsExpectedRevision: true,
       appendText: (text, options) =>
@@ -303,11 +303,41 @@ function commandComposer(
         edit(() => bridge.request("composer.replaceText", { text, ...revision(options) })),
       requestSubmit: (options) =>
         edit(() => bridge.request("composer.requestSubmit", revision(options))),
-      // Mode, model, compaction and new turns are not bridged to native composers.
-      requestInteractionMode: () => false,
-      requestModelSelection: () => false,
-      requestCompact: () => false,
-      startTurn: async () => false,
+      // What the snapshot already rules out is refused here, as web's composer refuses it at once.
+      requestInteractionMode: (mode, options) =>
+        (mode === "default" || planModeAvailable) &&
+        edit(() =>
+          bridge.request("composer.requestInteractionMode", { mode, ...revision(options) }),
+        ),
+      requestModelSelection: (choice, options) =>
+        composer.availableModels.some(
+          (model) => model.instanceId === choice.instanceId && model.model === choice.model,
+        ) &&
+        edit(() =>
+          bridge.request("composer.requestModelSelection", {
+            choice: { instanceId: choice.instanceId, model: choice.model },
+            ...revision(options),
+          }),
+        ),
+      requestCompact: () =>
+        thread.compaction !== null &&
+        thread.compaction.disabledReason === null &&
+        edit(() => bridge.request("composer.requestCompact", {})),
+      // Settles with the host's answer, which waits for the server to take the turn.
+      startTurn: async (request) => {
+        const answer = bridge.request("composer.startTurn", {
+          text: request.text,
+          ...(request.interactionMode === undefined
+            ? {}
+            : { interactionMode: request.interactionMode }),
+          ...(request.implementsPlanId === undefined
+            ? {}
+            : { implementsPlanId: request.implementsPlanId }),
+          ...(request.newThread === undefined ? {} : { newThread: request.newThread }),
+        });
+        edit(() => answer);
+        return answered(await answer);
+      },
     },
   };
 }

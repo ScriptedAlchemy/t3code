@@ -175,6 +175,19 @@ export const FilePreviewActionsMount = Schema.Struct({
 export type FilePreviewActionsMount = typeof FilePreviewActionsMount.Type;
 
 const DraftText = Schema.String.check(Schema.isMaxLength(200_000));
+const InteractionMode = Schema.Literals(["default", "plan"]);
+const Label = Schema.String.check(Schema.isMaxLength(256));
+const ModelChoice = Schema.Struct({ instanceId: Id, model: Id });
+
+/** The thread under a command's composer, as web's composer thread snapshot shows it. */
+export const PluginRuntimeComposerThread = Schema.Struct({
+  /** Null when the thread's provider cannot compact on request. */
+  compaction: Schema.NullOr(
+    Schema.Struct({ disabledReason: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1024))) }),
+  ),
+  canStartTurn: Schema.Boolean,
+});
+export type PluginRuntimeComposerThread = typeof PluginRuntimeComposerThread.Type;
 
 /** The host composer a command may edit, as it was when the command started. */
 export const PluginRuntimeComposer = Schema.Struct({
@@ -186,7 +199,15 @@ export const PluginRuntimeComposer = Schema.Struct({
   canSubmit: Schema.Boolean,
   disabledReason: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1024))),
   isRunning: Schema.Boolean,
-  interactionMode: Schema.Literals(["default", "plan"]),
+  interactionMode: InteractionMode,
+  /** Whether this composer offers plan mode, so the page refuses a plan request at once. */
+  planModeAvailable: Schema.Boolean,
+  /** Null without an available provider. */
+  modelSelection: Schema.NullOr(ModelChoice),
+  /** The models a command may choose for this draft. */
+  availableModels: Schema.Array(Schema.Struct({ ...ModelChoice.fields, label: Label })).check(
+    Schema.isMaxLength(500),
+  ),
 });
 export type PluginRuntimeComposer = typeof PluginRuntimeComposer.Type;
 
@@ -202,6 +223,8 @@ export const CommandMount = Schema.Struct({
   }),
   /** Null when no composer is open for this scope; composer calls are then refused. */
   composer: Schema.NullOr(PluginRuntimeComposer),
+  /** Null without a started thread; compaction and new turns are then refused. */
+  thread: Schema.NullOr(PluginRuntimeComposerThread),
   /** Releases the host admits for this scope; the page runs no other plugin's command. */
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
     Schema.isMaxLength(64),
@@ -348,6 +371,24 @@ export const PluginRuntimeMethods = {
   "composer.requestSubmit": {
     surfaces: ["command"],
     params: Schema.Struct(ExpectedRevision),
+  },
+  "composer.requestInteractionMode": {
+    surfaces: ["command"],
+    params: Schema.Struct({ mode: InteractionMode, ...ExpectedRevision }),
+  },
+  "composer.requestModelSelection": {
+    surfaces: ["command"],
+    params: Schema.Struct({ choice: ModelChoice, ...ExpectedRevision }),
+  },
+  "composer.requestCompact": { surfaces: ["command"], params: Schema.Struct({}) },
+  "composer.startTurn": {
+    surfaces: ["command"],
+    params: Schema.Struct({
+      text: DraftText,
+      interactionMode: Schema.optionalKey(InteractionMode),
+      implementsPlanId: Schema.optionalKey(Id),
+      newThread: Schema.optionalKey(Schema.Struct({ title: Label })),
+    }),
   },
 } as const satisfies Record<
   string,

@@ -81,6 +81,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { usePluginCommands } from "../plugins/usePluginCommands";
+import { providerOffersCompaction } from "@t3tools/client-runtime/pluginRuntime/commandRules";
+import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadPluginActions } from "./useThreadPluginActions";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
@@ -226,6 +228,13 @@ export interface ThreadComposerProps {
   readonly onShowUsageLimits: () => boolean;
   readonly canSwitchProvider: boolean;
   readonly onUpdateInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
+  /** Sends text on its own, leaving the draft alone; for plugin commands' compaction and turns. */
+  readonly onSendCommand?: (
+    text: string,
+    options?: { readonly interactionMode?: ProviderInteractionMode },
+  ) => Promise<MessageId | null>;
+  /** Sets the draft's interaction mode, for a plugin command that asks to. */
+  readonly onChooseInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -869,20 +878,99 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canEdit: !isEditorLocked,
     composer: {
       draftKey: composerDraftKey,
-      read: () => ({
-        text: draftMessage,
-        attachmentCount: draftAttachments.length,
-        canEdit: !isEditorLocked,
-        canSubmit: canSend,
-        disabledReason: sendBlockedReason,
-        isRunning: props.activeThreadBusy,
-        interactionMode: props.selectedThread.interactionMode === "plan" ? "plan" : "default",
-      }),
-      write: (text) => props.onChangeDraftMessage(text),
-      submit: () => {
-        if (!canSend) return false;
-        void handleSend();
-        return true;
+      read: () => {
+        const hasThread = !props.isDraft;
+        // Web's `threadIdle` and `canOperateThread`: nothing runs or waits on the user.
+        const idle =
+          hasThread &&
+          props.canOperateThread &&
+          !props.activeThreadBusy &&
+          !props.redirectsApproval &&
+          props.interactionLocked !== true;
+        return {
+          text: draftMessage,
+          attachmentCount: draftAttachments.length,
+          canEdit: !isEditorLocked,
+          canSubmit: canSend,
+          disabledReason: sendBlockedReason,
+          isRunning: props.activeThreadBusy,
+          interactionMode: props.selectedThread.interactionMode === "plan" ? "plan" : "default",
+          planModeAvailable:
+            props.onChooseInteractionMode !== undefined &&
+            selectedProviderStatus?.showInteractionModeToggle !== false,
+          modelSelection: {
+            instanceId: currentModelSelection.instanceId,
+            model: currentModelSelection.model,
+          },
+          availableModels: hasThread
+            ? modelOptions.map(({ selection, label }) => ({
+                instanceId: selection.instanceId,
+                model: selection.model,
+                label,
+              }))
+            : [],
+          canChoose: hasThread && props.canOperateThread && !isSubmissionLocked,
+          hasThread,
+          compaction: providerOffersCompaction(selectedProviderStatus)
+            ? {
+                disabledReason:
+                  idle && props.hasCompactableConversation
+                    ? null
+                    : props.canOperateThread
+                      ? gt`Compacting is unavailable right now`
+                      : gt`This connection cannot change threads.`,
+              }
+            : null,
+          canStartTurn: idle && props.onSendCommand !== undefined,
+        };
+      },
+      actions: {
+        write: (text) => props.onChangeDraftMessage(text),
+        submit: () => {
+          if (!canSend) return false;
+          void handleSend();
+          return true;
+        },
+        ...(props.onChooseInteractionMode
+          ? {
+              chooseMode: (mode: ProviderInteractionMode) => {
+                props.onChooseInteractionMode?.(mode);
+                return true;
+              },
+            }
+          : {}),
+        chooseModel: (choice) => {
+          const option = modelOptions.find(
+            ({ selection }) =>
+              selection.instanceId === choice.instanceId && selection.model === choice.model,
+          );
+          if (option === undefined) return false;
+          selectThreadModel(
+            {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+              draftKey: composerDraftKey,
+            },
+            option.selection,
+            workspaceConfig?.providers ?? [],
+            messages,
+          );
+          return true;
+        },
+        ...(props.onSendCommand
+          ? {
+              // Web's `onCompactContext`: `/compact` on its own, as the provider's command.
+              compact: () => {
+                void props.onSendCommand?.("/compact");
+                return true;
+              },
+              startTurn: async ({ text, interactionMode }) =>
+                (await props.onSendCommand?.(
+                  text,
+                  interactionMode === undefined ? undefined : { interactionMode },
+                )) != null,
+            }
+          : {}),
       },
     },
   });

@@ -4,36 +4,73 @@ import { createPluginRuntimeClient } from "./client.ts";
 import {
   availablePluginCommands,
   commandRuntimeHandlers,
-  composerCommandHandlers,
   draftRevision,
+  type NativeComposerView,
+  nativeCommandComposer,
   pluginCommandMount,
 } from "./commands.ts";
 import { pluginRuntimeContributions } from "./contributions.ts";
 import { createPluginRuntimeHost, type PluginRuntimeCommandResult } from "./host.ts";
 import {
-  type PluginRuntimeComposer,
+  type CommandMount,
   type PluginRuntimeInbound,
   type PluginRuntimeMount,
   pluginRuntimeDelivery,
 } from "./protocol.ts";
 
 const scope = { environmentId: "env", projectId: "p", threadId: "t" };
-const composer: PluginRuntimeComposer = {
-  draftKey: "env:t",
-  revision: 3,
-  text: "Fix",
-  attachmentCount: 0,
-  canEdit: true,
-  canSubmit: true,
-  disabledReason: null,
-  isRunning: false,
-  interactionMode: "default",
-};
+const models = [
+  { instanceId: "codex", model: "gpt-6", label: "GPT-6" },
+  { instanceId: "codex", model: "gpt-6-mini", label: "GPT-6 mini" },
+];
 const admitted = [{ pluginId: "example/plugin", releaseId: "1" }];
 
-/** Connects a real runtime client to a real host over a native draft, as the WebView would. */
-function connect(mount: PluginRuntimeMount, sendable = true) {
-  const draft = { text: composer.text, revision: composer.revision, sent: 0 };
+/**
+ * A native composer with synthetic actions: each records what it was asked and sends nothing.
+ * `view` is read on every request, so a test changes it to change the composer.
+ */
+function nativeComposer(overrides: Partial<NativeComposerView> = {}) {
+  const view: { -readonly [K in keyof NativeComposerView]: NativeComposerView[K] } = {
+    text: "Fix",
+    attachmentCount: 0,
+    canEdit: true,
+    canSubmit: true,
+    disabledReason: null,
+    isRunning: false,
+    interactionMode: "default",
+    modelSelection: { instanceId: "codex", model: "gpt-6" },
+    availableModels: models,
+    canChoose: true,
+    planModeAvailable: true,
+    hasThread: true,
+    compaction: { disabledReason: null },
+    canStartTurn: true,
+    ...overrides,
+  };
+  const calls: unknown[] = [];
+  const composer = nativeCommandComposer({
+    draftKey: () => "env:t",
+    read: () => view,
+    actions: () => ({
+      write: (text) => {
+        view.text = text;
+      },
+      submit: () => (calls.push("submit"), true),
+      chooseMode: (mode) => {
+        calls.push(["mode", mode]);
+        view.interactionMode = mode;
+        return true;
+      },
+      chooseModel: (choice) => (calls.push(["model", choice.model]), true),
+      compact: () => (calls.push("compact"), true),
+      startTurn: async (request) => (calls.push(["turn", request]), true),
+    }),
+  });
+  return { view, calls, composer };
+}
+
+/** Connects a real runtime client to a real host over a native composer, as the WebView would. */
+function connect(mount: PluginRuntimeMount, native = nativeComposer()) {
   const results: PluginRuntimeCommandResult[] = [];
   let client: ReturnType<typeof createPluginRuntimeClient>;
   const host = createPluginRuntimeHost({
@@ -41,18 +78,7 @@ function connect(mount: PluginRuntimeMount, sendable = true) {
     theme: "light",
     locale: "en",
     handlers: () => commandRuntimeHandlers,
-    composer: () =>
-      composerCommandHandlers({
-        read: () => ({ ...draft, canEdit: true, canSubmit: sendable }),
-        write: (text) => {
-          draft.text = text;
-          draft.revision += 1;
-        },
-        submit: () => {
-          draft.sent += 1;
-          return true;
-        },
-      }),
+    composer: () => native.composer.handlers(),
     onCommandResult: (result) => results.push(result),
     send: (message: PluginRuntimeInbound) => {
       // Round-trip through the exact script the native view injects.
@@ -62,40 +88,48 @@ function connect(mount: PluginRuntimeMount, sendable = true) {
     onState: () => {},
   });
   client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
-  return { client, draft, results };
+  return { client, results, ...native };
 }
 
-const command = pluginCommandMount({ id: "example/plugin/tidy" }, scope, composer, admitted);
+const mountOver = (native: ReturnType<typeof nativeComposer>): CommandMount =>
+  pluginCommandMount({ id: "example/plugin/tidy" }, scope, native.composer.snapshot(), admitted);
+
+function run(overrides: Partial<NativeComposerView> = {}) {
+  const native = nativeComposer(overrides);
+  return connect(mountOver(native), native);
+}
+
+const ok = { ok: true };
+const refused = { ok: false, code: "refused" };
+const forbidden = { ok: false, code: "forbidden" };
 
 describe("plugin runtime commands", () => {
   it("applies a command's composer edits in order and refuses a stale revision", async () => {
-    const { client, draft } = connect(command);
+    const { client, view, calls } = run();
     expect(
-      await client.request("composer.appendText", { text: " the build", expectedRevision: 3 }),
+      await client.request("composer.appendText", { text: " the build", expectedRevision: 0 }),
     ).toEqual({ ok: true });
     expect(
-      await client.request("composer.replaceText", { text: "Stale", expectedRevision: 3 }),
+      await client.request("composer.replaceText", { text: "Stale", expectedRevision: 0 }),
     ).toEqual({
       ok: false,
       code: "refused",
     });
-    expect(await client.request("composer.requestSubmit", { expectedRevision: 4 })).toEqual({
-      ok: true,
-    });
-    expect(draft).toEqual({ text: "Fix the build", revision: 4, sent: 1 });
+    expect(await client.request("composer.requestSubmit", { expectedRevision: 1 })).toEqual(ok);
+    expect(view.text).toBe("Fix the build");
+    expect(calls).toEqual(["submit"]);
   });
 
   it("refuses a submit the composer cannot send", async () => {
-    const { client, draft } = connect(command, false);
-    expect(await client.request("composer.requestSubmit", {})).toEqual({
-      ok: false,
-      code: "refused",
-    });
-    expect(draft.sent).toBe(0);
+    const native = nativeComposer();
+    const { client, view, calls } = connect(mountOver(native), native);
+    view.canSubmit = false;
+    expect(await client.request("composer.requestSubmit", {})).toEqual(refused);
+    expect(calls).toEqual([]);
   });
 
   it("reports one result and takes no composer edit after it", async () => {
-    const { client, draft, results } = connect(command);
+    const { client, view, results } = run();
     client.post({ _tag: "commandResult", result: "completed" });
     client.post({ _tag: "commandResult", result: "failed" });
     expect(results).toEqual(["completed"]);
@@ -103,12 +137,17 @@ describe("plugin runtime commands", () => {
       ok: false,
       code: "forbidden",
     });
-    expect(draft.text).toBe("Fix");
+    expect(view.text).toBe("Fix");
   });
 
   it("refuses composer edits without a composer and from any other surface", async () => {
     const noComposer = connect(
-      pluginCommandMount({ id: "example/plugin/tidy" }, scope, null, admitted),
+      pluginCommandMount(
+        { id: "example/plugin/tidy" },
+        scope,
+        { composer: null, thread: null },
+        admitted,
+      ),
     );
     expect(await noComposer.client.request("composer.appendText", { text: "x" })).toEqual({
       ok: false,
@@ -168,12 +207,126 @@ describe("plugin runtime commands", () => {
       at: Parameters<typeof availablePluginCommands>[1],
       open: Parameters<typeof availablePluginCommands>[2],
     ) => availablePluginCommands(commands, at, open).map(({ title }) => title);
-    expect(ids(scope, composer)).toEqual(["Env", "Project", "Thread", "Draft"]);
+    expect(ids(scope, { canEdit: true })).toEqual(["Env", "Project", "Thread", "Draft"]);
     expect(ids({ environmentId: "env", projectId: "p", threadId: null }, null)).toEqual([
       "Env",
       "Project",
     ]);
     expect(ids(scope, { canEdit: false })).toEqual(["Env", "Project", "Thread"]);
+  });
+
+  it("chooses a listed model and an offered mode, as web's composer does", async () => {
+    const { client, calls } = run();
+    expect(
+      await client.request("composer.requestModelSelection", {
+        choice: { instanceId: "codex", model: "gpt-6-mini" },
+        expectedRevision: 0,
+      }),
+    ).toEqual(ok);
+    expect(
+      await client.request("composer.requestModelSelection", {
+        choice: { instanceId: "codex", model: "unlisted" },
+      }),
+    ).toEqual(refused);
+    expect(await client.request("composer.requestInteractionMode", { mode: "plan" })).toEqual(ok);
+    expect(calls).toEqual([
+      ["model", "gpt-6-mini"],
+      ["mode", "plan"],
+    ]);
+  });
+
+  it("refuses a choice once the user typed, while sending, or where plan mode is not offered", async () => {
+    const typed = run();
+    typed.view.text = "Fix it";
+    expect(
+      await typed.client.request("composer.requestInteractionMode", {
+        mode: "default",
+        expectedRevision: 0,
+      }),
+    ).toEqual(refused);
+    const sending = run();
+    sending.view.canChoose = false;
+    expect(
+      await sending.client.request("composer.requestModelSelection", {
+        choice: { instanceId: "codex", model: "gpt-6" },
+      }),
+    ).toEqual(refused);
+    const noPlan = run({ planModeAvailable: false });
+    expect(
+      await noPlan.client.request("composer.requestInteractionMode", { mode: "plan" }),
+    ).toEqual(refused);
+    expect([...typed.calls, ...sending.calls, ...noPlan.calls]).toEqual([]);
+  });
+
+  it("compacts only where the provider and the thread allow it", async () => {
+    const ready = run();
+    expect(await ready.client.request("composer.requestCompact", {})).toEqual(ok);
+    expect(ready.calls).toEqual(["compact"]);
+    // Mounted while compaction was unavailable: the page may not ask at all.
+    expect(
+      await run({ compaction: { disabledReason: "Busy" } }).client.request(
+        "composer.requestCompact",
+        {},
+      ),
+    ).toEqual(forbidden);
+    expect(await run({ compaction: null }).client.request("composer.requestCompact", {})).toEqual(
+      forbidden,
+    );
+    // Became unavailable after the command started.
+    const busy = run();
+    busy.view.compaction = { disabledReason: "Busy" };
+    expect(await busy.client.request("composer.requestCompact", {})).toEqual(refused);
+    expect(busy.calls).toEqual([]);
+  });
+
+  it("starts a turn with trimmed text and leaves the draft alone", async () => {
+    const { client, calls, view } = run();
+    expect(
+      await client.request("composer.startTurn", {
+        text: "  Run the tests  ",
+        interactionMode: "plan",
+      }),
+    ).toEqual(ok);
+    expect(calls).toEqual([["turn", { text: "Run the tests", interactionMode: "plan" }]]);
+    expect(view.text).toBe("Fix");
+  });
+
+  it("refuses turns native composers cannot start", async () => {
+    const { client, calls, view } = run();
+    for (const request of [
+      { text: "   " },
+      { text: "Go", implementsPlanId: "plan-1" },
+      { text: "Go", newThread: { title: "Elsewhere" } },
+    ])
+      expect(await client.request("composer.startTurn", request)).toEqual(refused);
+    view.planModeAvailable = false;
+    expect(
+      await client.request("composer.startTurn", { text: "Go", interactionMode: "plan" }),
+    ).toEqual(refused);
+    view.canStartTurn = false;
+    expect(await client.request("composer.startTurn", { text: "Go" })).toEqual(refused);
+    expect(calls).toEqual([]);
+    expect(
+      await run({ hasThread: false }).client.request("composer.startTurn", { text: "Go" }),
+    ).toEqual(forbidden);
+  });
+
+  it("refuses an action the native composer has no control for", async () => {
+    const native = nativeComposer();
+    const bare = nativeCommandComposer({
+      draftKey: () => "env:t",
+      read: () => native.view,
+      actions: () => ({ write: () => {}, submit: () => false }),
+    });
+    const handlers = bare.handlers();
+    expect(handlers["composer.requestInteractionMode"]({ mode: "default" })).toBe(false);
+    expect(
+      handlers["composer.requestModelSelection"]({
+        choice: { instanceId: "codex", model: "gpt-6" },
+      }),
+    ).toBe(false);
+    expect(handlers["composer.requestCompact"]({})).toBe(false);
+    expect(await handlers["composer.startTurn"]({ text: "Go" })).toBe(false);
   });
 
   it("advances a native draft's revision only when its text changes", () => {

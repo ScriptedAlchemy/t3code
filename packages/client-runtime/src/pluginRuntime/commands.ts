@@ -1,5 +1,13 @@
 import type { PluginRuntimeContribution } from "./contributions.ts";
 import type { PluginRuntimeComposerHandlers, PluginRuntimeHandlers } from "./host.ts";
+import {
+  acceptedTurnText,
+  mayChooseMode,
+  mayChooseModel,
+  mayCompact,
+  mayEdit,
+  type NativeComposerState,
+} from "./commandRules.ts";
 import type { CommandMount, PluginRuntimeComposer } from "./protocol.ts";
 
 export interface PluginCommandScope {
@@ -36,52 +44,165 @@ export function availablePluginCommands(
 export function pluginCommandMount(
   command: Pick<PluginRuntimeContribution, "id">,
   scope: PluginCommandScope,
-  composer: PluginRuntimeComposer | null,
+  at: Pick<CommandMount, "composer" | "thread">,
   admitted: CommandMount["admitted"],
 ): CommandMount {
-  return { surface: "command", contributionId: command.id, scope, composer, admitted };
+  return { surface: "command", contributionId: command.id, scope, ...at, admitted };
 }
 
 /** A command page asks only for composer edits; every other request is answered unavailable. */
 export const commandRuntimeHandlers: PluginRuntimeHandlers = {};
 
-/**
- * Applies a command's composer edits to a native draft, like web's composer actions: an edit
- * carrying `expectedRevision` is refused once the draft has changed since that revision.
- */
-export function composerCommandHandlers(draft: {
-  /** The draft as it is now, with a revision that changes on every edit. */
-  readonly read: () => {
-    readonly text: string;
-    readonly revision: number;
-    readonly canEdit: boolean;
-    readonly canSubmit: boolean;
-  };
+/** What a native composer gives a running command: its state and the actions it supports. */
+export interface NativeCommandTarget {
+  readonly read: () => NativeComposerState;
   readonly write: (text: string) => void;
   /** Sends the draft; false when the composer cannot send it now. */
   readonly submit: () => boolean;
-}): PluginRuntimeComposerHandlers {
-  const current = (expectedRevision: number | undefined) => {
-    const now = draft.read();
-    return now.canEdit && (expectedRevision === undefined || expectedRevision === now.revision)
-      ? now
-      : null;
+  /** Each below is absent where the composer has no such control; the request is then refused. */
+  readonly chooseMode?: (mode: "default" | "plan") => boolean;
+  readonly chooseModel?: (choice: {
+    readonly instanceId: string;
+    readonly model: string;
+  }) => boolean;
+  /** Sends `/compact` on its own, leaving the draft alone. */
+  readonly compact?: () => boolean;
+  /** Sends `text` as its own message, leaving the draft alone; settles with whether it was taken. */
+  readonly startTurn?: (request: {
+    readonly text: string;
+    readonly interactionMode?: "default" | "plan";
+  }) => Promise<boolean>;
+}
+
+/**
+ * Applies a command's composer actions to a native composer, by the rules web's composer applies
+ * them: an edit naming a stale revision is refused, and each choice is checked against the
+ * composer as it is now.
+ */
+export function composerCommandHandlers(
+  target: NativeCommandTarget,
+): PluginRuntimeComposerHandlers {
+  const editable = (expectedRevision: number | undefined) => {
+    const now = target.read();
+    return mayEdit(now, expectedRevision) ? now : null;
   };
   return {
     "composer.appendText": ({ text, expectedRevision }) => {
-      const now = current(expectedRevision);
+      const now = editable(expectedRevision);
       if (now === null) return false;
-      draft.write(now.text + text);
+      target.write(now.text + text);
       return true;
     },
     "composer.replaceText": ({ text, expectedRevision }) => {
-      if (current(expectedRevision) === null) return false;
-      draft.write(text);
+      if (editable(expectedRevision) === null) return false;
+      target.write(text);
       return true;
     },
     "composer.requestSubmit": ({ expectedRevision }) => {
-      const now = current(expectedRevision);
-      return now !== null && now.canSubmit && draft.submit();
+      const now = editable(expectedRevision);
+      return now !== null && now.canSubmit && target.submit();
+    },
+    "composer.requestInteractionMode": ({ mode, expectedRevision }) =>
+      target.chooseMode !== undefined &&
+      mayChooseMode(target.read(), mode, expectedRevision) &&
+      target.chooseMode(mode),
+    "composer.requestModelSelection": ({ choice, expectedRevision }) =>
+      target.chooseModel !== undefined &&
+      mayChooseModel(target.read(), choice, expectedRevision) &&
+      target.chooseModel(choice),
+    "composer.requestCompact": () =>
+      target.compact !== undefined && mayCompact(target.read()) && target.compact(),
+    "composer.startTurn": async (request) => {
+      const text = acceptedTurnText(target.read(), request);
+      if (text === null || target.startTurn === undefined) return false;
+      return target.startTurn({
+        text,
+        ...(request.interactionMode === undefined
+          ? {}
+          : { interactionMode: request.interactionMode }),
+      });
+    },
+  };
+}
+
+/** A native composer's full view for a command, as the client reads it now. */
+export interface NativeComposerView extends Omit<
+  NativeComposerState,
+  "revision" | "compactionAvailable"
+> {
+  readonly attachmentCount: number;
+  readonly disabledReason: string | null;
+  readonly isRunning: boolean;
+  readonly interactionMode: "default" | "plan";
+  readonly modelSelection: { readonly instanceId: string; readonly model: string } | null;
+  readonly availableModels: ReadonlyArray<{
+    readonly instanceId: string;
+    readonly model: string;
+    readonly label: string;
+  }>;
+  /** False for a draft with no thread yet, which has neither compaction nor new turns. */
+  readonly hasThread: boolean;
+  /** Null when the provider cannot compact on request. */
+  readonly compaction: { readonly disabledReason: string | null } | null;
+}
+
+/**
+ * Reads a native composer for commands, giving its draft a revision that advances whenever its
+ * text changes, and the mount snapshot and handlers built from it.
+ */
+export function nativeCommandComposer(input: {
+  readonly draftKey: () => string;
+  readonly read: () => NativeComposerView;
+  readonly actions: () => Omit<NativeCommandTarget, "read">;
+}) {
+  const revisions = new Map<string, (text: string) => number>();
+  const state = () => {
+    const draftKey = input.draftKey();
+    let revision = revisions.get(draftKey);
+    if (revision === undefined) {
+      revision = draftRevision();
+      revisions.set(draftKey, revision);
+    }
+    const view = input.read();
+    return { draftKey, view, revision: revision(view.text) };
+  };
+  return {
+    snapshot(): Pick<CommandMount, "composer" | "thread"> {
+      const { draftKey, view, revision } = state();
+      return {
+        composer: {
+          draftKey,
+          revision,
+          text: view.text,
+          attachmentCount: view.attachmentCount,
+          canEdit: view.canEdit,
+          canSubmit: view.canSubmit,
+          disabledReason: view.disabledReason,
+          isRunning: view.isRunning,
+          interactionMode: view.interactionMode,
+          planModeAvailable: view.planModeAvailable,
+          modelSelection: view.modelSelection,
+          availableModels: view.availableModels,
+        },
+        thread: view.hasThread
+          ? { compaction: view.compaction, canStartTurn: view.canStartTurn }
+          : null,
+      };
+    },
+    handlers(): PluginRuntimeComposerHandlers {
+      return composerCommandHandlers({
+        ...input.actions(),
+        read: () => {
+          const { view, revision } = state();
+          return {
+            ...view,
+            revision,
+            compactionAvailable:
+              view.hasThread && view.compaction !== null && view.compaction.disabledReason === null,
+            canStartTurn: view.hasThread && view.canStartTurn,
+          };
+        },
+      });
     },
   };
 }

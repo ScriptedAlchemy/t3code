@@ -1084,8 +1084,14 @@ export function useThreadComposerState(input: {
     return null;
   })();
 
-  /** Queues a standalone text command such as `/goal clear` and leaves the composer draft alone. */
-  const onSendCommand = async (text: string) => {
+  /**
+   * Queues a standalone text command such as `/goal clear` and leaves the composer draft alone. A
+   * plugin command's new turn may name its own interaction mode.
+   */
+  const onSendCommand = async (
+    text: string,
+    options?: { readonly interactionMode?: ProviderInteractionMode },
+  ) => {
     if (
       input.workspaceMissing ||
       !selectedThreadShell ||
@@ -1128,7 +1134,7 @@ export function useThreadComposerState(input: {
         serverConfig?.providers.find(
           (provider) => provider.instanceId === modelSelection.instanceId,
         ),
-        thread.interactionMode,
+        options?.interactionMode ?? thread.interactionMode,
       ),
       createdAt: metadata.createdAt,
     });

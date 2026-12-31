@@ -159,7 +159,13 @@ import {
   pendingReviewCommentsAtom,
   takeReviewCommentsForSend,
 } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  selectThreadModel,
+  sendMessage,
+} from "../../state/threads.ts";
+import { providerOffersCompaction } from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1587,6 +1593,10 @@ export const Composer = memo(function Composer(props: {
     }
   };
   // Web's plugin commands, run in the plugin runtime against this draft.
+  const hasThread = props.run !== undefined && props.onSend === undefined;
+  const threadInteractionMode = () =>
+    appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))
+      ?.interactionMode ?? "default";
   const pluginCommands = usePluginCommands({
     environmentId,
     scope: {
@@ -1597,20 +1607,88 @@ export const Composer = memo(function Composer(props: {
     canEdit: editable,
     composer: {
       draftKey,
-      read: () => ({
-        text: draftRef.current,
-        attachmentCount: attachments.length,
-        canEdit: editable,
-        canSubmit: canSend,
-        disabledReason: null,
-        isRunning: props.run?.controls.stopTarget != null,
-        interactionMode: "default",
-      }),
-      write: (text) => replaceDraft(text),
-      submit: () => {
-        if (!canSend) return false;
-        void send();
-        return true;
+      read: () => {
+        const running = props.run?.controls.stopTarget != null;
+        // Web's `threadIdle` and `canOperateThread`: nothing runs or waits on the user.
+        const idle =
+          hasThread &&
+          !running &&
+          !operateDenied &&
+          !workspaceBlocked &&
+          !sendInFlightRef.current &&
+          (props.run?.approvals.length ?? 0) === 0 &&
+          props.run?.userInput == null;
+        return {
+          text: draftRef.current,
+          attachmentCount: attachments.length,
+          canEdit: editable,
+          canSubmit: canSend,
+          disabledReason: null,
+          isRunning: running,
+          // This composer has no plan mode, so its messages take the thread's mode.
+          interactionMode: threadInteractionMode(),
+          planModeAvailable: false,
+          modelSelection: picks.selection && {
+            instanceId: picks.selection.instanceId,
+            model: picks.selection.model,
+          },
+          availableModels: hasThread
+            ? picks.options.map(({ selection, label }) => ({
+                instanceId: selection.instanceId,
+                model: selection.model,
+                label,
+              }))
+            : [],
+          canChoose: hasThread && !operateDenied && !sendInFlightRef.current,
+          hasThread,
+          compaction: providerOffersCompaction(local.provider)
+            ? {
+                disabledReason:
+                  idle && local.hasCompactableConversation
+                    ? null
+                    : operateDenied
+                      ? m(msg("This connection cannot change threads."))
+                      : m(msg("Compacting is unavailable right now")),
+              }
+            : null,
+          canStartTurn: idle && !modelUnavailable,
+        };
+      },
+      actions: {
+        write: (text) => replaceDraft(text),
+        submit: () => {
+          if (!canSend) return false;
+          void send();
+          return true;
+        },
+        chooseModel: (choice) => {
+          const option = picks.options.find(
+            ({ selection }) =>
+              selection.instanceId === choice.instanceId && selection.model === choice.model,
+          );
+          if (option === undefined) return false;
+          selectThreadModel(props.threadRef, option.selection);
+          return true;
+        },
+        // Web's `onCompactContext`: `/compact` on its own, as the provider's command.
+        compact: () => {
+          void sendMessage({
+            ...props.threadRef,
+            text: "/compact",
+            modelSelection: picks.selection,
+          });
+          return true;
+        },
+        startTurn: async ({ text, interactionMode }) => {
+          if (interactionMode !== undefined && interactionMode !== threadInteractionMode())
+            return false;
+          const result = await sendMessage({
+            ...props.threadRef,
+            text,
+            modelSelection: picks.selection,
+          });
+          return result?._tag === "Success";
+        },
       },
     },
   });

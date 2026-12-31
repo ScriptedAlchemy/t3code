@@ -337,6 +337,7 @@
     "./pluginRuntime/admission": "./src/pluginRuntime/admission.ts",
     "./pluginRuntime/host": "./src/pluginRuntime/host.ts",
     "./pluginRuntime/client": "./src/pluginRuntime/client.ts",
+    "./pluginRuntime/commandRules": "./src/pluginRuntime/commandRules.ts",
     "./pluginRuntime/commands": "./src/pluginRuntime/commands.ts",
     "./pluginRuntime/contributions": "./src/pluginRuntime/contributions.ts",
     "./pluginRuntime/featureBridge": "./src/pluginRuntime/featureBridge.ts",

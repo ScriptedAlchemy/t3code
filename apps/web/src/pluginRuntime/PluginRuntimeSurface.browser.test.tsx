@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/pluginRuntime/host";
 import {
   commandRuntimeHandlers,
-  composerCommandHandlers,
+  nativeCommandComposer,
   pluginCommandMount,
 } from "@t3tools/client-runtime/pluginRuntime/commands";
 import {
@@ -18,18 +18,6 @@ import { describe, expect, it } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
-
-const composer = {
-  draftKey: "env:t",
-  revision: 0,
-  text: "Fix",
-  attachmentCount: 0,
-  canEdit: true,
-  canSubmit: true,
-  disabledReason: null,
-  isRunning: false,
-  interactionMode: "default",
-} as const;
 
 function command(execute: (invocation: UiCommandInvocation) => void | Promise<void>) {
   return {
@@ -46,12 +34,43 @@ function command(execute: (invocation: UiCommandInvocation) => void | Promise<vo
 
 /** The runtime page and a native host over one draft, joined as the WebView joins them. */
 async function run(entry: RegisteredUiCommand, releaseId = "1") {
-  const draft: { text: string; sent: number } = { text: composer.text, sent: 0 };
+  // A native composer whose actions record what they were asked and send nothing.
+  const draft: { text: string; sent: number; calls: unknown[] } = {
+    text: "Fix",
+    sent: 0,
+    calls: [],
+  };
+  const native = nativeCommandComposer({
+    draftKey: () => "env:t",
+    read: () => ({
+      text: draft.text,
+      attachmentCount: 0,
+      canEdit: true,
+      canSubmit: true,
+      disabledReason: null,
+      isRunning: false,
+      interactionMode: "default",
+      modelSelection: { instanceId: "codex", model: "gpt-6" },
+      availableModels: [{ instanceId: "codex", model: "gpt-6-mini", label: "GPT-6 mini" }],
+      canChoose: true,
+      planModeAvailable: false,
+      hasThread: true,
+      compaction: { disabledReason: null },
+      canStartTurn: true,
+    }),
+    actions: () => ({
+      write: (text) => (draft.text = text),
+      submit: () => ((draft.sent += 1), true),
+      chooseModel: (choice) => (draft.calls.push(["model", choice.model]), true),
+      compact: () => (draft.calls.push("compact"), true),
+      startTurn: async ({ text }) => (draft.calls.push(["turn", text]), true),
+    }),
+  });
   const results: PluginRuntimeCommandResult[] = [];
   const mount = pluginCommandMount(
     { id: entry.id },
     { environmentId: "env", projectId: "p", threadId: "t" },
-    composer,
+    native.snapshot(),
     [{ pluginId: "example/plugin", releaseId }],
   );
   let client: ReturnType<typeof createPluginRuntimeClient>;
@@ -62,17 +81,7 @@ async function run(entry: RegisteredUiCommand, releaseId = "1") {
     theme: "light",
     locale: "en",
     handlers: () => commandRuntimeHandlers,
-    composer: () =>
-      composerCommandHandlers({
-        read: () => ({
-          text: draft.text,
-          revision: draft.text === composer.text ? 0 : 1,
-          canEdit: true,
-          canSubmit: true,
-        }),
-        write: (text) => (draft.text = text),
-        submit: () => ((draft.sent += 1), true),
-      }),
+    composer: () => native.handlers(),
     onCommandResult: (result) => {
       results.push(result);
       settle();
@@ -102,7 +111,7 @@ describe("plugin runtime commands", () => {
         actions?.requestSubmit({ expectedRevision: 1 });
       }),
     );
-    expect(draft).toEqual({ text: "Fix the build", sent: 1 });
+    expect(draft).toMatchObject({ text: "Fix the build", sent: 1 });
     expect(results).toEqual(["completed"]);
   });
 
@@ -122,5 +131,30 @@ describe("plugin runtime commands", () => {
     );
     expect(draft.text).toBe("Fix");
     expect(results).toEqual([]);
+  });
+
+  it("chooses a model, compacts and starts a turn through the native host", async () => {
+    const answers: unknown[] = [];
+    const { draft, results } = await run(
+      command(async ({ actions, composer: snapshot, scope }) => {
+        answers.push(
+          snapshot?.availableModels.map(({ label }) => label),
+          scope.threadId,
+        );
+        answers.push(actions?.requestModelSelection({ instanceId: "codex", model: "gpt-6-mini" }));
+        answers.push(actions?.requestCompact());
+        answers.push(await actions?.startTurn({ text: " Run the tests " }));
+        // Native composers implement no proposed plan, so the turn is refused.
+        answers.push(await actions?.startTurn({ text: "Build it", implementsPlanId: "plan-1" }));
+        answers.push(actions?.requestInteractionMode("plan"));
+      }),
+    );
+    expect(results).toEqual(["completed"]);
+    expect(answers).toEqual([["GPT-6 mini"], "t", true, true, true, false, false]);
+    expect(draft).toEqual({
+      text: "Fix",
+      sent: 0,
+      calls: [["model", "gpt-6-mini"], "compact", ["turn", "Run the tests"]],
+    });
   });
 });
