@@ -1,0 +1,60 @@
+import {
+  decodePluginRuntimeInbound,
+  type PluginRuntimeInbound,
+  type PluginRuntimeMethod,
+  type PluginRuntimeOutbound,
+  type PluginRuntimeParams,
+} from "./protocol.ts";
+
+/** The runtime page's end of the bridge. `post` delivers to the host; feed host messages to `receive`. */
+export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound) => void) {
+  let nextId = 0;
+  const pending = new Map<number, (result: unknown) => void>();
+  const mountListeners = new Set<
+    (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void
+  >();
+  return {
+    post,
+    onMount(listener: (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void) {
+      mountListeners.add(listener);
+      return () => void mountListeners.delete(listener);
+    },
+    /** Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. */
+    request<M extends PluginRuntimeMethod>(
+      method: M,
+      params: PluginRuntimeParams<M>,
+      signal?: AbortSignal,
+    ): Promise<unknown> {
+      const cancelled = { ok: false, code: "cancelled" } as const;
+      if (signal?.aborted) return Promise.resolve(cancelled);
+      const id = nextId++;
+      return new Promise((resolve) => {
+        const abort = () => {
+          if (!pending.delete(id)) return;
+          post({ _tag: "cancel", id });
+          resolve(cancelled);
+        };
+        pending.set(id, (result) => {
+          signal?.removeEventListener("abort", abort);
+          resolve(result);
+        });
+        signal?.addEventListener("abort", abort, { once: true });
+        post({ _tag: "request", id, method, params });
+      });
+    },
+    receive(raw: string) {
+      const message = decodePluginRuntimeInbound(raw);
+      if (message === null) return;
+      if (message._tag === "mount") {
+        for (const listener of mountListeners) listener(message);
+        return;
+      }
+      const settle = pending.get(message.id);
+      if (!settle) return;
+      pending.delete(message.id);
+      settle(message.result);
+    },
+  };
+}
+
+export type PluginRuntimeClient = ReturnType<typeof createPluginRuntimeClient>;

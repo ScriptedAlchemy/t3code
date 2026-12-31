@@ -1,8 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { awaitAtomResult } from "@t3tools/client-runtime/state/runtime";
+import {
+  pullRequestRevisionFile,
+  readProjectCodeForCodeView,
+} from "@t3tools/client-runtime/pluginRuntime/pullRequestCodeView";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
-import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectCodeQuery } from "@t3tools/contracts/projectCode";
@@ -18,10 +20,6 @@ import type {
   PullRequestRevisionFile,
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredPullRequestCodeView } from "@t3tools/plugin-api/ui-registry";
-import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useMessages } from "gt-react";
 import { useContext, useInsertionEffect, useRef } from "react";
@@ -36,22 +34,6 @@ import { serverEnvironment } from "~/state/server";
 import { pullRequestFeatureScope } from "./pullRequestDetail.logic";
 
 const decodeQuery = Schema.decodeUnknownOption(ProjectCodeQuery, { onExcessProperty: "error" });
-const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
-const maxBytes = 1024 * 1024;
-
-// A whole-PR file read follows the current head. Only trust its lines if the bytes
-// still match the Git object in the displayed patch.
-async function matchesBlob(bytes: Uint8Array, oid: string | undefined) {
-  if (!oid || !/^[0-9a-f]{7,40}$/.test(oid) || !globalThis.crypto?.subtle) return false;
-  const header = new TextEncoder().encode(`blob ${bytes.length}\0`);
-  const blob = new Uint8Array(header.length + bytes.length);
-  blob.set(header);
-  blob.set(bytes, header.length);
-  const digest = await crypto.subtle.digest("SHA-1", blob);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0"))
-    .join("")
-    .startsWith(oid);
-}
 
 export function ActiveReviewLayout({
   layout,
@@ -108,13 +90,15 @@ export function ActiveReviewLayout({
       if (!file) return { status: "unavailable" };
       try {
         const { newFile } = await loadDiffFiles(file);
-        const text = newFile.contents;
-        if (text.length > maxBytes) return { status: "too-large" };
-        const bytes = new TextEncoder().encode(text);
-        if (bytes.length > maxBytes) return { status: "too-large" };
-        const revision =
-          props.commitOid ?? ((await matchesBlob(bytes, file.newObjectId)) ? props.headOid : null);
-        return signal.aborted ? { status: "inactive" } : { status: "ok", revision, text };
+        if (signal.aborted) return { status: "inactive" };
+        // A whole-PR file read follows the current head. Its lines are trusted only while the
+        // bytes still match the Git object in the displayed patch.
+        return pullRequestRevisionFile({
+          text: newFile.contents,
+          newObjectId: file.newObjectId,
+          commitOid: props.commitOid,
+          headOid: props.headOid,
+        });
       } catch {
         return { status: signal.aborted ? "inactive" : "failed" };
       }
@@ -152,30 +136,13 @@ export function ActiveReviewLayout({
       return { ok: false, code: "incompatible" };
     if (query.operation === "affected" && !config?.environment.capabilities.projectCodeAffected)
       return { ok: false, code: "incompatible" };
-    const atom = projectCode.query(target);
-    const result = await Effect.runPromiseExit(
-      // A layout repeats a query to learn whether the workspace changed, so a held answer is no answer.
-      awaitAtomResult(registry, atom, { refresh: true }).pipe(
-        // The server ends plugin queries at 18 seconds. The rest is for a slow connection to
-        // deliver the answer, or the reason there is none.
-        Effect.timeout("30 seconds"),
-      ),
-      { signal: AbortSignal.any([active, signal]) },
-    );
-    if (active.aborted || signal.aborted) return { ok: false, code: "cancelled" };
-    if (!registry.get(projectCode.query.permissionAtom(props.environmentId)))
-      return { ok: false, code: "forbidden" };
-    if (Exit.isSuccess(result)) return { ok: true, value: result.value };
-    const error = Option.getOrUndefined(Cause.findErrorOption(result.cause));
-    if (Cause.isTimeoutError(error)) return { ok: false, code: "deadline" };
-    if (isAuthorizationError(error)) return { ok: false, code: "forbidden" };
-    if (error instanceof Error && "pluginFailure" in error)
-      return {
-        ok: false,
-        code: error.pluginFailure === "timed-out" ? "deadline" : "unavailable",
-        message: errorDisplayMessage(error, m) ?? error.message,
-      };
-    return { ok: false, code: "unavailable" };
+    return readProjectCodeForCodeView({
+      registry,
+      atom: projectCode.query(target),
+      signal: AbortSignal.any([active, signal]),
+      permitted: () => registry.get(projectCode.query.permissionAtom(props.environmentId)),
+      describe: (error) => errorDisplayMessage(error, m),
+    });
   });
   const view = {
     ...props,

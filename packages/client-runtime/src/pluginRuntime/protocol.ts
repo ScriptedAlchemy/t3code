@@ -1,0 +1,165 @@
+import * as Schema from "effect/Schema";
+
+/**
+ * The embedded plugin runtime renders a plugin's browser remote in a page with no session. It
+ * reaches the host only through these messages, and the host authorizes each one against the
+ * mounted surface. There is no general RPC passthrough.
+ */
+export const PLUGIN_RUNTIME_PATH = "/plugin-runtime.html";
+export const PLUGIN_RUNTIME_MESSAGE_LIMIT = 2 * 1024 * 1024;
+
+const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
+const Path = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
+const Oid = Schema.NullOr(Schema.String.check(Schema.isMaxLength(64)));
+
+export const PluginRuntimeOperation = Schema.Struct({
+  pluginId: Id,
+  releaseId: Id,
+  hostApiVersion: Id,
+  localId: Id,
+  version: Id,
+  scope: Schema.Literals(["project", "thread"]),
+  access: Schema.Literal("read"),
+});
+export type PluginRuntimeOperation = typeof PluginRuntimeOperation.Type;
+
+const ChangedRange = Schema.Struct({
+  side: Schema.Literals(["left", "right"]),
+  startLine: Schema.Int,
+  endLine: Schema.Int,
+});
+
+export const PullRequestCodeViewMount = Schema.Struct({
+  surface: Schema.Literal("pull-request.code-view"),
+  /** `<pluginId>/<localId>` of the contribution to render. */
+  contributionId: Id,
+  props: Schema.Struct({
+    environmentId: Id,
+    url: Schema.String.check(Schema.isMaxLength(2048)),
+    headOid: Oid,
+    commitOid: Oid,
+    baseOid: Schema.optionalKey(Oid),
+    files: Schema.Array(
+      Schema.Struct({
+        path: Path,
+        pathSide: Schema.optionalKey(Schema.Literals(["left", "right"])),
+        changedRanges: Schema.optionalKey(Schema.Array(ChangedRange)),
+        additions: Schema.Int,
+        deletions: Schema.Int,
+        unresolvedThreads: Schema.Int,
+      }),
+    ).check(Schema.isMaxLength(3000)),
+    hasMoreFiles: Schema.Boolean,
+    reviewThreadsTruncated: Schema.Boolean,
+  }),
+  featureContext: Schema.NullOr(
+    Schema.Struct({
+      scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+      operations: Schema.Array(PluginRuntimeOperation).check(Schema.isMaxLength(256)),
+    }),
+  ),
+  canQueryProjectCode: Schema.Boolean,
+});
+export type PullRequestCodeViewMount = typeof PullRequestCodeViewMount.Type;
+
+export const PluginRuntimeMount = Schema.Union([PullRequestCodeViewMount]);
+export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
+export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
+
+const Position = Schema.Struct({ side: Schema.Literals(["left", "right"]), line: Schema.Int });
+
+/** Each method, the surfaces that may call it, and its parameters. */
+export const PluginRuntimeMethods = {
+  "pullRequest.readRevisionFile": {
+    surfaces: ["pull-request.code-view"],
+    params: Schema.Struct({ path: Path }),
+  },
+  "pullRequest.revealLocation": {
+    surfaces: ["pull-request.code-view"],
+    params: Schema.Struct({
+      path: Path,
+      position: Schema.optionalKey(Position),
+      pathSide: Schema.optionalKey(Schema.Literals(["left", "right"])),
+    }),
+  },
+  "projectCode.query": {
+    surfaces: ["pull-request.code-view"],
+    params: Schema.Struct({ input: Schema.Unknown }),
+  },
+  "feature.read": {
+    surfaces: ["pull-request.code-view"],
+    params: Schema.Struct({ operation: PluginRuntimeOperation, input: Schema.Unknown }),
+  },
+} as const satisfies Record<
+  string,
+  {
+    readonly surfaces: ReadonlyArray<PluginRuntimeSurface>;
+    readonly params: Schema.Top;
+  }
+>;
+export type PluginRuntimeMethod = keyof typeof PluginRuntimeMethods;
+export type PluginRuntimeParams<M extends PluginRuntimeMethod> =
+  (typeof PluginRuntimeMethods)[M]["params"]["Type"];
+
+const Method = Schema.Literals(
+  Object.keys(PluginRuntimeMethods) as [PluginRuntimeMethod, ...PluginRuntimeMethod[]],
+);
+const RequestId = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** From the runtime page to the host. */
+export const PluginRuntimeOutbound = Schema.Union([
+  Schema.TaggedStruct("ready", {}),
+  Schema.TaggedStruct("mounted", {}),
+  Schema.TaggedStruct("failed", {
+    reason: Schema.Literals(["unavailable", "incompatible", "load-failed", "crashed"]),
+  }),
+  Schema.TaggedStruct("request", { id: RequestId, method: Method, params: Schema.Unknown }),
+  Schema.TaggedStruct("cancel", { id: RequestId }),
+]);
+export type PluginRuntimeOutbound = typeof PluginRuntimeOutbound.Type;
+
+/** From the host to the runtime page. */
+export const PluginRuntimeInbound = Schema.Union([
+  Schema.TaggedStruct("mount", {
+    mount: PluginRuntimeMount,
+    theme: Schema.Literals(["light", "dark"]),
+    locale: Schema.String.check(Schema.isMaxLength(64)),
+  }),
+  Schema.TaggedStruct("response", { id: RequestId, result: Schema.Unknown }),
+]);
+export type PluginRuntimeInbound = typeof PluginRuntimeInbound.Type;
+
+const parse = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) => {
+  const decode = Schema.decodeUnknownSync(Schema.fromJsonString(schema), {
+    onExcessProperty: "error",
+  });
+  return (raw: string): S["Type"] | null => {
+    if (raw.length > PLUGIN_RUNTIME_MESSAGE_LIMIT) return null;
+    try {
+      return decode(raw);
+    } catch {
+      return null;
+    }
+  };
+};
+export const decodePluginRuntimeOutbound = parse(PluginRuntimeOutbound);
+export const decodePluginRuntimeInbound = parse(PluginRuntimeInbound);
+
+/** The runtime page's address on a server. Null when the address cannot carry it safely. */
+export function pluginRuntimeUrl(httpBaseUrl: string): string | null {
+  const url = URL.parse(PLUGIN_RUNTIME_PATH, httpBaseUrl);
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
+  if (url.username || url.password) return null;
+  return url.href;
+}
+
+const encodeInbound = Schema.encodeSync(Schema.fromJsonString(PluginRuntimeInbound));
+
+/** JavaScript that hands one host message to the runtime page. Nothing in it can end a script. */
+export function pluginRuntimeDelivery(message: PluginRuntimeInbound): string {
+  const json = JSON.stringify(encodeInbound(message)).replaceAll("<", "\\u003c");
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- JavaScript executed by the runtime page.
+  return `window.dispatchEvent(new MessageEvent("t3-plugin-runtime",{data:${json}}));true;`;
+}
+
+export const PLUGIN_RUNTIME_EVENT = "t3-plugin-runtime";

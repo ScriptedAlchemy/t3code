@@ -1,0 +1,124 @@
+import {
+  createPluginRuntimeHost,
+  type PluginRuntimeHandlers,
+  type PluginRuntimeHost,
+  type PluginRuntimeHostState,
+} from "@t3tools/client-runtime/pluginRuntime/host";
+import {
+  pluginRuntimeDelivery,
+  pluginRuntimeUrl,
+  type PluginRuntimeMount,
+} from "@t3tools/client-runtime/pluginRuntime/protocol";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Option from "effect/Option";
+import { useGT, useLocale } from "gt-react-native";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Platform, View } from "react-native";
+import { WebView } from "react-native-webview";
+
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { AppText } from "../../components/ui/AppText";
+import { usePreparedConnection } from "../../state/session";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+
+/**
+ * A plugin's browser contribution, rendered by the server's plugin runtime page. The page holds no
+ * session: it reaches this client only through the bridge, which answers what the mounted surface
+ * may ask and nothing else. Give it a key per mount; a new mount needs a new page.
+ */
+export function PluginRuntimeView(props: {
+  readonly environmentId: EnvironmentId;
+  readonly mount: PluginRuntimeMount;
+  readonly handlers: PluginRuntimeHandlers;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const { themeAppearance } = useAppearancePreferences();
+  const connection = usePreparedConnection(props.environmentId);
+  const runtimeUrl = Option.isSome(connection)
+    ? pluginRuntimeUrl(connection.value.httpBaseUrl)
+    : null;
+  const webView = useRef<WebView>(null);
+  const handlers = useRef(props.handlers);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers reach the latest review data, not the data at mount
+  useLayoutEffect(() => {
+    handlers.current = props.handlers;
+  });
+  const [state, setState] = useState<PluginRuntimeHostState>({ status: "loading" });
+  const host = useRef<PluginRuntimeHost | null>(null);
+  const start = useEffectEvent(() =>
+    createPluginRuntimeHost({
+      mount: props.mount,
+      theme: themeAppearance === "dark" ? "dark" : "light",
+      locale,
+      handlers: () => handlers.current,
+      send: (message) => webView.current?.injectJavaScript(pluginRuntimeDelivery(message)),
+      onState: setState,
+    }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one bridge per mounted page; leaving ends its pending host work
+  useEffect(() => {
+    const created = start();
+    host.current = created;
+    return () => {
+      created.dispose();
+      host.current = null;
+    };
+  }, []);
+
+  if (runtimeUrl === null || state.status === "failed")
+    return (
+      <View className="flex-1 items-center justify-center p-6">
+        <AppText className="text-center text-base text-foreground-muted">
+          {runtimeUrl === null
+            ? gt`Connect to this environment to open ${props.label}.`
+            : state.status === "failed" && state.reason === "unavailable"
+              ? gt`${props.label} isn't running on this environment.`
+              : gt`${props.label} couldn't load. Check that the plugin is running and try again.`}
+        </AppText>
+      </View>
+    );
+  const origin = new URL(runtimeUrl).origin;
+  return (
+    <View className="flex-1">
+      <WebView<object>
+        ref={webView}
+        source={{ uri: runtimeUrl }}
+        accessibilityLabel={props.label}
+        style={{ flex: 1, backgroundColor: "transparent" }}
+        originWhitelist={[origin]}
+        // The runtime page loads code only from its own server and never navigates.
+        onShouldStartLoadWithRequest={({ url, isTopFrame }) =>
+          isTopFrame === false ? url.startsWith(`${origin}/`) : url === runtimeUrl
+        }
+        setSupportMultipleWindows={false}
+        javaScriptCanOpenWindowsAutomatically={false}
+        // On Android this clears the whole app's cookies; the page has no session either way.
+        incognito={Platform.OS === "ios"}
+        sharedCookiesEnabled={false}
+        thirdPartyCookiesEnabled={false}
+        allowFileAccess={false}
+        geolocationEnabled={false}
+        mediaCapturePermissionGrantType="deny"
+        allowsLinkPreview={false}
+        allowsBackForwardNavigationGestures={false}
+        onMessage={({ nativeEvent }) => host.current?.receive(nativeEvent.data)}
+        onError={() => setState({ status: "failed", reason: "load-failed" })}
+        onHttpError={() => setState({ status: "failed", reason: "load-failed" })}
+        onContentProcessDidTerminate={() => webView.current?.reload()}
+        onRenderProcessGone={() => setState({ status: "failed", reason: "crashed" })}
+      />
+      {state.status === "mounted" ? null : (
+        <View
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={gt`Loading…`}
+          className="absolute inset-0 items-center justify-center bg-screen"
+        >
+          <AppActivityIndicator />
+        </View>
+      )}
+    </View>
+  );
+}

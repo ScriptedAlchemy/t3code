@@ -35,6 +35,7 @@ import {
   PullRequestRouteScreen,
   PullRequestFileRouteScreen,
 } from "./features/pull-requests/PullRequestRouteScreen";
+import { PullRequestCodeViewRouteScreen } from "./features/pull-requests/PullRequestCodeViewRouteScreen";
 import { PullRequestFilesSheet } from "./features/pull-requests/PullRequestFiles";
 import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestReviewSheet";
 import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
@@ -752,6 +753,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     PullRequestFile: createNativeStackScreen({
       screen: PullRequestFileRouteScreen,
+      options: pageRoute(),
+    }),
+    PullRequestCodeView: createNativeStackScreen({
+      screen: PullRequestCodeViewRouteScreen,
       options: pageRoute(),
     }),
     PullRequestFiles: createNativeStackScreen({

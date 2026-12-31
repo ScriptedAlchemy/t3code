@@ -1,0 +1,192 @@
+import { sha1 } from "@noble/hashes/legacy";
+import { bytesToHex } from "@noble/hashes/utils";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { ProjectCodeQuery } from "@t3tools/contracts/projectCode";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Schema from "effect/Schema";
+
+import { awaitAtomResult } from "../state/runtime.ts";
+
+import type { PluginRuntimeHandlers } from "./host.ts";
+import type { PluginRuntimeOperation } from "./protocol.ts";
+
+const MAX_REVISION_BYTES = 1024 * 1024;
+const decodeQuery = Schema.decodeUnknownOption(ProjectCodeQuery, { onExcessProperty: "error" });
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+
+export type PullRequestRevisionFile =
+  | { readonly status: "ok"; readonly revision: string | null; readonly text: string }
+  | { readonly status: "unavailable" | "inactive" | "invalid-path" | "failed" | "too-large" };
+
+export type PullRequestReadResult =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly code: string; readonly message?: string };
+
+/** Whether `bytes` are the Git blob `oid` names, so a whole-file read can be trusted line for line. */
+export function matchesGitBlob(bytes: Uint8Array, oid: string | undefined): boolean {
+  if (!oid || !/^[0-9a-f]{7,40}$/.test(oid)) return false;
+  const header = new TextEncoder().encode(`blob ${bytes.length}\0`);
+  const blob = new Uint8Array(header.length + bytes.length);
+  blob.set(header);
+  blob.set(bytes, header.length);
+  return bytesToHex(sha1(blob)).startsWith(oid);
+}
+
+/** A changed file's head contents as a code view receives them. */
+export function pullRequestRevisionFile(input: {
+  readonly text: string;
+  readonly newObjectId: string | undefined;
+  readonly commitOid: string | null;
+  readonly headOid: string | null;
+}): PullRequestRevisionFile {
+  if (input.text.length > MAX_REVISION_BYTES) return { status: "too-large" };
+  const bytes = new TextEncoder().encode(input.text);
+  if (bytes.length > MAX_REVISION_BYTES) return { status: "too-large" };
+  const revision =
+    input.commitOid ?? (matchesGitBlob(bytes, input.newObjectId) ? input.headOid : null);
+  return { status: "ok", revision, text: input.text };
+}
+
+/** Read operations a linked review may offer a code view: project or thread scope, never environment. */
+export function pullRequestCodeViewOperations(
+  featurePlugins: ReadonlyArray<{
+    readonly pluginId: string;
+    readonly releaseId: string;
+    readonly hostApiVersion: string;
+    readonly operations: ReadonlyArray<{
+      readonly localId: string;
+      readonly version: string;
+      readonly scope: string;
+      readonly access: string;
+    }>;
+  }>,
+): ReadonlyArray<PluginRuntimeOperation> {
+  return featurePlugins.flatMap(({ pluginId, releaseId, hostApiVersion, operations }) =>
+    operations.flatMap((operation) =>
+      (operation.scope === "project" || operation.scope === "thread") && operation.access === "read"
+        ? [
+            {
+              pluginId,
+              releaseId,
+              hostApiVersion,
+              localId: operation.localId,
+              version: operation.version,
+              scope: operation.scope,
+              access: "read" as const,
+            },
+          ]
+        : [],
+    ),
+  );
+}
+
+export interface PullRequestCodeViewHost {
+  readonly commitOid: string | null;
+  readonly headOid: string | null;
+  /** The head contents of a loaded, non-deleted changed file, or null when none has that path. */
+  readonly readChangedFile: (
+    path: string,
+    signal: AbortSignal,
+  ) => Promise<{ readonly text: string; readonly newObjectId: string | undefined } | null>;
+  readonly reveal: (
+    path: string,
+    position: { readonly side: "left" | "right"; readonly line: number } | undefined,
+    pathSide: "left" | "right" | undefined,
+  ) => Promise<"accepted" | "unavailable" | "invalid-line">;
+  readonly projectCode: {
+    readonly freshness: boolean;
+    readonly affected: boolean;
+    readonly query: (
+      query: ProjectCodeQuery,
+      signal: AbortSignal,
+    ) => Promise<PullRequestReadResult>;
+  };
+  readonly readFeature: (
+    operation: PluginRuntimeOperation,
+    input: unknown,
+    signal: AbortSignal,
+  ) => Promise<PullRequestReadResult>;
+}
+
+/** The bridge handlers of a mounted pull request code view, shared by every mobile client. */
+export function pullRequestCodeViewHandlers(host: PullRequestCodeViewHost): PluginRuntimeHandlers {
+  return {
+    "pullRequest.readRevisionFile": async ({ path }, signal) => {
+      try {
+        const file = await host.readChangedFile(path, signal);
+        if (signal.aborted) return { status: "inactive" };
+        if (file === null) return { status: "unavailable" };
+        return pullRequestRevisionFile({
+          ...file,
+          commitOid: host.commitOid,
+          headOid: host.headOid,
+        });
+      } catch {
+        return { status: signal.aborted ? "inactive" : "failed" };
+      }
+    },
+    "pullRequest.revealLocation": async ({ path, position, pathSide }, signal) => {
+      if (signal.aborted) return { status: "stale" };
+      try {
+        return { status: await host.reveal(path, position, pathSide) };
+      } catch {
+        return { status: "error" };
+      }
+    },
+    "projectCode.query": async ({ input }, signal) => {
+      const parsed = decodeQuery(input);
+      if (parsed._tag === "None") return { ok: false, code: "invalid-input" };
+      const query = parsed.value;
+      if (query.operation === "freshness" && !host.projectCode.freshness)
+        return { ok: false, code: "incompatible" };
+      if (query.operation === "affected" && !host.projectCode.affected)
+        return { ok: false, code: "incompatible" };
+      return host.projectCode.query(query, signal);
+    },
+    "feature.read": ({ operation, input }, signal) => host.readFeature(operation, input, signal),
+  };
+}
+
+/**
+ * Runs a code view's project query through the client's own query atom. A layout repeats a query to
+ * learn whether the workspace changed, so a held answer is no answer.
+ */
+export async function readProjectCodeForCodeView<A, E>(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>;
+  readonly signal: AbortSignal;
+  /** Read again after the answer, so a permission revoked meanwhile still refuses it. */
+  readonly permitted: () => boolean;
+  readonly describe: (error: Error) => string | null | undefined;
+}): Promise<PullRequestReadResult> {
+  const { signal } = input;
+  if (signal.aborted) return { ok: false, code: "cancelled" };
+  if (!input.permitted()) return { ok: false, code: "forbidden" };
+  const result = await Effect.runPromiseExit(
+    // The server ends plugin queries at 18 seconds. The rest is for a slow connection to deliver
+    // the answer, or the reason there is none.
+    awaitAtomResult(input.registry, input.atom, { refresh: true }).pipe(
+      Effect.timeout("30 seconds"),
+    ),
+    { signal },
+  );
+  if (signal.aborted) return { ok: false, code: "cancelled" };
+  if (!input.permitted()) return { ok: false, code: "forbidden" };
+  if (Exit.isSuccess(result)) return { ok: true, value: result.value };
+  const error = Option.getOrUndefined(Cause.findErrorOption(result.cause));
+  if (Cause.isTimeoutError(error)) return { ok: false, code: "deadline" };
+  if (isAuthorizationError(error)) return { ok: false, code: "forbidden" };
+  if (error instanceof Error && "pluginFailure" in error)
+    return {
+      ok: false,
+      code: error.pluginFailure === "timed-out" ? "deadline" : "unavailable",
+      message: input.describe(error) ?? error.message,
+    };
+  return { ok: false, code: "unavailable" };
+}
