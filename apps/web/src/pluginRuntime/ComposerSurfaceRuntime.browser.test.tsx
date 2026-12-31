@@ -15,6 +15,7 @@ import { describe, expect, it } from "@rstest/core";
 import type { ComponentType } from "react";
 
 import { render } from "../../test/render";
+import { hostDraftRecords } from "./HostComposerEditor";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
 
 const entry = (pluginId: string, Component: ComponentType<ComposerSurfaceProps>) => ({
@@ -185,5 +186,52 @@ describe("plugin runtime composer parts", () => {
     draft.caret = draft.text.length;
     sync();
     await expect.element(editor).toHaveText("ship it now");
+  });
+
+  it("draws native records as web's chips, through web's own conversions", () => {
+    const base = { version: 1, label: "Chip" } as const;
+    const drawn = hostDraftRecords(
+      [
+        {
+          ...base,
+          kind: "terminal",
+          contextId: "terminal_one",
+          terminalId: "t1",
+          terminalLabel: "Terminal 1",
+          lineStart: 1,
+          lineEnd: 2,
+          text: "ls",
+        },
+        {
+          ...base,
+          kind: "file",
+          contextId: "file_one",
+          attachmentId: "att-1",
+          name: "notes.md",
+          mimeType: "text/markdown",
+          sizeBytes: 12,
+        },
+        {
+          ...base,
+          kind: "image",
+          contextId: "image_one",
+          attachmentId: "att-2",
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 12,
+        },
+      ] as never,
+      "t" as never,
+    );
+    expect([...drawn.keys()]).toEqual(["terminal_one", "file_one"]);
+    expect(drawn.get("terminal_one")).toMatchObject({
+      kind: "terminal",
+      record: { terminalLabel: "Terminal 1", lineStart: 1, lineEnd: 2, text: "ls" },
+    });
+    // A file the server holds draws as attached, never asking to be attached again.
+    expect(drawn.get("file_one")).toMatchObject({
+      kind: "file",
+      record: { name: "notes.md", file: null, uploadedAttachmentId: "att-1" },
+    });
   });
 });

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
-import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
+import {
+  composerPartsToShow,
+  isPluginRuntimeKind,
+} from "@t3tools/client-runtime/pluginRuntime/contributions";
 import {
   availablePluginCommands,
   commandRuntimeHandlers,
@@ -69,8 +72,9 @@ function nativeComposerFor(token: object) {
 }
 
 /** The composer parts the runtime hosts; the editor joins once it is verified on devices. */
-const COMPOSER_PARTS: ReadonlySet<string> = new Set(["toolbar", "composer.editor"]);
-const COMPOSER_PART_KINDS = PLUGIN_RUNTIME_HOSTED_KINDS.filter((kind) => COMPOSER_PARTS.has(kind));
+const COMPOSER_PART_KINDS = (PLUGIN_RUNTIME_HOSTED_KINDS as ReadonlyArray<string>).filter(
+  (kind): kind is "toolbar" | "composer.editor" => kind === "toolbar" || kind === "composer.editor",
+);
 
 let runs = 0;
 
@@ -104,9 +108,6 @@ export function usePluginCommands(input: {
   const commands = selection.contributions.filter((entry) => isPluginRuntimeKind(entry, "command"));
   const intentHooks = selection.contributions.filter((entry) =>
     isPluginRuntimeKind(entry, "composer.intent.prepare", "composer.intent.validate"),
-  );
-  const composerParts = selection.contributions.filter((entry) =>
-    isPluginRuntimeKind(entry, ...COMPOSER_PART_KINDS),
   );
   // A part whose page failed, or found nothing it may draw, gives way to the native composer.
   const [failedParts, setFailedParts] = useState<ReadonlySet<string>>(() => new Set());
@@ -224,15 +225,13 @@ export function usePluginCommands(input: {
         onFailed={() => gating.wait.fail()}
       />
     );
-  const shownParts = composerParts.filter(({ pluginId, releaseId }) =>
-    admitted.some((entry) => entry.pluginId === pluginId && entry.releaseId === releaseId),
-  );
+  const shownParts = composerPartsToShow(selection.contributions, admitted, COMPOSER_PART_KINDS);
   const partState =
-    shownParts.length === 0
+    !shownParts.toolbar && !shownParts.editor
       ? null
       : native.snapshotOf(input.composer.draftKey, input.composer.read());
   const composerPart = (part: "toolbar" | "editor") => {
-    if (partState === null || !shownParts.some((entry) => entry.composerPart === part)) return null;
+    if (partState === null || !shownParts[part]) return null;
     const key = JSON.stringify([input.composer.draftKey, part, admitted]);
     const state = { ...partState, editor: part === "editor" ? input.composer.editor() : null };
     if (failedParts.has(key)) return null;

@@ -1,5 +1,12 @@
 import type { ComposerEditorState } from "@t3tools/client-runtime/pluginRuntime/protocol";
-import type { PluginContextRecord } from "@t3tools/contracts/composerContext";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  FileContextRecord,
+  PluginContextRecord,
+  PreviewAnnotationContextRecord,
+  ReviewCommentContextRecord,
+  TerminalContextRecord,
+} from "@t3tools/contracts/composerContext";
 import { useComposerController } from "@t3tools/plugin-api/ui";
 import { useGT } from "gt-react";
 import { createContext, use, useEffect, useRef, useState } from "react";
@@ -13,6 +20,11 @@ import type {
   ComposerDraftContextRecords,
 } from "../components/composerContextPresentation";
 import { collapseExpandedComposerCursor } from "../composer-logic";
+import {
+  previewAnnotationFromRecord,
+  reviewCommentFromRecord,
+  terminalContextDraftFromRecord,
+} from "../lib/composerContextRecords";
 
 /**
  * What the native host lends the page's editor for one draft: the caret, the records its chips
@@ -26,19 +38,62 @@ export interface HostEditorCapabilities {
 export const HostEditorCapabilitiesContext = createContext<HostEditorCapabilities | null>(null);
 
 /**
- * The records web's editor can draw from what a native draft holds. Files, images, terminal
- * output, review comments and previews carry upload or capture state native keeps to itself, so
- * their chips draw as unresolved here.
+ * The records web's editor draws from what a native draft holds, through web's own conversions.
+ * A file chip is an attachment the server already holds, so it never asks to be attached again.
+ * An image chip needs its picture, which only the native client can read, so it draws unresolved.
  */
 export function hostDraftRecords(
   records: ComposerEditorState["records"],
+  threadId: ThreadId | null,
 ): ComposerDraftContextRecords {
   const drawn = new Map<string, ComposerDraftContextRecord>();
   for (const record of records) {
-    if (record.kind === "thread" || record.kind === "environment")
-      drawn.set(record.contextId, { kind: record.kind, record } as ComposerDraftContextRecord);
-    if (record.kind === "plugin" && "pluginId" in record)
-      drawn.set(record.contextId, { kind: "plugin", record: record as PluginContextRecord });
+    switch (record.kind) {
+      case "thread":
+      case "environment":
+        drawn.set(record.contextId, { kind: record.kind, record } as ComposerDraftContextRecord);
+        break;
+      case "plugin":
+        if ("pluginId" in record)
+          drawn.set(record.contextId, { kind: "plugin", record: record as PluginContextRecord });
+        break;
+      case "terminal":
+        if (threadId !== null)
+          drawn.set(record.contextId, {
+            kind: "terminal",
+            record: terminalContextDraftFromRecord(record as TerminalContextRecord, threadId),
+          });
+        break;
+      case "review-comment":
+        drawn.set(record.contextId, {
+          kind: "review-comment",
+          record: reviewCommentFromRecord(record as ReviewCommentContextRecord),
+        });
+        break;
+      case "preview-annotation":
+        drawn.set(record.contextId, {
+          kind: "preview-annotation",
+          record: previewAnnotationFromRecord(record as PreviewAnnotationContextRecord),
+        });
+        break;
+      case "file": {
+        const file = record as FileContextRecord;
+        drawn.set(record.contextId, {
+          kind: "file",
+          contextId: file.contextId,
+          record: {
+            type: "file",
+            id: file.attachmentId,
+            name: file.name,
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes,
+            file: null,
+            uploadedAttachmentId: file.attachmentId,
+          },
+        });
+        break;
+      }
+    }
   }
   return drawn;
 }
@@ -78,7 +133,10 @@ export function HostComposerEditor() {
       draftKey={snapshot.draftKey}
       value={prompt.value}
       cursor={prompt.cursor}
-      contextRecords={hostDraftRecords(host?.state.records ?? [])}
+      contextRecords={hostDraftRecords(
+        host?.state.records ?? [],
+        snapshot.threadId === null ? null : (snapshot.threadId as ThreadId),
+      )}
       skills={host?.state.skills ?? []}
       disabled={!snapshot.canEdit}
       placeholder={gt`Message`}

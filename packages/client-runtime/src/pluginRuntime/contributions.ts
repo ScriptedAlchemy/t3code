@@ -242,3 +242,25 @@ export function pairedRuntimePage(
   const page = find("navigation.page") ?? find("settings.page");
   return page ? { ...page, surface: page.surface as "navigation.page" | "settings.page" } : null;
 }
+
+/**
+ * Which composer parts a native composer draws for the admitted releases, among `kinds`. Hosts
+ * pass the parts the runtime hosts; tests pass a part still unclaimed to exercise its wiring.
+ */
+export function composerPartsToShow(
+  contributions: ReadonlyArray<PluginRuntimeContribution>,
+  admitted: ReadonlyArray<{ readonly pluginId: string; readonly releaseId: string }>,
+  kinds: ReadonlyArray<"toolbar" | "composer.editor">,
+): { readonly toolbar: boolean; readonly editor: boolean } {
+  const shown = contributions.filter(
+    (entry) =>
+      (kinds as ReadonlyArray<string>).includes(pluginRuntimeKind(entry)) &&
+      admitted.some(
+        (release) => release.pluginId === entry.pluginId && release.releaseId === entry.releaseId,
+      ),
+  );
+  return {
+    toolbar: shown.some((entry) => entry.composerPart === "toolbar"),
+    editor: shown.some((entry) => entry.composerPart === "editor"),
+  };
+}
