@@ -21,7 +21,7 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
-import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
+import { FILE_PATH_LINK_PARAM, PLUGIN_PAGE_LINK, PLUGIN_SHEET_LINK } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
 import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
@@ -714,12 +714,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
   screens: {
     NativePluginPage: createNativeStackScreen({
       screen: NativePluginRouteScreen,
-      linking: "extensions/:pluginId/:pageId",
+      linking: PLUGIN_PAGE_LINK,
       options: pageRoute(),
     }),
     NativePluginSheet: createNativeStackScreen({
       screen: NativePluginRouteScreen,
-      linking: "extension-sheets/:pluginId/:pageId",
+      linking: PLUGIN_SHEET_LINK,
       options: sheetRoute({ detent: 0.75, android: "card" }),
     }),
     ...(__DEV__

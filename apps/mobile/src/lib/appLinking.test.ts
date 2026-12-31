@@ -3,8 +3,15 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
+  navigationPagePath,
+  navigationPageTarget,
+} from "@t3tools/client-runtime/pluginRuntime/navigationPage";
+import { decodeNativePageRouteParams, nativePagePath } from "@t3tools/plugin-api/native-release";
+import {
   consumeInitialAppURL,
   FILE_PATH_LINK_PARAM,
+  PLUGIN_PAGE_LINK,
+  PLUGIN_SHEET_LINK,
   findLinkedRoute,
   findStackRoute,
   restoreDraftLinkState,
@@ -203,6 +210,100 @@ describe("file deep links", () => {
         },
       }),
     ]);
+  });
+});
+
+describe("plugin page deep links", () => {
+  const core = NodeModule.createRequire(
+    NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+  )("@react-navigation/core") as {
+    readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+    readonly getPathFromState: typeof import("@react-navigation/native").getPathFromState;
+  };
+  // The neighbours a plugin link must not be mistaken for, as Stack.tsx declares them.
+  const screens = {
+    Home: "",
+    NativePluginPage: PLUGIN_PAGE_LINK,
+    NativePluginSheet: PLUGIN_SHEET_LINK,
+    Settings: "settings",
+    NotFound: "*",
+  };
+  const open = (path: string) => core.getStateFromPath(path, { screens })?.routes.at(-1);
+  const scope = { environmentId: "env", projectId: "p", threadId: "t" };
+  const squad = { pluginId: "tracedecay/workspace", pageId: "squad", ...scope };
+
+  it.each([
+    ["encoded", "extensions/tracedecay%2Fworkspace/squad"],
+    ["web form", "extensions/tracedecay/workspace/squad"],
+  ])("opens the %s plugin ID with its scope", (_form, path) => {
+    expect(open(`${path}?environmentId=env&projectId=p&threadId=t`)).toEqual(
+      expect.objectContaining({ name: "NativePluginPage", params: squad }),
+    );
+  });
+
+  it("opens sheets in both forms and keeps a result key for the runtime page", () => {
+    for (const path of [
+      "extension-sheets/tracedecay%2Fworkspace/squad",
+      "extension-sheets/tracedecay/workspace/squad",
+    ])
+      expect(open(`${path}?environmentId=env`)).toEqual(
+        expect.objectContaining({
+          name: "NativePluginSheet",
+          params: { pluginId: "tracedecay/workspace", pageId: "squad", environmentId: "env" },
+        }),
+      );
+    const linked = open("extensions/a/b/c/page?environmentId=env&projectId=p&resultKey=agent%3A1");
+    expect(linked?.params).toEqual({
+      pluginId: "a/b/c",
+      pageId: "page",
+      environmentId: "env",
+      projectId: "p",
+      resultKey: "agent:1",
+    });
+    expect(navigationPageTarget(linked?.params as Record<string, unknown>)).toEqual({
+      pluginId: "a/b/c",
+      pageId: "page",
+      scope: { environmentId: "env", projectId: "p" },
+      resultKey: "agent:1",
+    });
+  });
+
+  it("reopens the paths the native and runtime pages write", () => {
+    const runtime = navigationPageTarget(squad)!;
+    expect(open(navigationPagePath(runtime).slice(1))?.params).toEqual(squad);
+    expect(open(nativePagePath(squad, "page").slice(1))?.params).toEqual(squad);
+    expect(open(nativePagePath(squad, "sheet").slice(1))).toEqual(
+      expect.objectContaining({ name: "NativePluginSheet", params: squad }),
+    );
+    const state = core.getStateFromPath("extensions/tracedecay/workspace/squad?environmentId=env", {
+      screens,
+    })!;
+    const written = core.getPathFromState(state, { screens });
+    expect(open(written.slice(1))?.params).toEqual({
+      pluginId: "tracedecay/workspace",
+      pageId: "squad",
+      environmentId: "env",
+    });
+    expect(decodeNativePageRouteParams(open(written.slice(1))?.params as never)).toEqual({
+      pluginId: "tracedecay/workspace",
+      pageId: "squad",
+      environmentId: "env",
+    });
+  });
+
+  it.each([
+    "extensions",
+    "extensions/squad",
+    "extensions/tracedecay%2Fworkspace",
+    "extension-sheets/squad",
+  ])("does not open a plugin page for %s", (path) => {
+    expect(open(path)?.name).not.toMatch(/^NativePlugin/);
+  });
+
+  it("names no page when the last segment hides a slash", () => {
+    const params = open("extensions/a%2Fb/c%2Fd?environmentId=env")?.params;
+    expect(navigationPageTarget(params as Record<string, unknown>)).toBeNull();
+    expect(() => decodeNativePageRouteParams(params as never)).toThrow();
   });
 });
 
