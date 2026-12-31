@@ -62,11 +62,17 @@ export interface PullRequestCodeViewHost {
     signal: AbortSignal,
   ) => Promise<{ readonly text: string; readonly newObjectId: string | undefined } | null>;
   /** `stale` when the view is no longer the one shown, so the page cannot open a file over it. */
+  /**
+   * Whether the code view is still the screen shown. A page still answering while Back removes it,
+   * or while a diff covers it, must not open a diff: Back would seem to go forward, and diffs would
+   * stack under the one shown.
+   */
+  readonly isShown: () => boolean;
   readonly reveal: (
     path: string,
     position: { readonly side: "left" | "right"; readonly line: number } | undefined,
     pathSide: "left" | "right" | undefined,
-  ) => Promise<"accepted" | "unavailable" | "invalid-line" | "stale">;
+  ) => Promise<"accepted" | "unavailable" | "invalid-line">;
   readonly projectCode: {
     readonly freshness: boolean;
     readonly affected: boolean;
@@ -100,7 +106,7 @@ export function pullRequestCodeViewHandlers(host: PullRequestCodeViewHost): Plug
       }
     },
     "pullRequest.revealLocation": async ({ path, position, pathSide }, signal) => {
-      if (signal.aborted) return { status: "stale" };
+      if (signal.aborted || !host.isShown()) return { status: "stale" };
       try {
         return { status: await host.reveal(path, position, pathSide) };
       } catch {

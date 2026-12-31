@@ -457,3 +457,26 @@ it("sizes a strip to its page and never pads it, so a nested strip gets no secon
   expect(native.frames.at(-1)).toEqual({ height: 148 });
   expect(native.frames.some((style) => style !== undefined && "paddingTop" in style)).toBe(false);
 });
+
+it.each([
+  [500, "Probe couldn't load. Check that the plugin is running and try again."],
+  [404, "Probe needs a newer version of T3 Code on this environment to open on this device."],
+] as const)("explains an HTTP %s for the runtime page", (statusCode, text) => {
+  const { root, container } = setup();
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers([])}
+        label="Probe"
+      />,
+    ),
+  );
+  act(() =>
+    (native.props as unknown as { onHttpError: (e: object) => void }).onHttpError({
+      nativeEvent: { statusCode },
+    }),
+  );
+  expect(container.textContent).toBe(text);
+});

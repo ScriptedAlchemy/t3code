@@ -58,10 +58,10 @@ function connect(input: {
       pullRequestCodeViewHandlers({
         commitOid: null,
         headOid: "a".repeat(40),
+        isShown: () => input.shown?.() ?? true,
         readChangedFile: async (path) =>
           path === "src/a.ts" ? { text: "export {};\n", newObjectId: undefined } : null,
         reveal: async (path, position) => {
-          if (input.shown?.() === false) return "stale";
           reveals.push({ path, position });
           return "accepted";
         },

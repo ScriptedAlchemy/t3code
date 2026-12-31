@@ -341,3 +341,11 @@ export function pluginRuntimeFrameInsets(input: {
     paddingBottom: Math.max(input.bottomInset, input.keyboardHeight),
   };
 }
+
+/**
+ * Why the runtime page failed to load from its server. A server that answers 404 predates the
+ * runtime page, so the page needs a newer T3 Code there; any other failure is the load itself.
+ */
+export function runtimePageLoadFailure(httpStatus: number): "incompatible" | "load-failed" {
+  return httpStatus === 404 ? "incompatible" : "load-failed";
+}

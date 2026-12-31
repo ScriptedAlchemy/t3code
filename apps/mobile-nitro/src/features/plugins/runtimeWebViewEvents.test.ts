@@ -100,11 +100,17 @@ describe("Nitro plugin runtime web view events", () => {
   });
 
   it.each([
-    ["onLoadError", "load-failed"],
-    ["onTerminate", "crashed"],
-  ] as const)("%s fails the page as %s", (event, reason) => {
+    ["a server error", 500, "load-failed"],
+    ["a server that predates the runtime page", 404, "incompatible"],
+  ] as const)("fails the page after %s as %s", (_, status, reason) => {
     const t = setup();
-    t.events[event]();
+    t.events.onLoadError(status);
     expect(t.states).toEqual([{ status: "failed", reason }]);
+  });
+
+  it("fails the page as crashed when its renderer ends", () => {
+    const t = setup();
+    t.events.onTerminate();
+    expect(t.states).toEqual([{ status: "failed", reason: "crashed" }]);
   });
 });

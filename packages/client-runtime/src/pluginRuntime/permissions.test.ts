@@ -250,6 +250,7 @@ describe("pull request code view stale scope", () => {
   const codeViewHost = (
     overrides: Partial<PullRequestCodeViewHost> = {},
   ): PullRequestCodeViewHost => ({
+    isShown: () => true,
     commitOid: null,
     headOid: "a".repeat(40),
     readChangedFile: async () => ({ text: "x\n", newObjectId: undefined }),

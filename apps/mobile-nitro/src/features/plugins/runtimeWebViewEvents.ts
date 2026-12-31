@@ -1,6 +1,7 @@
-import type {
-  PluginRuntimeHost,
-  PluginRuntimeHostState,
+import {
+  type PluginRuntimeHost,
+  type PluginRuntimeHostState,
+  runtimePageLoadFailure,
 } from "@t3tools/client-runtime/pluginRuntime/host";
 
 import type { PostToPage, RunScript } from "../../ui/WebView.tsx";
@@ -32,7 +33,8 @@ export function pluginRuntimeWebViewEvents(input: {
       };
     },
     onMessage: (data: string) => host?.receive(data),
-    onLoadError: () => input.setState({ status: "failed", reason: "load-failed" }),
+    onLoadError: (status: number) =>
+      input.setState({ status: "failed", reason: runtimePageLoadFailure(status) }),
     onTerminate: () => input.setState({ status: "failed", reason: "crashed" }),
   };
 }

@@ -1,5 +1,6 @@
 import {
   createPluginRuntimeHost,
+  runtimePageLoadFailure,
   pluginRuntimeFrameInsets,
   type PluginRuntimeCommandResult,
   type PluginRuntimeComposerHandlers,
@@ -193,7 +194,9 @@ export function PluginRuntimeView(props: {
             ? gt`Connect to this environment to open ${props.label}.`
             : state.status === "failed" && state.reason === "unavailable"
               ? gt`${props.label} isn't running on this environment.`
-              : gt`${props.label} couldn't load. Check that the plugin is running and try again.`}
+              : state.status === "failed" && state.reason === "incompatible"
+                ? gt`${props.label} needs a newer version of T3 Code on this environment to open on this device.`
+                : gt`${props.label} couldn't load. Check that the plugin is running and try again.`}
         </AppText>
       </View>
     );
@@ -236,7 +239,9 @@ export function PluginRuntimeView(props: {
         automaticallyAdjustContentInsets={false}
         onMessage={({ nativeEvent }) => host.current?.receive(nativeEvent.data)}
         onError={() => setState({ status: "failed", reason: "load-failed" })}
-        onHttpError={() => setState({ status: "failed", reason: "load-failed" })}
+        onHttpError={({ nativeEvent }) =>
+          setState({ status: "failed", reason: runtimePageLoadFailure(nativeEvent.statusCode) })
+        }
         onContentProcessDidTerminate={() => {
           // The reloaded page starts over; nothing the ended one asked is answered.
           host.current?.detach();

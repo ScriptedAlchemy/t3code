@@ -88,6 +88,7 @@ describe("pull request code view mounts", () => {
       }),
     ).toEqual({ status: "ok", revision: null, text: "moved on\n" });
     const handlers = pullRequestCodeViewHandlers({
+      isShown: () => true,
       commitOid: null,
       headOid: "h".repeat(40),
       readChangedFile: async () => ({ text, newObjectId: file.newObjectId }),

@@ -184,9 +184,13 @@ export function PluginRuntimeView(props: {
             ? m(msg`Connect to this environment to open ${{ name: props.label }}.`)
             : state.status === "failed" && state.reason === "unavailable"
               ? m(msg`${{ name: props.label }} isn't running on this environment.`)
-              : m(
-                  msg`${{ name: props.label }} couldn't load. Check that the plugin is running and try again.`,
-                )}
+              : state.status === "failed" && state.reason === "incompatible"
+                ? m(
+                    msg`${{ name: props.label }} needs a newer version of T3 Code on this environment to open on this device.`,
+                  )
+                : m(
+                    msg`${{ name: props.label }} couldn't load. Check that the plugin is running and try again.`,
+                  )}
         </Text>
       </View>
     );
