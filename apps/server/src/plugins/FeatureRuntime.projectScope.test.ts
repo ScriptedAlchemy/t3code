@@ -105,34 +105,43 @@ const readThread = implementFeatureOperation(threadDefinition, () =>
   FeatureInvocation.useSync(({ scope }) => ({ threadId: scope.threadId })),
 );
 
-const release = decodeFeaturePluginSelection({
-  format: 1,
-  plugins: [
-    {
-      enabled: true,
-      release: {
-        format: 29,
-        pluginId: "example/project",
-        releaseId: "project-v1",
-        hostApiVersion: FEATURE_PLUGIN_API_VERSION,
-        effectVersion: effectPackageJson.version,
-        reactVersion: "19.2.4",
-        operations: [
-          { localId: projectDefinition.localId, version: "1", scope: "project", access: "read" },
-          { localId: threadDefinition.localId, version: "1", scope: "thread", access: "read" },
-        ],
-        contributions: [],
-        artifacts: {
-          node: {
-            entry: "https://plugins.example.test/project/v1/node/mf-manifest.json",
-            expose: "./feature",
+type DeclaredOperation = {
+  readonly localId: string;
+  readonly version: string;
+  readonly scope: "project" | "thread";
+  readonly access: "read";
+};
+const releaseWith = (extra: ReadonlyArray<DeclaredOperation> = []) =>
+  decodeFeaturePluginSelection({
+    format: 1,
+    plugins: [
+      {
+        enabled: true,
+        release: {
+          format: 29,
+          pluginId: "example/project",
+          releaseId: "project-v1",
+          hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+          effectVersion: effectPackageJson.version,
+          reactVersion: "19.2.4",
+          operations: [
+            { localId: projectDefinition.localId, version: "1", scope: "project", access: "read" },
+            { localId: threadDefinition.localId, version: "1", scope: "thread", access: "read" },
+            ...extra,
+          ],
+          contributions: [],
+          artifacts: {
+            node: {
+              entry: "https://plugins.example.test/project/v1/node/mf-manifest.json",
+              expose: "./feature",
+            },
+            web: { entry: "/federation/project/v1/web/mf-manifest.json", expose: "./feature" },
           },
-          web: { entry: "/federation/project/v1/web/mf-manifest.json", expose: "./feature" },
         },
       },
-    },
-  ],
-}).plugins[0]!.release;
+    ],
+  }).plugins[0]!.release;
+const release = releaseWith();
 
 const layerRecords = Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe(
   Layer.provide(NodeCrypto.layerDigest),
@@ -701,6 +710,150 @@ describe("project-scoped feature operations", () => {
         Effect.scoped,
         Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
       ),
+  );
+
+  it.live("lists a plain project folder to a thread working in it, and to nothing else", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const root = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-folder-" }),
+      );
+      for (const name of ["alpha", "beta"]) {
+        const cwd = path.join(root, name);
+        yield* fs.makeDirectory(cwd);
+        yield* vcs.run({
+          operation: "test.thread-folder",
+          command: "git",
+          cwd,
+          args: ["-C", cwd, "init", "--template="],
+        });
+      }
+      yield* fs.writeFileString(path.join(root, "notes.txt"), "plain\n");
+      const context = yield* Layer.build(
+        Layer.mergeAll(
+          FeatureCheckoutIdentity.layer,
+          FeatureProjectRepositories.layer.pipe(Layer.provide(TaskFolderStore.layer)),
+        ).pipe(Layer.provideMerge(Layer.mergeAll(layerRecords, layerIdentity))),
+      );
+      const projects = Context.get(context, ProjectStore.ProjectStoreV2);
+      const threads = Context.get(context, ProjectionStore.ProjectionStoreV2);
+      const at = DateTime.formatIso(now);
+      yield* projects
+        .apply({
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: at,
+          sequence: 5,
+          eventId: EventId.make("event:project:plain-root"),
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.meta-updated",
+          payload: { projectId, updatedAt: at, workspaceRoot: root },
+        })
+        .pipe(Effect.orDie);
+      let moveDuringRead = false;
+      let events = 0;
+      const moveThread = (worktreePath: string | null) =>
+        threads
+          .apply({
+            id: EventId.make(`event:thread:moved:${++events}`),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...makeThread(threadId, now, { projectId, title: "Thread" }), worktreePath },
+          })
+          .pipe(Effect.orDie);
+      const folderDefinition = defineFeatureOperation({
+        localId: "list-folder",
+        version: "1",
+        scope: "thread",
+        access: "read",
+        input: Schema.Struct({}),
+        output: Schema.Struct({
+          offered: Schema.Boolean,
+          listed: Schema.NullOr(Schema.Array(Schema.String)),
+        }),
+        error: Schema.Never,
+      });
+      const listFolder = implementFeatureOperation(folderDefinition, () =>
+        Effect.gen(function* () {
+          const { readProjectFolder } = yield* FeatureServiceInvocation;
+          if (readProjectFolder === undefined) return { offered: false, listed: null };
+          // The thread leaves the project folder while its listing is being read.
+          if (moveDuringRead) yield* moveThread(path.join(root, "alpha"));
+          const folder = yield* readProjectFolder.pipe(Effect.option);
+          return {
+            offered: true,
+            listed: Option.isSome(folder)
+              ? [
+                  ...folder.value.files.map(({ path: file }) => file),
+                  ...folder.value.repositories.map(({ path: repository }) => repository),
+                ].toSorted()
+              : null,
+          };
+        }),
+      );
+      const folderRelease = releaseWith([
+        { localId: folderDefinition.localId, version: "1", scope: "thread", access: "read" },
+      ]);
+      const pluginScope = yield* Scope.fork(yield* Effect.scope);
+      const invoker = (projectFolder: boolean) =>
+        makeFeatureInvoker(
+          new Map([
+            [
+              folderRelease.pluginId,
+              {
+                releaseId: folderRelease.releaseId,
+                generation,
+                scope: pluginScope,
+                operations: compileFeatureOperations(
+                  [projectReader(Effect.void), readThread, listFolder],
+                  folderRelease,
+                ),
+                queryWorker: () => Effect.die("A folder listing never asks the worker."),
+                projectFolder,
+              },
+            ],
+          ]),
+          () => false,
+        ).pipe(Effect.provide(context));
+      const invokeList = (
+        projectFolder: boolean,
+        scopes = [...principal.scopes, AuthFilesystemReadScope],
+      ) =>
+        Effect.flatMap(invoker(projectFolder), (invoke) =>
+          invoke(
+            request({
+              operationId: folderDefinition.localId,
+              requestId: "request:list-folder",
+              scope: { environmentId, projectId, threadId },
+              input: {},
+            }),
+            { ...principal, scopes },
+          ),
+        );
+      const list = (...args: Parameters<typeof invokeList>) =>
+        invokeList(...args).pipe(Effect.map(({ value }) => value));
+
+      expect(yield* list(true)).toEqual({ offered: true, listed: ["alpha", "beta", "notes.txt"] });
+      expect(yield* list(false)).toEqual({ offered: false, listed: null });
+      expect(yield* list(true, principal.scopes)).toEqual({ offered: false, listed: null });
+      // A thread that leaves the project folder during the read gets neither the listing nor an answer.
+      moveDuringRead = true;
+      expect(yield* failureCode(invokeList(true))).toBe("invalid-scope");
+      moveDuringRead = false;
+      // A thread in a worktree of one repository is not working in the project folder.
+      expect(yield* list(true)).toEqual({ offered: false, listed: null });
+      yield* moveThread(null);
+      expect(yield* list(true)).toEqual({ offered: true, listed: ["alpha", "beta", "notes.txt"] });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    ),
   );
 
   it.effect("binds issue and model reads to a declared local invocation only", () =>

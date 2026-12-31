@@ -2257,6 +2257,24 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                 ),
               })
             : undefined;
+        // A thread working in the project's own folder may list it when that folder is no checkout.
+        // The listing names files and repositories only; it never grants a worker read of the folder.
+        const folderRead =
+          activation.projectFolder &&
+          !incoming &&
+          !descendant &&
+          queryProjectWorker &&
+          thread.worktreePath === null &&
+          Option.isSome(repositories)
+            ? makeProjectFolderRead({
+                repositories: repositories.value,
+                verifyProject: verifyFileRead.pipe(
+                  Effect.andThen(snapshot(sameCheckout)),
+                  Effect.mapError(codeReadUnavailable),
+                  Effect.andThen(verifyAdmittedProject(project, projects, Effect.sync(active))),
+                ),
+              })
+            : undefined;
         const decoded = yield* operation
           .decode(request.input)
           .pipe(Effect.mapError(() => failure("invalid-input")));
@@ -2514,6 +2532,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           Effect.provideService(FeatureServiceInvocation, {
             scope: Object.freeze({ type: "thread" as const, ...scope }),
             ...worktreeReads,
+            ...folderRead,
             principal: principalIdentity,
             pluginId: request.pluginId,
             consumerPluginId: request.pluginId,

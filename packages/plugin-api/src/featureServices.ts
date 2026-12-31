@@ -184,8 +184,9 @@ export class FeatureServiceInvocation extends Context.Service<
       input: typeof PluginOperationJson.Type,
       worktreeId: string,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
-    /** The project's own folder when no Git repository contains it. Only for project operations that
-     * declare `projectFolder`. Unavailable for a checkout, which `queryProjectRoot` reads, and for
+    /** The project's own folder when no Git repository contains it. For operations that declare
+     * `projectFolder`: project operations, and thread operations whose thread works in that folder
+     * rather than a worktree. Unavailable for a checkout, which `queryProjectRoot` reads, and for
      * the user's home folder, the folders around it and application data. */
     readonly readProjectFolder?: Effect.Effect<FeatureProjectFolder, FeatureServiceError>;
     /** Only for project operations that declare `openPullRequests`. Uses the host's credentials,
