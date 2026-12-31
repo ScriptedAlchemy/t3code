@@ -256,7 +256,7 @@ function LinkRowImpl({
                   }),
                 )
         }
-        className="flex min-w-0 flex-1"
+        className="flex min-w-0 flex-1 pointer-coarse:min-h-11 pointer-coarse:items-center"
         data-workspace-focus-default={focusDefault ? "" : undefined}
       >
         <PullRequestRowLines
@@ -438,7 +438,8 @@ function LinkRowImpl({
                 variant="ghost"
                 size="icon-micro"
                 aria-label={gt`Actions for #${{ number: link.number }}`}
-                className="relative"
+                // A touch target needs 44 points; the hover menu stays compact on desktop.
+                className="relative pointer-coarse:size-11"
               >
                 <MoreHorizontalIcon className="size-3.5" />
               </Button>
