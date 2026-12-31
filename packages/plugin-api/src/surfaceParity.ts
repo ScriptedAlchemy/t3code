@@ -138,7 +138,7 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   toolbar: embedded,
   decorator: webOnly,
   replacement: webOnly,
-  "composer.editor": embedded,
+  "composer.editor": webOnly,
   "composer.drafts": webOnly,
   "composer.layout": webOnly,
   "composer.intent.prepare": embedded,

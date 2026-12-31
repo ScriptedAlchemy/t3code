@@ -18,9 +18,11 @@ import {
   sendNeedsIntentGate,
   type SendDecision,
 } from "@t3tools/client-runtime/pluginRuntime/intentRules";
-import type {
-  CommandMount,
-  ComposerIntentMount,
+import {
+  type CommandMount,
+  type ComposerEditorState,
+  type ComposerIntentMount,
+  PLUGIN_RUNTIME_HOSTED_KINDS,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
@@ -40,6 +42,8 @@ export interface PluginCommandComposer {
   readonly read: () => NativeComposerView;
   /** The actions this composer supports; one left out refuses its request. */
   readonly actions: Omit<NativeCommandTarget, "read">;
+  /** What the page's editor draws this draft with: its caret, chip records and skills. */
+  readonly editor: () => ComposerEditorState;
 }
 
 const renderedComposers = new WeakMap<object, PluginCommandComposer>();
@@ -63,6 +67,10 @@ function nativeComposerFor(token: object) {
   }
   return native;
 }
+
+/** The composer parts the runtime hosts; the editor joins once it is verified on devices. */
+const COMPOSER_PARTS: ReadonlySet<string> = new Set(["toolbar", "composer.editor"]);
+const COMPOSER_PART_KINDS = PLUGIN_RUNTIME_HOSTED_KINDS.filter((kind) => COMPOSER_PARTS.has(kind));
 
 let runs = 0;
 
@@ -98,7 +106,7 @@ export function usePluginCommands(input: {
     isPluginRuntimeKind(entry, "composer.intent.prepare", "composer.intent.validate"),
   );
   const composerParts = selection.contributions.filter((entry) =>
-    isPluginRuntimeKind(entry, "toolbar", "composer.editor"),
+    isPluginRuntimeKind(entry, ...COMPOSER_PART_KINDS),
   );
   // A part whose page failed, or found nothing it may draw, gives way to the native composer.
   const [failedParts, setFailedParts] = useState<ReadonlySet<string>>(() => new Set());
@@ -226,17 +234,18 @@ export function usePluginCommands(input: {
   const composerPart = (part: "toolbar" | "editor") => {
     if (partState === null || !shownParts.some((entry) => entry.composerPart === part)) return null;
     const key = JSON.stringify([input.composer.draftKey, part, admitted]);
+    const state = { ...partState, editor: part === "editor" ? input.composer.editor() : null };
     if (failedParts.has(key)) return null;
     return (
       <PluginRuntimeView
         key={key}
         environmentId={input.environmentId}
-        mount={{ surface: "composer.surface", part, scope: input.scope, ...partState, admitted }}
+        mount={{ surface: "composer.surface", part, scope: input.scope, ...state, admitted }}
         handlers={commandRuntimeHandlers}
         label={part === "editor" ? m(msg("Message editor")) : m(msg("Plugins"))}
         fitContent
         composer={() => native.handlers()}
-        composerState={partState}
+        composerState={state}
         onFailed={() => setFailedParts((current) => new Set([...current, key]))}
       />
     );

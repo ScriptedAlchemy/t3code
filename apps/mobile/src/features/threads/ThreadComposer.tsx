@@ -989,8 +989,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           proposedPlan: hasThread ? readCommandPlan(threadRef, idle) : null,
         };
       },
+      // The page's editor draws this draft with the native caret, chip records and skills.
+      editor: () => ({
+        selection: composerMenu.selection,
+        records: draftContext?.records ?? [],
+        skills: composerMenu.skills,
+      }),
       actions: {
         write: (text) => props.onChangeDraftMessage(text),
+        // The page's caret drives the native `/` and `@` menus and voice input, as typing here does.
+        select: (range) => {
+          rememberComposerDraftSelection(
+            composerDraftKey,
+            getComposerDraftSnapshot(composerDraftKey).text,
+            range,
+          );
+          composerMenu.onSelectionChange(range);
+          return true;
+        },
         submit: () => {
           if (!canSend) return false;
           void handleSend();

@@ -44,6 +44,7 @@ function connect() {
     scope: { environmentId: "env", projectId: "p", threadId: "t" },
     ...native.snapshot(),
     composer: native.snapshot().composer!,
+    editor: null,
     admitted: [{ pluginId: "example/plugin", releaseId: "1" }],
   };
   const heard: unknown[] = [];
@@ -63,8 +64,7 @@ function connect() {
   client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
   client.onComposerUpdate((update) => heard.push(update.composer.text));
   client.post({ _tag: "ready" });
-  const push = () =>
-    host.updateComposer(native.snapshot() as Pick<ComposerSurfaceMount, "composer" | "thread">);
+  const push = () => host.updateComposer({ ...native.snapshot(), editor: null });
   return { client, view, heard, push };
 }
 

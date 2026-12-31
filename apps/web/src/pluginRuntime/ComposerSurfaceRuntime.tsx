@@ -1,20 +1,16 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import type { ComposerSurfaceMount } from "@t3tools/client-runtime/pluginRuntime/protocol";
-import {
-  ComposerExtensionSurface,
-  createComposerController,
-  useComposerController,
-} from "@t3tools/plugin-api/ui";
+import { ComposerExtensionSurface, createComposerController } from "@t3tools/plugin-api/ui";
 import type {
   ComposerUiRegistry,
   ComposerUiRegistrySnapshot,
 } from "@t3tools/plugin-api/ui-registry";
-import { useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { ComposerExtensionActionButton } from "../components/chat/ComposerExtensionSurface";
 import { observeResize } from "../lib/observeResize";
 import { bridgedComposerActions, composerSnapshotOf, composerThreadOf } from "./bridgedComposer";
+import { HostComposerEditor, HostEditorCapabilitiesContext } from "./HostComposerEditor";
 
 type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onComposerUpdate">;
 
@@ -83,11 +79,13 @@ export function ComposerSurfaceRuntime(props: {
     ),
   );
   const [registry] = useState(() => admittedComposerParts(props.registry, mount));
+  const [editorState, setEditorState] = useState(mount.editor);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sends each change of its draft
   useEffect(
     () =>
       bridge.onComposerUpdate((update) => {
         latest.current = { composer: update.composer, thread: update.thread };
+        if (update.editor !== null) setEditorState(update.editor);
         host.publish(composerSnapshotOf(mount.scope, update.composer));
         host.publishThread(composerThreadOf(update.thread));
       }),
@@ -103,7 +101,7 @@ export function ComposerSurfaceRuntime(props: {
   }, [bridge]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page that leaves stops editing the draft
   useEffect(() => host.dispose, [host]);
-  return (
+  const surface = (
     <ComposerExtensionSurface
       registry={registry}
       controller={host.controller}
@@ -111,42 +109,18 @@ export function ComposerSurfaceRuntime(props: {
       locale={props.locale}
       {...(mount.part === "editor" ? { surface: "editor" as const } : {})}
     >
-      {mount.part === "editor" ? <DraftEditor /> : null}
+      {mount.part === "editor" ? <HostComposerEditor /> : null}
     </ComposerExtensionSurface>
   );
-}
-
-/**
- * The editor a plugin's editor wraps or falls back to: the native draft as plain text. Typing
- * shows at once; the host's echo of each edit is skipped, and any other change of the draft,
- * such as a restore, replaces the text.
- */
-function DraftEditor() {
-  const gt = useGT();
-  const { snapshot, actions } = useComposerController();
-  const [text, setText] = useState(snapshot.text);
-  const sent = useRef<string[]>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- adopts draft changes the native host made, not echoes of this editor's own edits
-  useEffect(() => {
-    const echo = sent.current.indexOf(snapshot.text);
-    if (echo >= 0) {
-      sent.current = sent.current.slice(echo + 1);
-      return;
-    }
-    sent.current = [];
-    setText(snapshot.text);
-  }, [snapshot.text]);
+  if (editorState === null) return surface;
   return (
-    <textarea
-      aria-label={gt`Message`}
-      className="min-h-20 w-full resize-none bg-transparent p-3 text-base text-foreground outline-none"
-      value={text}
-      disabled={!snapshot.canEdit}
-      onChange={(event) => {
-        const next = event.target.value;
-        setText(next);
-        if (actions.replaceText(next) !== false) sent.current.push(next);
+    <HostEditorCapabilitiesContext
+      value={{
+        state: editorState,
+        select: (selection) => void bridge.request("composer.select", selection),
       }}
-    />
+    >
+      {surface}
+    </HostEditorCapabilitiesContext>
   );
 }

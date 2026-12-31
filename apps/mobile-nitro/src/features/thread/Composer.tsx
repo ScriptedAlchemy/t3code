@@ -781,14 +781,21 @@ export const Composer = memo(function Composer(props: {
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
   const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
   // What the draft's `$skill` and `model:` mentions chip as.
+  const invocableSkills = useMemo(
+    () =>
+      resolveProviderSkillsForCwd(local.provider, cwd, picks.config?.pluginSkills).filter(
+        isProviderSkillUserInvocable,
+      ),
+    [local.provider, cwd, picks.config?.pluginSkills],
+  );
   const skillLabels = useMemo(
     () =>
       new Map(
-        resolveProviderSkillsForCwd(local.provider, cwd, picks.config?.pluginSkills)
-          .filter(isProviderSkillUserInvocable)
-          .map((skill) => [skill.name, skill.displayName?.trim() || skill.name] as const),
+        invocableSkills.map(
+          (skill) => [skill.name, skill.displayName?.trim() || skill.name] as const,
+        ),
       ),
-    [local.provider, cwd, picks.config?.pluginSkills],
+    [invocableSkills],
   );
   const modelLabels = useMemo(
     () =>
@@ -1700,8 +1707,22 @@ export const Composer = memo(function Composer(props: {
           proposedPlan: hasThread ? readCommandPlan(props.threadRef, idle) : null,
         };
       },
+      // The page's editor draws this draft with the native caret, chip records and skills.
+      editor: () => ({
+        selection: selection.current ?? {
+          start: draftRef.current.length,
+          end: draftRef.current.length,
+        },
+        records: readComposerDraft(draftKey).records,
+        skills: invocableSkills,
+      }),
       actions: {
         write: (text) => replaceDraft(text),
+        // The page's caret drives the native `/` and `@` menus and dictation, as typing here does.
+        select: (range) => {
+          track(draftRef.current, range);
+          return true;
+        },
         submit: () => {
           if (!canSend) return false;
           void send();

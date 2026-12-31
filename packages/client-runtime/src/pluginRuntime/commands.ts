@@ -66,6 +66,8 @@ export interface NativeCommandTarget {
     readonly instanceId: string;
     readonly model: string;
   }) => boolean;
+  /** Moves the draft's caret, where the native menus and voice input then act. */
+  readonly select?: (selection: { readonly start: number; readonly end: number }) => boolean;
   /** Sends `/compact` on its own, leaving the draft alone. */
   readonly compact?: () => boolean;
   /**
@@ -109,6 +111,17 @@ function composerCommandHandlers(target: NativeCommandTarget): PluginRuntimeComp
       target.chooseModel !== undefined &&
       mayChooseModel(target.read(), choice, expectedRevision) &&
       target.chooseModel(choice),
+    "composer.select": ({ start, end }) => {
+      const { text } = target.read();
+      // A caret outside the draft the host has now belongs to an older draft.
+      return (
+        target.select !== undefined &&
+        start >= 0 &&
+        start <= end &&
+        end <= text.length &&
+        target.select({ start, end })
+      );
+    },
     "composer.requestCompact": () =>
       target.compact !== undefined && mayCompact(target.read()) && target.compact(),
     "composer.startTurn": async (request) => {

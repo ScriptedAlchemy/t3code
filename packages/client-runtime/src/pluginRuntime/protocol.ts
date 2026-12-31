@@ -1,4 +1,9 @@
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextRecord,
+} from "@t3tools/contracts/composerContext";
 import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts/preview";
+import { ServerProviderSkill } from "@t3tools/contracts/server";
 import { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import { ExtensionSettingValue } from "@t3tools/contracts/settings";
 import type { PluginSurfaceKind } from "@t3tools/plugin-api/surface-parity";
@@ -459,6 +464,19 @@ export const ComposerIntentMount = Schema.Struct({
 export type ComposerIntentMount = typeof ComposerIntentMount.Type;
 
 /**
+ * What the host's own editor needs to draw the native draft on the page: the caret, the records
+ * the draft's chips name, and the provider's skills. Scoped to this draft; plugins never see it.
+ */
+export const ComposerEditorState = Schema.Struct({
+  selection: Schema.Struct({ start: Schema.Int, end: Schema.Int }),
+  records: Schema.Array(ComposerContextRecord).check(
+    Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),
+  ),
+  skills: Schema.Array(ServerProviderSkill).check(Schema.isMaxLength(500)),
+});
+export type ComposerEditorState = typeof ComposerEditorState.Type;
+
+/**
  * A composer part a plugin draws over the native composer: its toolbar, or its editor as the
  * active editor. The native composer keeps the draft and the send; the page edits that draft
  * through the composer methods and hears each change of it as `composerUpdate`.
@@ -473,6 +491,8 @@ export const ComposerSurfaceMount = Schema.Struct({
   }),
   composer: PluginRuntimeComposer,
   thread: Schema.NullOr(PluginRuntimeComposerThread),
+  /** For the editor part: what the host's own editor draws the draft with. */
+  editor: Schema.NullOr(ComposerEditorState),
   /** Releases the host admits for this scope; the page draws no other plugin's part. */
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
     Schema.isMaxLength(64),
@@ -503,6 +523,10 @@ export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
  * it, every kind must reach a mount above, and each app's `PLUGIN_RUNTIME_ROUTES` names the
  * screen that places each kind.
  */
+/**
+ * `composer.editor` joins once both mobile clients' slash and mention menus, voice input and
+ * context chips behave as on web with the page's editor active. Until then the native editor stays.
+ */
 export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "pull-request.code-view",
   "view.contribution:thread.linked-items",
@@ -519,7 +543,6 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "composer.intent.prepare",
   "composer.intent.validate",
   "toolbar",
-  "composer.editor",
   "sidebar.collection",
   "search.source",
   "browser.toolbar",
@@ -621,6 +644,11 @@ export const PluginRuntimeMethods = {
   "composer.requestModelSelection": {
     surfaces: ["command", "composer.surface"],
     params: Schema.Struct({ choice: ModelChoice, ...ExpectedRevision }),
+  },
+  /** The host editor's caret on the page, so the native menus and voice input act where it is. */
+  "composer.select": {
+    surfaces: ["composer.surface"],
+    params: Schema.Struct({ start: Schema.Int, end: Schema.Int }),
   },
   "composer.requestCompact": {
     surfaces: ["command", "composer.surface"],
@@ -731,6 +759,7 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("composerUpdate", {
     composer: PluginRuntimeComposer,
     thread: Schema.NullOr(PluginRuntimeComposerThread),
+    editor: Schema.NullOr(ComposerEditorState),
   }),
   /** The height of the native section a settings section's page keeps a slot for. */
   Schema.TaggedStruct("section", { height: Pixels }),

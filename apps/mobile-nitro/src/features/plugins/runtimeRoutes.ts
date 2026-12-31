@@ -30,7 +30,6 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "composer.intent.validate": "Thread",
   // A plugin's toolbar and editor draw over the thread composer, which keeps the draft and send.
   toolbar: "Thread",
-  "composer.editor": "Thread",
   // Sidebar collections run out of sight beside the thread list they arrange.
   "sidebar.collection": "Chats",
   // A search runs in its own screen and opens each result through the page route above.

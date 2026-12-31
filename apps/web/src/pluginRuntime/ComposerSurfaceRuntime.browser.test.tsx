@@ -46,8 +46,11 @@ function ShoutEditor() {
 }
 
 /** The page drawing one composer part over a native draft, joined to a real host. */
-async function show(part: ComposerSurfaceMount["part"]) {
-  const draft = { text: "fix it" };
+async function show(
+  part: ComposerSurfaceMount["part"],
+  editor: ComponentType<ComposerSurfaceProps> = ShoutEditor,
+) {
+  const draft = { text: "fix it", caret: 6 };
   // Resolves with the native draft's next text, written by the page through the host.
   let wrote: (text: string) => void = () => {};
   const nextWrite = () => new Promise<string>((resolve) => (wrote = resolve));
@@ -76,17 +79,34 @@ async function show(part: ComposerSurfaceMount["part"]) {
         draft.text = text;
         wrote(text);
         // The native composer sends each change of its draft back to the page.
-        host.updateComposer({ composer: native.snapshot().composer!, thread: null });
+        sync();
       },
       submit: () => false,
+      select: ({ end }) => {
+        draft.caret = end;
+        return true;
+      },
     }),
   });
+  // What a native composer lends the page's editor: its caret, chip records and skills.
+  const editorState = () =>
+    part === "editor"
+      ? { selection: { start: draft.caret, end: draft.caret }, records: [], skills: [] }
+      : null;
+  // The native composer sends each change of its draft back to the page.
+  const sync = () =>
+    host.updateComposer({
+      composer: native.snapshot().composer!,
+      thread: null,
+      editor: editorState(),
+    });
   const mount: ComposerSurfaceMount = {
     surface: "composer.surface",
     part,
     scope: { environmentId: "env", projectId: "p", threadId: "t" },
     composer: native.snapshot().composer!,
     thread: null,
+    editor: editorState(),
     admitted: [{ pluginId: "example/plugin", releaseId: "1" }],
   };
   let client: ReturnType<typeof createPluginRuntimeClient>;
@@ -108,7 +128,7 @@ async function show(part: ComposerSurfaceMount["part"]) {
     toolbar: [entry("example/plugin", TidyButton), entry("example/other", TidyButton)],
     decorators: [],
     replacement: null,
-    editor: entry("example/plugin", ShoutEditor),
+    editor: entry("example/plugin", editor),
     layout: null,
   };
   const registry = {
@@ -119,7 +139,7 @@ async function show(part: ComposerSurfaceMount["part"]) {
   const screen = await render(
     <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />,
   );
-  return { screen, draft, nextWrite };
+  return { screen, draft, nextWrite, sync };
 }
 
 describe("plugin runtime composer parts", () => {
@@ -144,5 +164,26 @@ describe("plugin runtime composer parts", () => {
     // The page shows what the native draft now holds, as the host sent it back.
     await expect.element(editor).toHaveValue("SHIP IT");
     expect(draft.text).toBe("SHIP IT");
+  });
+
+  it("draws web's own editor under a plugin editor that wraps it, over the native draft", async () => {
+    const { screen, draft, sync } = await show("editor", (props) => (
+      <section aria-label="Plugin frame">
+        <props.Original />
+      </section>
+    ));
+    await using _screen = screen;
+    const editor = screen.getByRole("textbox", { name: "Message" });
+    await expect.element(editor).toHaveText("fix it");
+    await editor.fill("ship it");
+    await expect.element(editor).toHaveText("ship it");
+    expect(draft.text).toBe("ship it");
+    // The caret reaches the native composer, where its slash and mention menus read it.
+    expect(draft.caret).toBe("ship it".length);
+    // A native change, such as a menu pick or dictation, replaces what the page shows.
+    draft.text = "ship it now";
+    draft.caret = draft.text.length;
+    sync();
+    await expect.element(editor).toHaveText("ship it now");
   });
 });

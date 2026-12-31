@@ -391,7 +391,7 @@ export function createPluginRuntimeHost(input: {
       }
     },
     /** Sends a mounted composer part the native draft as it is now. */
-    updateComposer(state: Pick<ComposerSurfaceMount, "composer" | "thread">) {
+    updateComposer(state: Pick<ComposerSurfaceMount, "composer" | "thread" | "editor">) {
       if (disposed || latest.surface !== "composer.surface") return;
       latest = { ...latest, ...state };
       if (ready) send({ _tag: "composerUpdate", ...state });

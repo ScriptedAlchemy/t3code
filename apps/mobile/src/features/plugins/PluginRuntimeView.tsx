@@ -65,7 +65,7 @@ export function PluginRuntimeView(props: {
   /** A command mount's composer edits. */
   readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A composer part's native draft as it is now; sent to the page whenever it changes. */
-  readonly composerState?: Pick<ComposerSurfaceMount, "composer" | "thread">;
+  readonly composerState?: Pick<ComposerSurfaceMount, "composer" | "thread" | "editor">;
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
   /** A composer intent mount's answer. */
   readonly onIntentResult?: (result: IntentAnswer) => void;

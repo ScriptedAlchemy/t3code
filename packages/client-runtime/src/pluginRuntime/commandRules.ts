@@ -20,6 +20,7 @@ export function commandMayCall(
       return composer.canEdit && composer.canSubmit;
     case "composer.requestInteractionMode":
     case "composer.requestModelSelection":
+    case "composer.select":
       return true;
     case "composer.requestCompact":
       return thread?.compaction != null && thread.compaction.disabledReason === null;
