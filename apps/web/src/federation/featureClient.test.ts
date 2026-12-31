@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { createHostFeatureClient, createWebServiceClient } from "./featureClient";
@@ -29,6 +30,11 @@ function useFakeConnection() {
     run: <A, E>(environmentId: EnvironmentId, request: Effect.Effect<A, E>) => {
       expect(environmentId).toBe(projectScope.environmentId);
       return request;
+    },
+    state: () => Effect.void,
+    followStream: <A, E>(environmentId: EnvironmentId, stream: Stream.Stream<A, E>) => {
+      expect(environmentId).toBe(projectScope.environmentId);
+      return stream;
     },
   } as unknown as (typeof EnvironmentRegistry.EnvironmentRegistry)["Service"];
   const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry));
@@ -287,7 +293,7 @@ describe("host feature client", () => {
     expect(watchRpc.mock.calls[0]?.[2]).toMatchObject({
       scope: threadScope,
       cursor: "cursor:last-applied",
-      onUpdate,
+      onUpdate: expect.any(Function),
     });
     currentSession = null;
     binding.revokeIfStale();

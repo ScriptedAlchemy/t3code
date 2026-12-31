@@ -33,6 +33,7 @@ import {
 } from "../rpc/featureCommands.ts";
 import { invokeFeatureOperation, resolveFeatureOperation } from "../rpc/featureOperations.ts";
 import {
+  followEnvironmentWatch,
   resolveFeatureSubscription,
   resolveProjectCollectionWatch,
   watchFeatureSubscription,
@@ -443,6 +444,25 @@ export function createFeatureBridgeRunners<R, E>(input: {
       ),
       { signal },
     );
+  // A watch outlives the supervisor it started on, so it follows the environment's current one.
+  const follow = <Options extends Parameters<typeof followEnvironmentWatch>[1]>(
+    environmentId: string,
+    options: Options,
+    watch: (
+      options: Options,
+    ) => Effect.Effect<
+      FeatureSubscriptionResult,
+      never,
+      EnvironmentSupervisor.EnvironmentSupervisor
+    >,
+    signal: AbortSignal,
+  ) =>
+    Effect.runPromiseExit(
+      followEnvironmentWatch(EnvironmentId.make(environmentId), options, watch).pipe(
+        provideAtomRuntime(input.registry, input.connectionAtomRuntime),
+      ),
+      { signal },
+    );
   const watched = (
     exit: Exit.Exit<FeatureSubscriptionResult, unknown>,
     signal: AbortSignal,
@@ -492,32 +512,35 @@ export function createFeatureBridgeRunners<R, E>(input: {
     },
     watch: async (params, signal, onUpdate) =>
       watched(
-        await run(
+        await follow(
           params.scope.environmentId,
-          watchFeatureSubscription(
-            params.identity,
-            { ...params.subscription, state: Schema.Unknown },
-            {
-              scope: params.scope,
-              ...(params.cursor === undefined ? {} : { cursor: params.cursor }),
-              createRequestId: input.requestId,
-              onUpdate: (update) => onUpdate(update),
-            },
-          ),
+          {
+            scope: params.scope,
+            ...(params.cursor === undefined ? {} : { cursor: params.cursor }),
+            createRequestId: input.requestId,
+            onUpdate: (update: unknown) => onUpdate(update),
+          },
+          (options) =>
+            watchFeatureSubscription(
+              params.identity,
+              { ...params.subscription, state: Schema.Unknown },
+              options,
+            ),
           signal,
         ),
         signal,
       ),
     watchProjectCollection: async (params, signal, onUpdate) =>
       watched(
-        await run(
+        await follow(
           params.scope.environmentId,
-          watchProjectCollection(params.identity, params.collectionId, {
+          {
             scope: params.scope,
             ...(params.cursor === undefined ? {} : { cursor: params.cursor }),
             createRequestId: input.requestId,
-            onUpdate: (update) => onUpdate(update),
-          }),
+            onUpdate: (update: unknown) => onUpdate(update),
+          },
+          (options) => watchProjectCollection(params.identity, params.collectionId, options),
           signal,
         ),
         signal,

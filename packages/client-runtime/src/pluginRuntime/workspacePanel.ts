@@ -469,6 +469,11 @@ export function workspacePanelHandlers(input: {
   readonly mount: WorkspacePanelMount;
   readonly access: () => WorkspacePanelAccess;
   readonly open: (destination: WorkspaceResourceDestination) => boolean | Promise<boolean>;
+  /**
+   * Whether this panel is the screen shown. A panel still answering while Back removes it, or while
+   * a destination it opened covers it, must not push another: Back would seem to go forward.
+   */
+  readonly isShown?: () => boolean;
   /** Reads a checkout file's text for the panel's viewer; null when it cannot. */
   readonly readFile: (
     resource: Extract<WorkspaceResource, { kind: "file" }>,
@@ -594,6 +599,7 @@ export function workspacePanelHandlers(input: {
       if (signal.aborted) return refused("inactive");
       const route = workspaceResourceDestination(input.mount, input.access(), resource);
       if (route.status !== "open") return route;
+      if (input.isShown?.() === false) return refused("inactive");
       try {
         return (await input.open(route.destination))
           ? { status: "completed" }
@@ -689,6 +695,8 @@ export function workspacePanelHandlers(input: {
       // The panel's scope is read again: it may have changed while the source was read.
       const route = workspaceSourceDestination(input.mount, input.access(), location, read);
       if (route === "read" || route.status !== "open") return route as WorkspaceOpenResult;
+      // Checked after the read too: Back may have removed the panel while it ran.
+      if (input.isShown?.() === false) return refused("inactive");
       try {
         return (await input.open(route.destination))
           ? { status: "completed" }

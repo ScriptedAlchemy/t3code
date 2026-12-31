@@ -265,6 +265,24 @@ const SectionAccount = Schema.Struct({
 });
 
 /**
+ * A saved file's actions inside the plugin views that decorate or replace them, composed as web's
+ * actions strip composes them. Web draws no built-in actions, so the views wrap nothing; the listed
+ * contributions render inline, as they do there.
+ */
+export const FilePreviewActionsComposedMount = Schema.Struct({
+  surface: Schema.Literal("file.preview.actions"),
+  view: Schema.Literal("file.preview.actions"),
+  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+  data: FilePreviewActionsViewData,
+  views: Schema.Array(Schema.Struct({ contributionId: Id, pluginId: Id, releaseId: Id })).check(
+    Schema.isNonEmpty(),
+    Schema.isMaxLength(64),
+  ),
+  feature: Schema.optionalKey(FeatureBridgeContext),
+});
+export type FilePreviewActionsComposedMount = typeof FilePreviewActionsComposedMount.Type;
+
+/**
  * A section the client has no native control for, as data for web's own control on the page. The
  * client builds it from what its connection may read and sends it again whenever that changes. It
  * holds no credentials: anything the control does goes back to the client as a section action.
@@ -891,6 +909,7 @@ export const PluginRuntimeMount = Schema.Union([
   NavigationPageMount,
   FilePreviewActionsMount,
   FilePreviewMount,
+  FilePreviewActionsComposedMount,
   SettingsSectionMount,
   CommandMount,
   ComposerIntentMount,
@@ -926,6 +945,8 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "settings.page",
   "navigation.page",
   "view.contribution:file.preview.actions",
+  "view.decorator:file.preview.actions",
+  "view.replacement:file.preview.actions",
   "view.contribution:file.preview",
   "view.decorator:file.preview",
   "view.replacement:file.preview",
@@ -1008,12 +1029,13 @@ export const PluginRuntimeMethods = {
   /** Puts back a rewind copy of the mount's environment; answers the error to show, or null. */
   "drafts.rewindPutBack": {
     surfaces: ["composer.drafts"],
-    params: Schema.Struct({ commandId: Id }),
+    /** The copy by command and thread; the mount's environment is the only one it may name. */
+    params: Schema.Struct({ commandId: Id, threadId: Id }),
   },
   /** Removes a rewind copy of the mount's environment; fails when it could not. */
   "drafts.rewindDiscard": {
     surfaces: ["composer.drafts"],
-    params: Schema.Struct({ commandId: Id }),
+    params: Schema.Struct({ commandId: Id, threadId: Id }),
   },
   "feature.invoke": {
     surfaces: [
@@ -1022,6 +1044,7 @@ export const PluginRuntimeMethods = {
       "search.source",
       "navigation.page",
       "file.preview",
+      "file.preview.actions",
       "workspace.panel",
       "composer.context",
     ],

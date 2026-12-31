@@ -1,6 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  blockedAddressDetail,
   previewAddress,
   tunnelNavigationRules,
 } from "@t3tools/client-runtime/pluginRuntime/browser";
@@ -80,7 +81,7 @@ export function LocalPreviewScreen(props: {
       Dialog.alert(
         m(msg("Could not open this address")),
         address.status === "blocked"
-          ? m(msg("A browser extension blocked this address"))
+          ? m(blockedAddressDetail(selection.navigation))
           : m(msg("Enter an http or https URL.")),
       );
       return;
@@ -134,7 +135,7 @@ export function LocalPreviewScreen(props: {
                 lastBlocked.current = blockedUrl;
                 Dialog.alert(
                   m(msg("Could not open this address")),
-                  m(msg("A browser extension blocked this address")),
+                  m(blockedAddressDetail(selection.navigation)),
                 );
               }}
               topInset={topInset}
@@ -164,7 +165,7 @@ export function LocalPreviewScreen(props: {
                   <EmptyState
                     variant="plain"
                     title={gt`Could not open this address`}
-                    detail={gt`A browser extension blocked this address`}
+                    detail={m(blockedAddressDetail(selection.navigation))}
                   />
                 </View>
               </View>

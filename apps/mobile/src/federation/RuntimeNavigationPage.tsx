@@ -76,6 +76,7 @@ export function RuntimeNavigationPage(props: {
           ...bridge.handlers,
           ...navigationPageHandlers({
             mount,
+            isShown: () => navigation.isFocused(),
             open: (next) => {
               const id = `${next.pluginId}/${next.pageId}`;
               // Only a page this environment serves, natively or in the runtime, is pushed.

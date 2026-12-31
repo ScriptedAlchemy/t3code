@@ -745,6 +745,8 @@
   "4f2e365adce4d421": [["calls"], " av ", ["limit"], " anrop i dag, ", ["tokens"], " token. Stoppat till midnatt."],
   "3df8676828a75095": [["calls"], " av ", ["limit"], " anrop i dag"],
   "4e0ca1147e8feddc": [["calls"], " av ", ["limit"], " anrop i dag, ", ["tokens"], " token"],
+  "8f4d1c1d7a4aa6b4": "Det gick inte att läsa den här miljöns regler för webbläsartillägg, så ingen adress öppnas förrän de kan läsas.",
+  "844629d372502c4d": "Ett webbläsartillägg blockerade den här adressen",
   "65a50986c7272583": "Skrivskyddad",
   "9de35f14a75f98a8": "Du har kontrollen",
   "643c9b87c32198a6": "Agenten har kontrollen",

@@ -1059,6 +1059,8 @@
   "4f2e365adce4d421": ["Dzisiejsze wywołania: ", ["calls"], " z ", ["limit"], ", tokeny: ", ["tokens"], ". Wstrzymane do północy."],
   "3df8676828a75095": ["Dzisiejsze wywołania: ", ["calls"], " z ", ["limit"]],
   "4e0ca1147e8feddc": ["Dzisiejsze wywołania: ", ["calls"], " z ", ["limit"], ", tokeny: ", ["tokens"]],
+  "8f4d1c1d7a4aa6b4": "Nie udało się odczytać reguł rozszerzeń przeglądarki tego środowiska, więc żaden adres się nie otworzy, dopóki nie zostaną odczytane.",
+  "844629d372502c4d": "Rozszerzenie przeglądarki zablokowało ten adres",
   "65a50986c7272583": "Tylko do odczytu",
   "9de35f14a75f98a8": "Masz kontrolę",
   "643c9b87c32198a6": "Agent ma kontrolę",

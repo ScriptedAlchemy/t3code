@@ -8,7 +8,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import { isHostPath } from "@t3tools/shared/path";
 
 import { featureContributionGeneration } from "./admission.ts";
-import type { PluginRuntimeContribution } from "./contributions.ts";
+import { isPluginRuntimeKind, type PluginRuntimeContribution } from "./contributions.ts";
 import {
   answerFeatureInvoke,
   type FeatureBridgeContext,
@@ -17,6 +17,7 @@ import {
 import type { PluginRuntimeHandlers } from "./host.ts";
 import {
   FILE_PREVIEW_ACTIONS_MAX_BYTES,
+  type FilePreviewActionsComposedMount,
   type FilePreviewActionsMount,
   type FilePreviewActionsViewData,
 } from "./protocol.ts";
@@ -112,12 +113,12 @@ function filePreviewActionsSelection(
 
 /**
  * The feature bridge context for a file's actions: owned by the file's thread, carrying only the
- * selected plugin's declarations and this session's grants. The host reads it again per request.
+ * shown plugins' declarations and this session's grants. The host reads it again per request.
  */
 function filePreviewActionsFeature(
   config: Config,
   scope: Scope,
-  pluginId: string,
+  pluginIds: ReadonlyArray<string>,
   session: SessionGrantInput | null,
 ): FeatureBridgeContext | null {
   if (config?.environment.environmentId !== scope.environmentId) return null;
@@ -125,8 +126,8 @@ function filePreviewActionsFeature(
     owner: scope,
     config: {
       environment: { environmentId: config.environment.environmentId },
-      featurePlugins: (config.featurePlugins ?? []).filter(
-        (plugin) => plugin.pluginId === pluginId,
+      featurePlugins: (config.featurePlugins ?? []).filter((plugin) =>
+        pluginIds.includes(plugin.pluginId),
       ),
     },
     canRead: session !== null && sessionGrantsScope(session, AuthOrchestrationReadScope),
@@ -208,7 +209,7 @@ export function filePreviewActionsScreen(input: {
   if (input.read.status === "reading" || scope === null) return { status: "loading" };
   const file = filePreviewActionsInput(input.read.file, input.initialLine);
   if (file.status !== "ready") return file;
-  const feature = filePreviewActionsFeature(config, scope, selection.pluginId, input.session);
+  const feature = filePreviewActionsFeature(config, scope, [selection.pluginId], input.session);
   return {
     status: "mounted",
     mount: filePreviewActionsMount({
@@ -220,5 +221,82 @@ export function filePreviewActionsScreen(input: {
     }),
     // A changed file, release or view is a new page.
     key: JSON.stringify([input.view, selection, file.key]),
+  };
+}
+
+const WRAPS_ACTIONS = [
+  "view.decorator:file.preview.actions",
+  "view.replacement:file.preview.actions",
+] as const;
+
+/**
+ * Whether a plugin decorates or replaces a file's actions. A client then lists one entry that opens
+ * them composed, as web's actions strip, instead of each contribution on its own.
+ */
+export function composesFilePreviewActions(
+  contributions: ReadonlyArray<PluginRuntimeContribution>,
+): boolean {
+  return contributions.some((contribution) => isPluginRuntimeKind(contribution, ...WRAPS_ACTIONS));
+}
+
+export type FilePreviewActionsComposedScreenState =
+  | Exclude<FilePreviewActionsScreenState, { readonly status: "mounted" }>
+  | {
+      readonly status: "mounted";
+      readonly mount: FilePreviewActionsComposedMount;
+      readonly key: string;
+    };
+
+/**
+ * What a client's composed file actions screen shows: every file action view whose release this
+ * environment still runs exactly, while at least one of them decorates or replaces the actions.
+ * Otherwise it is `not-running`, and the client lists the contributions one at a time again.
+ */
+export function filePreviewActionsComposedScreen(input: {
+  readonly config: Config;
+  readonly scope: Scope | null;
+  readonly contributions: ReadonlyArray<PluginRuntimeContribution>;
+  readonly read: FilePreviewActionsRead;
+  readonly initialLine: number | null;
+  readonly session: SessionGrantInput | null;
+}): FilePreviewActionsComposedScreenState {
+  const { config, scope } = input;
+  const environmentId = scope?.environmentId ?? config?.environment.environmentId ?? "";
+  const shown = input.contributions.filter(
+    (contribution) =>
+      isPluginRuntimeKind(
+        contribution,
+        "view.contribution:file.preview.actions",
+        ...WRAPS_ACTIONS,
+      ) && filePreviewActionsSelection(config, environmentId, contribution) !== null,
+  );
+  if (!composesFilePreviewActions(shown)) return { status: "not-running" };
+  if (input.read.status === "failed") return { status: "failed", message: input.read.message };
+  if (input.read.status === "reading" || scope === null) return { status: "loading" };
+  const file = filePreviewActionsInput(input.read.file, input.initialLine);
+  if (file.status !== "ready") return file;
+  const views = shown.map(({ id, pluginId, releaseId }) => ({
+    contributionId: id,
+    pluginId,
+    releaseId,
+  }));
+  const feature = filePreviewActionsFeature(
+    config,
+    scope,
+    views.map((view) => view.pluginId),
+    input.session,
+  );
+  return {
+    status: "mounted",
+    mount: {
+      surface: "file.preview.actions",
+      view: "file.preview.actions",
+      scope,
+      data: file.data,
+      views,
+      ...(feature === null ? {} : { feature }),
+    },
+    // A changed file or set of releases is a new page.
+    key: JSON.stringify([views, file.key]),
   };
 }

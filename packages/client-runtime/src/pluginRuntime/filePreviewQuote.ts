@@ -16,7 +16,8 @@ export function filePreviewQuoteRange(
   endLine: number,
 ): FilePreviewQuoteRange | null {
   if (!mount.canQuote) return null;
-  const lineCount = mount.data.text.replace(/\r\n?/g, "\n").split("\n").length;
+  // A final newline ends the last line; it does not start one the page could quote.
+  const lineCount = mount.data.text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").length;
   if (!Number.isInteger(startLine) || !Number.isInteger(endLine)) return null;
   if (startLine < 1 || endLine < startLine || endLine > lineCount) return null;
   return { startLine, endLine };

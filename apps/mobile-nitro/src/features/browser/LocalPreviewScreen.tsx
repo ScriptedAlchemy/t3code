@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  blockedAddressDetail,
   previewAddress,
   tunnelNavigationRules,
 } from "@t3tools/client-runtime/pluginRuntime/browser";
@@ -75,7 +76,7 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
       alert(
         resolveNow(msg("Could not open this address")),
         address.status === "blocked"
-          ? resolveNow(msg("A browser extension blocked this address"))
+          ? resolveNow(blockedAddressDetail(selection.navigation))
           : resolveNow(msg("Enter an http or https URL.")),
       );
       return;
@@ -93,7 +94,7 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   const notice = initialBlocked
     ? {
         title: m(msg("Could not open this address")),
-        detail: m(msg("A browser extension blocked this address")),
+        detail: m(blockedAddressDetail(selection.navigation)),
       }
     : tunnelOff
       ? {
@@ -173,7 +174,7 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
           lastBlocked.current = blockedUrl;
           alert(
             resolveNow(msg("Could not open this address")),
-            resolveNow(msg("A browser extension blocked this address")),
+            resolveNow(blockedAddressDetail(selection.navigation)),
           );
         }}
         onNavigationChange={(next) => {

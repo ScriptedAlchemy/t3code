@@ -42,16 +42,18 @@ export function createDraftsPageRunner(
     /** Reports how the history's recovery of a message ended; the outbox still decides. */
     readonly settle: (id: string, arrived: boolean) => void;
     /** Has the host put a rewind copy back; answers the error to show, or null. */
-    readonly rewindPutBack: (commandId: string) => Promise<string | null>;
+    readonly rewindPutBack: (copy: RewindCopyRef) => Promise<string | null>;
     /** Has the host remove a rewind copy; rejects when it could not. */
-    readonly rewindDiscard: (commandId: string) => Promise<void>;
+    readonly rewindDiscard: (copy: RewindCopyRef) => Promise<void>;
   },
 ) {
+  // The host acts only on the copy the request names by command and thread, never another's.
+  const ref = ({ commandId, threadId }: RewindCardCopy): RewindCopyRef => ({ commandId, threadId });
   const actionsFor = (plugin: ComposerDraftHistory, copy: RewindCardCopy, failed: string) =>
     plugin.rewindActions(
       copy,
-      (each) => host.rewindPutBack(each.commandId),
-      (each) => host.rewindDiscard(each.commandId),
+      (each) => host.rewindPutBack(ref(each)),
+      (each) => host.rewindDiscard(ref(each)),
       () => failed,
     );
   let entries = new Map<string, string>();
@@ -310,16 +312,19 @@ export function createDraftsPageDriver<Content extends DraftVersionContent>(inpu
     recoverSend: (id, timeout) => enqueue({ kind: "recoverSend", id, timeout }),
     offered: () => offered,
     rewind: {
-      // A page hears only of its own environment's copies; the app keeps every environment's.
-      cards: async (copies, inHand, thread) =>
-        (
-          await ask({
-            kind: "cards",
-            copies: copies.filter((copy) => copy.environmentId === thread.environmentId).map(sent),
-            inHand: [...inHand],
-            thread: { environmentId: thread.environmentId, threadId: thread.threadId },
-          })
-        )?.cards ?? null,
+      // A page hears only of the thread's own copies, and which of them are in hand; the app keeps
+      // every environment's. Cards it answers for any other copy are dropped.
+      cards: async (copies, inHand, thread) => {
+        const scoped = copies.filter((copy) => inRewindScope(copy, thread));
+        const ids = new Set(scoped.map((copy) => copy.commandId));
+        const answer = await ask({
+          kind: "cards",
+          copies: scoped.map(sent),
+          inHand: [...inHand].filter((commandId) => ids.has(commandId)),
+          thread: { environmentId: thread.environmentId, threadId: thread.threadId },
+        });
+        return answer?.cards?.filter((card) => ids.has(card.commandId)) ?? null;
+      },
       act: async (kind, copy, failed) => {
         const answer = await ask({ kind, copy: sent(copy), failed });
         return answer === null ? failed : answer.error;
@@ -424,4 +429,34 @@ export function outboxSendChanges(
     began: [...now].filter(([id]) => !before.has(id)),
     ended: [...before].filter(([id]) => !now.has(id)),
   };
+}
+
+/** A rewind copy as a page's action names it: its command and thread, in the mount's environment. */
+export interface RewindCopyRef {
+  readonly commandId: string;
+  readonly threadId: string;
+}
+
+/** Whether a copy belongs to the thread a question or action is about. */
+const inRewindScope = (
+  copy: { readonly environmentId: string; readonly threadId: string },
+  thread: { readonly environmentId: string; readonly threadId: string },
+) => copy.environmentId === thread.environmentId && copy.threadId === thread.threadId;
+
+/**
+ * The copy an action may act on: the one with the named command in the named thread of the asking
+ * environment. A page naming another thread's or environment's copy gets none.
+ */
+export function ownRewindCopy<
+  C extends {
+    readonly commandId: string;
+    readonly environmentId: string;
+    readonly threadId: string;
+  },
+>(copies: ReadonlyArray<C>, environmentId: string, named: RewindCopyRef): C | undefined {
+  return copies.find(
+    (copy) =>
+      copy.commandId === named.commandId &&
+      inRewindScope(copy, { environmentId, threadId: named.threadId }),
+  );
 }

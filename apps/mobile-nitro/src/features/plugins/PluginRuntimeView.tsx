@@ -241,11 +241,12 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (props.activity !== undefined) host.current?.activity(props.activity);
   }, [props.activity]);
-  // A panel's calls answered by an earlier connection end with it; the page stays mounted.
+  // A page's calls answered by an earlier connection end with it, on every surface; the page stays
+  // mounted.
   useEffect(() => {
-    if (props.mount.surface !== "workspace.panel" || connection === null) return;
+    if (connection === null) return;
     return () => host.current?.cancelRequests();
-  }, [connection, props.mount.surface]);
+  }, [connection]);
 
   const viewJson = props.viewData === undefined ? null : JSON.stringify(props.viewData);
   // The page holds its own copy of the host view's rows.
@@ -285,6 +286,9 @@ export function PluginRuntimeView(props: {
     const inputs: ReadonlyArray<SidebarCollectionRuntimeInput> = JSON.parse(collectionJson);
     for (const input of inputs) host.current?.updateCollection(input);
   }, [collectionJson, state.status]);
+  // A removed strip, as after its last row is unlinked, arranges nothing. Its old answer must not
+  // hide rows a new page has not seen.
+  useEffect(() => () => arrange(null), []);
   // A failed page arranges nothing, so the host shows every row.
   useEffect(() => {
     if (state.status !== "failed") return;

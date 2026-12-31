@@ -96,6 +96,7 @@ function open(
   let canRead = true;
   const reads: FeatureInvokeParams[] = [];
   const opened: string[] = [];
+  let shown = true;
   const mount = settingsPageMount({
     contributionId: PAGE,
     environmentId: "env",
@@ -129,6 +130,7 @@ function open(
           opened.push(pageId);
           return true;
         },
+        isShown: () => shown,
       }),
     }),
     send: (message) => client.receive(JSON.stringify(message)),
@@ -148,6 +150,7 @@ function open(
     pushed,
     mounted,
     revoke: () => (permitted = false),
+    hide: () => (shown = false),
     revokeReads: () => (canRead = false),
     /** What the client sends after a save from anywhere. */
     refresh: () => host.settings(settingsPageRefresh(mount, store.saved)),
@@ -337,6 +340,10 @@ describe("plugin settings page bridge", () => {
     expect(await page.client.request("page.open", { pageId: "t3/notes/a/b" })).toEqual(
       refused("forbidden"),
     );
+    expect(page.opened).toEqual(["t3/notes/advanced"]);
+    // Back is removing the page, or the sibling it opened covers it.
+    page.hide();
+    expect(await page.client.request("page.open", { pageId: "t3/notes/advanced" })).toBe(false);
     expect(page.opened).toEqual(["t3/notes/advanced"]);
     const entry = (
       id: string,

@@ -105,12 +105,17 @@ export function navigationPagePath(target: NavigationPageTarget): string {
 export function navigationPageHandlers(input: {
   readonly mount: NavigationPageMount;
   readonly open: (target: NavigationPageTarget) => boolean | Promise<boolean>;
+  /**
+   * Whether this page is the screen shown. A page still answering while Back removes it, or while
+   * a screen it opened covers it, must not push another: Back would seem to go forward.
+   */
+  readonly isShown?: () => boolean;
 }): PluginRuntimeHandlers {
   return {
     "page.open": async ({ pageId }: PluginRuntimeParams<"page.open">, signal) => {
       if (signal.aborted) return false;
       const id = navigationPageId(pageId);
-      if (!id) return false;
+      if (!id || input.isShown?.() === false) return false;
       // A sibling opens in the same scope. A result key belongs to the page it was found for.
       return (await input.open({ ...id, scope: input.mount.scope })) === true;
     },

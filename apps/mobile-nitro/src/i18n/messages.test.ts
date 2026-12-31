@@ -1,3 +1,7 @@
+import {
+  blockedAddressDetail,
+  browserNavigationPolicy,
+} from "@t3tools/client-runtime/pluginRuntime/browser";
 import { msg, part, plural, select } from "gt-i18n";
 import { afterEach, describe, expect, it } from "effect-rstest";
 
@@ -27,6 +31,17 @@ describe("mobile-nitro i18n (GT v12)", () => {
         msg`Open ${select({ term: "mr" as "mr" | "cr" | "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       ),
     ).toBe("Open merge request");
+  });
+
+  it("explains a browser refused for unreadable rules from the shared catalog", async () => {
+    const unread = blockedAddressDetail(browserNavigationPolicy(undefined));
+    expect(m(unread)).toBe(
+      "This environment's browser extension rules could not be read, so no address opens until they are.",
+    );
+    await applyLanguage("system", ["de-DE"]);
+    expect(m(unread)).toBe(
+      "Die Regeln der Browsererweiterungen dieser Umgebung konnten nicht gelesen werden. Bis dahin öffnet sich keine Adresse.",
+    );
   });
 
   it("switches to a non-English catalog and resolves both plain and templated messages", async () => {

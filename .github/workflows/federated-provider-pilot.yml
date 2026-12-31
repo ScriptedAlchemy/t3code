@@ -185,9 +185,19 @@ on:
       - apps/web/test/browserActions.ts
       - apps/web/test/fakeEnvironment.ts
       - apps/web/test/render.tsx
+      # Every apps/web/test browser test runs only in this workflow, through test/*.rstack.config.ts.
+      - apps/web/test/*.browser.test.*
+      # rstack.browser.ts loads these into every federation project.
+      - apps/web/test/browserSetup.ts
+      - apps/web/test/browserCommands.ts
+      - apps/web/test/browserWorkerFixture.ts
+      - apps/web/test/realTab*
+      - apps/web/plugin-runtime.html
+      - apps/web/src/pluginRuntime/**
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/rstack.config.ts
+      - packages/client-runtime/src/pluginRuntime/**
       - packages/client-runtime/src/operations/commands*
       - packages/client-runtime/src/providerClients*
       - packages/client-runtime/src/providerPlugins*

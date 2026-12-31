@@ -7,6 +7,7 @@ import {
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
 
 import {
   createPreviewExtensionActions,
@@ -52,6 +53,18 @@ export function previewAddress(
     return { status: "invalid" };
   }
   return navigation.denies(url) ? { status: "blocked", url } : { status: "open", url };
+}
+
+/**
+ * Why a mobile browser refused an address. Until the environment's rules are read, or when they
+ * cannot be, every address is refused, and blaming an extension would send the user the wrong way.
+ */
+export function blockedAddressDetail(navigation: Pick<BrowserOriginPolicy, "unavailable">) {
+  return navigation.unavailable
+    ? msg(
+        "This environment's browser extension rules could not be read, so no address opens until they are.",
+      )
+    : msg("A browser extension blocked this address");
 }
 
 /** The rules a device's own webview enforces before every load, link, redirect and frame. */

@@ -363,6 +363,7 @@
     "./pluginCatalog/screenRequest": "./src/pluginCatalog/screenRequest.ts",
     "./pluginCatalog/screens": "./src/pluginCatalog/screens.ts",
     "./pluginCatalog/startup": "./src/pluginCatalog/startup.ts",
+    "./pluginCatalog/startupQuestion": "./src/pluginCatalog/startupQuestion.ts",
     "./pluginRuntime/protocol": "./src/pluginRuntime/protocol.ts",
     "./pluginRuntime/browser": "./src/pluginRuntime/browser.ts",
     "./pluginRuntime/search": "./src/pluginRuntime/search.ts",

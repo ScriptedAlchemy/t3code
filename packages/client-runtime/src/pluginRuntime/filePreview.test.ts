@@ -67,6 +67,10 @@ describe("file preview composition", () => {
         ],
       },
     });
+    const key = (initialLine: number | null) =>
+      (compose({ initialLine }) as Extract<typeof composed, { status: "composed" }>).key;
+    expect(key(7)).not.toBe(key(3));
+    expect(key(3)).toBe(key(3));
   });
 
   it.each([
@@ -162,6 +166,7 @@ describe("file preview composition", () => {
         [3, 2],
         [0, 1],
         [1, 5],
+        [3, 4],
       ]),
     ).toEqual([
       { startLine: 2, endLine: 3 },

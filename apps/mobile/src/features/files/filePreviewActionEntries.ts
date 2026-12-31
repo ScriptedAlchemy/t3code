@@ -2,11 +2,16 @@ import {
   isPluginRuntimeKind,
   type PluginRuntimeContribution,
 } from "@t3tools/client-runtime/pluginRuntime/contributions";
+import { composesFilePreviewActions } from "@t3tools/client-runtime/pluginRuntime/filePreviewActions";
 
 import { PLUGIN_RUNTIME_ROUTES } from "../plugins/runtimeRoutes";
 
 type Routes = typeof PLUGIN_RUNTIME_ROUTES;
-type FileKind = "view.contribution:file.preview.actions" | "view.contribution:file.preview";
+type FileKind =
+  | "view.contribution:file.preview.actions"
+  | "view.contribution:file.preview"
+  /** The file's actions, composed with the views that wrap or replace them. */
+  | "view.decorator:file.preview.actions";
 
 /** One file contribution and the route its hosted kind opens, with that route's own params. */
 export type FilePreviewActionEntry = {
@@ -18,6 +23,8 @@ export type FilePreviewActionEntry = {
     readonly params: ReactNavigation.RootParamList[Routes[K]];
   };
 }[FileKind];
+
+const COMPOSED_ID = "file.preview.actions";
 
 /**
  * The file contributions a saved workspace file offers, each opening the route that places its
@@ -32,19 +39,20 @@ export function filePreviewActionEntries(input: {
   readonly relativePath: string;
   readonly line: number | null;
   readonly titleOf: (pluginId: string) => string | undefined;
+  /** The one entry's title when views wrap or replace the actions, which then open together. */
+  readonly composedTitle: string;
 }): ReadonlyArray<FilePreviewActionEntry> {
   const { environmentId, projectId, threadId, cwd } = input;
   const line = input.line === null ? {} : { line: String(input.line) };
-  return input.contributions.flatMap((action): FilePreviewActionEntry[] => {
-    const title = input.titleOf(action.pluginId) ?? action.pluginId;
-    const { pluginId, releaseId } = action;
-    if (isPluginRuntimeKind(action, "view.contribution:file.preview.actions"))
-      return [
+  // As web's strip: views that wrap or replace the actions take every action with them.
+  const composed = composesFilePreviewActions(input.contributions);
+  const composedEntry: FilePreviewActionEntry[] = composed
+    ? [
         {
-          id: action.id,
-          title,
-          kind: "view.contribution:file.preview.actions",
-          route: PLUGIN_RUNTIME_ROUTES["view.contribution:file.preview.actions"],
+          id: COMPOSED_ID,
+          title: input.composedTitle,
+          kind: "view.decorator:file.preview.actions",
+          route: PLUGIN_RUNTIME_ROUTES["view.decorator:file.preview.actions"],
           params: {
             environmentId,
             projectId,
@@ -53,35 +61,61 @@ export function filePreviewActionEntries(input: {
             path: input.relativePath,
             ...line,
             view: "file.preview.actions",
-            contributionId: action.id,
-            pluginId,
-            releaseId,
-            title,
+            composed: "1",
+            title: input.composedTitle,
           },
         },
-      ];
-    if (isPluginRuntimeKind(action, "view.contribution:file.preview"))
-      return [
-        {
-          id: action.id,
-          title,
-          kind: "view.contribution:file.preview",
-          route: PLUGIN_RUNTIME_ROUTES["view.contribution:file.preview"],
-          params: {
-            environmentId,
-            projectId,
-            threadId,
-            cwd,
-            path: input.relativePath,
-            ...line,
-            view: "file.preview",
-            contributionId: action.id,
-            pluginId,
-            releaseId,
+      ]
+    : [];
+  return composedEntry.concat(
+    input.contributions.flatMap((action): FilePreviewActionEntry[] => {
+      const title = input.titleOf(action.pluginId) ?? action.pluginId;
+      const { pluginId, releaseId } = action;
+      if (!composed && isPluginRuntimeKind(action, "view.contribution:file.preview.actions"))
+        return [
+          {
+            id: action.id,
             title,
+            kind: "view.contribution:file.preview.actions",
+            route: PLUGIN_RUNTIME_ROUTES["view.contribution:file.preview.actions"],
+            params: {
+              environmentId,
+              projectId,
+              threadId,
+              cwd,
+              path: input.relativePath,
+              ...line,
+              view: "file.preview.actions",
+              contributionId: action.id,
+              pluginId,
+              releaseId,
+              title,
+            },
           },
-        },
-      ];
-    return [];
-  });
+        ];
+      if (isPluginRuntimeKind(action, "view.contribution:file.preview"))
+        return [
+          {
+            id: action.id,
+            title,
+            kind: "view.contribution:file.preview",
+            route: PLUGIN_RUNTIME_ROUTES["view.contribution:file.preview"],
+            params: {
+              environmentId,
+              projectId,
+              threadId,
+              cwd,
+              path: input.relativePath,
+              ...line,
+              view: "file.preview",
+              contributionId: action.id,
+              pluginId,
+              releaseId,
+              title,
+            },
+          },
+        ];
+      return [];
+    }),
+  );
 }

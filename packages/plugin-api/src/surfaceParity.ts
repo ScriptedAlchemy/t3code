@@ -123,6 +123,10 @@ const EMBEDDED_VIEWS: ReadonlySet<string> = new Set([
   // file it read.
   "view.contribution:file.preview.actions",
   "view.contribution:file.preview",
+  // A file's actions that a plugin decorates or replaces open together in the runtime, composed
+  // as web's actions strip.
+  "view.decorator:file.preview.actions",
+  "view.replacement:file.preview.actions",
   // A file that a plugin decorates or replaces opens in the runtime, over web's source viewer.
   "view.decorator:file.preview",
   "view.replacement:file.preview",
@@ -156,8 +160,8 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   "browser.toolbar": embedded,
   "browser.menu": embedded,
   "browser.panel": embedded,
-  // Streamed tabs are denied by the server, but a mobile client's own webviews (local previews)
-  // still follow links to any origin until each app gates navigation natively.
+  // The server denies these origins in streamed tabs, and both mobile clients' own webviews (local
+  // previews) refuse them natively. Mobile stays unclaimed until those native policies are tested.
   "browser.navigation.deny": webOnly,
   ...(Object.fromEntries(
     VIEW_KINDS.flatMap((kind) =>

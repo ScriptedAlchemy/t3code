@@ -238,14 +238,17 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly line?: number;
   };
   /** A plugin's actions for a saved workspace file, such as TraceDecay's callers and tests. */
-  FilePreviewActions: DetailRoutes["ThreadFile"] & {
-    /** The file surface the contribution belongs to: the preview or its actions. */
-    readonly view: FileViewSurface;
-    readonly contributionId: string;
-    readonly pluginId: string;
-    readonly releaseId: string;
-    readonly contributionTitle: string;
-  };
+  FilePreviewActions: DetailRoutes["ThreadFile"] & { readonly contributionTitle: string } & (
+      | {
+          /** The file surface the contribution belongs to: the preview or its actions. */
+          readonly view: FileViewSurface;
+          readonly contributionId: string;
+          readonly pluginId: string;
+          readonly releaseId: string;
+        }
+      /** Every action, inside the views that wrap or replace them, as web's actions strip. */
+      | { readonly view: "file.preview.actions"; readonly composed: true }
+    );
   /** A file attached to one of the thread's messages. */
   ThreadAttachment: {
     readonly environmentId: EnvironmentId;

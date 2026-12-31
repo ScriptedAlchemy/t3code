@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  filePreviewActionsComposedScreen,
   filePreviewActionsHandlers,
   filePreviewActionsScreen,
 } from "@t3tools/client-runtime/pluginRuntime/filePreviewActions";
@@ -21,11 +22,15 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { PluginRuntimeView } from "../plugins/PluginRuntimeView.tsx";
+import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
 import { filePreviewActionsRead } from "./filePreviewActionsRead.ts";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 
 const IDLE_FILE_ATOM = Atom.make(AsyncResult.initial());
-/** A plugin's actions for a saved file, such as TraceDecay's callers and tests, over this file. */
+/**
+ * A plugin's actions for a saved file, such as TraceDecay's callers and tests, over this file; or
+ * every plugin's, composed with the views that wrap or replace them.
+ */
 export function FilePreviewActionsScreen() {
   const m = useMessages();
   const theme = useTheme();
@@ -52,24 +57,38 @@ export function FilePreviewActionsScreen() {
     // oxlint-disable-next-line react/set-state-in-effect -- marks which read is the screen's own, so an earlier answer never mounts
     setRequested(fileAtom);
   }, [fileAtom]);
-  const state = filePreviewActionsScreen({
-    view: params.view,
-    config,
-    scope:
-      projectId === null
-        ? null
-        : { environmentId, projectId: String(projectId), threadId: params.threadId },
-    contribution: {
-      id: params.contributionId,
-      pluginId: params.pluginId,
-      releaseId: params.releaseId,
-    },
-    read: filePreviewActionsRead(fileResult, requested === fileAtom, (cause) =>
-      formatQueryError(cause, m),
-    ),
-    initialLine: params.line ?? null,
-    session,
-  });
+  const contributions = usePluginRuntimeContributions(environmentId, "view");
+  const scope =
+    projectId === null
+      ? null
+      : { environmentId, projectId: String(projectId), threadId: params.threadId };
+  const read = filePreviewActionsRead(fileResult, requested === fileAtom, (cause) =>
+    formatQueryError(cause, m),
+  );
+  const initialLine = params.line ?? null;
+  const state =
+    "composed" in params
+      ? filePreviewActionsComposedScreen({
+          config,
+          scope,
+          contributions,
+          read,
+          initialLine,
+          session,
+        })
+      : filePreviewActionsScreen({
+          view: params.view,
+          config,
+          scope,
+          contribution: {
+            id: params.contributionId,
+            pluginId: params.pluginId,
+            releaseId: params.releaseId,
+          },
+          read,
+          initialLine,
+          session,
+        });
   const feature = state.status === "mounted" ? (state.mount.feature ?? null) : null;
   const title = params.contributionTitle;
 

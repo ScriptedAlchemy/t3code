@@ -589,18 +589,39 @@ describe("embedded plugin runtime across versions", () => {
     t.host.detach();
     rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 3);
     expect(t.states).toEqual([loading, { status: "mounted" }]);
-    // A settled load ignores a late start; only a load the host waits for is bounded.
-    const again = t.load();
-    again.post({ _tag: "ready" });
-    again.post({ _tag: "mounted" });
-    t.host.loadStarted();
-    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2);
-    expect(t.states.at(-1)).toEqual({ status: "mounted" });
     // A reconnected load that never mounts is still bounded.
     t.host.detach();
     t.load();
     rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
     expect(t.states.at(-1)).toEqual(incompatible);
+    t.host.dispose();
+  });
+
+  it("treats a web view load that starts after the page mounted as a new page", async () => {
+    const t = harness();
+    const first = t.load();
+    first.post({ _tag: "ready" });
+    first.post({ _tag: "mounted" });
+    void first.request("feature.read", { operation, input: "first page" });
+    // A new document starts, as after a changed address or a reattached Nitro view.
+    const second = t.load();
+    expect(t.reads[0]!.signal.aborted).toBe(true);
+    t.reads[0]!.settle({ ok: true, value: "first page" });
+    await flush();
+    expect(t.sent.filter((message) => message._tag === "response")).toEqual([]);
+    // Bounded from its start: a new page that never mounts fails, one that mounts stays.
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    expect(t.states.at(-1)).toEqual(incompatible);
+    t.host.detach();
+    const third = t.load();
+    third.post({ _tag: "ready" });
+    third.post({ _tag: "mounted" });
+    const fresh = third.request("feature.read", { operation, input: "third page" });
+    t.reads[1]!.settle({ ok: true, value: "third page" });
+    expect(await fresh).toEqual({ ok: true, value: "third page" });
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2);
+    expect(t.states.at(-1)).toEqual({ status: "mounted" });
+    void second;
     t.host.dispose();
   });
 

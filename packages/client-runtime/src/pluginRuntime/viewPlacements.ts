@@ -10,8 +10,9 @@ type ViewKind = "view.contribution" | "view.decorator" | "view.replacement";
 export const MOBILE_VIEW_PLACEMENTS = {
   // A strip beside the native list, which applies the views' arrangement to its own rows.
   "thread.linked-items": ["view.contribution", "view.decorator", "view.replacement"],
-  // Listed under the file and opened one at a time over the text the client read.
-  "file.preview.actions": ["view.contribution"],
+  // Listed under the file and opened one at a time over the text the client read. When a decorator
+  // or replacement wraps them, the client lists one entry that opens them composed, as web's strip.
+  "file.preview.actions": ["view.contribution", "view.decorator", "view.replacement"],
   // Contributions are listed under the file and opened one at a time, as file actions are. A file
   // a decorator or replacement wraps opens in the runtime page over web's own source viewer, which
   // is the composed preview's only scroller; otherwise the native preview stays.

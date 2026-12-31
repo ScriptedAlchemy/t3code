@@ -3,6 +3,8 @@ import { featureContributionGeneration } from "@t3tools/client-runtime/pluginRun
 import {
   createDraftsPageDriver,
   draftHistoryReleases,
+  ownRewindCopy,
+  type RewindCopyRef,
 } from "@t3tools/client-runtime/pluginRuntime/composerDrafts";
 import type {
   DraftsResult,
@@ -25,11 +27,9 @@ import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions.ts";
 import type { APP_ROOT } from "./runtimeRoutes.ts";
 
 /** One of the environment's rewind copies, as the app has it now; a page reaches no other. */
-const ownCopy = async (environmentId: string, commandId: string) => {
+const ownCopy = async (environmentId: string, named: RewindCopyRef) => {
   await rewindCopies.refresh();
-  return rewindCopies
-    .snapshot()
-    .copies.find((copy) => copy.commandId === commandId && copy.environmentId === environmentId);
+  return ownRewindCopy(rewindCopies.snapshot().copies, environmentId, named);
 };
 
 /**
@@ -38,13 +38,13 @@ const ownCopy = async (environmentId: string, commandId: string) => {
  */
 const draftsHandlers = (environmentId: string) => ({
   "drafts.askDelivery": async ({ id }: { readonly id: string }) => !outboxHolds(environmentId, id),
-  "drafts.rewindPutBack": async ({ commandId }: { readonly commandId: string }) => {
-    const copy = await ownCopy(environmentId, commandId);
+  "drafts.rewindPutBack": async (named: RewindCopyRef) => {
+    const copy = await ownCopy(environmentId, named);
     return copy === undefined ? null : putBackRewindCopy(copy);
   },
-  "drafts.rewindDiscard": async ({ commandId }: { readonly commandId: string }) => {
-    if ((await ownCopy(environmentId, commandId)) !== undefined)
-      await rewindCopies.remove(commandId);
+  "drafts.rewindDiscard": async (named: RewindCopyRef) => {
+    const copy = await ownCopy(environmentId, named);
+    if (copy !== undefined) await rewindCopies.remove(copy.commandId);
     return null;
   },
 });

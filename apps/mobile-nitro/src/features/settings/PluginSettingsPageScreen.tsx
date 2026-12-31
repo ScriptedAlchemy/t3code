@@ -69,6 +69,7 @@ export function PluginSettingsPageView(props: {
     ...bridge.handlers,
     ...settingsPageHandlers({
       mount,
+      isShown: () => navigation.isFocused(),
       permitted: () =>
         appAtomRegistry.get(serverEnvironment.updateSettings.permissionAtom(environmentId)),
       persist: async (patch, signal) => {

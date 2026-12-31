@@ -92,6 +92,7 @@ export function PluginPageScreen() {
             ...bridge.handlers,
             ...navigationPageHandlers({
               mount,
+              isShown: () => navigation.isFocused(),
               open: (next) => {
                 // Only a page this environment serves is pushed.
                 if (!isPage(`${next.pluginId}/${next.pageId}`)) return false;

@@ -92,16 +92,19 @@ export function ThreadPullRequestsSheet(
           ) : null
         }
         ListEmptyComponent={
-          <Text className="pt-6 text-center text-sm text-foreground-muted">
-            {gt`${select(
-              { term },
-              {
-                mr: "No linked merge requests.",
-                cr: "No linked change requests.",
-                other: "No linked pull requests.",
-              },
-            )}`}
-          </Text>
+          // When a plugin filters out every row, its strip says so; the thread still has links.
+          linked.length > 0 ? null : (
+            <Text className="pt-6 text-center text-sm text-foreground-muted">
+              {gt`${select(
+                { term },
+                {
+                  mr: "No linked merge requests.",
+                  cr: "No linked change requests.",
+                  other: "No linked pull requests.",
+                },
+              )}`}
+            </Text>
+          )
         }
       />
     </View>

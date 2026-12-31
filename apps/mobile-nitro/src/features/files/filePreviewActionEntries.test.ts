@@ -39,6 +39,7 @@ const entries = (...declared: ReadonlyArray<Record<string, unknown>>) =>
     path: "src/a.ts",
     line: 4,
     titleOf: (pluginId) => (pluginId === "tracedecay/workspace" ? "TraceDecay" : undefined),
+    composedTitle: "File actions",
   });
 
 describe("file preview action entries", () => {
@@ -103,10 +104,44 @@ describe("file preview action entries", () => {
   it("offers no entry for a view the runtime does not host as a file contribution", () => {
     expect(
       entries(
-        { localId: "wrap", kind: "view.decorator", surface: "file.preview.actions", order: 0 },
+        // A view wrapping the file preview composes the preview itself, never an entry.
+        { localId: "wrap", kind: "view.decorator", surface: "file.preview", order: 0 },
         { localId: "strip", kind: "view.contribution", surface: "thread.linked-items", order: 1 },
         { localId: "page", kind: "navigation.page", title: "Page", order: 2 },
       ),
     ).toEqual([]);
+  });
+
+  it("opens every action as one composed entry while a view wraps or replaces them", () => {
+    for (const kind of ["view.decorator", "view.replacement"])
+      expect(
+        entries(
+          {
+            localId: "relationships",
+            kind: "view.contribution",
+            surface: "file.preview.actions",
+            order: 0,
+          },
+          { localId: "frame", kind, surface: "file.preview.actions", order: 1 },
+          { localId: "lens", kind: "view.contribution", surface: "file.preview", order: 2 },
+        ).map(({ id, kind, route, params }) => ({ id, kind, route, params })),
+      ).toEqual([
+        {
+          id: "file-action:file.preview.actions",
+          kind: "view.decorator:file.preview.actions",
+          route: PLUGIN_RUNTIME_ROUTES["view.decorator:file.preview.actions"],
+          params: {
+            environmentId: "env-1",
+            threadId: "thread-1",
+            path: "src/a.ts",
+            line: 4,
+            view: "file.preview.actions",
+            composed: true,
+            contributionTitle: "File actions",
+          },
+        },
+        // A preview contribution still opens on its own; the action is inside the composed page.
+        expect.objectContaining({ id: "file-action:tracedecay/workspace/lens" }),
+      ]);
   });
 });

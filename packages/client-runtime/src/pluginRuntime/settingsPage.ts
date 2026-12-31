@@ -101,6 +101,11 @@ export interface SettingsPageHost {
   ) => Promise<SavedSettings | null>;
   /** Opens another page of the plugin over this one; false when the client does not serve it. */
   readonly open: (pageId: string) => boolean | Promise<boolean>;
+  /**
+   * Whether this page is the screen shown. A page still answering while Back removes it, or while
+   * a screen it opened covers it, must not push another: Back would seem to go forward.
+   */
+  readonly isShown?: () => boolean;
 }
 
 /**
@@ -132,6 +137,6 @@ export function settingsPageHandlers(host: SettingsPageHost): PluginRuntimeHandl
     "settings.set": ({ fieldId, value }, signal) => write(fieldId, value, signal),
     "settings.reset": ({ fieldId }, signal) => write(fieldId, null, signal),
     "page.open": async ({ pageId }, signal) =>
-      !signal.aborted && (await host.open(pageId)) === true,
+      !signal.aborted && host.isShown?.() !== false && (await host.open(pageId)) === true,
   };
 }

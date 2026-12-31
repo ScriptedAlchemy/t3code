@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  filePreviewActionsComposedScreen,
   filePreviewActionsHandlers,
   filePreviewActionsScreen,
 } from "@t3tools/client-runtime/pluginRuntime/filePreviewActions";
@@ -19,6 +20,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { PluginRuntimeView } from "../plugins/PluginRuntimeView";
+import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions";
 import { filePreviewActionsRead } from "./filePreviewActionsRead";
 
 type Params = {
@@ -28,14 +30,22 @@ type Params = {
   readonly cwd: string;
   readonly path: string;
   readonly line?: string;
-  readonly view: FileViewSurface;
-  readonly contributionId: string;
-  readonly pluginId: string;
-  readonly releaseId: string;
   readonly title: string;
-};
+} & (
+  | {
+      readonly view: FileViewSurface;
+      readonly contributionId: string;
+      readonly pluginId: string;
+      readonly releaseId: string;
+    }
+  /** Every action, inside the views that wrap or replace them, as web's actions strip. */
+  | { readonly view: "file.preview.actions"; readonly composed: "1" }
+);
 
-/** A plugin's actions for a saved file, such as TraceDecay's callers and tests, over this file. */
+/**
+ * A plugin's actions for a saved file, such as TraceDecay's callers and tests, over this file; or
+ * every plugin's, composed with the views that wrap or replace them.
+ */
 export function FilePreviewActionsRouteScreen({ route }: StaticScreenProps<Params>) {
   const { params } = route;
   const gt = useGT();
@@ -61,23 +71,36 @@ export function FilePreviewActionsRouteScreen({ route }: StaticScreenProps<Param
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/set-state-in-effect -- reads the file again when the actions open and marks that read as the screen's own, so an earlier answer never mounts
   useEffect(() => reread(), []);
   const read = filePreviewActionsRead(fileQuery, requested);
-  const state = filePreviewActionsScreen({
-    view: params.view,
-    config,
-    scope: {
-      environmentId: params.environmentId,
-      projectId: params.projectId,
-      threadId: params.threadId,
-    },
-    contribution: {
-      id: params.contributionId,
-      pluginId: params.pluginId,
-      releaseId: params.releaseId,
-    },
-    read,
-    initialLine: params.line === undefined ? null : Number.parseInt(params.line, 10),
-    session,
-  });
+  const contributions = usePluginRuntimeContributions(environmentId, "view");
+  const scope = {
+    environmentId: params.environmentId,
+    projectId: params.projectId,
+    threadId: params.threadId,
+  };
+  const initialLine = params.line === undefined ? null : Number.parseInt(params.line, 10);
+  const state =
+    "composed" in params
+      ? filePreviewActionsComposedScreen({
+          config,
+          scope,
+          contributions,
+          read,
+          initialLine,
+          session,
+        })
+      : filePreviewActionsScreen({
+          view: params.view,
+          config,
+          scope,
+          contribution: {
+            id: params.contributionId,
+            pluginId: params.pluginId,
+            releaseId: params.releaseId,
+          },
+          read,
+          initialLine,
+          session,
+        });
   const feature = state.status === "mounted" ? (state.mount.feature ?? null) : null;
 
   const notice =

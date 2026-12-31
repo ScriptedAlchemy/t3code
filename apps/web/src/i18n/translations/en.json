@@ -746,6 +746,8 @@
   "4f2e365adce4d421": [["calls"], " of ", ["limit"], " calls today, ", ["tokens"], " tokens. Stopped until midnight."],
   "3df8676828a75095": [["calls"], " of ", ["limit"], " calls today"],
   "4e0ca1147e8feddc": [["calls"], " of ", ["limit"], " calls today, ", ["tokens"], " tokens"],
+  "8f4d1c1d7a4aa6b4": "This environment's browser extension rules could not be read, so no address opens until they are.",
+  "844629d372502c4d": "A browser extension blocked this address",
   "65a50986c7272583": "Read-only",
   "9de35f14a75f98a8": "You have control",
   "643c9b87c32198a6": "Agent has control",

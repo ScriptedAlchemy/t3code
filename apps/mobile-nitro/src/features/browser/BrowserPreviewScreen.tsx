@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { previewAddress } from "@t3tools/client-runtime/pluginRuntime/browser";
+import {
+  blockedAddressDetail,
+  previewAddress,
+} from "@t3tools/client-runtime/pluginRuntime/browser";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -124,7 +127,7 @@ export function BrowserPreviewScreen(props?: {
             alert(
               resolveNow(msg("Could not open this address")),
               address.status === "blocked"
-                ? resolveNow(msg("A browser extension blocked this address"))
+                ? resolveNow(blockedAddressDetail(extensions.navigation))
                 : resolveNow(msg("Enter an http or https URL.")),
             );
         },

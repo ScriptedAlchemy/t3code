@@ -28,6 +28,9 @@ export const PLUGIN_RUNTIME_PLACEMENTS = {
   "view.replacement:thread.details": ["ThreadDetails", "DraftThreadDetails"],
   // A file's actions open one contribution at a time over the file it read.
   "view.contribution:file.preview.actions": ["FilePreviewActions"],
+  // Views that wrap or replace a file's actions open them together there, composed as on web.
+  "view.decorator:file.preview.actions": ["FilePreviewActions"],
+  "view.replacement:file.preview.actions": ["FilePreviewActions"],
   // File preview contributions open the same way, over the same read.
   "view.contribution:file.preview": ["FilePreviewActions"],
   // A file a plugin decorates or replaces opens over web's source viewer on the file screen.

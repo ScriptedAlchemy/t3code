@@ -5,6 +5,7 @@ import { serveSidebarCollection } from "@t3tools/client-runtime/pluginRuntime/si
 import {
   type BrowserMount,
   type BrowserViewData,
+  type FilePreviewActionsComposedMount,
   type FilePreviewActionsMount,
   type FilePreviewMount,
   type CommandMount,
@@ -213,6 +214,38 @@ export function PluginRuntimeSurface(props: {
         <Boundary bridge={props.bridge}>
           <Mounted bridge={props.bridge}>
             <FilePreviewRuntime
+              bridge={props.bridge}
+              mount={mount}
+              registry={props.registry}
+              locale={props.locale}
+              allowView={allowed}
+            />
+          </Mounted>
+        </Boundary>
+      );
+    }
+    case "file.preview.actions": {
+      // A file's actions with the views that wrap or replace them, as web's actions strip draws
+      // them: exactly the listed views, while one of them still wraps or replaces the actions.
+      const listed = new Set(
+        mount.views.map((view) => `${view.contributionId}@${view.pluginId}@${view.releaseId}`),
+      );
+      const allowed = (view: { id: string; pluginId: string; releaseId: string }) =>
+        listed.has(`${view.id}@${view.pluginId}@${view.releaseId}`);
+      if (
+        !snapshot.views.some(
+          (view) =>
+            view.surface === "file.preview.actions" &&
+            (view.kind === "view.decorator" ||
+              (view.kind === "view.replacement" && view.selected)) &&
+            allowed(view),
+        )
+      )
+        return <Unavailable bridge={props.bridge} />;
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <FilePreviewActionsComposed
               bridge={props.bridge}
               mount={mount}
               registry={props.registry}
@@ -502,6 +535,37 @@ function FilePreviewRuntime(props: {
 }
 
 /**
+ * A saved file's actions inside the views that decorate or replace them. Web draws no built-in
+ * actions, so they wrap nothing and the listed contributions render inline, as in its strip.
+ */
+function FilePreviewActionsComposed(props: {
+  readonly bridge: Bridge;
+  readonly mount: FilePreviewActionsComposedMount;
+  readonly registry: ComposerUiRegistry;
+  readonly locale: string;
+  readonly allowView: (view: { id: string; pluginId: string; releaseId: string }) => boolean;
+}) {
+  const { bridge, mount } = props;
+  const [client] = useState(() =>
+    mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
+  );
+  return (
+    <div className="p-3">
+      <FeatureClientProvider client={client}>
+        <UiViewSurface
+          registry={props.registry}
+          surface="file.preview.actions"
+          scope={mount.scope}
+          data={mount.data}
+          locale={props.locale}
+          allowView={props.allowView}
+        />
+      </FeatureClientProvider>
+    </div>
+  );
+}
+
+/**
  * One plugin's view of a saved file, over the text the host read: its actions, or its
  * contribution to the file preview. A changed file remounts.
  */
@@ -584,12 +648,12 @@ function DraftsRuntime(props: {
       {
         askDelivery: async (id) => (await bridge.request("drafts.askDelivery", { id })) === true,
         settle: (id, arrived) => bridge.post({ _tag: "draftsSettle", id, arrived }),
-        rewindPutBack: async (commandId) => {
-          const error = await bridge.request("drafts.rewindPutBack", { commandId });
+        rewindPutBack: async (copy) => {
+          const error = await bridge.request("drafts.rewindPutBack", copy);
           return typeof error === "string" ? error : null;
         },
-        rewindDiscard: async (commandId) => {
-          await bridge.request("drafts.rewindDiscard", { commandId });
+        rewindDiscard: async (copy) => {
+          await bridge.request("drafts.rewindDiscard", copy);
         },
       },
     );

@@ -751,6 +751,8 @@
   "4f2e365adce4d421": [["calls"], " von ", ["limit"], " Aufrufen heute, ", ["tokens"], " Tokens. Angehalten bis Mitternacht."],
   "3df8676828a75095": [["calls"], " von ", ["limit"], " Aufrufen heute"],
   "4e0ca1147e8feddc": [["calls"], " von ", ["limit"], " Aufrufen heute, ", ["tokens"], " Tokens"],
+  "8f4d1c1d7a4aa6b4": "Die Regeln der Browsererweiterungen dieser Umgebung konnten nicht gelesen werden. Bis dahin öffnet sich keine Adresse.",
+  "844629d372502c4d": "Eine Browsererweiterung hat diese Adresse blockiert",
   "65a50986c7272583": "Schreibgeschützt",
   "9de35f14a75f98a8": "Du hast die Steuerung",
   "643c9b87c32198a6": "Der Agent hat die Steuerung",

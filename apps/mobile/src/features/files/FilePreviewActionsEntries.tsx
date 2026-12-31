@@ -35,6 +35,7 @@ export function FilePreviewActionsEntries(props: {
     line: props.line,
     titleOf: (pluginId) =>
       config?.featurePlugins?.find((plugin) => plugin.pluginId === pluginId)?.title,
+    composedTitle: gt`File actions`,
   });
   if (actions.length === 0) return null;
   return (

@@ -744,6 +744,8 @@
   "4f2e365adce4d421": [["calls"], " appels sur ", ["limit"], " aujourd’hui, ", ["tokens"], " tokens. Arrêté jusqu’à minuit."],
   "3df8676828a75095": [["calls"], " appels sur ", ["limit"], " aujourd’hui"],
   "4e0ca1147e8feddc": [["calls"], " appels sur ", ["limit"], " aujourd’hui, ", ["tokens"], " tokens"],
+  "8f4d1c1d7a4aa6b4": "Les règles des extensions de navigateur de cet environnement n’ont pas pu être lues : aucune adresse ne s’ouvrira tant qu’elles ne le seront pas.",
+  "844629d372502c4d": "Une extension du navigateur a bloqué cette adresse",
   "65a50986c7272583": "Lecture seule",
   "9de35f14a75f98a8": "Vous avez le contrôle",
   "643c9b87c32198a6": "L’agent a le contrôle",

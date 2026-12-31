@@ -152,4 +152,58 @@ describe("Nitro plugin runtime web view events", () => {
     expect(states.at(-1)).toEqual({ status: "failed", reason: "incompatible" });
     host.dispose();
   });
+
+  it("treats a web view attached after the page mounted as a new page, so the earlier page's late answer never reaches it", async () => {
+    const t = setup();
+    const first = t.view();
+    t.post({ _tag: "ready" });
+    t.post({ _tag: "mounted" });
+    t.post({ _tag: "request", id: 0, method: "feature.read", params: { operation, input: 1 } });
+    // A new web view attaches, as when Nitro replaces it: its document is a new page.
+    const second = t.view();
+    expect(t.reads[0]!.signal.aborted).toBe(true);
+    t.reads[0]!.settle({ ok: true, value: "earlier page" });
+    await flush();
+    t.post({ _tag: "ready" });
+    t.post({ _tag: "request", id: 0, method: "feature.read", params: { operation, input: 2 } });
+    t.reads[1]!.settle({ ok: true, value: "new page" });
+    await flush();
+    expect(second.delivered.filter(({ _tag }) => _tag === "response")).toEqual([
+      { _tag: "response", id: 0, result: { ok: true, value: "new page" } },
+    ]);
+    void first;
+  });
+
+  it("mounts the page that loads after the rows changed with the current rows", () => {
+    const events = pluginRuntimeWebViewEvents({ setState: () => {} });
+    const rows = (...titles: string[]) => ({
+      items: titles.map((title) => ({ id: title, title, kind: "issue" as const })),
+    });
+    const host = createPluginRuntimeHost({
+      mount: {
+        surface: "view",
+        view: "thread.linked-items",
+        scope: { environmentId: "env", projectId: "p", threadId: "t" },
+        data: rows("a"),
+        admitted: [],
+      },
+      theme: "dark",
+      locale: "en",
+      handlers: () => ({}),
+      send: (message) => events.deliver(pluginRuntimeDelivery(message)),
+      onState: () => {},
+    });
+    events.setHost(host);
+    // Rows change before any web view has the page.
+    host.update(rows("a", "b"));
+    const delivered: PluginRuntimeInbound[] = [];
+    events.onAttach(
+      () => {},
+      (script) =>
+        void delivered.push(JSON.parse(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!))),
+    );
+    events.onMessage(JSON.stringify({ _tag: "ready" }));
+    expect(delivered[0]).toMatchObject({ _tag: "mount", mount: { data: rows("a", "b") } });
+    host.dispose();
+  });
 });

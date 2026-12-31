@@ -2600,6 +2600,42 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        " && plugin.startup.canRetry;",
+        ";",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["pluginNeedsRestart", "clientSends", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginCatalog/startup.ts",
+        "canRetry: plugin.startup.canRetry",
+        "canRetry: true",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["pluginNeedsRestart", "clientSends", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginCatalog/startup.ts",
+        "canRetry: input.canRetry",
+        "canRetry: true",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["accessRevoked", "clientSends", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
         "  if (gate.asking || gate.declined.has(promptKey(action))) return false;",
         "  if (gate.declined.has(promptKey(action))) return false;",
       ],

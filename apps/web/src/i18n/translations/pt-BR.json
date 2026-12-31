@@ -751,6 +751,8 @@
   "4f2e365adce4d421": [["calls"], " de ", ["limit"], " chamadas hoje, ", ["tokens"], " tokens. Parado até a meia-noite."],
   "3df8676828a75095": [["calls"], " de ", ["limit"], " chamadas hoje"],
   "4e0ca1147e8feddc": [["calls"], " de ", ["limit"], " chamadas hoje, ", ["tokens"], " tokens"],
+  "8f4d1c1d7a4aa6b4": "Não foi possível ler as regras das extensões do navegador deste ambiente, então nenhum endereço abre até que sejam lidas.",
+  "844629d372502c4d": "Uma extensão do navegador bloqueou este endereço",
   "65a50986c7272583": "Somente leitura",
   "9de35f14a75f98a8": "Você tem o controle",
   "643c9b87c32198a6": "O agente tem o controle",

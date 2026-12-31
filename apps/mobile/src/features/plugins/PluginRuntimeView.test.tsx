@@ -279,6 +279,35 @@ it("sends a mounted view only rows that changed", async () => {
   expect(delivered()).toEqual([{ _tag: "update", data: view(["a", "b"]) }]);
 });
 
+it("stops arranging the native rows once the strip is removed, as when its last row is unlinked", async () => {
+  const { root } = setup();
+  const arrangements: unknown[] = [];
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={{
+          surface: "view",
+          view: "thread.linked-items",
+          scope: { environmentId: "env", projectId: "p", threadId: "t" },
+          data: { items: [{ id: "a", title: "a", kind: "issue" }] },
+          admitted: [],
+        }}
+        handlers={handlers([])}
+        label="Linked items"
+        fitContent
+        onArrangement={(arrangement) => arrangements.push(arrangement)}
+      />,
+    ),
+  );
+  await post({ _tag: "ready" });
+  const hideA = { hiddenIds: ["a"], revision: "query" };
+  await post({ _tag: "arrangement", arrangement: hideA });
+  expect(arrangements).toEqual([hideA]);
+  act(() => root.render(<></>));
+  expect(arrangements).toEqual([hideA, null]);
+});
+
 it("reloads a page iOS ended, and drops a lost Android strip so the native rows show", async () => {
   const { root, container } = setup();
   const arrangements: unknown[] = [];
@@ -554,4 +583,68 @@ it("reloads the page after the environment comes back from a disconnect longer t
   act(() => native.props!.onLoadStart());
   await post({ _tag: "ready" });
   expect(delivered().map(({ _tag }) => _tag)).toEqual(["mount"]);
+});
+
+it("mounts a page that loads after the rows changed with the current rows", async () => {
+  const { root } = setup();
+  const view = (titles: string[]): LinkedItemsViewData => ({
+    items: titles.map((title) => ({ id: title, title, kind: "issue" as const })),
+  });
+  const render = (data: LinkedItemsViewData) =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={{
+            surface: "view",
+            view: "thread.linked-items",
+            scope: { environmentId: "env", projectId: "p", threadId: "t" },
+            data: view(["a"]),
+            admitted: [],
+          }}
+          handlers={handlers([])}
+          label="Linked items"
+          viewData={data}
+        />,
+      ),
+    );
+  render(view(["a"]));
+  // The thread's links change while the page is still loading.
+  render(view(["a", "b"]));
+  native.injected = [];
+  await post({ _tag: "ready" });
+  const [mounted] = delivered();
+  expect(mounted).toMatchObject({ _tag: "mount", mount: { data: view(["a", "b"]) } });
+});
+
+it("ends a code view's calls when its connection changes, and keeps the page and its later calls", async () => {
+  const { root } = setup();
+  const reads: Read[] = [];
+  const render = () =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers(reads)}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render();
+  await post({ _tag: "ready" });
+  await post({ _tag: "mounted" });
+  await request(0, "old connection");
+  native.connection.current = { httpBaseUrl: "https://env.example/" };
+  render();
+  expect(reads[0]!.signal.aborted).toBe(true);
+  reads[0]!.settle({ ok: true, value: "late" });
+  await request(1, "new connection");
+  reads[1]!.settle({ ok: true, value: "new connection" });
+  await flush();
+  expect(delivered().filter(({ _tag }) => _tag === "mount")).toHaveLength(1);
+  expect(delivered().filter((message) => message._tag === "response")).toEqual([
+    { _tag: "response", id: 0, result: { ok: false, code: "cancelled" } },
+    { _tag: "response", id: 1, result: { ok: true, value: "new connection" } },
+  ]);
 });

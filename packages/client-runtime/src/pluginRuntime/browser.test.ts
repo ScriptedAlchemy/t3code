@@ -1,8 +1,11 @@
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 
 import type { PreviewStreamControl } from "../preview/serverBrowserStream.ts";
+import { msg } from "gt-i18n";
+
 import {
+  blockedAddressDetail,
   browserAdmitted,
   browserHandlers,
   browserMount,
@@ -16,7 +19,7 @@ import {
   type MobileBrowserState,
 } from "./browser.ts";
 import { createPluginRuntimeClient } from "./client.ts";
-import { pluginRuntimeContributions } from "./contributions.ts";
+import { pluginRuntimeContributions, readPluginRuntimeSelection } from "./contributions.ts";
 import { createPluginRuntimeHost } from "./host.ts";
 import type { BrowserViewData, PluginRuntimeMount } from "./protocol.ts";
 
@@ -254,6 +257,44 @@ describe("browser extensions on mobile", () => {
     expect(
       previewAddress("https://docs.example/a", browserNavigationPolicy(undefined)).status,
     ).toBe("blocked");
+  });
+
+  it("reads a server without a selection as no rules, and an unreadable selection as blocking", async () => {
+    const read = async (response: Response) => {
+      const fetch = rs.spyOn(globalThis, "fetch").mockResolvedValue(response);
+      try {
+        const { navigation } = await readPluginRuntimeSelection(
+          "https://env.example/",
+          new AbortController().signal,
+        );
+        return tunnelNavigationRules(navigation);
+      } finally {
+        fetch.mockRestore();
+      }
+    };
+    expect(await read(Response.json(selection(["https://blocked.example"])))).toEqual({
+      deniedOrigins: ["https://blocked.example"],
+      blocksAll: false,
+    });
+    // As on desktop, a host with no selection denies nothing.
+    expect(await read(new Response(null, { status: 404 }))).toEqual({
+      deniedOrigins: [],
+      blocksAll: false,
+    });
+    // A selection that cannot be read fails the read; the mobile clients then block every address.
+    await expect(read(Response.json({ format: 1, plugins: "corrupt" }))).rejects.toThrow();
+  });
+
+  it("blames an extension only when a rule refused the address, not when the rules are unread", () => {
+    const extension = msg("A browser extension blocked this address");
+    expect(
+      blockedAddressDetail(browserNavigationPolicy(selection(["https://blocked.example"]))),
+    ).toBe(extension);
+    const unread = blockedAddressDetail(browserNavigationPolicy(undefined));
+    expect(unread).not.toBe(extension);
+    expect(blockedAddressDetail(browserNavigationPolicy({ format: 1, plugins: "corrupt" }))).toBe(
+      unread,
+    );
   });
 
   it("hands a device webview the same rules, refusing everything when they cannot be read", () => {

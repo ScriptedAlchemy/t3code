@@ -1,3 +1,4 @@
+import { ownRewindCopy } from "@t3tools/client-runtime/pluginRuntime/composerDrafts";
 import { useAtomValue } from "@effect/atom-react";
 import { createNativeDraftHistory } from "@t3tools/client-runtime/state/native-draft-versions";
 import type { RewindQuestions } from "@t3tools/client-runtime/state/native-draft-version-partitions";
@@ -129,7 +130,8 @@ export function useRewindCards(
   if (plugin !== null) {
     const cards = answered?.plugin === plugin ? answered.cards : [];
     return cards.flatMap(({ commandId, usable }) => {
-      const copy = state.copies.find((each) => each.commandId === commandId);
+      // A card stands only for one of this thread's copies, whatever command the page named.
+      const copy = ownRewindCopy(state.copies, environmentId, { commandId, threadId });
       if (copy === undefined || state.inHand.has(commandId)) return [];
       return [
         {

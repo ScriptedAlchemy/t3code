@@ -260,7 +260,8 @@ export function createPluginRuntimeHost(input: {
     if (
       mount.surface === "navigation.page" ||
       mount.surface === "search.source" ||
-      mount.surface === "file.preview"
+      mount.surface === "file.preview" ||
+      mount.surface === "file.preview.actions"
     )
       return false;
     if (mount.surface === "workspace.panel") {
@@ -370,7 +371,9 @@ export function createPluginRuntimeHost(input: {
       const settled = settleRequest(ledger, key);
       ledger = settled.ledger;
       if (controllers.get(id) === controller) controllers.delete(id);
-      releaseFeed(id);
+      // Only this request's own frame: an earlier load's late settlement never frees a newer
+      // request's frame under the same id.
+      releaseFeed(id, controller);
       if (settled.answer) answer(id, result());
     };
     let seq = 0;
@@ -388,7 +391,7 @@ export function createPluginRuntimeHost(input: {
         return Promise.reject(new RangeError("plugin runtime feed frame too large"));
       const frame = seq++;
       return new Promise<void>((resolve) => {
-        releaseFeed(id);
+        releaseFeed(id, controller);
         feeds.set(id, { controller, seq: frame, resolve });
         send({ _tag: "feed", id, seq: frame, update });
       });
@@ -549,11 +552,16 @@ export function createPluginRuntimeHost(input: {
       stopDeadline();
     },
     /**
-     * A web view started loading the page. The load the host waits for is bounded from now; a load
-     * that already mounted or failed is left as it is.
+     * A web view started loading the page. After a load that mounted, failed or timed out, this is a
+     * new page: the earlier one's work is cancelled and nothing it asked is answered. The load is
+     * bounded from now.
      */
     loadStarted() {
-      if (disposed || load !== "waiting") return;
+      if (disposed) return;
+      if (load !== "waiting") {
+        startNextPage();
+        load = "waiting";
+      }
       armDeadline();
     },
     /**

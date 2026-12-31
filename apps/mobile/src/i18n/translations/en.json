@@ -192,6 +192,7 @@
   "f2c28d57ce1b0bae": "Picture in picture is unavailable",
   "3e2baa73d40b4fe6": "Could not open this address",
   "844629d372502c4d": "A browser extension blocked this address",
+  "8f4d1c1d7a4aa6b4": "This environment's browser extension rules could not be read, so no address opens until they are.",
   "c51251c6922d0597": "Enter an http or https URL.",
   "0803f6189c7dec81": "Tabs",
   "4afa63da40a79c24": "System",

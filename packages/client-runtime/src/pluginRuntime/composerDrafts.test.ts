@@ -6,7 +6,12 @@ import {
   createNativeDraftHistory,
 } from "../state/nativeDraftVersions.ts";
 import { createPluginRuntimeClient } from "./client.ts";
-import { createDraftsPageDriver, createDraftsPageRunner } from "./composerDrafts.ts";
+import {
+  createDraftsPageDriver,
+  createDraftsPageRunner,
+  ownRewindCopy,
+  type RewindCopyRef,
+} from "./composerDrafts.ts";
 import { createPluginRuntimeHost } from "./host.ts";
 import { type ComposerDraftsMount, pluginRuntimeDelivery } from "./protocol.ts";
 
@@ -42,14 +47,19 @@ function environment(
   const runner = createDraftsPageRunner(() => plugin, owner, {
     askDelivery: async (id) => !outbox.has(id),
     settle: (id, arrived) => settled.push([id, arrived]),
-    rewindPutBack: async (commandId) => {
-      const error = await client.request("drafts.rewindPutBack", { commandId });
+    rewindPutBack: async (copy) => {
+      const error = await client.request("drafts.rewindPutBack", copy);
       return typeof error === "string" ? error : null;
     },
-    rewindDiscard: async (commandId) => {
-      await client.request("drafts.rewindDiscard", { commandId });
+    rewindDiscard: async (copy) => {
+      await client.request("drafts.rewindDiscard", copy);
     },
   });
+  // The app's rewind copies, every environment's and thread's; a page acts only on its own.
+  const kept: Array<{ commandId: string; environmentId: string; threadId: string }> = [];
+  // A page that answers a cards question with these instead of its history's.
+  let forgedCards: ReadonlyArray<{ readonly commandId: string; readonly usable: boolean }> | null =
+    null;
   // What the native outbox holds; it alone sends.
   const outbox = new Set<string>();
   const held: Array<() => void> = [];
@@ -75,12 +85,14 @@ function environment(
     theme: "light",
     locale: "en",
     handlers: () => ({
-      "drafts.rewindPutBack": async ({ commandId }: { readonly commandId: string }) => {
-        rewound.push(`put ${commandId}`);
+      "drafts.rewindPutBack": async (named: RewindCopyRef) => {
+        const copy = ownRewindCopy(kept, mount.environmentId, named);
+        if (copy !== undefined) rewound.push(`put ${copy.commandId}`);
         return null;
       },
-      "drafts.rewindDiscard": async ({ commandId }: { readonly commandId: string }) => {
-        rewound.push(`discard ${commandId}`);
+      "drafts.rewindDiscard": async (named: RewindCopyRef) => {
+        const copy = ownRewindCopy(kept, mount.environmentId, named);
+        if (copy !== undefined) rewound.push(`discard ${copy.commandId}`);
         return null;
       },
     }),
@@ -99,13 +111,35 @@ function environment(
     else answer();
   });
   client.onDraftsRewind(({ seq, request }) => {
+    if (request.kind === "cards") questions.push(request);
+    if (request.kind === "cards" && forgedCards !== null)
+      return client.post({
+        _tag: "draftsRewindResult",
+        seq,
+        owner,
+        cards: [...forgedCards],
+        error: null,
+      });
     void runner
       .rewind(request)
       .then((answer) => client.post({ _tag: "draftsRewindResult", seq, owner, ...answer }));
   });
+  // What each cards question showed the page.
+  const questions: Array<{
+    readonly copies: ReadonlyArray<{ readonly commandId: string }>;
+    readonly inHand: ReadonlyArray<string>;
+  }> = [];
   client.post({ _tag: "ready" });
   return {
     rewound,
+    kept,
+    questions,
+    /** Has the page answer cards questions with `cards`, as a page that lies would. */
+    forgeCards: (cards: ReadonlyArray<{ readonly commandId: string; readonly usable: boolean }>) =>
+      (forgedCards = cards),
+    /** Sends a request as the page, naming any copy it likes. */
+    request: (method: "drafts.rewindPutBack" | "drafts.rewindDiscard", named: RewindCopyRef) =>
+      client.request(method, named),
     drafts,
     storage,
     driver,
@@ -266,6 +300,7 @@ describe("rewind copies under a plugin's history", () => {
 
   it("shows, puts back and discards only by the plugin's rules, through the host", async () => {
     const env = environment(picky);
+    env.kept.push(copy("a", "kept"), copy("c", "locked"));
     env.driver.open();
     const cards = await env.driver.rewind.cards(
       [copy("a", "kept"), copy("b", "hidden"), copy("c", "locked"), copy("d", "elsewhere", "u")],
@@ -299,6 +334,55 @@ describe("rewind copies under a plugin's history", () => {
     );
     expect(cards).toEqual([{ commandId: "a", usable: true }]);
     expect(seen).toEqual(["a"]);
+  });
+
+  it("shows the page only the thread's copies in hand, and drops cards for any other copy", async () => {
+    const env = environment(native);
+    env.driver.open();
+    const copies = [
+      copy("a", "kept"),
+      copy("b", "other thread", "u"),
+      { ...copy("c", "other environment"), environmentId: "elsewhere" },
+    ];
+    // Another thread's and another environment's copies in hand say nothing about this thread.
+    await env.driver.rewind.cards(copies, new Set(["a", "b", "c"]), thread);
+    expect(env.questions.at(-1)?.copies.map((each) => each.commandId)).toEqual(["a"]);
+    expect(env.questions.at(-1)?.inHand).toEqual(["a"]);
+    // A page that answers with copies it was not asked about gets cards for none of them.
+    env.forgeCards([
+      { commandId: "a", usable: true },
+      { commandId: "b", usable: true },
+      { commandId: "c", usable: true },
+      { commandId: "made-up", usable: true },
+    ]);
+    expect(await env.driver.rewind.cards(copies, new Set(), thread)).toEqual([
+      { commandId: "a", usable: true },
+    ]);
+  });
+
+  it("puts back or discards nothing a page names in another thread or environment", async () => {
+    const env = environment(native);
+    env.kept.push(copy("a", "kept"), copy("b", "other thread", "u"), {
+      ...copy("c", "other environment"),
+      environmentId: "elsewhere",
+    });
+    env.driver.open();
+    // A page names copies by command and thread; the host acts only where both match its own.
+    await env.request("drafts.rewindPutBack", { commandId: "b", threadId: "t" });
+    await env.request("drafts.rewindPutBack", { commandId: "c", threadId: "t" });
+    await env.request("drafts.rewindDiscard", { commandId: "c", threadId: "t" });
+    await env.request("drafts.rewindDiscard", { commandId: "a", threadId: "u" });
+    expect(env.rewound).toEqual([]);
+    await env.request("drafts.rewindPutBack", { commandId: "b", threadId: "u" });
+    expect(env.rewound).toEqual(["put b"]);
+  });
+
+  it("finds a copy only by its command, thread and environment together", () => {
+    const copies = [copy("a", "x"), { ...copy("a", "y", "u"), environmentId: "elsewhere" }];
+    expect(ownRewindCopy(copies, "env", { commandId: "a", threadId: "t" })).toBe(copies[0]);
+    expect(ownRewindCopy(copies, "env", { commandId: "a", threadId: "u" })).toBeUndefined();
+    expect(ownRewindCopy(copies, "elsewhere", { commandId: "a", threadId: "t" })).toBeUndefined();
+    expect(ownRewindCopy(copies, "env", { commandId: "b", threadId: "t" })).toBeUndefined();
   });
 
   it("takes no answer before the page's release is known, or once it changed", async () => {

@@ -20,13 +20,17 @@ const squad = navigationPageMount({
 })!;
 
 /** A real runtime client on a real host, as the WebView connects them. */
-function connect(mount: NavigationPageMount, open: (target: NavigationPageTarget) => boolean) {
+function connect(
+  mount: NavigationPageMount,
+  open: (target: NavigationPageTarget) => boolean,
+  isShown?: () => boolean,
+) {
   let client: ReturnType<typeof createPluginRuntimeClient>;
   const host = createPluginRuntimeHost({
     mount,
     theme: "light",
     locale: "en",
-    handlers: () => navigationPageHandlers({ mount, open }),
+    handlers: () => navigationPageHandlers({ mount, open, ...(isShown ? { isShown } : {}) }),
     send: (message) => {
       const script = pluginRuntimeDelivery(message);
       client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));
@@ -66,6 +70,19 @@ describe("navigation page runtime", () => {
         scope: { environmentId: "env", projectId: "p", threadId: "t" },
       },
     ]);
+  });
+
+  it("opens no page once it is no longer the screen shown", async () => {
+    const opened: unknown[] = [];
+    const { client } = connect(
+      squad,
+      (target) => (opened.push(target), true),
+      () => false,
+    );
+    expect(await client.request("page.open", { pageId: "tracedecay/workspace/decisions" })).toBe(
+      false,
+    );
+    expect(opened).toEqual([]);
   });
 
   it("refuses another plugin's pages and every code view method", async () => {

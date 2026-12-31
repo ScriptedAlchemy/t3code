@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PluginOperationScope,
   PluginProjectCollectionWatchFrame,
@@ -33,6 +34,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   isAuthorizationFailure,
@@ -474,3 +476,57 @@ export const watchProjectCollection = (
       return { update: frame, revision };
     }),
   });
+
+const unavailable: FeatureSubscriptionResult = { ok: false, code: "unavailable", retryable: true };
+
+/**
+ * Runs a watch on the environment's current connection. Changing a saved connection replaces its
+ * supervisor and the old one never opens another session, so the watch moves to the new one and
+ * resumes from the last frame the caller applied. Removing the environment ends it as unavailable.
+ */
+export const followEnvironmentWatch = Effect.fn("FeatureClient.followEnvironmentWatch")(function* <
+  Options extends {
+    readonly cursor?: string;
+    readonly onUpdate: (
+      update: never,
+      context: { readonly signal: AbortSignal },
+    ) => void | Promise<void>;
+  },
+>(
+  environmentId: EnvironmentId,
+  options: Options,
+  watch: (
+    options: Options,
+  ) => Effect.Effect<FeatureSubscriptionResult, never, EnvironmentSupervisor.EnvironmentSupervisor>,
+) {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  if (Exit.isFailure(yield* Effect.exit(registry.state(environmentId)))) return unavailable;
+  let cursor = options.cursor;
+  const onUpdate = async (
+    update: { readonly type: string; readonly cursor?: string },
+    context: { readonly signal: AbortSignal },
+  ) => {
+    await (options.onUpdate as (u: typeof update, c: typeof context) => void | Promise<void>)(
+      update,
+      context,
+    );
+    cursor = update.type === "resync" ? undefined : update.cursor;
+  };
+  const result = yield* registry
+    .followStream(
+      environmentId,
+      Stream.fromEffect(
+        Effect.suspend(() => {
+          const { cursor: _initial, ...rest } = options;
+          return watch({
+            ...rest,
+            ...(cursor === undefined ? {} : { cursor }),
+            onUpdate,
+          } as unknown as Options);
+        }),
+      ),
+      { onRemoved: Stream.succeed(unavailable) },
+    )
+    .pipe(Stream.runHead);
+  return Option.getOrElse(result, () => unavailable);
+});

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/pluginRuntime/commands";
 import {
   pluginRuntimeDelivery,
+  type FilePreviewActionsComposedMount,
   type FilePreviewMount,
   type PluginRuntimeInbound,
   type SettingsSectionAction,
@@ -435,6 +436,93 @@ describe("plugin runtime file preview", () => {
     await using _screen = screen;
     await expect.poll(() => posted).toEqual(["failed:unavailable"]);
     await expect.element(screen.getByText("Lens swap")).not.toBeAttached();
+  });
+});
+
+describe("plugin runtime composed file actions", () => {
+  const view = (localId: string, kind: RegisteredUiView["kind"], text: string) =>
+    ({
+      id: `acme/lens/${localId}`,
+      pluginId: "acme/lens",
+      releaseId: "1",
+      instanceId: 1,
+      surface: "file.preview.actions",
+      kind,
+      selected: true,
+      Component: (props: {
+        readonly Original?: ComponentType;
+        readonly data: { path: string; workspaceRevision: string | null };
+      }) => {
+        const Original = props.Original;
+        return (
+          <section aria-label={text}>
+            {text} {props.data.path} {props.data.workspaceRevision}
+            {Original ? <Original /> : null}
+          </section>
+        );
+      },
+    }) as unknown as RegisteredUiView;
+  const snapshot = {
+    views: [
+      view("frame", "view.decorator", "Actions frame"),
+      view("callers", "view.contribution", "Callers"),
+      view("other", "view.contribution", "Unlisted action"),
+    ],
+  };
+  const registry = {
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    reportRenderFailure: () => {},
+  } as unknown as ComposerUiRegistry;
+  const mountOf = (...localIds: ReadonlyArray<string>): FilePreviewActionsComposedMount => ({
+    surface: "file.preview.actions",
+    view: "file.preview.actions",
+    scope: { environmentId: "env", projectId: "p", threadId: "t" },
+    data: { path: "src/lib.ts", text: "x", initialLine: null, workspaceRevision: "rev" },
+    views: localIds.map((localId) => ({
+      contributionId: `acme/lens/${localId}`,
+      pluginId: "acme/lens",
+      releaseId: "1",
+    })),
+  });
+
+  it("draws the listed decorator and contributions as web's actions strip, and no unlisted view", async () => {
+    const posted: string[] = [];
+    const client = createPluginRuntimeClient((message) => {
+      posted.push(message._tag);
+    });
+    await using screen = await render(
+      <PluginRuntimeSurface
+        bridge={client}
+        mount={mountOf("frame", "callers")}
+        registry={registry}
+        locale="en"
+      />,
+    );
+    await expect
+      .element(screen.getByRole("region", { name: "Actions frame" }))
+      .toContainText("Actions frame src/lib.ts rev");
+    await expect
+      .element(screen.getByRole("region", { name: "Callers" }))
+      .toContainText("Callers src/lib.ts rev");
+    await expect.element(screen.getByText("Unlisted action")).not.toBeAttached();
+    expect(posted).toEqual(["mounted"]);
+  });
+
+  it("reports itself unavailable when no listed view wraps or replaces the actions", async () => {
+    const posted: string[] = [];
+    const client = createPluginRuntimeClient((message) => {
+      posted.push(message._tag === "failed" ? `failed:${message.reason}` : message._tag);
+    });
+    await using _screen = await render(
+      <PluginRuntimeSurface
+        bridge={client}
+        mount={mountOf("callers")}
+        registry={registry}
+        locale="en"
+      />,
+    );
+    await expect.poll(() => posted).toEqual(["failed:unavailable"]);
   });
 });
 

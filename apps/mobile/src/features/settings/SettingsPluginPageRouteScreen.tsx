@@ -1,10 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  StackActions,
-  type StaticScreenProps,
-  useIsFocused,
-  useNavigation,
-} from "@react-navigation/native";
+import { StackActions, type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { pluginHostSurface } from "@t3tools/client-runtime/pluginCatalog/screens";
 import {
   navigationPageId,
@@ -45,7 +40,6 @@ export function SettingsPluginPageRouteScreen({
 }: StaticScreenProps<SettingsPluginPageParams>) {
   const { params } = route;
   const navigation = useNavigation();
-  const focused = useIsFocused();
   const registry = useContext(RegistryContext);
   const environmentId = EnvironmentId.make(params.environmentId);
   const projectId = params.projectId === null ? null : ProjectId.make(params.projectId);
@@ -79,6 +73,7 @@ export function SettingsPluginPageRouteScreen({
     ...bridge.handlers,
     ...settingsPageHandlers({
       mount,
+      isShown: () => navigation.isFocused(),
       permitted: () => registry.get(serverEnvironment.updateSettings.permissionAtom(environmentId)),
       persist: async (patch, signal) => {
         const result = await update({ environmentId, input: { patch } }, { signal });
@@ -87,7 +82,7 @@ export function SettingsPluginPageRouteScreen({
       open: (pageId) => {
         const sibling = settingsPageSibling(contributions, mount, pageId);
         const id = sibling && navigationPageId(sibling.id);
-        if (!sibling || !id || !focused) return false;
+        if (!sibling || !id) return false;
         // Pushed over this page, so Back returns to it as on desktop.
         navigation.dispatch(
           sibling.surface === "settings.page"

@@ -14,6 +14,7 @@ import {
   resolveFeatureOperation,
 } from "@t3tools/client-runtime/rpc/feature-operations";
 import {
+  followEnvironmentWatch,
   resolveFeatureSubscription,
   resolveProjectCollectionWatch,
   watchProjectCollection as watchCollection,
@@ -47,6 +48,7 @@ import {
   type FeatureInvocationScope,
   type FeatureReadScope,
   type FeatureResult,
+  type FeatureSubscriptionResult,
   type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
 import type { FeatureServiceDefinition } from "@t3tools/plugin-api/feature-services";
@@ -318,7 +320,7 @@ export function createHostFeatureClient(
   const watchInLifetime = async (
     options: { readonly signal?: AbortSignal },
     checkScope: () => boolean,
-    watch: ReturnType<typeof watchCollection>,
+    watch: Effect.Effect<FeatureSubscriptionResult, never, EnvironmentRegistry.EnvironmentRegistry>,
   ): ReturnType<FeatureClient["watch"]> => {
     const stopped = (code: "cancelled" | "invalid-scope" | "forbidden" | "unavailable") => ({
       ok: false as const,
@@ -330,10 +332,7 @@ export function createHostFeatureClient(
     if (!canRead) return stopped("forbidden");
     const lifetimeRequest = lifetime.begin(options.signal);
     if (lifetimeRequest === null) return stopped("cancelled");
-    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
-      Effect.flatMap((registry) => registry.run(environmentId, watch)),
-      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
-    );
+    const request = watch.pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime));
     const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
     lifetimeRequest.release();
     if (lifetimeRequest.signal.aborted || !lifetime.isActive()) return stopped("cancelled");
@@ -345,11 +344,11 @@ export function createHostFeatureClient(
     return watchInLifetime(
       options,
       () => ownsThread(scope),
-      watchFeatureSubscription(identity, subscription, {
-        ...options,
-        scope,
-        createRequestId: SecureRandom.uuidV4Unsafe,
-      }),
+      followEnvironmentWatch(
+        environmentId,
+        { ...options, scope, createRequestId: SecureRandom.uuidV4Unsafe },
+        (current) => watchFeatureSubscription(identity, subscription, current),
+      ),
     );
   };
   const projectCollectionAvailability: FeatureClient["projectCollectionAvailability"] = (
@@ -374,11 +373,11 @@ export function createHostFeatureClient(
     return watchInLifetime(
       options,
       () => ownsInProject(scope),
-      watchCollection(identity, collectionId, {
-        ...options,
-        scope,
-        createRequestId: SecureRandom.uuidV4Unsafe,
-      }),
+      followEnvironmentWatch(
+        environmentId,
+        { ...options, scope, createRequestId: SecureRandom.uuidV4Unsafe },
+        (current) => watchCollection(identity, collectionId, current),
+      ),
     );
   };
   return {

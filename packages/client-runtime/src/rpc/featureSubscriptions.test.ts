@@ -30,10 +30,12 @@ import {
   PrimaryConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "./protocol.ts";
 import type { RpcSession } from "./session.ts";
 import {
+  followEnvironmentWatch,
   resolveFeatureSubscription,
   resolveProjectCollectionWatch,
   watchFeatureSubscription,
@@ -418,6 +420,66 @@ describe("feature subscriptions", () => {
       });
       pending.resolve();
       pendingSecond.resolve();
+      yield* Fiber.interrupt(watcher);
+    }),
+  );
+
+  it.effect("moves a watch to the supervisor that replaces a changed saved connection", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<PluginSubscriptionInput>();
+      const firstFrames = yield* Queue.unbounded<PluginSubscriptionFrame>();
+      const secondFrames = yield* Queue.unbounded<PluginSubscriptionFrame>();
+      const applied = yield* Queue.unbounded<FeatureSubscriptionUpdate<unknown>>();
+      const open = (frames: Queue.Queue<PluginSubscriptionFrame>) =>
+        session((input) =>
+          Stream.unwrap(Queue.offer(requests, input).pipe(Effect.as(Stream.fromQueue(frames)))),
+        );
+      const first = yield* harness(open(firstFrames));
+      const second = yield* harness(open(secondFrames));
+      const current = yield* SubscriptionRef.make(first.supervisor);
+      const registry = {
+        state: () => Effect.succeed(AVAILABLE_CONNECTION_STATE),
+        followStream: <A, E, R>(_environmentId: EnvironmentId, stream: Stream.Stream<A, E, R>) =>
+          SubscriptionRef.changes(current).pipe(
+            Stream.switchMap((supervisor) =>
+              Stream.provideService(
+                stream,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ),
+            ),
+          ),
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"];
+      let nextRequest = 0;
+      const watcher = yield* followEnvironmentWatch(
+        scope.environmentId,
+        {
+          scope,
+          createRequestId: () => `request-${++nextRequest}`,
+          onUpdate: (update: FeatureSubscriptionUpdate<unknown>) => {
+            Queue.offerUnsafe(applied, update);
+          },
+        },
+        (options) => watchFeatureSubscription(identity, subscription, options),
+      ).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+        Effect.forkChild,
+      );
+      const initial = yield* Queue.take(requests);
+      yield* Queue.offer(firstFrames, frame(initial, 1));
+      yield* Queue.offer(firstFrames, frame(initial, 2, "update"));
+      expect(yield* Queue.take(applied)).toMatchObject({ type: "snapshot" });
+      expect(yield* Queue.take(applied)).toMatchObject({ type: "update" });
+      // The registry closes the old supervisor, so it never opens another session.
+      yield* SubscriptionRef.set(first.activeSession, Option.none());
+      yield* SubscriptionRef.set(current, second.supervisor);
+      const resumed = yield* Queue.take(requests);
+      expect(resumed).toMatchObject({ cursor: "cursor-2" });
+      yield* Queue.offer(secondFrames, frame(resumed, 3, "resume"));
+      expect(yield* Queue.take(applied)).toMatchObject({
+        type: "resume",
+        snapshot: { state: { completed: 3 } },
+      });
       yield* Fiber.interrupt(watcher);
     }),
   );

@@ -4,7 +4,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { previewAddress } from "@t3tools/client-runtime/pluginRuntime/browser";
+import {
+  blockedAddressDetail,
+  previewAddress,
+} from "@t3tools/client-runtime/pluginRuntime/browser";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -165,7 +168,7 @@ function BrowserPreviewScreen({
               Dialog.alert(
                 resolveMessage(msg("Could not open this address")),
                 address.status === "blocked"
-                  ? resolveMessage(msg("A browser extension blocked this address"))
+                  ? resolveMessage(blockedAddressDetail(extensions.navigation))
                   : resolveMessage(msg("Enter an http or https URL.")),
               );
           },

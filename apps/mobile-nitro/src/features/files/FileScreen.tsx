@@ -329,6 +329,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     line: props.line,
     titleOf: (pluginId) =>
       config?.featurePlugins?.find((plugin) => plugin.pluginId === pluginId)?.title,
+    composedTitle: m(msg("File actions")),
   });
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(

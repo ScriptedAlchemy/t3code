@@ -429,6 +429,64 @@ describe("runtime bridge capabilities", () => {
     }
   });
 
+  it("never lets an earlier load's late watch settlement release a newer page's frame under the same id", async () => {
+    for (const order of ["before the new ready", "after the new frame"] as const) {
+      // Each watch ignores its abort and ends only when the test finishes it.
+      const watches: Array<{
+        readonly feed: (update: unknown) => Promise<void>;
+        readonly finish: () => void;
+      }> = [];
+      const handlers: PluginRuntimeHandlers = {
+        "feature.watch": (_params, _signal, feed) =>
+          new Promise((resolve) =>
+            watches.push({ feed, finish: () => resolve({ ok: true, value: undefined }) }),
+          ),
+      };
+      const sent: Array<{ readonly _tag: string }> = [];
+      let page!: ReturnType<typeof createPluginRuntimeClient>;
+      const host = createPluginRuntimeHost({
+        mount: pageMount(context() ?? undefined),
+        theme: "light",
+        locale: "en",
+        handlers: () => handlers,
+        send: (message) => {
+          sent.push(message);
+          page.receive(JSON.stringify(message));
+        },
+        onState: () => {},
+      });
+      const load = () => {
+        page = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+        page.post({ _tag: "ready" });
+        return page;
+      };
+      // The page never applies a frame, so each stays held until its request ends.
+      const hold = () => new Promise<void>(() => {});
+      void load().request("feature.watch", watchParams(), undefined, hold);
+      await settle();
+      host.detach();
+      if (order === "before the new ready") {
+        watches[0]!.finish();
+        await settle();
+      }
+      void load().request("feature.watch", watchParams(), undefined, hold);
+      await settle();
+      let released = false;
+      void watches[1]!.feed("newer").then(() => (released = true));
+      await settle();
+      if (order === "after the new frame") {
+        watches[0]!.finish();
+        await settle();
+      }
+      expect(released, order).toBe(false);
+      expect(
+        sent.filter(({ _tag }) => _tag === "response"),
+        order,
+      ).toEqual([]);
+      host.dispose();
+    }
+  });
+
   it("refuses a frame too large for the page instead of stalling the watch", async () => {
     let refused: unknown = null;
     const handlers: PluginRuntimeHandlers = {

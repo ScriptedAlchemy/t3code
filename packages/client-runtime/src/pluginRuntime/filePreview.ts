@@ -77,7 +77,8 @@ export function filePreviewComposition(input: {
       canQuote: input.canQuote,
       ...(input.feature === null ? {} : { feature: input.feature }),
     },
-    // A changed file, release, grant or quoting permission is a new page.
-    key: JSON.stringify([views, read.key, input.feature, input.canQuote]),
+    // A changed file, line, release, grant or quoting permission is a new page: the page reads
+    // its mount once, so a link to another line of the same file must reopen it there.
+    key: JSON.stringify([views, read.key, initialLine, input.feature, input.canQuote]),
   };
 }

@@ -2,8 +2,11 @@ import { describe, expect, it } from "@rstest/core";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 
 import { createPluginRuntimeClient } from "./client.ts";
+import type { PluginRuntimeContribution } from "./contributions.ts";
 import type { FeatureInvokeParams } from "./featureBridge.ts";
 import {
+  composesFilePreviewActions,
+  filePreviewActionsComposedScreen,
   filePreviewActionsHandlers,
   filePreviewActionsScreen,
   type FilePreviewActionsFile,
@@ -13,6 +16,7 @@ import {
   decodePluginRuntimeInbound,
   FILE_PREVIEW_ACTIONS_MAX_BYTES,
   pluginRuntimeDelivery,
+  type FilePreviewActionsComposedMount,
   type FilePreviewActionsMount,
   type PluginRuntimeInbound,
 } from "./protocol.ts";
@@ -75,7 +79,7 @@ const params = (overrides: Partial<FeatureInvokeParams> = {}): FeatureInvokePara
 
 /** The real page client and host, joined through the script the native view injects. */
 function connect(
-  mount: FilePreviewActionsMount,
+  mount: FilePreviewActionsMount | FilePreviewActionsComposedMount,
   feature: () => FilePreviewActionsMount["feature"],
 ) {
   const reads: Array<{ params: FeatureInvokeParams; generation: string }> = [];
@@ -264,5 +268,119 @@ describe("file preview actions", () => {
       code: "forbidden",
     });
     expect(reads).toEqual([]);
+  });
+
+  describe("composed with views that decorate or replace them", () => {
+    const view = (
+      pluginId: string,
+      viewKind: NonNullable<PluginRuntimeContribution["viewKind"]>,
+      localId: string,
+    ): PluginRuntimeContribution => ({
+      id: `${pluginId}/${localId}`,
+      pluginId,
+      releaseId: "r1",
+      surface: "view",
+      view: "file.preview.actions",
+      viewKind,
+      title: localId,
+      order: 0,
+    });
+    const relationships = view("tracedecay/workspace", "view.contribution", "file-relationships");
+    const frame = view("t3/other", "view.decorator", "frame");
+    const composed = (
+      overrides: Partial<Parameters<typeof filePreviewActionsComposedScreen>[0]> = {},
+    ) =>
+      filePreviewActionsComposedScreen({
+        config,
+        scope,
+        contributions: [relationships, frame],
+        read: { status: "read", file: file() },
+        initialLine: 4,
+        session: grants,
+        ...overrides,
+      });
+    const composedMount = (state: ReturnType<typeof filePreviewActionsComposedScreen>) => {
+      if (state.status !== "mounted") throw new Error(`expected a mount, got ${state.status}`);
+      return state;
+    };
+
+    it("composes only when a running view decorates or replaces the actions", () => {
+      expect(composesFilePreviewActions([relationships])).toBe(false);
+      expect(composesFilePreviewActions([relationships, frame])).toBe(true);
+      expect(
+        composesFilePreviewActions([
+          view("t3/other", "view.replacement", "own-actions"),
+          // A view wrapping the file preview is the preview's, not its actions'.
+          { ...view("t3/other", "view.decorator", "x"), view: "file.preview" },
+        ]),
+      ).toBe(true);
+      expect(composed({ contributions: [relationships] }).status).toBe("not-running");
+      // The decorator's release stopped: its actions open one at a time again.
+      expect(composed({ config: configWith(plugin()) }).status).toBe("not-running");
+    });
+
+    it("mounts every running action view in one page with only their plugins' reads", () => {
+      const stopped = view("gone/plugin", "view.contribution", "stale");
+      const { mount, key } = composedMount(
+        composed({ contributions: [relationships, frame, stopped] }),
+      );
+      expect(mount).toMatchObject({
+        surface: "file.preview.actions",
+        view: "file.preview.actions",
+        scope,
+        data: {
+          path: "src/lib.ts",
+          text: "export function load() {}\n",
+          initialLine: 4,
+          workspaceRevision: "c".repeat(64),
+        },
+        views: [
+          { contributionId: relationships.id, pluginId: "tracedecay/workspace", releaseId: "r1" },
+          { contributionId: frame.id, pluginId: "t3/other", releaseId: "r1" },
+        ],
+      });
+      expect(mount.feature?.config.featurePlugins.map(({ pluginId }) => pluginId)).toEqual([
+        "tracedecay/workspace",
+        "t3/other",
+      ]);
+      expect(mount.feature?.canOperate).toBe(false);
+      const changed = file({
+        sourceIdentity: { checkoutDigest: "c".repeat(64), sha256: "b".repeat(64) },
+      });
+      expect(composedMount(composed({ read: { status: "read", file: changed } })).key).not.toBe(
+        key,
+      );
+    });
+
+    it("waits for its own read and refuses a file too large or outside the checkout", () => {
+      expect(composed({ read: { status: "reading" } })).toEqual({ status: "loading" });
+      expect(composed({ scope: null })).toEqual({ status: "loading" });
+      expect(composed({ read: { status: "failed", message: "Gone" } })).toEqual({
+        status: "failed",
+        message: "Gone",
+      });
+      expect(composed({ read: { status: "read", file: file({ truncated: true }) } }).status).toBe(
+        "too-large",
+      );
+      expect(
+        composed({ read: { status: "read", file: file({ relativePath: "../x.ts" }) } }).status,
+      ).toBe("unavailable");
+    });
+
+    it("reads only as a listed release through the production bridge", async () => {
+      const onlyFrame = composedMount(composed({ contributions: [frame] })).mount;
+      const { client, reads } = connect(onlyFrame, () => onlyFrame.feature);
+      // TraceDecay has no view on this page, so the page may not read as it.
+      expect(await client.request("feature.invoke", params())).toMatchObject({ ok: false });
+      expect(reads).toEqual([]);
+
+      const both = composedMount(composed()).mount;
+      const joined = connect(both, () => both.feature);
+      expect(await joined.client.request("feature.invoke", params())).toEqual({
+        ok: true,
+        value: { nodes: [] },
+      });
+      expect(joined.reads).toHaveLength(1);
+    });
   });
 });

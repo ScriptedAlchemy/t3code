@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
-import {
-  pluginStartupQuestion,
-  pluginsStartupBody,
-  pluginWebsite,
-} from "@t3tools/client-runtime/pluginCatalog/startup";
+import { pluginsStartupBody, pluginWebsite } from "@t3tools/client-runtime/pluginCatalog/startup";
+import { pluginStartupQuestion } from "@t3tools/client-runtime/pluginCatalog/startupQuestion";
 import type { SettingsSectionAction } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";

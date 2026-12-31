@@ -80,6 +80,7 @@ function connect(input: {
   readonly mount?: WorkspacePanelMount;
   readonly access?: () => WorkspacePanelAccess;
   readonly open?: (destination: WorkspaceResourceDestination) => boolean | Promise<boolean>;
+  readonly isShown?: () => boolean;
   readonly readFile?: (
     path: string,
     signal: AbortSignal,
@@ -101,6 +102,7 @@ function connect(input: {
         mount,
         access: input.access ?? (() => access),
         open: input.open ?? (() => true),
+        ...(input.isShown ? { isShown: input.isShown } : {}),
         readFile: (resource, signal) =>
           input.readFile?.(resource.path, signal) ??
           Promise.resolve({ text: "x", truncated: false }),
@@ -354,6 +356,40 @@ describe("workspace panel runtime", () => {
       }),
     ).toEqual({ ok: false, code: "forbidden" });
     expect(attached).toHaveLength(2);
+  });
+
+  it("opens nothing once the panel is no longer the screen shown, even after a read", async () => {
+    const opened: WorkspaceResourceDestination[] = [];
+    let shown = true;
+    const digest = "a".repeat(64);
+    const sha = "b".repeat(64);
+    const { client } = connect({
+      open: (destination) => (opened.push(destination), true),
+      isShown: () => shown,
+      // Back removes the panel while its source is read.
+      readSource: async () => {
+        shown = false;
+        return { text: "a\nb\nc", checkoutDigest: digest, sha256: sha };
+      },
+    });
+    client.post({ _tag: "ready" });
+    const location = {
+      ...scope,
+      kind: "workspace" as const,
+      checkoutDigest: digest,
+      path: "src/a.ts",
+      line: 3,
+      sha256: sha,
+    };
+    expect(await client.request("workspace.openSource", { location })).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    expect(await client.request("workspace.openResource", { resource: file("src/a.ts") })).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    expect(opened).toEqual([]);
   });
 
   it("opens a workspace source only when its checkout and bytes are the ones the panel saw", async () => {

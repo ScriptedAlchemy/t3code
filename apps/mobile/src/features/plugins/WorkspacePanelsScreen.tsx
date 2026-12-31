@@ -254,6 +254,7 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
               mount,
               access: () => ({ sourceThreadIds: activity.sourceThreadIds, canReadFiles, attach }),
               open,
+              isShown: () => navigation.isFocused(),
               media,
               readFile: async (resource, signal) => {
                 const cwd = checkoutOf(resource.threadId);

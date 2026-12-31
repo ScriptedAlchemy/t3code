@@ -30,9 +30,9 @@ export type FeatureCallerMount =
       readonly surface: "search.source" | "composer.context";
       readonly admitted: ReadonlyArray<Release>;
     }
-  /** A file preview listing several plugins' views; it reads only for the views listed. */
+  /** A file preview or its actions listing several plugins' views; it reads only for those. */
   | {
-      readonly surface: "file.preview";
+      readonly surface: "file.preview" | "file.preview.actions";
       readonly views: ReadonlyArray<Release>;
       readonly feature?: CallerFeature | undefined;
     }
@@ -80,7 +80,10 @@ export function mayCallFeature(
       )
     );
   if (!("feature" in mount) || mount.feature === undefined) return false;
-  if (mount.surface === "file.preview" && "views" in mount)
+  if (
+    (mount.surface === "file.preview" || mount.surface === "file.preview.actions") &&
+    "views" in mount
+  )
     return (
       kind === "read" &&
       mount.views.some(

@@ -266,11 +266,11 @@ export function PluginRuntimeView(props: {
     if (props.activity !== undefined) host.current?.activity(props.activity);
   }, [props.activity]);
   const connectionValue = Option.getOrNull(connection);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a panel's calls answered by an earlier connection end with it; the page stays mounted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page's calls answered by an earlier connection end with it, on every surface; the page stays mounted
   useEffect(() => {
-    if (props.mount.surface !== "workspace.panel" || connectionValue === null) return;
+    if (connectionValue === null) return;
     return () => host.current?.cancelRequests();
-  }, [connectionValue, props.mount.surface]);
+  }, [connectionValue]);
 
   const viewJson = props.viewData === undefined ? null : JSON.stringify(props.viewData);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page holds its own copy of the host view's rows
@@ -310,6 +310,8 @@ export function PluginRuntimeView(props: {
     const inputs: ReadonlyArray<SidebarCollectionRuntimeInput> = JSON.parse(collectionJson);
     for (const input of inputs) host.current?.updateCollection(input);
   }, [collectionJson, state.status]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a removed strip, as after its last row is unlinked, arranges nothing; its old answer must not hide rows a new page has not seen
+  useEffect(() => () => arrange(null), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a failed strip arranges nothing, so the host view shows every row
   useEffect(() => {
     if (state.status !== "failed") return;
