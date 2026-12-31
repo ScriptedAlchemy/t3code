@@ -101,11 +101,11 @@ export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionE
   "plugins-available": placed,
   "plugins-startup": page,
   privacy: { webless: "/settings/general" },
-  "project-actions": contributions,
+  "project-actions": placed,
   "project-mcp-servers-*": placed,
   "project-overview": placed,
   "project-repositories": placed,
-  "project-worktree-layout": contributions,
+  "project-worktree-layout": placed,
   "pull-request-routing": { webless: "/settings/connections" },
   "pull-requests": { webless: "/settings/diffs" },
   // Nitro has no read aloud; its Voice page shows the section's contributions.

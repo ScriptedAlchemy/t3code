@@ -56,6 +56,8 @@ import {
   SettingsSectionViews,
   useSettingsSectionEnvironment,
 } from "./components/SettingsSectionViews";
+import { ProjectActions, projectForActions } from "./ProjectActions";
+import { ProjectWorktreeLayout } from "./ProjectWorktreeLayout";
 
 export function SettingsProjectOverviewRouteScreen() {
   const gt = useGT();
@@ -161,6 +163,8 @@ function ProjectOverviewContent(props: {
         member.environmentId,
       projectId: member.id,
     })),
+    // Project actions are edited natively, so every checkout is one to choose.
+    { drawsNatively: true },
   );
   const m = useMessages();
   const gt = useGT();
@@ -514,15 +518,18 @@ function ProjectOverviewContent(props: {
         );
       })}
       {/* Sections web shows for a project that have no native control here. */}
-      <SettingsSectionViews
-        sectionId="project-actions"
-        environmentId={sectionChoice.environmentId}
-        projectId={sectionChoice.projectId}
+      <ProjectActions
+        project={projectForActions(
+          props.members,
+          sectionChoice.environmentId,
+          sectionChoice.projectId,
+        )}
       />
-      <SettingsSectionViews
-        sectionId="project-worktree-layout"
-        environmentId={sectionChoice.environmentId}
-        projectId={sectionChoice.projectId}
+      <ProjectWorktreeLayout
+        members={props.members}
+        labelOf={(member) =>
+          props.environments.find((entry) => entry.environmentId === member.environmentId)?.label
+        }
       />
       <SettingsSection title={gt({ context: "section heading for destructive actions" })`Danger`}>
         <SettingsActionRow

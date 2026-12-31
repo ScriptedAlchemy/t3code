@@ -661,7 +661,7 @@ async function openSettingsSection(
     handlers: () => ({
       "settingsSection.act": async ({ action }) => {
         acts.push(action);
-        return answer as never;
+        return (await answer) as never;
       },
     }),
     send: (message: PluginRuntimeInbound) => {
@@ -814,15 +814,30 @@ describe("plugin runtime settings sections", () => {
     });
     const problem = page.screen.getByText("Could not start the plugin.");
     await expect.element(problem).not.toBeAttached();
+    // Each retry answers only once the page shows it busy, so the check after sees its outcome.
+    const retryAnswered = async (result: unknown) => {
+      const answer = Promise.withResolvers<unknown>();
+      page.answerActs(answer.promise);
+      await tryAgain.click();
+      await expect.element(tryAgain).toHaveAttribute("aria-disabled", "true");
+      answer.resolve(result);
+      await expect.element(tryAgain).not.toHaveAttribute("aria-disabled", "true");
+    };
     // A retry the client refused shows here, and the button works again.
-    page.answerActs({ ok: false, code: "forbidden" });
-    await tryAgain.click();
+    await retryAnswered({ ok: false, code: "forbidden" });
     await expect.element(problem).toBeVisible();
-    // The client already told the user about a retry that failed there.
-    page.answerActs({ ok: false, code: "failed" });
-    await tryAgain.click();
+    // The client already settled these with its user: a failure it explained, its question turned
+    // down, or a question it was already asking. Each also clears the last problem.
+    for (const code of ["failed", "declined", "busy"]) {
+      await retryAnswered({ ok: false, code });
+      await expect.element(problem).not.toBeAttached();
+      // A client whose handler broke answers "unavailable".
+      await retryAnswered({ ok: false, code: "unavailable" });
+      await expect.element(problem).toBeVisible();
+    }
+    await retryAnswered({ ok: true });
     await expect.element(problem).not.toBeAttached();
-    await expect.poll(() => page.acts.length).toBe(4);
+    expect(page.acts).toHaveLength(10);
     // The connection lost the right to start plugins: the client's new data takes the button away.
     page.host.sectionBody({ ...body, canRetry: false });
     await expect

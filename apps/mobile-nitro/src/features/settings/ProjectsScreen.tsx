@@ -46,6 +46,8 @@ import {
   ToggleRow,
 } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
+import { ProjectActions, projectForActions } from "./ProjectActions.tsx";
+import { ProjectWorktreeLayout } from "./ProjectWorktreeLayout.tsx";
 import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
@@ -301,6 +303,8 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       label: labelOf(member) ?? member.environmentId,
       projectId: member.id,
     })),
+    // Project actions are edited natively, so every checkout is one to choose.
+    { drawsNatively: true },
   );
   const connected = (project: EnvironmentProject) => isConnected(presentations, project);
   const canOrganize = members.every(
@@ -449,16 +453,11 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           />
         </SettingsSectionViews>
       ))}
-      <SettingsSectionViews
-        sectionId="project-actions"
-        environmentId={sectionChoice.environmentId}
-        projectId={sectionChoice.projectId}
+      <ProjectActions
+        key="project-actions"
+        project={projectForActions(members, sectionChoice.environmentId, sectionChoice.projectId)}
       />
-      <SettingsSectionViews
-        sectionId="project-worktree-layout"
-        environmentId={sectionChoice.environmentId}
-        projectId={sectionChoice.projectId}
-      />
+      <ProjectWorktreeLayout key="worktree-layout" members={members} labelOf={labelOf} />
       <GroupedSection>
         <ConfirmRow
           icon="trash"

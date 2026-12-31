@@ -21,6 +21,11 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 type Act = (action: SettingsSectionAction) => Promise<unknown>;
 
 const NONE_UNLOADED: ReadonlySet<string> = new Set();
+/**
+ * Retry outcomes the client already settled with its user: it explained a failure itself, the user
+ * turned its question down, or a question was already open or declined on this page.
+ */
+const SETTLED_BY_CLIENT: ReadonlySet<unknown> = new Set(["failed", "declined", "busy"]);
 // A native client composes every release it shows when it mounts the page, so none waits on one.
 const noReload = () => {};
 
@@ -54,9 +59,9 @@ function PluginsStartup({ body, act }: { readonly body: StartupBody; readonly ac
     setFailed(false);
     const result = await act({ _tag: "retryPlugin", pluginId }).catch(() => undefined);
     setBusy(false);
-    // The client already told the user why a retry it made failed; anything else shows here.
+    // A refusal or a broken request shows here; the client speaks for everything else.
     const outcome = result as { readonly ok?: unknown; readonly code?: unknown } | undefined;
-    if (outcome?.ok !== true && outcome?.code !== "failed") setFailed(true);
+    if (outcome?.ok !== true && !SETTLED_BY_CLIENT.has(outcome?.code)) setFailed(true);
   };
   return (
     <SettingsSection id="plugins-startup" title={gt`Needs attention`}>

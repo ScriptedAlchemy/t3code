@@ -2624,6 +2624,54 @@ export const guards: ReadonlyArray<Guard> = [
     property: "runsOnlyWhenAllowedAndAlone",
     steps: ["userPresses", "userConfirms", "userPresses", "userConfirms"],
   },
+  {
+    model: "packages/client-runtime/src/worktreeLayout.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/worktreeLayoutRules.ts",
+        " && check.current === check.shown;",
+        ";",
+      ],
+    ],
+    property: "approvesOnlyWhatTheUserRead",
+    steps: ["userPressesApprove", "fileChanges", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/worktreeLayout.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/worktreeLayoutRules.ts",
+        "  check.canApprove && !check.denied && check.current",
+        "  !check.denied && check.current",
+      ],
+    ],
+    property: "approvesOnlyWhatTheUserRead",
+    steps: ["accessRevoked", "userPressesApprove", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/projectActions.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/projectActionsRules.ts",
+        "    : saved !== undefined && JSON.stringify(saved) === JSON.stringify(input.opened);",
+        "    : saved !== undefined;",
+      ],
+    ],
+    property: "neverOverwritesAnotherSave",
+    steps: ["userOpensEditor", "otherClientSaves", "userSaves"],
+  },
+  {
+    model: "packages/client-runtime/src/projectActions.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/projectActionsRules.ts",
+        "  if (!input.canWrite) return false;\n",
+        "",
+      ],
+    ],
+    property: "neverOverwritesAnotherSave",
+    steps: ["accessRevoked", "userOpensEditor", "userSaves"],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.
