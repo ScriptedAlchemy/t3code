@@ -50,6 +50,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
+import { DeviceSettingsSection } from "./DeviceSettingsSection.tsx";
 import {
   type SettingsTarget,
   SettingsFilterBar,
@@ -67,6 +68,7 @@ import {
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+import { SnoozePresets } from "./SnoozePresets.tsx";
 import { StorageCleanup } from "./StorageCleanup.tsx";
 import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
@@ -470,8 +472,8 @@ export function ServerSettingsScreen() {
       label: target.environment.label,
       projectId: target.projectId,
     })),
-    // Storage cleanup is drawn natively there, so every selected environment is one to choose.
-    { drawsNatively: page === "maintenance" },
+    // Storage cleanup and snooze are drawn natively, so every selected environment is one to choose.
+    { drawsNatively: page === "maintenance" || page === "threads" },
   );
   const sectionScope = {
     environmentId: sectionChoice.environmentId,
@@ -808,8 +810,37 @@ export function ServerSettingsScreen() {
                 )}
               </GroupedSection>
             </SettingsSectionViews>
-            <SettingsSectionViews sectionId="devices" {...sectionScope} />
-            <SettingsSectionViews sectionId="snooze" {...sectionScope} />
+            <SettingsSectionViews sectionId="devices" {...sectionScope}>
+              <DeviceSettingsSection
+                environmentId={sectionScope.environmentId}
+                targets={[
+                  ...new Map(
+                    targets.map(({ environment }) => [
+                      environment.environmentId,
+                      {
+                        environmentId: environment.environmentId,
+                        label: environment.label,
+                        connected: true,
+                        canWrite: readEnvironmentScope(
+                          environment.environmentId,
+                          AuthSettingsWriteScope,
+                        ),
+                        hubEnabled: environment.serverConfig.settings.enableDeviceSupport,
+                      },
+                    ]),
+                  ).values(),
+                ]}
+                projectScope={projectSelected}
+                hubEnabled={uniform("enableDeviceSupport")}
+                agentAccessEnabled={uniform("enableAgentDeviceAccess")}
+                managed={{
+                  hub: managed("enableDeviceSupport") !== undefined,
+                  agent: managed("enableAgentDeviceAccess") !== undefined,
+                }}
+                writeProjectAgentAccess={(enabled) => write({ enableAgentDeviceAccess: enabled })}
+              />
+            </SettingsSectionViews>
+            <SnoozePresets key="snooze" environmentId={sectionChoice.environmentId} />
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(

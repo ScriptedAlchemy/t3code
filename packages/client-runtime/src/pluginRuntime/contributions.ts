@@ -6,6 +6,7 @@ import type { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
 
 import type { BrowserOriginPolicy } from "@t3tools/plugin-api/browser-host-policy";
+import type { UiCommandShortcut } from "@t3tools/plugin-api/ui";
 
 import { browserNavigationPolicy } from "./browser.ts";
 import {
@@ -57,6 +58,8 @@ export interface PluginRuntimeContribution {
   /** What a command needs open to run: the host lists it only there. */
   readonly commandScope?: "environment" | "project" | "thread" | "composer";
   readonly searchTerms?: ReadonlyArray<string>;
+  /** A command's declared key, held with the primary modifier. */
+  readonly shortcut?: UiCommandShortcut;
   /** Where a browser contribution sits on the thread browser. */
   readonly browserPlacement?: "browser.toolbar" | "browser.menu" | "browser.panel";
 }
@@ -125,6 +128,7 @@ export function pluginRuntimeContributions(
                 title: contribution.title,
                 commandScope: contribution.scope,
                 searchTerms: contribution.searchTerms ?? [],
+                ...(contribution.shortcut !== undefined && { shortcut: contribution.shortcut }),
               },
             ];
           case "view.contribution":

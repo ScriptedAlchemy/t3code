@@ -231,7 +231,9 @@ describe("settings section placement", () => {
         });
       }
       // Another section's data never rides along, nor data for a section the app draws itself.
-      for (const sectionId of ["plugin-options", "snooze"]) {
+      // A section still gated here, from the catalog, so it stays one as sections gain controls.
+      const gated = settingsSectionGates(app).find((id) => !id.endsWith("*"));
+      for (const sectionId of ["plugin-options", ...(gated ? [gated] : [])]) {
         const mount = settingsSectionMount({
           app,
           environmentId: "env",
@@ -245,7 +247,7 @@ describe("settings section placement", () => {
       expect(settingsSectionGates(app).every((id) => !settingsSectionComposes(app, id))).toBe(true);
       // Real native sections compose, whatever the gates elsewhere.
       expect(settingsSectionComposes(app, "plugin-options")).toBe(true);
-      expect(settingsSectionComposes(app, "snooze")).toBe(false);
+      if (gated) expect(settingsSectionComposes(app, gated)).toBe(false);
       expect(settingsSectionComposes(app, "unknown-section")).toBe(false);
     },
   );

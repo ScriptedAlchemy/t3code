@@ -79,6 +79,7 @@ export function LabsScreen() {
     preferencesAtom,
     (prefs) => prefs.foldBackgroundUpdates,
   );
+  const planModeEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.planModeEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -211,7 +212,24 @@ export function LabsScreen() {
         key="legacy-features"
         sectionId="legacy-features"
         environmentId={sectionChoice.environmentId}
-      />
+      >
+        <GroupedSection
+          key="legacy"
+          title={m(msg("Legacy"))}
+          footer={m(
+            msg(
+              "Let plugin commands switch a thread into plan mode where its model can plan. Off keeps build mode.",
+            ),
+          )}
+        >
+          <ToggleRow
+            title={m(msg("Plan mode (legacy)"))}
+            value={planModeEnabled}
+            disabled={!preferencesLoaded}
+            onChange={(value) => void savePreferences({ planModeEnabled: value })}
+          />
+        </GroupedSection>
+      </SettingsSectionViews>
     </SettingsPage>
   );
 }

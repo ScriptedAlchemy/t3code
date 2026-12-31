@@ -16,8 +16,8 @@ import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/prefer
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
 import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
-import { KEYBINDING_GROUP_IDS } from "@t3tools/client-runtime/keybinding-groups";
+import { KeybindingSettingsSections } from "./KeybindingSettingsSections.tsx";
+import { useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 import { environmentPresentations } from "../../state/environments.ts";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
@@ -86,13 +86,7 @@ export function KeyboardScreen() {
         <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
       </GroupedSection>
       {sectionChoice.chooser}
-      {KEYBINDING_GROUP_IDS.map((group) => (
-        <SettingsSectionViews
-          key={`keybindings-${group}`}
-          sectionId={`keybindings-${group}`}
-          environmentId={sectionChoice.environmentId}
-        />
-      ))}
+      <KeybindingSettingsSections environmentId={sectionChoice.environmentId} />
     </SettingsPage>
   );
 }
@@ -267,19 +261,6 @@ export function ChatScreen() {
           value={preferences.resizeImageAttachments}
           disabled={!preferencesLoaded}
           onChange={(resizeImageAttachments) => void savePreferences({ resizeImageAttachments })}
-        />
-      </GroupedSection>
-      <GroupedSection title={m(msg("Legacy"))}>
-        <ToggleRow
-          title={m(msg("Plan mode (legacy)"))}
-          description={m(
-            msg(
-              "Let plugin commands switch a thread into plan mode where its model can plan. Off keeps build mode.",
-            ),
-          )}
-          value={preferences.planModeEnabled}
-          disabled={!preferencesLoaded}
-          onChange={(planModeEnabled) => void savePreferences({ planModeEnabled })}
         />
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>

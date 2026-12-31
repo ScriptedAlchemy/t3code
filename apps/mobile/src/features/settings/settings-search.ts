@@ -297,6 +297,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`background compaction`,
     msg("Fold background updates"),
     msg("Delete old tool calls"),
+    msg("Plan mode (legacy)"),
+    msg({ context: "settings search keyword" })`plan mode`,
   ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,

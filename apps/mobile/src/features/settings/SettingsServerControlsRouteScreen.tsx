@@ -79,6 +79,8 @@ import {
   SettingsSectionViews,
   useSettingsSectionEnvironment,
 } from "./components/SettingsSectionViews";
+import { SnoozePresets } from "./SnoozePresets";
+import { DeviceSettingsSection } from "./components/DeviceSettingsSection";
 import { StorageCleanup } from "./StorageCleanup";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance" | "plugins";
@@ -261,8 +263,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       label: target.environment.label,
       projectId: target.projectId,
     })),
-    // Storage cleanup is drawn natively there, so every selected environment is one to choose.
-    { drawsNatively: props.page === "maintenance" },
+    // Storage cleanup and snooze are drawn natively, so every selected environment is one to choose.
+    { drawsNatively: props.page === "maintenance" || props.page === "threads" },
   );
   const sectionScope = {
     environmentId: sectionChoice.environmentId,
@@ -556,8 +558,36 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </SettingsSection>
                 </SettingsSectionViews>
-                <SettingsSectionViews sectionId="devices" {...sectionScope} />
-                <SettingsSectionViews sectionId="snooze" {...sectionScope} />
+                <SettingsSectionViews sectionId="devices" {...sectionScope}>
+                  <DeviceSettingsSection
+                    environmentId={sectionScope.environmentId}
+                    targets={[
+                      ...new Map(
+                        targets.map(({ environment }) => [
+                          environment.environmentId,
+                          {
+                            environmentId: environment.environmentId,
+                            label: environment.label,
+                            connected: true,
+                            canWrite: writableEnvironments.has(environment.environmentId),
+                            hubEnabled: environment.serverConfig.settings.enableDeviceSupport,
+                          },
+                        ]),
+                      ).values(),
+                    ]}
+                    projectScope={projectSelected}
+                    hubEnabled={uniform("enableDeviceSupport")}
+                    agentAccessEnabled={uniform("enableAgentDeviceAccess")}
+                    managed={{
+                      hub: managed("enableDeviceSupport") !== undefined,
+                      agent: managed("enableAgentDeviceAccess") !== undefined,
+                    }}
+                    writeProjectAgentAccess={(enabled) =>
+                      write({ enableAgentDeviceAccess: enabled })
+                    }
+                  />
+                </SettingsSectionViews>
+                <SnoozePresets environmentId={sectionChoice.environmentId} />
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {rememberedApprovals.length > 0 ? (
                   <SettingsSectionViews sectionId="remembered-tool-approvals" {...sectionScope}>

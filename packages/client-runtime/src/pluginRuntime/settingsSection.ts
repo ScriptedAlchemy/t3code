@@ -60,7 +60,6 @@ export type SettingsSectionEntry =
   | { readonly mobile: SettingsSectionAppPlacement; readonly nitro: SettingsSectionAppPlacement };
 
 const placed = { mobile: "placed", nitro: "placed" } as const;
-const contributions = { mobile: "contributions", nitro: "contributions" } as const;
 const page = { mobile: "page", nitro: "page" } as const;
 
 export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionEntry } = {
@@ -70,15 +69,15 @@ export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionE
   archive: placed,
   "browser-agent-access": placed,
   "connect-devices": { webless: "/settings/access" },
-  // Agent device access: shown with the agent's other access, beside the preview browser.
-  devices: contributions,
+  // The device hub and agent device access, with the agent's other access (07's native controls).
+  devices: placed,
   diffs: { webless: "/settings/diffs" },
   "follow-ups": { webless: "/settings/chat" },
   "issue-trackers": placed,
-  // Each group's contributions, on the keyboard page; neither app edits keybindings.
-  "keybindings-*": contributions,
-  // apps/mobile has no plan mode switch; Nitro's is a device preference, not this section.
-  "legacy-features": contributions,
+  // Each group's rows, edited on the keyboard page as web edits them.
+  "keybindings-*": placed,
+  // Both apps draw Labs' Legacy plan mode switch from a device preference, so it works offline.
+  "legacy-features": placed,
   legal: { webless: "/settings/about" },
   "load-balancing": { webless: "/settings/connections" },
   "mcp-failures": placed,
@@ -113,7 +112,7 @@ export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionE
   "remembered-tool-approvals": placed,
   "side-threads": { webless: "/settings/chat" },
   "snap-shot": { webless: "/settings/snap-shot" },
-  snooze: contributions,
+  snooze: placed,
   "source-control": placed,
   "storage-artifacts": placed,
   "storage-cleanup": placed,

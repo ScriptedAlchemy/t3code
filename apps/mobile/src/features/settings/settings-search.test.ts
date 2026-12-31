@@ -29,6 +29,7 @@ const SECTIONS = [
     ],
   },
   { title: "Agents", rows: [{ id: "SettingsPlugins", label: "Plugins" }] },
+  { title: "Other", rows: [{ id: "SettingsLabs", label: "Labs" }] },
 ];
 
 function visible(query: string) {
@@ -54,6 +55,7 @@ describe("filterSettingsSections", () => {
     { query: "haptics", expected: [["Interface", ["Chat"]]] },
     { query: "opening threads", expected: [["Interface", ["Chat"]]] },
     { query: "read aloud", expected: [["Interface", ["Voice"]]] },
+    { query: "plan mode", expected: [["Other", ["Labs"]]] },
     { query: "unarchive project", expected: [["Code", ["Projects"]]] },
     { query: "automatic updates", expected: [["Server settings", ["Provider accounts"]]] },
     { query: "status checks", expected: [["Server settings", ["Provider accounts"]]] },

@@ -26,7 +26,10 @@ import {
   settingsPageMount,
   settingsPageRefresh,
 } from "@t3tools/client-runtime/pluginRuntime/settingsPage";
-import { settingsSectionMount } from "@t3tools/client-runtime/pluginRuntime/settingsSection";
+import {
+  settingsSectionGates,
+  settingsSectionMount,
+} from "@t3tools/client-runtime/pluginRuntime/settingsSection";
 import {
   threadDetailsMount,
   threadDetailsViewData,
@@ -636,13 +639,14 @@ async function openSettingsSection(
     readonly sectionHeight?: number;
     readonly contributionsOnly?: boolean;
     readonly body?: SettingsSectionBody;
+    readonly app?: "mobile" | "nitro";
   } = {},
 ) {
   const originals: OriginalPlacement[] = [];
   const acts: SettingsSectionAction[] = [];
   let answer: unknown = { ok: true };
   const base = settingsSectionMount({
-    app: "mobile",
+    app: options.app ?? "mobile",
     environmentId: "env",
     projectId: null,
     sectionId: options.sectionId ?? "plugins",
@@ -768,9 +772,12 @@ describe("plugin runtime settings sections", () => {
     await using _native = native.screen;
     await expect.element(native.screen.getByText("Before")).toBeVisible();
     // No native control for this one here: its contributions show, and nothing wraps it.
-    const gated = await openSettingsSection(views, { sectionId: "snooze" });
+    // A section an app still shows as contributions alone, from the catalog: mobile draws them
+    // all now, so this is one Nitro still gates.
+    const gatedId = settingsSectionGates("nitro").find((id) => !id.endsWith("*"))!;
+    const gated = await openSettingsSection(views, { sectionId: gatedId, app: "nitro" });
     await using _gated = gated.screen;
-    await expect.element(gated.screen.getByText("Note for snooze")).toBeVisible();
+    await expect.element(gated.screen.getByText(`Note for ${gatedId}`)).toBeVisible();
     await expect.element(gated.screen.getByText("Before")).not.toBeAttached();
   });
 

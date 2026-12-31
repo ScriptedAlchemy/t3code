@@ -88,6 +88,8 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
+import { usePluginPaletteCommands } from "../plugins/pluginPaletteCommands.tsx";
+import { PLUGIN_ICON } from "../settings/PluginIcon.tsx";
 import { useHasThreadDetailsPlugins } from "../thread/ThreadDetailsScreen.tsx";
 import {
   type CommandPaletteItem,
@@ -144,6 +146,7 @@ const ROW_MIN_HEIGHT = 50;
 
 function itemIcon(item: CommandPaletteItem): string {
   if (item.kind === "thread") return "text.bubble";
+  if (item.key.startsWith("plugin-command:")) return PLUGIN_ICON;
   return ACTION_ICONS[item.key] ?? "ellipsis";
 }
 
@@ -390,6 +393,11 @@ function OpenCommandPaletteContent() {
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const hasThreadDetails = useHasThreadDetailsPlugins(activeThreadRef?.environmentId ?? null);
+  const pluginCommands = usePluginPaletteCommands(
+    activeThreadRef?.environmentId ?? draftEnvironmentId,
+    activeThread?.projectId ?? null,
+    activeThreadRef?.threadId ?? null,
+  );
 
   const contentMatchByKey = useMemo(
     () =>
@@ -545,6 +553,16 @@ function OpenCommandPaletteContent() {
       });
     }
 
+    actions.push(
+      ...pluginCommands.map((command) => ({
+        key: command.id,
+        kind: "action" as const,
+        title: command.title,
+        searchTerms: command.searchTerms,
+        run: command.run,
+      })),
+    );
+
     const projectByKey = new Map(
       projects.map((project) => [scopedKey(project.environmentId, project.id), project] as const),
     );
@@ -684,6 +702,7 @@ function OpenCommandPaletteContent() {
     canMoveWorkspace,
     shareWithGuestAllowed,
     hasThreadDetails,
+    pluginCommands,
     canTriage,
     labelByEnvironmentId,
     m,

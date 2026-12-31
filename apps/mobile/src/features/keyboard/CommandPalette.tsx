@@ -76,6 +76,7 @@ import { useSavedRemoteConnections } from "../../state/use-remote-environment-re
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import { useStartTriage } from "../triage/useStartTriage";
+import { usePluginPaletteCommands } from "../plugins/pluginPaletteCommands";
 import { useHasThreadDetailsPlugins } from "../threads/ThreadDetailsSheet";
 import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import {
@@ -122,6 +123,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
   if (item.kind === "thread") return "text.bubble";
+  if (item.key.startsWith("plugin-command:")) return "puzzlepiece.extension";
   return ACTION_ICONS[item.key] ?? "ellipsis";
 }
 
@@ -324,6 +326,11 @@ export function CommandPalette(props: {
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const hasThreadDetails = useHasThreadDetailsPlugins(activeThreadRef?.environmentId ?? null);
+  const pluginCommands = usePluginPaletteCommands(
+    activeThreadRef?.environmentId ?? draftEnvironmentId,
+    activeThread?.projectId ?? null,
+    activeThreadRef?.threadId ?? null,
+  );
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
@@ -454,6 +461,15 @@ export function CommandPalette(props: {
         run: () => void startTriage(triageEnvironmentId),
       });
     }
+    actions.push(
+      ...pluginCommands.map((command) => ({
+        key: command.id,
+        kind: "action" as const,
+        title: command.title,
+        searchTerms: command.searchTerms,
+        run: command.run,
+      })),
+    );
     const projectByKey = new Map(
       projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
     );
@@ -619,6 +635,7 @@ export function CommandPalette(props: {
     canTriage,
     canShareWithGuest,
     hasThreadDetails,
+    pluginCommands,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

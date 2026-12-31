@@ -42,6 +42,22 @@ export function availablePluginCommands(
   });
 }
 
+/** The commands `availablePluginCommands` offers from the releases the host admits for the scope. */
+export function admittedPluginCommands(
+  contributions: ReadonlyArray<PluginRuntimeContribution>,
+  admitted: CommandMount["admitted"],
+  scope: PluginCommandScope,
+  composer: Pick<PluginRuntimeComposer, "canEdit"> | null,
+): ReadonlyArray<PluginRuntimeContribution> {
+  return availablePluginCommands(
+    contributions.filter(({ pluginId, releaseId }) =>
+      admitted.some((entry) => entry.pluginId === pluginId && entry.releaseId === releaseId),
+    ),
+    scope,
+    composer,
+  );
+}
+
 export function pluginCommandMount(
   command: Pick<PluginRuntimeContribution, "id">,
   scope: PluginCommandScope,

@@ -2720,6 +2720,18 @@ export const guards: ReadonlyArray<Guard> = [
     property: "neverOverwritesAnotherSave",
     steps: ["accessRevoked", "userOpensEditor", "userSaves"],
   },
+  {
+    model: "packages/client-runtime/src/snoozePresets.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/snoozePresetRules.ts",
+        "  if (index === -1) return null;",
+        "  if (index === -1) return next === null ? current : [...current, next];",
+      ],
+    ],
+    property: "neverBringsBackARemovedOption",
+    steps: ["userOpensOption", "otherDeviceRemovesIt", "userChangesIt"],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.

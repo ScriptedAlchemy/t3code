@@ -5,7 +5,7 @@ import {
   isPluginRuntimeKind,
 } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import {
-  availablePluginCommands,
+  admittedPluginCommands,
   commandRuntimeHandlers,
   type NativeCommandTarget,
   type NativeComposerView,
@@ -145,13 +145,9 @@ export function usePluginCommands(input: {
   });
   const composer = () => native;
   const admitted = admittedRuntimeReleases(config, input.environmentId);
-  const items = availablePluginCommands(
-    commands.filter(({ pluginId, releaseId }) =>
-      admitted.some((entry) => entry.pluginId === pluginId && entry.releaseId === releaseId),
-    ),
-    input.scope,
-    { canEdit: input.canEdit },
-  ).map((command) => ({
+  const items = admittedPluginCommands(commands, admitted, input.scope, {
+    canEdit: input.canEdit,
+  }).map((command) => ({
     id: `plugin-command:${command.id}`,
     title: command.title,
     icon: PLUGIN_ICON,

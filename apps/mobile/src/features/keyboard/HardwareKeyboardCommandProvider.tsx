@@ -24,6 +24,12 @@ import {
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import { useQuietThreadShell } from "../../state/entities";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
+import { isPluginShortcutCommand } from "@t3tools/client-runtime/pluginRuntime/shortcuts";
+import {
+  PluginPaletteCommandRunner,
+  usePluginShortcutCommands,
+} from "../plugins/pluginPaletteCommands";
+import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
 import { CommandPalette } from "./CommandPalette";
 import {
@@ -106,6 +112,12 @@ export function HardwareKeyboardCommandProvider({
     },
     [],
   );
+  const draftEnvironmentId = useActiveNewTaskEnvironmentId();
+  const pluginShortcuts = usePluginShortcutCommands(
+    activeThreadRef?.environmentId ?? draftEnvironmentId,
+    activeThread?.projectId ?? null,
+    activeThreadRef?.threadId ?? null,
+  );
   const registeredCommands = useSyncExternalStore(
     subscribeToHardwareKeyboardCommandRegistrations,
     getRegisteredHardwareKeyboardCommands,
@@ -128,8 +140,10 @@ export function HardwareKeyboardCommandProvider({
       commands.add("review");
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
+    // After the built-ins, which the shared bindings already never shadow.
+    for (const command of pluginShortcuts.keys()) commands.add(command);
     return [...commands];
-  }, [activeThreadRef, pathname, registeredCommands, navigation]);
+  }, [activeThreadRef, pathname, pluginShortcuts, registeredCommands, navigation]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
@@ -139,6 +153,10 @@ export function HardwareKeyboardCommandProvider({
       }
       if (command === "commandPalette") {
         setPaletteOpen(true);
+        return;
+      }
+      if (isPluginShortcutCommand(command)) {
+        pluginShortcuts.get(command)?.();
         return;
       }
       if (dispatchHardwareKeyboardCommand(command)) return;
@@ -196,7 +214,7 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [messages, copyTarget, navigation, pathname, showCopyFeedback],
+    [messages, copyTarget, navigation, pathname, pluginShortcuts, showCopyFeedback],
   );
 
   const palette = useMemo(
@@ -213,6 +231,7 @@ export function HardwareKeyboardCommandProvider({
         {children}
       </T3KeyboardCommands>
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />
+      <PluginPaletteCommandRunner />
     </CommandPaletteContext>
   );
 }

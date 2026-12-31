@@ -626,6 +626,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`background compaction`,
             msg("Fold background updates"),
             msg("Delete old tool calls"),
+            msg("Plan mode (legacy)"),
+            msg({ context: "settings search keyword" })`plan mode`,
           ],
           open: openPage("Labs"),
         },

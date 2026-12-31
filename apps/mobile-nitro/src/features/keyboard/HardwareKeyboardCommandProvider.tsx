@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isPluginShortcutCommand } from "@t3tools/client-runtime/pluginRuntime/shortcuts";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import * as Atom from "effect/reactivity/Atom";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
@@ -16,7 +17,7 @@ import {
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
-import { beginNewChat } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
@@ -26,6 +27,10 @@ import {
   PALETTE_HARDWARE_COMMANDS,
   registerCommandPaletteCommandRunner,
 } from "./CommandPalette.tsx";
+import {
+  PluginPaletteCommandRunner,
+  usePluginShortcutCommands,
+} from "../plugins/pluginPaletteCommands.tsx";
 import {
   dispatchHardwareKeyboardCommand,
   getHardwareKeyboardCommandRegistrationVersion,
@@ -78,7 +83,18 @@ export function HardwareKeyboardCommandProvider() {
     [activeThread, activeThreadRef, m],
   );
 
-  const enabledCommands = useMemo((): ReadonlyArray<HardwareKeyboardCommand> => {
+  // The palette's scope: the open thread, or the machine a new chat would start on.
+  const draftEnvironmentId = useAtomValue(
+    newChatDraftAtom,
+    (draft) => draft?.environmentId ?? null,
+  );
+  const pluginShortcuts = usePluginShortcutCommands(
+    activeThreadRef?.environmentId ?? (activeRoute.name === "NewChat" ? draftEnvironmentId : null),
+    activeThread?.projectId ?? null,
+    activeThreadRef?.threadId ?? null,
+  );
+
+  const builtInCommands = useMemo((): ReadonlyArray<HardwareKeyboardCommand> => {
     if (paletteOpen) return PALETTE_HARDWARE_COMMANDS;
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
@@ -105,6 +121,11 @@ export function HardwareKeyboardCommandProvider() {
     return [...commands];
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
   }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
+  // The shared bindings never shadow a built-in key; the open palette takes only its own keys.
+  const enabledCommands = useMemo(
+    () => (paletteOpen ? builtInCommands : [...builtInCommands, ...pluginShortcuts.keys()]),
+    [builtInCommands, paletteOpen, pluginShortcuts],
+  );
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
@@ -115,6 +136,10 @@ export function HardwareKeyboardCommandProvider() {
       if (handleCommandPaletteKey(command)) return;
       if (command === "commandPalette") {
         openCommandPalette();
+        return;
+      }
+      if (isPluginShortcutCommand(command)) {
+        pluginShortcuts.get(command)?.();
         return;
       }
       if (dispatchHardwareKeyboardCommand(command)) return;
@@ -164,7 +189,7 @@ export function HardwareKeyboardCommandProvider() {
         openTabDetail("Chats", "ThreadReview", activeThreadRef);
       }
     },
-    [activeRoute.name, activeThreadRef, copyTarget],
+    [activeRoute.name, activeThreadRef, copyTarget, pluginShortcuts],
   );
 
   useEffect(() => {
@@ -180,5 +205,5 @@ export function HardwareKeyboardCommandProvider() {
 
   useEffect(() => () => setHardwareKeyboardCommands([], undefined), []);
 
-  return null;
+  return <PluginPaletteCommandRunner />;
 }

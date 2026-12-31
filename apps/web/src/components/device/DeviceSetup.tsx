@@ -1,3 +1,4 @@
+import { deviceHubReadiness } from "@t3tools/client-runtime/state/device-settings";
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -45,20 +46,8 @@ export const isAndroidDiscoveryUncertain = (state: DeviceServiceState) =>
     incompleteListings(status).includes("android"),
   );
 
-/**
- * `hostStatus` only tracks this machine. A machine without simulator tooling never
- * starts its own hub, so setup and the panel must also count remote device hosts.
- */
-export function deviceHubReadiness(state: DeviceServiceState) {
-  const statuses = Object.values(state.hostStatuses).map((host) => host.status);
-  const ready = state.hostStatus === "ready" || statuses.includes("ready");
-  const busy =
-    !ready &&
-    [state.hostStatus, ...statuses].some(
-      (status) => status === "installing" || status === "starting",
-    );
-  return { ready, busy };
-}
+// Shared with both mobile clients' Devices settings, which follow the same hub readiness.
+export { deviceHubReadiness };
 
 /** A ready host keeps its devices usable but may still carry a discovery warning. */
 function deviceHostDiagnostics(

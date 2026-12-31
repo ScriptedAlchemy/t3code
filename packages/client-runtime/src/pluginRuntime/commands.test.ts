@@ -3,6 +3,7 @@ import { describe, expect, it } from "@rstest/core";
 import { createPluginRuntimeClient } from "./client.ts";
 import { planModeOffered } from "./commandRules.ts";
 import {
+  admittedPluginCommands,
   availablePluginCommands,
   commandRuntimeHandlers,
   draftRevision,
@@ -216,6 +217,16 @@ describe("plugin runtime commands", () => {
       "Project",
     ]);
     expect(ids(scope, { canEdit: false })).toEqual(["Env", "Project", "Thread"]);
+    // A palette has no composer, and offers nothing from a release the host does not admit.
+    const admitted = (releaseId: string) =>
+      admittedPluginCommands(
+        commands,
+        [{ pluginId: "example/plugin", releaseId }],
+        scope,
+        null,
+      ).map(({ title }) => title);
+    expect(admitted("1")).toEqual(["Env", "Project", "Thread"]);
+    expect(admitted("2")).toEqual([]);
   });
 
   it("offers plan mode by the legacy opt-in, where the provider can plan", async () => {
