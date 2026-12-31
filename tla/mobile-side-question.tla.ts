@@ -1,26 +1,29 @@
-// The phone clears a `/side` question from the composer at Send and saves the composer to a file.
-// The app can close at any moment, and the user can sign out or type more while the send runs. This
-// checks the protocol, not the UI. Each switch is one rule; false is the loss or leak it closes.
+// apps/mobile's `/side` send: the app can close, or the user sign out or type more, while it runs.
+// Imports its draft rules; mobile-nitro shares the save rule but joins text its own way. Modeled: the
+// user, server, file and app closing, and that only text starting with `/side` goes to a side chat.
 
-// use-composer-drafts.withSendingSideQuestions: every save keeps a question that has not settled.
-const SAVE_KEEPS_UNSETTLED_QUESTION: boolean = true;
-// use-composer-drafts.putSideQuestionAhead: only text that starts with `/side` is private.
-const QUESTION_GOES_FIRST: boolean = true;
-// use-composer-drafts.archiveCloudComposerDrafts: the question moves to the account that signs out,
-// and the send that settles later does not put it in the next account's composer.
-const SIGN_OUT_TAKES_QUESTION: boolean = true;
-// useStartSideChat: a repeated send asks the server about the first one instead of sending twice.
-const RETRY_ASKS_SERVER: boolean = true;
+import {
+  draftsWithUnsentAhead,
+  joinDraftText,
+  restoresUnsent,
+  reusableSideChatAttempt,
+  takeSignedOutDrafts,
+} from "../packages/client-runtime/src/sideQuestionRules.ts";
 
-type Place = "nowhere" | "first" | "last";
-// Where the question is in the composer, in the saved file, and with the account that signed out.
-let composer: Place = "first";
-let file: Place = "first";
-let archived = false;
+const QUESTION = { draftKey: "thread", text: "/side why" };
+const putAhead = (draft: string | undefined, question: typeof QUESTION) =>
+  joinDraftText(question.text, draft ?? "");
+
+// The composer, the saved file, and what is kept for the account that signed out.
+let composer = QUESTION.text;
+let file = QUESTION.text;
+let archived = "";
 // Newer text was typed while the question was being sent.
 let typed = false;
 // Memory of this run of the app, which closing it loses.
 let sending = false;
+// The question is among those every save still keeps.
+let held = false;
 let signedIn = true;
 // The ids of a send that got no answer. They outlive the app.
 let unanswered = false;
@@ -32,41 +35,49 @@ let answered = false;
 let reachedMainThread = false;
 let shownToOtherAccount = false;
 
-const place = (): Place => (!typed || QUESTION_GOES_FIRST ? "first" : "last");
+const unsentNow = () => new Set(held ? [QUESTION] : []);
 const save = () => {
-  file = sending && signedIn && SAVE_KEEPS_UNSETTLED_QUESTION ? place() : composer;
+  file = draftsWithUnsentAhead({ thread: composer }, unsentNow(), putAhead).thread;
 };
 const finish = () => {
   answered = true;
   unanswered = false;
-  composer = "nowhere";
+  composer = "";
 };
 
 export function send() {
-  if (composer === "nowhere" || sending || !signedIn) return;
-  if (composer === "last") {
-    reachedMainThread = true;
-    composer = "nowhere";
+  if (composer === "" || sending || !signedIn) return;
+  if (!composer.startsWith("/side")) {
+    if (composer.includes(QUESTION.text)) reachedMainThread = true;
+    composer = "";
     save();
     return;
   }
   // With more text it is another message, which gets its own side chat.
   if (typed) return;
-  if (unanswered && RETRY_ASKS_SERVER) {
+  const { attempt } = reusableSideChatAttempt(
+    () => (unanswered ? { messageId: "first" } : null),
+    () => null,
+    () => false,
+  );
+  // The server is asked whether it has the first one.
+  if (attempt?.messageId !== undefined) {
     if (runs > 0) finish();
     save();
     return;
   }
-  composer = "nowhere";
+  composer = "";
   sending = true;
+  held = true;
   unanswered = true;
   request = true;
   save();
 }
 
 export function typeMore() {
-  if (typed || !sending) return;
+  if (typed || !sending || !signedIn) return;
   typed = true;
+  composer = "and more";
   save();
 }
 
@@ -79,6 +90,9 @@ export function runOnServer() {
 export function replyArrives() {
   if (!sending || runs === 0) return;
   sending = false;
+  const unsent = unsentNow();
+  if (restoresUnsent(unsent, QUESTION, true)) composer = putAhead(composer, QUESTION);
+  held = false;
   finish();
   save();
 }
@@ -87,27 +101,42 @@ export function replyArrives() {
 export function sendFails() {
   if (!sending) return;
   sending = false;
-  if (signedIn || !SIGN_OUT_TAKES_QUESTION) composer = place();
-  if (!signedIn && composer !== "nowhere") shownToOtherAccount = true;
+  const unsent = unsentNow();
+  // One object, so the set can find it again.
+  const [question] = unsent;
+  if (question !== undefined && restoresUnsent(unsent, question, false))
+    composer = putAhead(composer, question);
+  held = false;
+  if (!signedIn && composer.includes(QUESTION.text)) shownToOtherAccount = true;
   save();
 }
 
 export function closeApp() {
   if (!sending || !signedIn) return;
   sending = false;
+  held = false;
   composer = file;
 }
 
 export function signOut() {
   if (!signedIn) return;
-  if (SIGN_OUT_TAKES_QUESTION) archived = sending || composer !== "nowhere";
+  const unsent = unsentNow();
+  const taken = takeSignedOutDrafts({
+    drafts: { thread: composer },
+    unsent,
+    saved: undefined,
+    belongs: () => true,
+    putAhead,
+  });
+  archived = taken.saved.thread ?? "";
+  held = unsent.size > 0;
   signedIn = false;
-  composer = "nowhere";
+  composer = taken.remaining.thread ?? "";
   save();
 }
 
 export function closingTheAppKeepsQuestion() {
-  return !signedIn || answered || reachedMainThread || file !== "nowhere";
+  return !signedIn || answered || reachedMainThread || file.includes(QUESTION.text);
 }
 export function questionStaysPrivate() {
   return !reachedMainThread;
@@ -116,7 +145,7 @@ export function questionStaysWithItsAccount() {
   return !shownToOtherAccount;
 }
 export function signedOutQuestionIsKept() {
-  return signedIn || archived || answered;
+  return signedIn || answered || archived.includes(QUESTION.text);
 }
 export function unchangedQuestionRunsOnce() {
   return runs <= 1;

@@ -33,6 +33,11 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { canonicalJson, stableId } from "./DomainPlanner.ts";
+import {
+  reopenPolicyFence,
+  stopPolicyFence,
+  type PolicyStopFence,
+} from "./threadPolicyStopFence.ts";
 
 export const LEASE_MS = 30_000;
 const MAX_ATTEMPTS = 3;
@@ -273,6 +278,34 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const available = yield* Queue.dropping<void>(1);
   const notifyAvailable = Queue.offer(available, undefined).pipe(Effect.asVoid);
+
+  const readStopFence = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const fences = yield* sql<{ readonly ordinal: number }>`
+      SELECT stopped_run_ordinal AS ordinal FROM plugin_thread_policy_stop_fences
+      WHERE thread_id = ${threadId}
+    `;
+    const exemptions = yield* sql<{ readonly ordinal: number }>`
+      SELECT run_ordinal AS ordinal FROM plugin_thread_policy_stop_exceptions
+      WHERE thread_id = ${threadId}
+    `;
+    return {
+      stoppedRunOrdinal: fences[0]?.ordinal ?? 0,
+      exemptRunOrdinals: exemptions.map((row) => row.ordinal),
+    };
+  });
+  const writeStopFence = Effect.fnUntraced(function* (threadId: ThreadId, fence: PolicyStopFence) {
+    yield* sql`
+      INSERT INTO plugin_thread_policy_stop_fences (thread_id, stopped_run_ordinal)
+      VALUES (${threadId}, ${fence.stoppedRunOrdinal})
+      ON CONFLICT (thread_id) DO UPDATE SET stopped_run_ordinal = excluded.stopped_run_ordinal
+    `;
+    yield* sql`DELETE FROM plugin_thread_policy_stop_exceptions WHERE thread_id = ${threadId}`;
+    for (const runOrdinal of fence.exemptRunOrdinals)
+      yield* sql`
+        INSERT INTO plugin_thread_policy_stop_exceptions (thread_id, run_ordinal)
+        VALUES (${threadId}, ${runOrdinal})
+      `;
+  });
 
   const stopAllowed = sql`(candidate.run_ordinal > COALESCE((
     SELECT stopped_run_ordinal FROM plugin_thread_policy_stop_fences
@@ -843,12 +876,17 @@ const make = Effect.gen(function* () {
     cancelThread: Effect.fn("ThreadPolicyContinuationStore.cancelThread")(
       function* (threadId, reason) {
         const now = DateTime.formatIso(yield* DateTime.now);
-        yield* sql`
-          INSERT INTO plugin_thread_policy_stop_fences (thread_id, stopped_run_ordinal)
-          SELECT ${threadId}, COALESCE(MAX(ordinal), 0) FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
-          ON CONFLICT (thread_id) DO UPDATE SET stopped_run_ordinal = MAX(stopped_run_ordinal, excluded.stopped_run_ordinal)
-        `;
-        yield* sql`DELETE FROM plugin_thread_policy_stop_exceptions WHERE thread_id = ${threadId}`;
+        // Read and write the fence in one transaction, as the single upsert it replaced was atomic.
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const latest = yield* sql<{ readonly ordinal: number }>`
+              SELECT COALESCE(MAX(ordinal), 0) AS ordinal
+              FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
+            `;
+            const fence = yield* readStopFence(threadId);
+            yield* writeStopFence(threadId, stopPolicyFence(fence, latest[0]?.ordinal ?? 0));
+          }),
+        );
         yield* sql`
           UPDATE plugin_thread_policy_observations SET status = 'cancelled', lease_owner = NULL,
             lease_token = NULL, lease_expires_at = NULL, completed_at = ${now}, updated_at = ${now}, last_reason = ${reason}
@@ -860,27 +898,22 @@ const make = Effect.gen(function* () {
     ),
     reopenRun: Effect.fn("ThreadPolicyContinuationStore.reopenRun")(
       function* (threadId, runOrdinal) {
-        // The fence is one ordinal, so lowering it would also reopen a later run Stop reached.
-        // When one of those started, exempt only the retried run; the next Stop clears it.
-        const later = sql`
-          SELECT 1 FROM orchestration_v2_projection_runs AS later
-          WHERE later.thread_id = fence.thread_id AND later.ordinal > ${runOrdinal}
-            AND later.ordinal <= fence.stopped_run_ordinal
-            AND json_extract(later.payload_json, '$.startedAt') IS NOT NULL
-        `;
-        yield* sql`
-          INSERT INTO plugin_thread_policy_stop_exceptions (thread_id, run_ordinal)
-          SELECT fence.thread_id, ${runOrdinal} FROM plugin_thread_policy_stop_fences AS fence
-          WHERE fence.thread_id = ${threadId} AND fence.stopped_run_ordinal >= ${runOrdinal}
-            AND EXISTS (${later})
-          ON CONFLICT DO NOTHING
-        `;
-        yield* sql`
-          UPDATE plugin_thread_policy_stop_fences AS fence
-          SET stopped_run_ordinal = ${runOrdinal - 1}
-          WHERE fence.thread_id = ${threadId} AND fence.stopped_run_ordinal >= ${runOrdinal}
-            AND NOT EXISTS (${later})
-        `;
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const fence = yield* readStopFence(threadId);
+            const started = yield* sql<{ readonly ordinal: number }>`
+              SELECT ordinal FROM orchestration_v2_projection_runs
+              WHERE thread_id = ${threadId} AND ordinal > ${runOrdinal}
+                AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+            `;
+            const reopened = reopenPolicyFence(
+              fence,
+              runOrdinal,
+              started.map((run) => run.ordinal),
+            );
+            if (reopened !== fence) yield* writeStopFence(threadId, reopened);
+          }),
+        );
       },
       Effect.mapError(storageError("reopen-run")),
     ),

@@ -2,8 +2,10 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -59,6 +61,31 @@ describe("DesktopEnvironment", () => {
         "/install/resources/server.asar/apps/server/dist/client",
       );
     }),
+  );
+
+  it.effect("keeps the plugin selections it read at launch until the app restarts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const environment = yield* makeEnvironment({}, { T3CODE_HOME: home });
+      const atLaunch = {
+        provider: yield* environment.providerActivation,
+        feature: yield* environment.featureActivation,
+      };
+      // A selection saved since launch, here one that cannot be read, waits for the next launch.
+      for (const root of ["plugin-artifacts", "feature-artifacts"]) {
+        yield* fs.makeDirectory(path.join(environment.stateDir, root), { recursive: true });
+        yield* fs.writeFileString(path.join(environment.stateDir, root, "activation.json"), "{}");
+      }
+      assert.deepEqual(
+        {
+          provider: yield* environment.providerActivation,
+          feature: yield* environment.featureActivation,
+        },
+        atLaunch,
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("keeps implicit development state separate from production state", () =>

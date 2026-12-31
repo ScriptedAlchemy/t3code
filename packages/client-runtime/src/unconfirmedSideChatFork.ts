@@ -7,6 +7,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
+import { reusableSideChatAttempt } from "./sideQuestionRules.ts";
+
 export const FORGET_SIDE_CHAT_ATTEMPT = msg("Forget this send attempt?");
 export const SIDE_CHAT_UNCONFIRMED = msg(
   "Delivery is unconfirmed. The original message may still arrive.",
@@ -138,16 +140,16 @@ export function makeUnconfirmedSideChatForks(storage: () => UnconfirmedSideChatF
     readShell: (targetThreadId: ThreadId) => Parameters<typeof sideChatHasStarted>[0] | null,
     turnKey?: string,
   ) => {
-    if (turnKey !== undefined) {
-      const turn = read(parent, turnKey);
-      if (turn?.messageId !== undefined) return turn;
-    }
-    const stored = read(parent);
-    if (stored === null) return null;
-    const shell = readShell(stored.targetThreadId);
-    if (shell === null || !sideChatHasStarted(shell)) return stored;
-    write(parent, null);
-    return null;
+    const { attempt, forgetFork } = reusableSideChatAttempt(
+      () => (turnKey === undefined ? null : read(parent, turnKey)),
+      () => read(parent),
+      (fork) => {
+        const shell = readShell(fork.targetThreadId);
+        return shell !== null && sideChatHasStarted(shell);
+      },
+    );
+    if (forgetFork) write(parent, null);
+    return attempt;
   };
 
   return { write, clear, readReusable };

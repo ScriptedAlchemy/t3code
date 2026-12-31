@@ -34,6 +34,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { answersFromReceipt } from "./commandRules.ts";
 import { bumpDomainCoreRevision } from "../persistence/DomainCoreRevision.ts";
 import { collectionOwner } from "./FeatureProjectStorageStore.ts";
 
@@ -946,7 +947,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       check: Effect.fn("DomainStore.check")(
         function* (write) {
           const previous = yield* replayReceipt(write);
-          if (previous !== null) return previous;
+          if (answersFromReceipt(previous)) return previous;
           // Source invalidation cancels a job. Check it before a coincident
           // scope change can send the same obsolete job back for retry.
           const aggregate = aggregateOf(write);

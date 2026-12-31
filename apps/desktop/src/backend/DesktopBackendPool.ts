@@ -26,12 +26,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { restartNeedsRelaunch } from "./restartRelaunch.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
 import * as DesktopBackendPort from "./DesktopBackendPort.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
+import { startOwnerLook } from "./ownServerRules.ts";
+import { planPortInUse, portSearchStart } from "./portInUseRules.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../app/DesktopLifecycle.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -356,18 +359,23 @@ export const layer = Layer.effect(
     const handlePrimaryPortInUse = Effect.fn("desktop.backendPool.primaryPortInUse")(function* (
       port: number,
     ) {
-      if (Option.isSome(environment.configuredBackendPort)) {
+      const plan = planPortInUse(
+        Option.isSome(environment.configuredBackendPort),
+        portMoves,
+        MAX_PORT_MOVES,
+      );
+      if (plan === "configured") {
         return m(
           msg`Port ${{ port: String(port) }} is already in use. Close the app that uses it, or set T3CODE_PORT to a free port.`,
         );
       }
-      // Two apps that find they share a port both leave it, so they must not try the same one next.
-      const step = (yield* serverExposure.backendConfig).bindHost === "127.0.0.1" ? 1 : 2;
+      const { bindHost } = yield* serverExposure.backendConfig;
       const next =
-        portMoves < MAX_PORT_MOVES
-          ? yield* DesktopBackendPort.findFreePort(port + step, yield* reservedPorts).pipe(
-              Effect.option,
-            )
+        plan === "move"
+          ? yield* DesktopBackendPort.findFreePort(
+              portSearchStart(port, bindHost),
+              yield* reservedPorts,
+            ).pipe(Effect.option)
           : Option.none();
       if (Option.isNone(next)) {
         return m(
@@ -424,30 +432,28 @@ export const layer = Layer.effect(
       onPreflightFailed: handlePrimaryPreflightFailure,
       onPortInUse: (port) =>
         handlePrimaryPortInUse(port).pipe(Effect.provideContext(factoryContext)),
-      // The window and this backend share the selections read at launch, so only a relaunch may
-      // change them. A backend that got none (WSL, development) reads its own when it starts.
       onRestartRequested: ({ bootstrap }) =>
-        bootstrap.featureActivation === undefined && bootstrap.providerActivation === undefined
-          ? Effect.succeed(false)
-          : lifecycle
+        restartNeedsRelaunch(bootstrap)
+          ? lifecycle
               .relaunch("restart requested")
-              .pipe(Effect.provideContext(lifecycleContext), Effect.as(true)),
+              .pipe(Effect.provideContext(lifecycleContext), Effect.as(true))
+          : Effect.succeed(false),
       onStateDirOwned: (run) => {
         if (run.runningDistro === undefined) {
           reloadMainOnReady = true;
-          // The backend's lock is held here, and quitting needs it before the owner is ready.
-          return connectToHomeOwner.pipe(
-            Effect.andThen(appSettings.get),
-            // The window already waits for a backend that will not come, so start over without one.
-            Effect.flatMap((settings) =>
-              settings.localEnvironmentEnabled
-                ? Effect.void
-                : lifecycle
-                    .relaunch("local environment turned off")
-                    .pipe(Effect.provideContext(lifecycleContext)),
+          return startOwnerLook(
+            connectToHomeOwner.pipe(
+              Effect.andThen(appSettings.get),
+              // The window already waits for a backend that will not come, so start over without one.
+              Effect.flatMap((settings) =>
+                settings.localEnvironmentEnabled
+                  ? Effect.void
+                  : lifecycle
+                      .relaunch("local environment turned off")
+                      .pipe(Effect.provideContext(lifecycleContext)),
+              ),
             ),
-            Effect.forkIn(layerScope),
-            Effect.asVoid,
+            (look) => look.pipe(Effect.forkIn(layerScope), Effect.asVoid),
           );
         }
         return electronDialog

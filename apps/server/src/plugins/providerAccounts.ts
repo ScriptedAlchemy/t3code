@@ -29,6 +29,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import { allowedButStillHeld } from "./launchSelection.ts";
 import { readMachineAccounts } from "./machineAccounts.ts";
 import { holdPluginChangeLock } from "./pluginChangeLock.ts";
 import type { ExpectedRelease } from "./pluginDistribution.ts";
@@ -301,7 +302,10 @@ export const holdUnapprovedProviders = Effect.fn("ProviderAccounts.holdUnapprove
     const saved = yield* readSaved;
     requests = yield* asRequests(stateDir, selection, saved === "absent" ? [] : saved);
   }
-  const allowed = new Set(heldBefore).difference(new Set(requests.map(({ pluginId }) => pluginId)));
+  const allowed = allowedButStillHeld(
+    heldBefore,
+    new Set(requests.map(({ pluginId }) => pluginId)),
+  );
   if (allowed.size === 0) return requests;
   const others = yield* describePlugins(stateDir, selection, allowed);
   return [...requests, ...others.map((request) => ({ ...request, allowed: true as const }))];

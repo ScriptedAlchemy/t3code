@@ -24,6 +24,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
+import { draftsWithUnsentAhead, forgetUnsent } from "@t3tools/client-runtime/side-question-rules";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -125,7 +126,7 @@ export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
 const unsentMessages = new Set<{
-  readonly key: string;
+  readonly draftKey: string;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
 }>();
@@ -204,11 +205,11 @@ function save() {
   writes = writes
     .then(load)
     .then(() => {
-      const current = { ...appAtomRegistry.get(state).drafts };
-      // Newest first, because each goes on top of the one before.
-      for (const { key, text, records } of [...unsentMessages].reverse()) {
-        current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
-      }
+      const current = draftsWithUnsentAhead(
+        appAtomRegistry.get(state).drafts,
+        unsentMessages,
+        (draft, { text, records }) => putAhead(draft ?? EMPTY_DRAFT, text, records),
+      );
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
           isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length
@@ -358,7 +359,7 @@ export function keepUnsentMessage(
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
 ): () => void {
-  const message = { key, text, records };
+  const message = { draftKey: key, text, records };
   unsentMessages.add(message);
   scheduleSave();
   return () => {
@@ -376,9 +377,7 @@ export function moveComposerDraft(from: string, to: string): void {
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
-  for (const message of unsentMessages) {
-    if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
-  }
+  forgetUnsent(unsentMessages, (draftKey) => draftKey.startsWith(`${environmentId}:`));
   const current = appAtomRegistry.get(state);
   const drafts = { ...current.drafts };
   for (const [key, draft] of Object.entries(drafts)) {

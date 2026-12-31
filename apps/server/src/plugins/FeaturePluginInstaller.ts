@@ -75,6 +75,7 @@ import { updateSettingsFile } from "../cli/theme.ts";
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { forgetPluginPermissions, PluginSettingsLock } from "./pluginPermissions.ts";
+import { changedPlugins, mayChooseIntelligence, replacesSource } from "./codeSearchChoice.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
 import {
   type ExpectedRelease,
@@ -482,7 +483,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         ) {
           return [pluginId];
         }
-        return releaseSource(from) === releaseSource(to) ? [] : [pluginId];
+        return replacesSource(releaseSource(from), releaseSource(to)) ? [pluginId] : [];
       }),
     );
   });
@@ -527,9 +528,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     // Others keep theirs, also outside this selection, such as a packaged default. When the old
     // selection cannot be read, all of the new one counts as arriving, and what left unseen keeps
     // its permissions until it arrives again.
-    const changed = pluginIds(current)
-      .symmetricDifference(pluginIds(next))
-      .union(yield* replacedBySource(current, next, changesSource, isRollback));
+    const changed = changedPlugins(
+      pluginIds(current),
+      pluginIds(next),
+      yield* replacedBySource(current, next, changesSource, isRollback),
+    );
     if (changed.size > 0) yield* forgetPermissions(changed, revokePeekaboo);
     const before = peekabooState(current);
     const after = peekabooState(next);
@@ -1186,7 +1189,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         if (selected) {
           const current = yield* status("active", { checkCompanions: false });
           const plugin = current?.plugins.find(({ release }) => release.pluginId === pluginId);
-          if (!plugin?.enabled || !IntelligencePlugins.supports(plugin.release, capability)) {
+          if (
+            !plugin ||
+            !mayChooseIntelligence(
+              plugin.enabled,
+              IntelligencePlugins.supports(plugin.release, capability),
+            )
+          ) {
             return yield* new ProviderInstallationError({
               problem: "Enable a compatible plugin before selecting it.",
             });

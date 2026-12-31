@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { maySendPluginChange, rereadsAfterFailedChange } from "./changeRules.ts";
 import type {
   PluginCatalog,
   PluginCatalogEntry,
@@ -505,7 +506,7 @@ export function pluginController<E>(host: PluginControllerHost<E>) {
     work: () => Promise<AtomCommandResult<A, E>>,
   ): Promise<A | null> => {
     // A confirmation can be answered after another change began.
-    if (host.getPending() !== null) return null;
+    if (!maySendPluginChange(host.getPending())) return null;
     host.setPending(key);
     let result: AtomCommandResult<A, E>;
     try {
@@ -514,7 +515,8 @@ export function pluginController<E>(host: PluginControllerHost<E>) {
       host.setPending(null);
     }
     if (result._tag === "Success") return result.value;
-    if (!isAtomCommandOutcomeUnknown(result)) host.reload();
+    // A refusal can mean another client changed the plugin first.
+    if (rereadsAfterFailedChange(true, () => isAtomCommandOutcomeUnknown(result))) host.reload();
     fail(failed, pluginCommandProblem(result, m) ?? "");
     return null;
   };

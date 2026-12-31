@@ -44,7 +44,7 @@ import * as Flag from "effect/cli/Flag";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
+import { decide, modelInputs, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { pnpmCommand } from "./check-changed-command.ts";
 
 const GiB = 1024 ** 3;
@@ -346,14 +346,18 @@ const override = Effect.fn("checkChanged.override")(function* (
 });
 
 // Tests that read a doc or a TLA-ts model, which have no test beside them to select.
-export const fileReaderTests = (files: ReadonlyArray<string>) => [
+export const fileReaderTests = (
+  files: ReadonlyArray<string>,
+  models: ReadonlySet<string> = modelInputs(),
+) => [
   ...(files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : []),
-  ...(files.some((file) => file.startsWith("apps/server/src/orchestration-v2/wakeDelivery."))
-    ? ["scripts/tla.test.ts"]
+  ...(files.some(
+    (file) => file.endsWith(".tla.ts") || models.has(file) || file === "scripts/tlaModels.ts",
+  )
+    ? ["scripts/tla.test.ts", ...[1, 2, 3, 4].map((part) => `scripts/tla-models-${part}.test.ts`)]
     : []),
-  ...(files.some((file) => file.startsWith("tla/")) ? ["scripts/tla.test.ts"] : []),
 ];
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {

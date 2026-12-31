@@ -1,18 +1,17 @@
-// Run: npx tla@0.0.22 <this file> -noTE. It has too many states for the checker that reads tla/.
-// Turning off any rule set to `true` must break a property.
-// Which server an app may talk to: the owner of a shared T3 home, and its own after an outage.
+// Which server an app may talk to: a shared home's owner, and its own after an outage.
+// Production: ownServerRules.ts, keepsRequestAddress.ts (web) and primaryServer.ts
+// (client-runtime). Modeled: the lock, publishing, other programs and the order of events.
+
+import {
+  primaryAddress,
+  isSameLocalServer,
+} from "../../../../packages/client-runtime/src/connection/primaryServer.ts";
+import { keepsRequestAddress } from "../../../web/src/environments/primary/keepsRequestAddress.ts";
+import { afterExit, afterOwnerLook, readyWaitAnswer, startOwnerLook } from "./ownServerRules.ts";
 
 type Owner = "none" | "starting" | "published";
 type Second = "starting" | "looking" | "connected" | "told" | "quit";
-const LOOKS_AGAIN: boolean = true;
-const LOOKS_IN_BACKGROUND: boolean = true;
 const TICKS = 3; // the owner publishes within this many looks, or never
-
-const TOKEN_WAITS: boolean = true;
-const ADDRESS_REREAD: boolean = true;
-const NOTICES_EXIT: boolean = true;
-const RECONNECT_REREADS: boolean = true;
-const RECONNECT_CONFIRMS: boolean = true;
 
 let owner: Owner = "none";
 let willPublish = true;
@@ -21,6 +20,7 @@ let looks: 0 | 1 | 2 | 3 = 0;
 let toldTooEarly = false;
 let twoServers = false;
 let quitWaited = false;
+let quitBlocked = false;
 
 // acquireServerOwnership in the server.
 export function lock(healthy: boolean) {
@@ -37,15 +37,19 @@ export function publish() {
 export function refused() {
   if (second !== "starting" || owner === "none") return;
   second = "looking";
+  quitBlocked =
+    startOwnerLook<"holds-the-lock" | "background">("holds-the-lock", () => "background") ===
+    "holds-the-lock";
 }
 // awaitLiveHomeOwner: every 250 ms for 20 s, then the user reads that the home is unavailable.
 export function look() {
   if (second !== "looking") return;
-  if (owner === "published") {
+  const next = afterOwnerLook(owner === "published" ? "recorded" : undefined);
+  if (next === "recorded") {
     second = "connected";
     return;
   }
-  if (LOOKS_AGAIN && looks < TICKS) {
+  if (next === "look-again" && looks < TICKS) {
     looks = (looks + 1) as 1 | 2 | 3;
     return;
   }
@@ -54,7 +58,7 @@ export function look() {
 }
 // The user quits the second app, which needs its backend's lock.
 export function quit() {
-  if (second === "looking" && !LOOKS_IN_BACKGROUND) quitWaited = true;
+  if (second === "looking" && quitBlocked) quitWaited = true;
   if (second === "connected" && owner !== "published") twoServers = true;
   second = "quit";
 }
@@ -69,6 +73,9 @@ let connecting: 0 | 1 | 2 = 0;
 let leaked = false;
 let triedOldAddress = false;
 
+// Whether a wait for this app's ready backend is over, so that a token may be read.
+const serverReady = () => readyWaitAnswer({ ready: believedReady, desiredRunning: true }) === true;
+
 const receives = (to: 1 | 2) => {
   if (to === 1 && strangerOnOne) leaked = true;
 };
@@ -77,7 +84,7 @@ const receives = (to: 1 | 2) => {
 export function die() {
   if (!up) return;
   up = false;
-  if (NOTICES_EXIT) believedReady = false;
+  believedReady = afterExit({ ready: believedReady }).ready;
 }
 // A leftover child process closes the output, seconds after the exit.
 export function outputCloses() {
@@ -99,8 +106,9 @@ export function ask() {
 }
 // getBearerToken in DesktopLocalEnvironmentAuth.ts, then atCurrentPrimaryAddress in the web app.
 export function send() {
-  if (asked === 0 || (TOKEN_WAITS && !believedReady)) return;
-  receives(ADDRESS_REREAD ? port : asked);
+  if (asked === 0 || !serverReady()) return;
+  // Origin 0 is the page's own, which the desktop app never serves the API from.
+  receives(keepsRequestAddress<0 | 1 | 2>(asked, port, () => 0) ? asked : port);
   asked = 0;
 }
 // The page's poll in connection/platform.ts saves the current address.
@@ -109,14 +117,17 @@ export function save() {
 }
 // makePrimaryBroker in connection/resolver.ts: the token, then the address, then who answers there.
 export function reconnect() {
-  if (connecting !== 0 || (TOKEN_WAITS && !believedReady)) return;
-  connecting = RECONNECT_REREADS ? port : known;
+  if (connecting !== 0 || !serverReady()) return;
+  connecting = primaryAddress(port, known);
   if (connecting !== port) triedOldAddress = true;
 }
 // authorizeBearer in authorization/service.ts, once the environment id matched.
 export function authorize() {
-  if (connecting === 0 || (RECONNECT_CONFIRMS && !believedReady)) return;
-  if (!RECONNECT_CONFIRMS || port === connecting) receives(connecting);
+  // Confirming reads the token again, which waits for a ready server.
+  if (connecting === 0 || !serverReady()) return;
+  // The token is the same here: the address is what a stranger changes.
+  const current = { httpBaseUrl: port, token: "token" };
+  if (isSameLocalServer(current, { httpBaseUrl: connecting, token: "token" })) receives(connecting);
   connecting = 0;
 }
 

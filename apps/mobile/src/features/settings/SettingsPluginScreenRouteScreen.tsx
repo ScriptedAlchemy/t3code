@@ -6,6 +6,7 @@ import {
 } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { pluginScreenQuery } from "@t3tools/client-runtime/pluginCatalog/screenRequest";
 import {
   linkedPluginScreen,
   pluginScreenForTarget,
@@ -120,18 +121,7 @@ function ScreenBody(props: {
       ? null
       : pluginScreenView({
           environmentId,
-          input: {
-            canShowVisual: true,
-            screen: {
-              localId: screen.localId,
-              operationId: screen.operationId,
-              scope: screen.scope,
-              source: screen.source,
-            },
-            projectId,
-            parameters,
-            locale,
-          },
+          input: pluginScreenQuery(screen, projectId, parameters, locale, true),
         }),
   );
   // The last answer stays up while the next one loads.

@@ -10,6 +10,8 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import { keepsOtherAddress, otherAddressFor } from "./desktopPortDecisions.ts";
+
 /** Tells the desktop app to choose another port instead of restarting on this one. */
 export class PortInUseError extends Schema.TaggedError<PortInUseError>()("PortInUseError", {
   port: Schema.Int,
@@ -93,8 +95,8 @@ export const holdOtherAddress = Effect.fn("desktopPort.holdOtherAddress")(functi
 ) {
   const bound = host || "0.0.0.0";
   const loopback = isLocalLoopbackHost(bound);
-  if (!desktop && loopback) return () => Effect.void;
-  const other = loopback ? "0.0.0.0" : "127.0.0.1";
+  const other = otherAddressFor(loopback, desktop);
+  if (other === undefined) return () => Effect.void;
   // Where the system refuses such pairs, the held address would block the server itself.
   if (!(yield* canSharePort(bound, other))) {
     if (!loopback && (yield* (yield* NetService.NetService).hasListenerOnHost(port, other))) {
@@ -106,7 +108,7 @@ export const holdOtherAddress = Effect.fn("desktopPort.holdOtherAddress")(functi
   const held = yield* listen(other, port).pipe(Scope.provide(scope));
   if (!loopback && !held) return yield* new PortInUseError({ port, host: other });
   return (server: NodeHttp.Server) =>
-    held !== undefined && other === "127.0.0.1"
+    held !== undefined && keepsOtherAddress(other)
       ? Effect.sync(() => answerOn(held, server))
       : Scope.close(scope, Exit.void);
 });

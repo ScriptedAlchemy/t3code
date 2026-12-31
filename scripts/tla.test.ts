@@ -1,606 +1,333 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "effect-rstest";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import { check, compile } from "tla";
+// oxlint-disable effecttsgo/node-builtin-import -- indexes every production import synchronously, as the shared model discovery in ci-changes.cjs does.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
-// Each rule this repository's models guard, with the shortest trace once its switches are off.
-const guards = [
-  {
-    model: "agent-commands.tla.ts",
-    off: ["PATH_FOLLOWS_SELECTION"],
-    property: "runningPluginAnswersEveryAgent",
-    steps: ["start", "startAgent", "activate(TRUE)", "callProgram"],
-  },
-  {
-    model: "agent-commands.tla.ts",
-    off: ["CLEARS_LEFTOVERS"],
-    property: "stoppedPluginAnswersNobody",
-    steps: [
-      "start",
-      "activate(TRUE)",
-      "crash",
-      "start",
-      "startAgent",
-      "activate(FALSE)",
-      "callProgram",
-    ],
-  },
-  {
-    model: "agent-commands.tla.ts",
-    off: ["REMOVES_ON_STOP"],
-    property: "stoppedPluginAnswersNobody",
-    steps: ["start", "startAgent", "activate(TRUE)", "stopPlugin", "callProgram"],
-  },
-  {
-    model: "build-order.tla.ts",
-    off: ["WEB_BEFORE_SERVER"],
-    property: "serverHasWeb",
-    steps: ["buildServer"],
-  },
-  {
-    model: "build-order.tla.ts",
-    off: ["SERVER_BEFORE_DESKTOP"],
-    property: "desktopHasServer",
-    steps: ["buildDesktop"],
-  },
-  {
-    model: "build-order.tla.ts",
-    off: ["DOCS_BEFORE_MARKETING"],
-    property: "marketingHasDocs",
-    steps: ["buildMarketing"],
-  },
-  {
-    model: "codex-session-plugins.tla.ts",
-    off: ["SETUP_BEFORE_THREADS"],
-    property: "threadsSeeTheFinishedSetup",
-    steps: ["startSession", "callPlugin", "startThread", "pluginWrites"],
-  },
-  {
-    model: "codex-session-plugins.tla.ts",
-    off: ["HOME_CHOICE_WINS"],
-    property: "theUsersChoiceStays",
-    steps: ["userTurnsOff", "startSession", "callPlugin", "pluginWrites"],
-  },
-  {
-    model: "codex-session-plugins.tla.ts",
-    off: ["WRITE_CHECKS_VERSION"],
-    property: "theUsersChoiceStays",
-    steps: ["startSession", "callPlugin", "userTurnsOff", "pluginWrites"],
-  },
-  {
-    model: "codex-session-plugins.tla.ts",
-    off: ["PEEKABOO_ALONE"],
-    property: "oneToolControlsTheMac",
-    steps: ["installPeekaboo", "startSession", "callPlugin", "pluginWrites"],
-  },
-  {
-    model: "codex-session-plugins.tla.ts",
-    off: ["REQUEST_ENDS_WITH_CALL"],
-    property: "threadsSeeTheFinishedSetup",
-    steps: ["startSession", "callPlugin", "callTimesOut", "startThread", "latePluginWrites"],
-  },
-  {
-    model: "delegated-stop.tla.ts",
-    off: ["CLEANUP_ACTS_PAST_LATER_WORK"],
-    property: "stopReachesSource",
-    steps: ["commitStop(TRUE,FALSE)", "sendLaterWork", "runCleanup"],
-  },
-  {
-    model: "delegated-stop.tla.ts",
-    off: ["CLEANUP_INTERRUPTS_SOURCE"],
-    property: "stopReachesSource",
-    steps: ["commitStop(TRUE,FALSE)", "sendLaterWork", "runCleanup"],
-  },
-  {
-    model: "delegated-stop.tla.ts",
-    off: ["CLEANUP_MARKS_SETTLED_SOURCE"],
-    property: "stoppedSourceCannotDelegate",
-    steps: [
-      "commitStop(TRUE,FALSE)",
-      "sendLaterWork",
-      "completeSource",
-      "reportBackgroundWork",
-      "holdLaterWork",
-      "runCleanup",
-      "delegateLocally",
-    ],
-  },
-  {
-    model: "delegated-stop.tla.ts",
-    off: ["STOP_MARKS_REMOTE_SOURCE", "CLEANUP_MARKS_SETTLED_SOURCE"],
-    property: "stoppedSourceCannotDelegate",
-    steps: [
-      "commitStop(TRUE,TRUE)",
-      "sendLaterWork",
-      "completeSource",
-      "runCleanup",
-      "followUpRemotely",
-    ],
-  },
-  {
-    model: "delegated-stop.tla.ts",
-    off: ["CLEANUP_REQUIRES_SCOPE"],
-    property: "laterWorkIsUntouched",
-    steps: ["commitStop(FALSE,FALSE)", "sendLaterWork", "runCleanup"],
-  },
-  {
-    model: "delegated-stop.tla.ts",
-    off: ["INTERRUPT_SPARES_LATER_STEERS"],
-    property: "laterSteerIsKept",
-    steps: [
-      "commitStop(TRUE,FALSE)",
-      "completeSource",
-      "sendLaterWork",
-      "parkSteerForLaterWork",
-      "runCleanup",
-    ],
-  },
-  {
-    model: "device-listing.tla.ts",
-    off: ["COUNTS_DIRECT_LISTING"],
-    property: "showsWhatEitherListingFound",
-    steps: ["create", "list(FALSE,TRUE)"],
-  },
-  {
-    model: "linked-items-arrangement.tla.ts",
-    off: ["FAILURE_DROPS_ARRANGEMENT"],
-    property: "failedViewsChangeNothing",
-    steps: ['hide("outer","top")', 'fail("outer")', 'fail("inner")'],
-  },
-  {
-    model: "linked-items-arrangement.tla.ts",
-    off: ["HIDDEN_ROWS_ADD_UP"],
-    property: "hiddenRowsStayHidden",
-    steps: ['hide("outer","top")'],
-  },
-  {
-    model: "linked-items-arrangement.tla.ts",
-    off: ["KEEPS_STACKS_TOGETHER"],
-    property: "stacksStayTogether",
-    steps: ['putFirst("outer","top")'],
-  },
-  {
-    model: "mobile-side-question.tla.ts",
-    off: ["SAVE_KEEPS_UNSETTLED_QUESTION"],
-    property: "closingTheAppKeepsQuestion",
-    steps: ["send"],
-  },
-  {
-    model: "mobile-side-question.tla.ts",
-    off: ["QUESTION_GOES_FIRST"],
-    property: "questionStaysPrivate",
-    steps: ["send", "typeMore", "sendFails", "send"],
-  },
-  {
-    model: "mobile-side-question.tla.ts",
-    off: ["SIGN_OUT_TAKES_QUESTION"],
-    property: "signedOutQuestionIsKept",
-    steps: ["signOut"],
-  },
-  {
-    model: "mobile-side-question.tla.ts",
-    off: ["RETRY_ASKS_SERVER"],
-    property: "unchangedQuestionRunsOnce",
-    steps: ["send", "runOnServer", "sendFails", "send", "runOnServer"],
-  },
-  {
-    model: "phone-plugin-actions.tla.ts",
-    off: ["GUARD_WHEN_STARTING"],
-    property: "oneChangeAtATime",
-    steps: ['tap("uninstall")', 'tap("enable")', "answer(TRUE)"],
-  },
-  {
-    model: "phone-plugin-actions.tla.ts",
-    off: ["REFUSAL_REREADS"],
-    property: "settledPageShowsTheAnswer",
-    steps: ['tap("enable")', 'otherClient("absent")', "serverHandles", "settle"],
-  },
-  {
-    model: "phone-plugin-actions.tla.ts",
-    off: ["SUCCESS_REREADS"],
-    property: "settledPageShowsTheAnswer",
-    steps: ['tap("enable")', "serverHandles", "settle"],
-  },
-  {
-    model: "phone-plugin-actions.tla.ts",
-    off: ["RECONNECT_REREADS"],
-    property: "connectedPageIsNotStale",
-    steps: ['tap("enable")', "serverHandles", "disconnect", "reconnect"],
-  },
-  {
-    model: "plugin-change.tla.ts",
-    off: ["RETRY_KEEPS_ID"],
-    property: "savesOnce",
-    steps: ["press", "agree", "serverRuns", "connectionDrops", "tryAgain", "serverRuns"],
-  },
-  {
-    model: "plugin-change.tla.ts",
-    off: ["RECEIPT_COMMITS_WITH_WRITE"],
-    property: "savesOnce",
-    steps: ["press", "agree", "serverRuns", "connectionDrops", "tryAgain", "serverRuns"],
-  },
-  {
-    model: "plugin-change.tla.ts",
-    off: ["SERVER_REQUIRES_CONFIRMATION"],
-    property: "savesOnlyWhatWasAgreed",
-    steps: ["callUnconfirmed", "serverRuns"],
-  },
-  {
-    model: "plugin-change.tla.ts",
-    off: ["RETRY_STAYS_UNCERTAIN"],
-    property: "saysNothingChangedOnlyThen",
-    steps: ["press", "agree", "serverRuns", "connectionDrops", "tryAgainFails"],
-  },
-  {
-    model: "plugin-offer.tla.ts",
-    off: ["KEEPS_OLD_SETTING"],
-    property: "offerIsNotLost",
-    steps: ["startWithFeatureOn", "saveAnotherSetting"],
-  },
-  {
-    model: "plugin-offer.tla.ts",
-    off: ["READS_CATALOG_FIRST"],
-    property: "offersOnlyWhatHelps",
-    steps: ["startWithFeatureOn", "offer"],
-  },
-  {
-    model: "plugin-offer.tla.ts",
-    off: ["INSTALLED_IS_ANSWER"],
-    property: "removedPluginStaysRemoved",
-    steps: ["startWithFeatureOn", "publishPlugin", "readCatalog", "install", "uninstall", "offer"],
-  },
-  {
-    model: "plugin-read-proof.tla.ts",
-    off: ["PROVES_AFTER_READ"],
-    property: "onlySendsWhatWasReadWithAccess",
-    steps: ["askForBatch", "proveBefore", "revoke", "readBatch", "proveAfter"],
-  },
-  {
-    model: "plugin-read-proof.tla.ts",
-    off: ["FAILED_PROOF_SERVES_NO_READ"],
-    property: "everyReadFollowsAPassedProof",
-    steps: [
-      "askForBatch",
-      "proveBefore",
-      "readBatch",
-      "proveAfter",
-      "revoke",
-      "askForBatch",
-      "readBatch",
-      "proveAfter",
-      "askForBatch",
-      "readBatch",
-    ],
-  },
-  {
-    model: "plugin-restart.tla.ts",
-    off: ["REQUEST_RELAUNCHES_APP"],
-    property: "restartAppliesChanges",
-    steps: ["changePlugins", "pressRestart", "superviseStop"],
-  },
-  {
-    model: "plugin-restart.tla.ts",
-    off: ["BACKEND_USES_LAUNCH_SELECTION"],
-    property: "windowAndBackendAgree",
-    steps: ["changePlugins", "stopUnasked", "superviseStop"],
-  },
-  {
-    model: "plugin-restart.tla.ts",
-    off: ["HELD_UNTIL_RELAUNCH"],
-    property: "windowAndBackendAgree",
-    steps: ["allow", "stopUnasked", "superviseStop"],
-  },
-  {
-    model: "plugin-restart.tla.ts",
-    off: ["ONLY_REQUEST_RELAUNCHES"],
-    property: "onlyARequestRelaunches",
-    steps: ["stopUnasked", "superviseStop"],
-  },
-  {
-    model: "plugin-restart.tla.ts",
-    off: ["PAGE_SAVES_LAST"],
-    property: "relaunchKeepsText",
-    steps: ["pressRestart", "superviseStop", "type", "relaunch"],
-  },
-  {
-    model: "plugin-screen.tla.ts",
-    off: ["ANSWER_IS_KEYED"],
-    property: "neverShowsAnOlderSubmit",
-    steps: [
-      "open",
-      "serverAnswers(0)",
-      "answerArrives(0)",
-      "restartPlugin",
-      "submit",
-      "serverAnswers(0)",
-      "answerArrives(0)",
-    ],
-  },
-  {
-    model: "plugin-screen.tla.ts",
-    off: ["REQUEST_NAMES_GENERATION"],
-    property: "settledPageIsFromTheRunningPlugin",
-    steps: ["open", "serverAnswers(0)", "restartPlugin", "answerArrives(0)"],
-  },
-  {
-    model: "plugin-settings-page.tla.ts",
-    off: ["CHECKS_PERMISSION_PER_WRITE"],
-    property: "noWriteWithoutGrant",
-    steps: ["revoke", "pageAsks", "clientWrites"],
-  },
-  {
-    model: "plugin-settings-page.tla.ts",
-    off: ["CONFIRMS_STORED_VALUE"],
-    property: "pageShowsWhatTheServerKept",
-    steps: ["pageAsks", "clientWrites", "serverDrops"],
-  },
-  {
-    model: "plugin-turn.tla.ts",
-    off: ["TURN_NAMES_PLAN"],
-    property: "planIsImplementedOnce",
-    steps: ["press", "otherClientImplements", "serverTakesFirstTurn"],
-  },
-  {
-    model: "plugin-turn.tla.ts",
-    off: ["REMOVES_ONLY_EMPTY"],
-    property: "runningThreadIsKept",
-    steps: ["press", "serverTakesFirstTurn", "openThreadFails"],
-  },
-  {
-    model: "plugin-turn.tla.ts",
-    off: ["REMOVES_EMPTY"],
-    property: "noEmptyThreadIsLeft",
-    steps: ["press", "otherClientImplements", "serverTakesFirstTurn", "finishRefused"],
-  },
-  {
-    model: "search-folder-decisions.tla.ts",
-    off: ["VERIFIES_KEPT_DECISIONS"],
-    property: "neverNamesAnotherProjectsFolder",
-    steps: ['search("a")', 'takeFolder("a")', "finish"],
-  },
-  {
-    model: "secret-ref-upgrade.tla.ts",
-    off: ["DELETE_BEFORE_DELIVERY"],
-    property: "deliveredAtMostOnce",
-    steps: ["answerValue", "restart", "consume(FALSE)", "consume(FALSE)"],
-  },
-  {
-    model: "stop-commit.tla.ts",
-    off: ["STOP_MARKS_CHILD"],
-    property: "stoppedChildStaysStopped",
-    steps: ["commitStop(FALSE,FALSE)", "restartServer", "resumeSource"],
-  },
-  {
-    model: "stop-commit.tla.ts",
-    off: ["STOP_HOLDS_QUEUE"],
-    property: "stoppedChildStaysStopped",
-    steps: ["commitStop(FALSE,TRUE)", "completeSource", "startQueued"],
-  },
-  {
-    model: "stop-commit.tla.ts",
-    off: ["STOP_CLOSES_WAKES"],
-    property: "stoppedChildStaysStopped",
-    steps: ["commitStop(TRUE,FALSE)", "completeSource", "finishGrandchild"],
-  },
-  {
-    model: "stop-commit.tla.ts",
-    off: ["CLEANUP_SPARES_LATER_WORK"],
-    property: "laterWorkIsUntouched",
-    steps: ["commitStop(FALSE,FALSE)", "sendLaterWork", "runCleanup"],
-  },
-  {
-    model: "stop-commit.tla.ts",
-    off: ["RETRY_REOPENS"],
-    property: "retriedRunCanDelegate",
-    steps: ["commitStop(FALSE,FALSE)", "deliverInterrupt", "retrySource"],
-  },
-  {
-    model: "stop-retry.tla.ts",
-    off: ["RETRY_LIFTS_LIMIT"],
-    property: "retriedRunCanDelegate",
-    steps: ["stopThread", "retryPreparation", "startPreparedRun"],
-  },
-  {
-    model: "stop-retry.tla.ts",
-    off: ["RETRY_CANCELS_MARKER"],
-    property: "retriedRunCanDelegate",
-    steps: ["stopThread", "retryPreparation", "startPreparedRun"],
-  },
-  {
-    model: "stop-retry.tla.ts",
-    off: ["RETRY_SPARES_LATER_RUNS"],
-    property: "stoppedWorkNeverStarts",
-    steps: [
-      "stopThread",
-      "sendLaterMessage",
-      "delegate",
-      "completeRun",
-      "retryPreparation",
-      "stopThread",
-      "retryPreparation",
-      "startWork",
-    ],
-  },
-  {
-    model: "stop-retry.tla.ts",
-    off: ["RETRY_NEEDS_ENDED_RUN"],
-    property: "onlyAnEndedPreparationIsRetried",
-    steps: ["retryPreparation"],
-  },
-  {
-    model: "stop-retry.tla.ts",
-    off: ["STOP_RAISES_LIMIT"],
-    property: "stoppedWorkNeverStarts",
-    steps: [
-      "startPreparedRun",
-      "delegateFromA",
-      "completeRun",
-      "sendLaterMessage",
-      "stopThread",
-      "startWorkOfA",
-    ],
-  },
-  {
-    model: "stop-retry.tla.ts",
-    off: ["RETRY_EXEMPTS_RUN"],
-    property: "retriedRunCanDelegate",
-    steps: [
-      "stopThread",
-      "sendLaterMessage",
-      "stopThread",
-      "deliverInterrupt",
-      "retryPreparation",
-      "startPreparedRun",
-    ],
-  },
-  {
-    model: "stop-retry.tla.ts",
-    off: ["STOP_CLEARS_EXEMPTION"],
-    property: "stoppedWorkNeverStarts",
-    steps: [
-      "stopThread",
-      "sendLaterMessage",
-      "stopThread",
-      "deliverInterrupt",
-      "retryPreparation",
-      "startPreparedRun",
-      "delegateFromA",
-      "completeRun",
-      "stopThread",
-      "startWorkOfA",
-    ],
-  },
-  {
-    model: "task-cancel.tla.ts",
-    off: ["KEEPS_PERSONS_MESSAGES"],
-    property: "personsMessageIsKept",
-    steps: ["editOlder", "cancelTask"],
-  },
-  {
-    model: "task-cancel.tla.ts",
-    off: ["DETACHES_EVERY_KEPT_MESSAGE"],
-    property: "keptMessageLeavesTheTask",
-    steps: ["editOlder", "cancelTask", "runOlder"],
-  },
-  {
-    model: "task-cancel.tla.ts",
-    off: ["REMOVES_IN_COMMIT"],
-    property: "cancelledTaskEnds",
-    steps: ["cancelTask", "editNewer", "removeQueued"],
-  },
-];
+import { describe, expect, it } from "effect-rstest";
 
-async function verify(fileName: string, source: string, files = new Map<string, string>()) {
-  const compiled = await compile({ source, fileName, files });
-  return check({
-    ...compiled,
-    workers: 1,
-    maxSetSize: 5000,
-    maxStoredValues: 200_000,
-    maxHeapObjects: 10_000,
-    onPrint: () => {},
-  });
+import { listModels, modelInputs } from "../.github/scripts/ci-changes.cjs";
+import { guards, read, root } from "./tlaModels.ts";
+
+const inRoot = (file: string) => NodePath.join(root, file);
+
+const TEST_ONLY =
+  /(\.(test|spec|browser\.test)\.[cm]?tsx?$)|(^|\/)(test|tests|testkit|__tests__|fixtures|testing)\//;
+const SOURCE = /\.[cm]?tsx?$/;
+const SKIPPED = new Set(["node_modules", "dist", "build", ".turbo", ".expo", "ios", "android"]);
+const RULE_SWITCH = /^\s*const [A-Z][A-Z0-9_]*\s*:\s*boolean\s*=\s*(true|false)\s*;/m;
+
+interface ImportClause {
+  /** Repository-relative target, or undefined when it does not resolve to a file. */
+  readonly target: string | undefined;
+  /** Imported name -> local name, values only. */
+  readonly names: ReadonlyMap<string, string>;
+  /** Local name of `import * as`. */
+  readonly namespace: string | undefined;
 }
 
-const models = [...new Set(guards.map(({ model }) => model))];
+const IMPORT =
+  /^\s*import\s+(type\s+)?(?:\*\s+as\s+(\w+)|\{([^}]*)\}|(\w+)(?:\s*,\s*\{([^}]*)\})?)\s+from\s+["']([^"']+)["']/gm;
 
-it.effect("every model of this repository has a guarded rule", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* path.fromFileUrl(new URL("../tla/", import.meta.url));
-    expect((yield* fs.readDirectory(root)).toSorted()).toEqual(models);
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect.each(models)("%s passes, and fails once a guarded rule is off", (file) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* path.fromFileUrl(new URL("../tla/", import.meta.url));
-    const source = yield* fs.readFileString(path.join(root, file));
-    const result = yield* Effect.promise(() => verify(file, source));
-    expect(result.status, file).toBe("success");
-    expect(result.distinctStates).toBeGreaterThan(0);
-    for (const { off, property, steps } of guards.filter(({ model }) => model === file)) {
-      const mutant = off.reduce((text, rule) => {
-        const on = `const ${rule}: boolean = true;`;
-        expect(text).toContain(on);
-        return text.replace(on, `const ${rule}: boolean = false;`);
-      }, source);
-      const { violation } = yield* Effect.promise(() => verify(file, mutant));
-      expect(violation?.name, off.join()).toBe(property);
-      expect(
-        violation?.trace.slice(1).map((step) => step.label?.split(" line ")[0] ?? step.action),
-        off.join(),
-      ).toEqual(steps);
+function importClauses(
+  file: string,
+  source: string,
+  resolve: (from: string, specifier: string) => string | undefined,
+): ImportClause[] {
+  const clauses: ImportClause[] = [];
+  for (const match of source.matchAll(IMPORT)) {
+    const [, typeOnly, namespace, braces, defaultName, defaultBraces, specifier] = match;
+    if (typeOnly) continue;
+    const names = new Map<string, string>();
+    for (const part of (braces ?? defaultBraces ?? "").split(",")) {
+      const entry = part.trim();
+      if (!entry || entry.startsWith("type ")) continue;
+      const [imported, local] = entry.split(/\s+as\s+/);
+      names.set(imported!.trim(), (local ?? imported)!.trim());
     }
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
+    if (defaultName) names.set("default", defaultName);
+    clauses.push({ target: resolve(file, specifier!), names, namespace });
+  }
+  return clauses;
+}
 
-it.effect("a replaced session is released after its last wake", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* path.fromFileUrl(
-      new URL("../apps/server/src/orchestration-v2/", import.meta.url),
-    );
-    const model = yield* fs.readFileString(path.join(root, "wakeDelivery.tla.ts"));
-    const rules = yield* fs.readFileString(path.join(root, "wakeDelivery.ts"));
-    const run = (source: string) =>
-      Effect.promise(() =>
-        verify("wakeDelivery.tla.ts", model, new Map([["wakeDelivery.ts", source]])),
-      );
-    const result = yield* run(rules);
-    expect(result.status).toBe("success");
-    expect(result.distinctStates).toBeGreaterThan(50);
-    for (const removed of [
-      'delivery === "text" || ',
-      "run.endedUnstarted || ",
-      " || run.session !== source",
-    ]) {
-      expect(rules).toContain(removed);
-      const { violation } = yield* run(rules.replace(removed, ""));
-      expect(violation?.name, removed).toBe("sourceIsReleased");
-      expect(violation?.trace.map((step) => step.action)).toEqual(
-        expect.arrayContaining(["finishWork", "dispatchWake", "endRun"]),
+function stripImports(source: string) {
+  return source.replace(IMPORT, "");
+}
+
+// A name read on its own or spread (`...name`), never as another value's property (`value.name`).
+const NOT_A_PROPERTY = "(?<![\\w$]|(?<!\\.\\.)\\.)";
+
+const uses = (source: string, local: string) =>
+  new RegExp(`${NOT_A_PROPERTY}${local.replace(/\$/g, "\\$")}(?![\\w$])`).test(
+    stripImports(source),
+  );
+
+/**
+ * Why a model does not exercise production code, if it does not. `importers` lists the
+ * production files that import a target, with the names each one uses from it.
+ */
+export function productionImportProblems(input: {
+  readonly model: string;
+  readonly source: string;
+  readonly clauses: ReadonlyArray<ImportClause>;
+  readonly usedByProduction: (target: string, name: string) => boolean;
+}): string[] {
+  const problems: string[] = [];
+  const production = input.clauses.filter(
+    (clause): clause is ImportClause & { target: string } =>
+      clause.target !== undefined &&
+      !clause.target.endsWith(".tla.ts") &&
+      !TEST_ONLY.test(clause.target) &&
+      (clause.names.size > 0 || clause.namespace !== undefined),
+  );
+  if (production.length === 0) problems.push(`${input.model} imports no production code`);
+  for (const clause of input.clauses) {
+    if (clause.target === undefined) continue;
+    if (TEST_ONLY.test(clause.target) || clause.target.endsWith(".tla.ts")) {
+      problems.push(`${input.model} imports ${clause.target}, which is not production code`);
+    }
+  }
+  for (const clause of production) {
+    const used = clause.namespace
+      ? [
+          ...new Set(
+            [
+              ...stripImports(input.source).matchAll(
+                new RegExp(`${NOT_A_PROPERTY}${clause.namespace}\\.(\\w+)`, "g"),
+              ),
+            ].map((match) => match[1]!),
+          ),
+        ]
+      : [];
+    if (clause.namespace && used.length === 0) {
+      problems.push(`${input.model} never uses ${clause.namespace} from ${clause.target}`);
+    }
+    const names: Array<readonly [string, string]> = [
+      ...clause.names,
+      ...used.map((name) => [name, `${clause.namespace}.${name}`] as const),
+    ];
+    for (const [imported, local] of names) {
+      if (!clause.namespace && !uses(input.source, local)) {
+        problems.push(`${input.model} never uses ${imported} from ${clause.target}`);
+      }
+      // Data such as a package manifest is read by tools, not imported by code.
+      if (!clause.target.endsWith(".json") && !input.usedByProduction(clause.target, imported)) {
+        problems.push(`${imported} from ${clause.target} is not used by production code`);
+      }
+    }
+  }
+  if (RULE_SWITCH.test(input.source)) {
+    problems.push(`${input.model} keeps its own rule switch; break the production rule instead`);
+  }
+  return problems;
+}
+
+function workspaceExports() {
+  const packages = new Map<string, { dir: string; exports: Record<string, unknown> }>();
+  for (const top of ["apps", "packages"]) {
+    for (const name of NodeFS.readdirSync(inRoot(top))) {
+      const manifest = inRoot(`${top}/${name}/package.json`);
+      if (!NodeFS.existsSync(manifest)) continue;
+      const json = JSON.parse(NodeFS.readFileSync(manifest, "utf8"));
+      packages.set(json.name, { dir: `${top}/${name}`, exports: json.exports ?? {} });
+    }
+  }
+  return packages;
+}
+
+function makeResolver() {
+  const packages = workspaceExports();
+  const existing = (file: string) => {
+    for (const candidate of [file, `${file}.ts`, `${file}.tsx`, `${file}/index.ts`]) {
+      if (NodeFS.existsSync(inRoot(candidate)) && NodeFS.statSync(inRoot(candidate)).isFile()) {
+        return candidate;
+      }
+    }
+    return undefined;
+  };
+  return (from: string, specifier: string): string | undefined => {
+    if (specifier.startsWith(".")) {
+      return existing(
+        NodePath.posix.normalize(NodePath.posix.join(NodePath.posix.dirname(from), specifier)),
       );
     }
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
+    const match = /^(@t3tools\/[^/]+)(\/.*)?$/.exec(specifier);
+    const pkg = match && packages.get(match[1]!);
+    if (!pkg) return undefined;
+    const entry = pkg.exports[`.${match[2] ?? ""}`];
+    const target =
+      typeof entry === "string"
+        ? entry
+        : entry && typeof entry === "object"
+          ? ((entry as Record<string, unknown>).import ??
+            (entry as Record<string, unknown>).default ??
+            (entry as Record<string, unknown>).types)
+          : undefined;
+    return typeof target === "string"
+      ? existing(NodePath.posix.join(pkg.dir, target))
+      : existing(NodePath.posix.join(pkg.dir, "src", match[2] ?? "index"));
+  };
+}
 
-it.effect("a reloaded plugin runtime page hears only its own answers", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* path.fromFileUrl(
-      new URL("../packages/client-runtime/src/pluginRuntime/", import.meta.url),
-    );
-    const model = yield* fs.readFileString(path.join(root, "requestLedger.tla.ts"));
-    const rules = yield* fs.readFileString(path.join(root, "requestLedger.ts"));
-    const run = (source: string) =>
-      Effect.promise(() =>
-        verify("requestLedger.tla.ts", model, new Map([["requestLedger.ts", source]])),
-      );
-    const result = yield* run(rules);
-    expect(result.status).toBe("success");
-    expect(result.distinctStates).toBeGreaterThan(5);
-    for (const [from, to, property] of [
-      ["entry.page === request.page && ", "", "answersReachTheirOwnPage"],
-      ["entry.page !== request.page || ", "", "pendingRequestStaysOwed"],
-      // A kept entry both refuses the new load's request and answers the old one into it.
-      [
-        "page: ledger.page + 1, open: []",
-        "page: ledger.page + 1, open: ledger.open",
-        "ownRequestIsNeverRefused answersReachTheirOwnPage",
-      ],
-      ["page: ledger.page + 1,", "page: ledger.page,", "answersReachTheirOwnPage"],
-    ] as const) {
-      expect(rules).toContain(from);
-      const { violation } = yield* run(rules.replace(from, to));
-      expect(property.split(" "), from).toContain(violation?.name);
+function productionSources() {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of NodeFS.readdirSync(inRoot(dir), { withFileTypes: true })) {
+      if (entry.name.startsWith(".") || SKIPPED.has(entry.name)) continue;
+      const file = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(file);
+      else if (
+        SOURCE.test(entry.name) &&
+        !entry.name.endsWith(".tla.ts") &&
+        !TEST_ONLY.test(file)
+      ) {
+        files.push(file);
+      }
     }
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
+  };
+  for (const top of ["apps", "packages", "scripts"]) walk(top);
+  return files;
+}
+
+function productionUse() {
+  const resolve = makeResolver();
+  const index = new Map<string, Set<string>>();
+  for (const file of productionSources()) {
+    const source = NodeFS.readFileSync(inRoot(file), "utf8");
+    if (!source.includes("import")) continue;
+    for (const clause of importClauses(file, source, resolve)) {
+      if (clause.target === undefined) continue;
+      const names = index.get(clause.target) ?? new Set<string>();
+      for (const [imported, local] of clause.names) if (uses(source, local)) names.add(imported);
+      if (clause.namespace) {
+        for (const match of stripImports(source).matchAll(
+          new RegExp(`${NOT_A_PROPERTY}${clause.namespace}\\.(\\w+)`, "g"),
+        )) {
+          names.add(match[1]!);
+        }
+      }
+      index.set(clause.target, names);
+    }
+  }
+  return {
+    resolve,
+    usedByProduction: (target: string, name: string) => index.get(target)?.has(name) === true,
+  };
+}
+
+const models = listModels();
+const inputs = modelInputs();
+
+describe("models import production code", () => {
+  const { resolve, usedByProduction } = productionUse();
+
+  it.each(models)("%s exercises production code", (model) => {
+    const source = read(model);
+    expect(
+      productionImportProblems({
+        model,
+        source,
+        clauses: importClauses(model, source, resolve),
+        usedByProduction,
+      }),
+    ).toEqual([]);
+  });
+
+  it("every model has a guard, and every guard breaks production code the model loads", () => {
+    expect(models.filter((model) => !guards.some((guard) => guard.model === model))).toEqual([]);
+    for (const guard of guards) {
+      expect(models, guard.model).toContain(guard.model);
+      for (const [file, from] of guard.edits) {
+        expect(file.endsWith(".tla.ts"), `${guard.model} edits a model`).toBe(false);
+        expect(inputs.has(file), `${guard.model} does not load ${file}`).toBe(true);
+        expect(read(file).split(from).length - 1, `${file}: ${from}`).toBe(1);
+      }
+    }
+  });
+
+  it("rejects models that do not exercise production code", () => {
+    const clause = (target: string | undefined, ...names: string[]): ImportClause => ({
+      target,
+      names: new Map(names.map((name) => [name, name])),
+      namespace: undefined,
+    });
+    const problems = (source: string, clauses: ImportClause[], production = true) =>
+      productionImportProblems({
+        model: "tla/x.tla.ts",
+        source,
+        clauses,
+        usedByProduction: () => production,
+      });
+    const body = "export function step() { decide(); }\n";
+    expect(problems(body, [clause("apps/server/src/rule.ts", "decide")])).toEqual([]);
+    // Spread calls count; a property of the same name does not.
+    expect(
+      problems("export const step = () => [...decide()];\n", [
+        clause("apps/server/src/rule.ts", "decide"),
+      ]),
+    ).toEqual([]);
+    expect(
+      problems("export const step = (x) => x.decide();\n", [
+        clause("apps/server/src/rule.ts", "decide"),
+      ]),
+    ).toEqual(["tla/x.tla.ts never uses decide from apps/server/src/rule.ts"]);
+    // A shipped manifest is production data; the model must still read it.
+    expect(
+      problems(
+        "export const step = () => manifest.scripts.build;\n",
+        [
+          {
+            target: "apps/server/package.json",
+            names: new Map([["default", "manifest"]]),
+            namespace: undefined,
+          },
+        ],
+        false,
+      ),
+    ).toEqual([]);
+    expect(
+      problems("let n = 0;\n", [
+        {
+          target: "apps/server/package.json",
+          names: new Map([["default", "manifest"]]),
+          namespace: undefined,
+        },
+      ]),
+    ).toEqual(["tla/x.tla.ts never uses default from apps/server/package.json"]);
+    // Nothing imported.
+    expect(problems("let n = 0;\nexport const ok = () => n >= 0;\n", [])).toEqual([
+      "tla/x.tla.ts imports no production code",
+    ]);
+    // A dummy import the model never calls.
+    expect(problems("let n = 0;\n", [clause("apps/server/src/rule.ts", "decide")])).toEqual([
+      "tla/x.tla.ts never uses decide from apps/server/src/rule.ts",
+    ]);
+    // A helper no shipped code calls.
+    expect(problems(body, [clause("apps/server/src/rule.ts", "decide")], false)).toEqual([
+      "decide from apps/server/src/rule.ts is not used by production code",
+    ]);
+    // A test-only replica.
+    expect(problems(body, [clause("apps/server/src/rule.test.ts", "decide")])).toEqual([
+      "tla/x.tla.ts imports no production code",
+      "tla/x.tla.ts imports apps/server/src/rule.test.ts, which is not production code",
+    ]);
+    // The model keeps the rule itself.
+    expect(
+      problems(`const CHECKS: boolean = true;\n${body}`, [
+        clause("apps/server/src/rule.ts", "decide"),
+      ]),
+    ).toEqual(["tla/x.tla.ts keeps its own rule switch; break the production rule instead"]);
+  });
+
+  it("selects the model check for a model and the production code it loads", async () => {
+    const { decide, readWorkspace } = await import("../.github/scripts/ci-changes.cjs");
+    const packages = readWorkspace();
+    const selected = (file: string) =>
+      decide([file], packages, false, inputs).affected.includes("@t3tools/scripts");
+    for (const guard of guards) {
+      expect(selected(guard.model), guard.model).toBe(true);
+      for (const [file] of guard.edits) expect(selected(file), file).toBe(true);
+    }
+    // A package the model check does not read.
+    expect(selected("apps/mobile-nitro/src/unrelated.ts")).toBe(false);
+  });
+});

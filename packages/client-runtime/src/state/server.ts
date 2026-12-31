@@ -99,6 +99,7 @@ import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
 import * as EnvironmentServers from "./environmentServers.ts";
+import { changeRereadsCatalog } from "../pluginCatalog/changeRules.ts";
 import {
   EMPTY_SERVER_LIFECYCLE_STATE,
   type EnvironmentServerLifecycleState,
@@ -2272,9 +2273,9 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:change-plugins",
       tag: WS_METHODS.serverChangePlugins,
       onSuccess: ({ environmentId, input }, registry) =>
-        input.action === "previewRegistry" || input.action === "previewRollback"
-          ? Effect.void
-          : rereadPluginCatalog(registry, environmentId),
+        changeRereadsCatalog(input.action)
+          ? rereadPluginCatalog(registry, environmentId)
+          : Effect.void,
     }),
     restartingAtom,
     /** Settles once the restarted server is ready and `pluginCatalog` has its answer. */

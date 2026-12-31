@@ -1,18 +1,13 @@
-// A parent Stop settles a child in its own commit, and only later does the outbox run cleanup. In
-// between the server can restart, a grandchild can finish, and the user can message, steer or retry
-// the child. One child with a run Stop reached (`source`), a run queued before Stop and a later run.
-// This checks the protocol, not the server. Each switch is one rule of it; false is a race it closes.
-
-// Orchestrator.settleDelegatedChild: Stop marks the source run.
-const STOP_MARKS_CHILD: boolean = true;
-// Same function: Stop holds what the child had queued.
-const STOP_HOLDS_QUEUE: boolean = true;
-// Same function: Stop closes the wakes the child is owed by its own tasks.
-const STOP_CLOSES_WAKES: boolean = true;
-// Orchestrator.stopCapturedDelegatedThread: cleanup leaves later runs of a settled child alone.
-const CLEANUP_SPARES_LATER_WORK: boolean = true;
-// Orchestrator "prepared-run.retry": the user's Retry lifts the Stop from the run it reuses.
-const RETRY_REOPENS: boolean = true;
+// A parent Stop settles a child in its commit and cleanup runs later; in between the server restarts,
+// a grandchild finishes, or the user messages, steers or retries the child. Stop's choice of runs and
+// wakes, cleanup's scope and what Retry cancels are the server's functions; the rest is modeled.
+import { stopsCapturedSourcesOnly } from "../apps/server/src/orchestration-v2/capturedStopCleanup.ts";
+import {
+  liveStopTarget,
+  queuedRunOnStop,
+  retryCancelsItem,
+  stopCohortRunIds,
+} from "../apps/server/src/orchestration-v2/stopDecisions.ts";
 
 // A restart cuts a running source, which then resumes by itself unless Stop reached it.
 let source: "running" | "cut" | "interrupted" | "completed" | "retried" = "running";
@@ -28,9 +23,11 @@ let ranAfterStop = false;
 export function commitStop(delegated: boolean, hasQueued: boolean) {
   if (stop !== "none") return;
   stop = "pending";
-  sourceMarked = STOP_MARKS_CHILD;
-  wakeOpen = delegated && !STOP_CLOSES_WAKES;
-  queueOpen = hasQueued && !STOP_HOLDS_QUEUE;
+  sourceMarked = liveStopTarget([{ status: "running" as const }]) !== undefined;
+  const tasks = delegated ? [{ origin: "app_owned", runId: "source" }] : [];
+  wakeOpen = delegated && !stopCohortRunIds(["source"], [{ id: "source" }], tasks).has("source");
+  const queued = queuedRunOnStop({ status: "queued" }, { buffered: false, unattendedWake: false });
+  queueOpen = hasQueued && queued === "keep";
 }
 
 export function restartServer() {
@@ -74,13 +71,23 @@ export function sendLaterWork() {
 export function retrySource() {
   if (source !== "interrupted" || later !== "none") return;
   source = "retried";
-  if (RETRY_REOPENS) sourceMarked = false;
+  if (retryCancelsItem({ type: "run_interrupt_request" }, undefined)) sourceMarked = false;
 }
 
 export function runCleanup() {
   if (stop !== "pending") return;
   stop = "done";
-  if (later === "sent" && !CLEANUP_SPARES_LATER_WORK) later = "interrupted";
+  if (later !== "sent") return;
+  const captured = {
+    settled: true as const,
+    lastRunOrdinal: 1,
+    runs: [{ runId: "source", attemptId: "first" }],
+  };
+  const runs = [
+    { id: "source", ordinal: 1, activeAttemptId: "first" },
+    { id: "later", ordinal: 2, activeAttemptId: "first" },
+  ];
+  if (!stopsCapturedSourcesOnly(captured, runs)) later = "interrupted";
 }
 
 export function stoppedChildStaysStopped() {

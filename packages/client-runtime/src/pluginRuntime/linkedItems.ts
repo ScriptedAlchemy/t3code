@@ -3,6 +3,7 @@ import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 
 import { threadPullRequestKeyOf, type PullRequestListLine } from "../threadPullRequests.ts";
+import { orderStacks, rankOf, withoutHidden } from "./linkedItemsOrder.ts";
 import type { LinkedItemsViewData, PluginRuntimeArrangement } from "./protocol.ts";
 
 const issueId = (issue: ThreadIssueLink) => `issue:${threadIssueKeyOf(issue)}`;
@@ -46,28 +47,6 @@ export function linkedItemsViewData({
   return { items };
 }
 
-const rankOf = (ids: ReadonlyArray<string>) => {
-  const ranks = new Map<string, number>();
-  for (const id of ids) if (!ranks.has(id)) ranks.set(id, ranks.size);
-  return (id: string) => ranks.get(id) ?? ranks.size;
-};
-
-/** A stack moves as one group, to where its first layer was ordered. Its layers keep their order. */
-function orderLines<Line extends Pick<PullRequestListLine, "chainKey" | "link">>(
-  lines: ReadonlyArray<Line>,
-  orderedIds: ReadonlyArray<string>,
-): ReadonlyArray<Line> {
-  const rank = rankOf(orderedIds);
-  const chainRanks = new Map<string, number>();
-  for (const line of lines) {
-    if (!chainRanks.has(line.chainKey))
-      chainRanks.set(line.chainKey, rank(threadPullRequestKeyOf(line.link)));
-  }
-  return [...lines].sort(
-    (left, right) => (chainRanks.get(left.chainKey) ?? 0) - (chainRanks.get(right.chainKey) ?? 0),
-  );
-}
-
 /** Applies what the plugins around the linked-items view ask of its rows. */
 export function arrangeLinkedItems(
   links: ReadonlyArray<ThreadPullRequestLink>,
@@ -76,12 +55,10 @@ export function arrangeLinkedItems(
 ) {
   const hidden = new Set(arrangement?.hiddenIds);
   const orderedIds = arrangement?.orderedIds;
-  const shownIssues =
-    hidden.size === 0 ? issues : issues.filter((issue) => !hidden.has(issueId(issue)));
+  const shownIssues = withoutHidden(issues, hidden, issueId);
   const rank = orderedIds && rankOf(orderedIds);
   return {
-    shownLinks:
-      hidden.size === 0 ? links : links.filter((link) => !hidden.has(threadPullRequestKeyOf(link))),
+    shownLinks: withoutHidden(links, hidden, threadPullRequestKeyOf),
     issues: rank
       ? [...shownIssues].sort((left, right) => rank(issueId(left)) - rank(issueId(right)))
       : shownIssues,
@@ -89,6 +66,9 @@ export function arrangeLinkedItems(
     ordered: orderedIds !== undefined,
     orderLines: <Line extends Pick<PullRequestListLine, "chainKey" | "link">>(
       lines: ReadonlyArray<Line>,
-    ) => (orderedIds ? orderLines(lines, orderedIds) : lines),
+    ) =>
+      orderedIds
+        ? orderStacks(lines, orderedIds, (line) => threadPullRequestKeyOf(line.link))
+        : lines,
   };
 }
