@@ -348,6 +348,8 @@
     "./pluginRuntime/commandRules": "./src/pluginRuntime/commandRules.ts",
     "./pluginRuntime/commandTurns": "./src/pluginRuntime/commandTurns.ts",
     "./pluginRuntime/commands": "./src/pluginRuntime/commands.ts",
+    "./pluginRuntime/composerIntent": "./src/pluginRuntime/composerIntent.ts",
+    "./pluginRuntime/intentRules": "./src/pluginRuntime/intentRules.ts",
     "./pluginRuntime/contributions": "./src/pluginRuntime/contributions.ts",
     "./pluginRuntime/featureBridge": "./src/pluginRuntime/featureBridge.ts",
     "./pluginRuntime/filePreviewActions": "./src/pluginRuntime/filePreviewActions.ts",

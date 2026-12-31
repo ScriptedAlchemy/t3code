@@ -7,6 +7,7 @@ import {
   type PluginRuntimeHost,
   type PluginRuntimeHostState,
 } from "@t3tools/client-runtime/pluginRuntime/host";
+import type { IntentAnswer } from "@t3tools/client-runtime/pluginRuntime/intentRules";
 import {
   type BrowserViewData,
   pluginRuntimeDelivery,
@@ -51,6 +52,8 @@ export function PluginRuntimeView(props: {
   /** A command mount's composer edits. */
   readonly composer?: () => PluginRuntimeComposerHandlers;
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
+  /** A composer intent mount's answer. */
+  readonly onIntentResult?: (result: IntentAnswer) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
   /** What a browser mount's tab now shows and allows; sent whenever it changes. */
@@ -96,6 +99,7 @@ export function PluginRuntimeView(props: {
   const commandResult = useEffectEvent((result: PluginRuntimeCommandResult) =>
     props.onCommandResult?.(result),
   );
+  const intentResult = useEffectEvent((result: IntentAnswer) => props.onIntentResult?.(result));
   const failed = useEffectEvent(() => props.onFailed?.());
   const collect = useEffectEvent((result: SidebarCollectionRuntimeResult | null) =>
     props.onCollection?.(result),
@@ -113,6 +117,7 @@ export function PluginRuntimeView(props: {
       onSize: setHeight,
       ...(props.composer ? { composer: () => props.composer!() } : {}),
       onCommandResult: (result) => commandResult(result),
+      onIntentResult: (result) => intentResult(result),
       onSearchResults: (results, query) => searchResults(results, query),
     }),
   );

@@ -368,6 +368,31 @@ export const BrowserMount = Schema.Struct({
 });
 export type BrowserMount = typeof BrowserMount.Type;
 
+const DispatchMode = Schema.Literals(["auto", "queue", "steer", "restart"]);
+
+/**
+ * One check of a send against the admitted releases' composer intent hooks. The page runs them
+ * headless, as web's composer does before a provider turn, and answers once.
+ */
+export const ComposerIntentMount = Schema.Struct({
+  surface: Schema.Literal("composer.intent"),
+  scope: Schema.Struct({
+    environmentId: Id,
+    projectId: Schema.NullOr(Id),
+    threadId: Schema.NullOr(Id),
+  }),
+  composer: PluginRuntimeComposer,
+  submissionTarget: Schema.Literals(["provider-turn", "pending-user-input"]),
+  dispatchMode: Schema.optionalKey(DispatchMode),
+  /** False for an edited queued message, which web validates without preparing again. */
+  prepare: Schema.Boolean,
+  /** Releases the host admits for this scope; the page runs no other plugin's hooks. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+});
+export type ComposerIntentMount = typeof ComposerIntentMount.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
@@ -375,6 +400,7 @@ export const PluginRuntimeMount = Schema.Union([
   NavigationPageMount,
   FilePreviewActionsMount,
   CommandMount,
+  ComposerIntentMount,
   SidebarCollectionMount,
   SearchMount,
   BrowserMount,
@@ -397,6 +423,8 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "view.contribution:file.preview.actions",
   "view.contribution:file.preview",
   "command",
+  "composer.intent.prepare",
+  "composer.intent.validate",
   "sidebar.collection",
   "search.source",
   "browser.toolbar",
@@ -528,6 +556,21 @@ export const PluginRuntimeOutbound = Schema.Union([
   Schema.TaggedStruct("arrangement", { arrangement: Schema.NullOr(Arrangement) }),
   /** The page's content height in CSS pixels, for a host that sizes the page to it. */
   /** How a command run ended, once. */
+  /** How the admitted intent hooks answered a send, once. */
+  Schema.TaggedStruct("intentResult", {
+    result: Schema.Union([
+      Schema.Struct({
+        decision: Schema.Literal("allow"),
+        text: Schema.optionalKey(DraftText),
+        dispatchMode: Schema.optionalKey(DispatchMode),
+      }),
+      Schema.Struct({
+        decision: Schema.Literal("reject"),
+        message: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2000)),
+        contributionId: Schema.optionalKey(Id),
+      }),
+    ]),
+  }),
   Schema.TaggedStruct("commandResult", {
     result: Schema.Literals(["completed", "unavailable", "changed", "failed"]),
   }),

@@ -75,6 +75,8 @@ const MOUNT_PLACEMENTS = PluginRuntimeMount.members.flatMap((member) => {
 });
 const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");
+  // Both intent hooks run under one headless mount per send.
+  if (kind.startsWith("composer.intent.")) return "composer.intent";
   if (head?.startsWith("view.")) return `view:${view}`;
   return head?.startsWith("browser.") ? "browser" : kind;
 };
@@ -103,6 +105,8 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   "settings.page": probe({ kind: "settings.page", title: "Probe" }),
   "navigation.page": probe({ kind: "navigation.page", title: "Probe" }),
   command: probe({ kind: "command", title: "Probe", scope: "thread" }),
+  "composer.intent.prepare": probe({ kind: "composer.intent.prepare", fields: ["text"] }),
+  "composer.intent.validate": probe({ kind: "composer.intent.validate", required: true }),
   "sidebar.collection": probe({ kind: "sidebar.collection", fields: ["visibility"] }),
   "search.source": probe({ kind: "search.source" }),
   "browser.toolbar": probe({ kind: "browser.toolbar" }),

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { commandMayCall, takesCommandResult } from "./commandRules.ts";
+import { type IntentAnswer, takesIntentAnswer } from "./intentRules.ts";
 import {
   type BrowserViewData,
   isPluginRuntimeComposerMethod,
@@ -91,6 +92,8 @@ export function createPluginRuntimeHost(input: {
   readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A command mount's result, reported once. */
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
+  /** A composer intent mount's answer, reported once. */
+  readonly onIntentResult?: (result: IntentAnswer) => void;
   /** A search mount's results, with the query they answer. Each opens a page of its own plugin. */
   readonly onSearchResults?: (results: SearchResults, query: string) => void;
 }) {
@@ -104,6 +107,7 @@ export function createPluginRuntimeHost(input: {
   const controllers = new Map<number, AbortController>();
   let disposed = false;
   let commandSettled = false;
+  let intentSettled = false;
   // A page opens with what applies when it is ready, not when the host was made: a settings page's
   // values and the linked items' rows. A reload mounts them again. A sidebar collection's lists are
   // replayed by the view once the page mounts.
@@ -259,6 +263,10 @@ export function createPluginRuntimeHost(input: {
           return;
         case "size":
           return input.onSize?.(message.height);
+        case "intentResult":
+          if (mount.surface !== "composer.intent" || !takesIntentAnswer(intentSettled)) return;
+          intentSettled = true;
+          return input.onIntentResult?.(message.result);
         case "commandResult":
           if (mount.surface !== "command" || !takesCommandResult(commandSettled)) return;
           commandSettled = true;

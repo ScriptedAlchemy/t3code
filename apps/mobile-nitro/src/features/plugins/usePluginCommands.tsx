@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
+import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import {
   availablePluginCommands,
   commandRuntimeHandlers,
@@ -9,7 +10,18 @@ import {
   type PluginCommandScope,
   pluginCommandMount,
 } from "@t3tools/client-runtime/pluginRuntime/commands";
-import type { CommandMount } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import {
+  INTENT_ANSWER_TIMEOUT_MS,
+  startIntentWait,
+} from "@t3tools/client-runtime/pluginRuntime/composerIntent";
+import {
+  sendNeedsIntentGate,
+  type SendDecision,
+} from "@t3tools/client-runtime/pluginRuntime/intentRules";
+import type {
+  CommandMount,
+  ComposerIntentMount,
+} from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
@@ -20,7 +32,7 @@ import type { MenuItem } from "../../ui/NavigationBar.tsx";
 import { showAlert } from "../../ui/uikit.ts";
 import { PLUGIN_ICON } from "../settings/PluginIcon.tsx";
 import { PluginRuntimeView } from "./PluginRuntimeView.tsx";
-import { usePluginRuntimeContributions } from "./usePluginRuntimeContributions.ts";
+import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions.ts";
 
 /** The composer a command may act on, read when it starts and on each request. */
 export interface PluginCommandComposer {
@@ -32,6 +44,11 @@ export interface PluginCommandComposer {
 
 let runs = 0;
 
+type GatedSend = Parameters<typeof startIntentWait>[0] & {
+  /** An edited queued message, which web validates without preparing again. */
+  readonly queuedEdit: boolean;
+};
+
 /**
  * The installed plugin commands for a composer's scope, as menu items, and the hidden runtime page
  * that runs the one picked. Like web's palette, a failed command is reported to the user.
@@ -41,10 +58,24 @@ export function usePluginCommands(input: {
   readonly scope: PluginCommandScope;
   readonly canEdit: boolean;
   readonly composer: PluginCommandComposer;
-}): { readonly items: ReadonlyArray<MenuItem>; readonly runner: ReactNode } {
+}): {
+  readonly items: ReadonlyArray<MenuItem>;
+  readonly runner: ReactNode;
+  /** Runs a send through the admitted releases' composer intent hooks, as web does first. */
+  readonly gateSend: (send: GatedSend) => Promise<SendDecision>;
+} {
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(input.environmentId));
-  const commands = usePluginRuntimeContributions(input.environmentId, "command");
+  const selection = usePluginRuntimeSelection(input.environmentId);
+  const commands = selection.contributions.filter((entry) => isPluginRuntimeKind(entry, "command"));
+  const intentHooks = selection.contributions.filter((entry) =>
+    isPluginRuntimeKind(entry, "composer.intent.prepare", "composer.intent.validate"),
+  );
+  const [gating, setGating] = useState<{
+    readonly key: number;
+    readonly mount: ComposerIntentMount;
+    readonly wait: ReturnType<typeof startIntentWait>;
+  } | null>(null);
   const [running, setRunning] = useState<{
     readonly key: number;
     readonly title: string;
@@ -108,5 +139,65 @@ export function usePluginCommands(input: {
         }}
       />
     );
-  return { items, runner };
+  const gateSend = (send: GatedSend): Promise<SendDecision> => {
+    const needed = sendNeedsIntentGate({
+      selection: selection.status,
+      declared: intentHooks,
+      admitted,
+      submissionTarget: "provider-turn",
+    });
+    const original = { text: send.text, dispatchMode: send.dispatchMode };
+    if (!needed) return Promise.resolve({ decision: "allow", ...original });
+    const { composer: snapshot } = composer().snapshot();
+    // One send at a time; a second while one is checked is refused, never let through.
+    if (gating !== null || snapshot === null)
+      return Promise.resolve({ decision: "reject", message: null });
+    return new Promise((resolve) => {
+      runs += 1;
+      const key = runs;
+      const wait = startIntentWait(original, (decision) => {
+        clearTimeout(timer);
+        setGating((current) => (current?.key === key ? null : current));
+        resolve(decision);
+      });
+      // A page that never answers rejects the send, never lets it through.
+      const timer = setTimeout(wait.timeOut, INTENT_ANSWER_TIMEOUT_MS);
+      setGating({
+        key,
+        wait,
+        mount: {
+          surface: "composer.intent",
+          scope: input.scope,
+          composer: { ...snapshot, text: send.text },
+          submissionTarget: "provider-turn",
+          ...(send.dispatchMode === undefined ? {} : { dispatchMode: send.dispatchMode }),
+          prepare: !send.queuedEdit,
+          admitted,
+        },
+      });
+    });
+  };
+  const intentRunner =
+    gating === null ? null : (
+      <PluginRuntimeView
+        key={`intent:${gating.key}`}
+        environmentId={input.environmentId}
+        mount={gating.mount}
+        handlers={commandRuntimeHandlers}
+        label={m(msg("Plugins"))}
+        fitContent
+        onIntentResult={(result) => gating.wait.answer(result)}
+        onFailed={() => gating.wait.fail()}
+      />
+    );
+  return {
+    items,
+    runner: (
+      <>
+        {runner}
+        {intentRunner}
+      </>
+    ),
+    gateSend,
+  };
 }

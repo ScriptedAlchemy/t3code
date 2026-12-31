@@ -19,6 +19,9 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "navigation.page": "NativePluginPage",
   // Commands run headless from the thread composer's plugin menu, against its draft.
   command: "Thread",
+  // Intent hooks run headless from the thread composer's send, against that send.
+  "composer.intent.prepare": "Thread",
+  "composer.intent.validate": "Thread",
   // Sidebar collections run out of sight beside the thread list they arrange.
   "sidebar.collection": "Home",
   // A search runs in its own sheet and opens each result through the page route above.

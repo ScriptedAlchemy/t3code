@@ -26,6 +26,8 @@ export interface PluginRuntimeContribution {
   readonly view?: string;
   /** Whether a view adds itself, wraps the host's view or replaces it. */
   readonly viewKind?: "view.contribution" | "view.decorator" | "view.replacement";
+  /** Which composer intent hook a `composer.intent` contribution declares. */
+  readonly intentKind?: "composer.intent.prepare" | "composer.intent.validate";
   readonly title: string;
   readonly order: number;
   /** The fields a settings page declares, whose saved values the host resolves for it. */
@@ -59,6 +61,16 @@ export function pluginRuntimeContributions(
                 ...base(contribution.localId, contribution.order),
                 surface: contribution.kind,
                 title: contribution.label,
+              },
+            ];
+          case "composer.intent.prepare":
+          case "composer.intent.validate":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: "composer.intent",
+                intentKind: contribution.kind,
+                title: contribution.localId,
               },
             ];
           case "command":
@@ -132,11 +144,13 @@ export function pluginRuntimeContributions(
 export function pluginRuntimeKind(
   contribution: Pick<
     PluginRuntimeContribution,
-    "surface" | "view" | "viewKind" | "browserPlacement"
+    "surface" | "view" | "viewKind" | "browserPlacement" | "intentKind"
   >,
 ): string {
   if (contribution.surface === "view") return `${contribution.viewKind}:${contribution.view}`;
   if (contribution.surface === "browser") return contribution.browserPlacement ?? "browser";
+  if (contribution.surface === "composer.intent")
+    return contribution.intentKind ?? "composer.intent";
   return contribution.surface;
 }
 
@@ -147,7 +161,7 @@ export function pluginRuntimeKind(
 export function isPluginRuntimeKind(
   contribution: Pick<
     PluginRuntimeContribution,
-    "surface" | "view" | "viewKind" | "browserPlacement"
+    "surface" | "view" | "viewKind" | "browserPlacement" | "intentKind"
   >,
   ...kinds: ReadonlyArray<PluginRuntimeHostedKind>
 ): boolean {

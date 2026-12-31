@@ -29,7 +29,15 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
-import { use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
@@ -88,6 +96,7 @@ import {
   planModeOffered,
   providerOffersCompaction,
 } from "@t3tools/client-runtime/pluginRuntime/commandRules";
+import { gatedSendStillCurrent } from "@t3tools/client-runtime/pluginRuntime/intentRules";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadPluginActions } from "./useThreadPluginActions";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
@@ -350,6 +359,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
+  // Null once this composer closes, so a send that waited on plugins can tell it moved on.
+  const latestComposerDraftKey = useRef<string | null>(composerDraftKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a send that waited on plugin hooks checks the draft it came from is still the one shown
+  useLayoutEffect(() => {
+    latestComposerDraftKey.current = composerDraftKey;
+    return () => {
+      latestComposerDraftKey.current = null;
+    };
+  });
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
   const {
     text: draftMessage,
@@ -831,18 +849,47 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       });
       return;
     }
+    // Web's composer runs plugins' intent hooks before a provider turn; a rejection keeps the draft.
+    const gate = await pluginCommands.gateSend({
+      text: draftAtSend.text,
+      dispatchMode: followUp,
+      queuedEdit: queuedEdit !== null,
+    });
+    if (gate.decision === "reject") {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      Dialog.alert(
+        gt`Message not sent`,
+        gate.message ?? gt`A plugin could not check this message.`,
+      );
+      return;
+    }
+    if (
+      !ownsActiveDraft() ||
+      !gatedSendStillCurrent({
+        draftKeyAtSend: composerDraftKey,
+        draftKeyNow: latestComposerDraftKey.current,
+        textAtSend: draftAtSend.text,
+        textNow: getComposerDraftSnapshot(composerDraftKey).text,
+      })
+    ) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      return;
+    }
+    // A prepare hook's text goes out as the draft, so a failed send restores what was sent.
+    if (gate.text !== draftAtSend.text) onChangeDraftMessage(gate.text);
+    const gatedFollowUp = gate.dispatchMode === "auto" ? undefined : gate.dispatchMode;
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
         !nativePasteSubmit.isPending() &&
-        draft.text === draftAtSend.text &&
+        draft.text === gate.text &&
         draft.attachments.length === draftAtSend.attachments.length &&
         draft.attachments.every(
           (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
         )
       );
     };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
+    const sent = await settlePromise(() => onSendMessage(gatedFollowUp, stillSendable));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));

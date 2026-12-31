@@ -2052,6 +2052,66 @@ export const guards: ReadonlyArray<Guard> = [
     property: "reportsOnce",
     steps: ["start", "pageReports", "pageReports"],
   },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        '  if (input.selection === "loading") return true;\n',
+        "",
+      ],
+    ],
+    property: "neverSendsUnchecked",
+    steps: ["pluginHasHooks", "userSends"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        'if (answer === "failed" || answer === "timeout")',
+        'if (answer === "timeout")',
+      ],
+    ],
+    property: "failsClosed",
+    steps: ["userSends", "pageFails"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        "export const takesIntentAnswer = (settled: boolean) => !settled;",
+        "export const takesIntentAnswer = (_settled: boolean) => true;",
+      ],
+    ],
+    property: "sendsOnce",
+    steps: ["userSends", "pageAllows", "pageAllows"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        "release.pluginId === hook.pluginId && release.releaseId === hook.releaseId,",
+        "false,",
+      ],
+    ],
+    property: "neverSendsUnchecked",
+    steps: ["pluginHasHooks", "selectionLoads", "userSends"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        " && input.textNow === input.textAtSend",
+        "",
+      ],
+    ],
+    property: "neverSendsAStaleDraft",
+    steps: ["userSends", "userTypes", "pageAllows"],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.

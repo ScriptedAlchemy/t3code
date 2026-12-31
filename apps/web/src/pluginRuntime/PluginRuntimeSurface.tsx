@@ -1,10 +1,12 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
+import { answerComposerIntent } from "@t3tools/client-runtime/pluginRuntime/composerIntent";
 import { serveSidebarCollection } from "@t3tools/client-runtime/pluginRuntime/sidebarCollection";
 import {
   type BrowserMount,
   type BrowserViewData,
   type FilePreviewActionsMount,
   type CommandMount,
+  type ComposerIntentMount,
   type LinkedItemsViewData,
   PluginSettingState,
   type PluginRuntimeMount,
@@ -125,6 +127,8 @@ export function PluginRuntimeSurface(props: {
       );
     case "command":
       return <CommandRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
+    case "composer.intent":
+      return <IntentRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "view": {
       if (mount.view !== "thread.linked-items") {
         const { selection } = mount;
@@ -353,6 +357,26 @@ function FilePreviewActions(props: {
  * named. Composer edits go to the host, which applies each only while the draft is still at the
  * revision the command saw; the result is reported once every edit has been answered.
  */
+/** Answers one send with the admitted releases' composer intent hooks, headless. */
+function IntentRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: ComposerIntentMount;
+  readonly registry: ComposerUiRegistry;
+}) {
+  const { bridge, mount, registry } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers the native host's send once
+  useEffect(() => {
+    const result = answerComposerIntent(registry, mount);
+    if (result === "failed") {
+      bridge.post({ _tag: "failed", reason: "crashed" });
+      return;
+    }
+    bridge.post({ _tag: "mounted" });
+    bridge.post({ _tag: "intentResult", result });
+  }, [bridge, mount, registry]);
+  return null;
+}
+
 function CommandRuntime(props: {
   readonly bridge: Bridge;
   readonly mount: CommandMount;

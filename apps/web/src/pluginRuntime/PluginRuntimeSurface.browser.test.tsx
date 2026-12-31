@@ -160,3 +160,86 @@ describe("plugin runtime commands", () => {
     });
   });
 });
+
+/** The runtime page answering one intent mount, joined to a real host as the WebView joins them. */
+async function check(registry: Pick<ComposerUiRegistry, "prepare" | "validate">) {
+  const mount = {
+    surface: "composer.intent",
+    scope: { environmentId: "env", projectId: "p", threadId: "t" },
+    composer: {
+      draftKey: "env:t",
+      revision: 0,
+      text: "Fix it",
+      attachmentCount: 0,
+      canEdit: true,
+      canSubmit: true,
+      disabledReason: null,
+      isRunning: false,
+      interactionMode: "default",
+      planModeAvailable: false,
+      modelSelection: null,
+      availableModels: [],
+    },
+    submissionTarget: "provider-turn",
+    prepare: true,
+    admitted: [{ pluginId: "example/plugin", releaseId: "1" }],
+  } as const;
+  const answers: unknown[] = [];
+  let settle!: () => void;
+  const settled = new Promise<void>((resolve) => (settle = resolve));
+  let client: ReturnType<typeof createPluginRuntimeClient>;
+  const host = createPluginRuntimeHost({
+    mount,
+    theme: "light",
+    locale: "en",
+    handlers: () => commandRuntimeHandlers,
+    onIntentResult: (result) => {
+      answers.push(result);
+      settle();
+    },
+    send: (message: PluginRuntimeInbound) => {
+      const script = pluginRuntimeDelivery(message);
+      client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));
+    },
+    onState: (state) => {
+      if (state.status === "failed") {
+        answers.push("failed");
+        settle();
+      }
+    },
+  });
+  client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+  await using _screen = await render(
+    <PluginRuntimeSurface
+      bridge={client}
+      mount={mount}
+      registry={{ getSnapshot: () => ({}), ...registry } as unknown as ComposerUiRegistry}
+      locale="en"
+    />,
+  );
+  await settled;
+  return answers;
+}
+
+describe("plugin runtime composer intent", () => {
+  it("answers a send with the prepared text, and fails closed when a hook throws", async () => {
+    expect(
+      await check({
+        prepare: (intent) => ({
+          decision: "allow",
+          intent: { ...intent, snapshot: { ...intent.snapshot, text: "Fix it [T-1]" } },
+          isCurrent: () => true,
+        }),
+        validate: () => ({ decision: "allow" }),
+      }),
+    ).toEqual([{ decision: "allow", text: "Fix it [T-1]" }]);
+    expect(
+      await check({
+        prepare: (intent) => ({ decision: "allow", intent, isCurrent: () => true }),
+        validate: () => {
+          throw new Error("boom");
+        },
+      }),
+    ).toEqual(["failed"]);
+  });
+});

@@ -169,6 +169,7 @@ import {
   planModeOffered,
   providerOffersCompaction,
 } from "@t3tools/client-runtime/pluginRuntime/commandRules";
+import { gatedSendStillCurrent } from "@t3tools/client-runtime/pluginRuntime/intentRules";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1591,9 +1592,36 @@ export const Composer = memo(function Composer(props: {
     setSendInFlight(true);
     let handOffSucceeded = false;
     try {
+      // Web's composer runs plugins' intent hooks before a provider turn; a rejection keeps the draft.
+      const gate = await pluginCommands.gateSend({
+        text,
+        dispatchMode: followUp,
+        queuedEdit: queuedEdit !== null,
+      });
+      if (
+        !gatedSendStillCurrent({
+          draftKeyAtSend: draftKey,
+          draftKeyNow: latestDraftKey.current,
+          textAtSend: typed,
+          textNow: draftRef.current,
+        })
+      )
+        return;
+      if (gate.decision === "reject") {
+        setError(gate.message ?? m(msg("A plugin could not check this message.")));
+        return;
+      }
+      const gatedFollowUp = gate.dispatchMode === "auto" ? undefined : gate.dispatchMode;
+      const gatedRecords = gate.text === text ? records : composerDraftContext(draftKey, gate.text);
       handOffSucceeded =
-        (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
-        true;
+        (await performSend(
+          gatedFollowUp,
+          sending,
+          typed,
+          gate.text,
+          gatedRecords,
+          sendingReviewCommentIds,
+        )) === true;
     } finally {
       if (!handOffSucceeded) {
         sendInFlightRef.current = false;
