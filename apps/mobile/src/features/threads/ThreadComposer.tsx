@@ -1016,14 +1016,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             instanceId: currentModelSelection.instanceId,
             model: currentModelSelection.model,
           },
-          availableModels: hasThread
-            ? modelOptions.map(({ selection, label }) => ({
-                instanceId: selection.instanceId,
-                model: selection.model,
-                label,
-              }))
-            : [],
-          canChoose: hasThread && props.canOperateThread && !isSubmissionLocked,
+          // Web's `acceptsComposerExtensionChoice`: a new thread's draft chooses too.
+          availableModels: modelOptions.map(({ selection, label }) => ({
+            instanceId: selection.instanceId,
+            model: selection.model,
+            label,
+          })),
+          canChoose: props.canOperateThread && !isSubmissionLocked,
           hasThread,
           compaction: providerOffersCompaction(selectedProviderStatus)
             ? {
