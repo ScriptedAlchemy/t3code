@@ -5,6 +5,7 @@ import {
   browserMount,
   createBrowserHostLive,
   mobileBrowserBinding,
+  mobileBrowserLifetimeKey,
   mobileBrowserTab,
   mobileBrowserViewData,
   type MobileBrowserState,
@@ -67,15 +68,22 @@ export function BrowserExtensionsPanel(props: {
     visible: props.visible,
   };
   const binding = mobileBrowserBinding(environmentId, threadId, state);
-  // A new tab binding or connection is a new lifetime: its page mounts afresh.
+  // A new tab, connection or set of admitted releases mounts the page afresh; a stream restarting
+  // keeps it, and only refuses the actions begun on the old stream.
+  const lifetimeKey = mobileBrowserLifetimeKey(
+    environmentId,
+    threadId,
+    binding?.runtimeTabId ?? null,
+    props.releases.admitted,
+  );
   const [lifetime, setLifetime] = useState(() => ({
-    key: binding?.key ?? null,
+    key: lifetimeKey,
     connection,
     generation: nextGeneration(),
   }));
   let current = lifetime;
-  if (lifetime.key !== (binding?.key ?? null) || lifetime.connection !== connection) {
-    current = { key: binding?.key ?? null, connection, generation: nextGeneration() };
+  if (lifetime.key !== lifetimeKey || lifetime.connection !== connection) {
+    current = { key: lifetimeKey, connection, generation: nextGeneration() };
     setLifetime(current);
   }
   const committed = { state, binding, navigation: props.releases.navigation };
@@ -105,6 +113,7 @@ export function BrowserExtensionsPanel(props: {
         subscribe: live.subscribe,
       })}
       browserData={data}
+      boxed
       label={label}
     />
   );

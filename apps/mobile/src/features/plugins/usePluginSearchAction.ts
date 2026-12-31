@@ -1,10 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { pluginSearchAdmitted } from "@t3tools/client-runtime/pluginRuntime/search";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  pluginSearchAdmitted,
+  pluginSearchProject,
+} from "@t3tools/client-runtime/pluginRuntime/search";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { useProject } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { PLUGIN_RUNTIME_ROUTES } from "./runtimeRoutes";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions";
@@ -19,6 +23,8 @@ export function usePluginSearchAction(
   const navigation = useNavigation();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const { contributions } = usePluginRuntimeSelection(environmentId);
+  const project = useProject({ environmentId, projectId: ProjectId.make(projectId) });
+  if (!pluginSearchProject(project)) return null;
   const scope = { environmentId, projectId, ...(threadId !== undefined && { threadId }) };
   if (pluginSearchAdmitted(config, environmentId, contributions).length === 0) return null;
   return {

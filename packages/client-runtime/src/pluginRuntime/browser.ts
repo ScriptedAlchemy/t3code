@@ -137,6 +137,21 @@ export function mobileBrowserBinding(
   };
 }
 
+/**
+ * What a mounted extensions page lives for: the tab and the releases it may run. Unlike the
+ * binding, it outlasts a stream stopping and starting, which only refuses the actions in flight.
+ */
+export function mobileBrowserLifetimeKey(
+  environmentId: string,
+  threadId: string,
+  tabId: string | null,
+  admitted: BrowserMount["admitted"],
+): string | null {
+  if (tabId === null) return null;
+  const releases = admitted.map((release) => `${release.pluginId}@${release.releaseId}`).sort();
+  return JSON.stringify([environmentId, threadId, tabId, releases]);
+}
+
 /** What the page's extensions see, with the reason any action is refused, as web reports it. */
 export function mobileBrowserViewData(
   state: MobileBrowserState,

@@ -6,9 +6,11 @@ import {
   emptyPluginSearch,
   pluginReadOwner,
   pluginSearchAdmitted,
+  pluginSearchProject,
   pluginSearchHits,
   pluginSearchMount,
 } from "@t3tools/client-runtime/pluginRuntime/search";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -17,6 +19,7 @@ import { View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { projectAtomOrNone } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -39,7 +42,11 @@ export function PluginSearchScreen() {
   const { environmentId } = scope;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const { contributions } = usePluginRuntimeSelection(environmentId);
-  const admitted = pluginSearchAdmitted(config, environmentId, contributions);
+  const project = useAtomValue(projectAtomOrNone(environmentId, ProjectId.make(scope.projectId)));
+  // A scratch or archived project is never searched, even when it changes under an open screen.
+  const admitted = pluginSearchProject(project)
+    ? pluginSearchAdmitted(config, environmentId, contributions)
+    : [];
   // Reads go through the host's feature bridge, bound to this project or thread.
   const bridge = useFeatureBridge(pluginReadOwner(scope), admitted);
   const mount = pluginSearchMount(scope, admitted, bridge.context);

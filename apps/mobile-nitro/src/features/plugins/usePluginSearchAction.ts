@@ -1,12 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { pluginSearchAdmitted } from "@t3tools/client-runtime/pluginRuntime/search";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  pluginSearchAdmitted,
+  pluginSearchProject,
+} from "@t3tools/client-runtime/pluginRuntime/search";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { projectAtomOrNone } from "../../state/threads.ts";
 import type { MenuItem } from "../../ui/NavigationBar.tsx";
 import { PLUGIN_RUNTIME_ROUTES } from "./runtimeRoutes.ts";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions.ts";
@@ -21,7 +25,10 @@ export function usePluginSearchAction(
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const { contributions } = usePluginRuntimeSelection(environmentId);
-  if (projectId === null) return null;
+  const project = useAtomValue(
+    projectAtomOrNone(environmentId, projectId === null ? null : ProjectId.make(projectId)),
+  );
+  if (projectId === null || !pluginSearchProject(project)) return null;
   const scope = { environmentId, projectId, ...(threadId !== undefined && { threadId }) };
   if (pluginSearchAdmitted(config, environmentId, contributions).length === 0) return null;
   return {

@@ -23,11 +23,14 @@ export function pluginRuntimeWebViewEvents(input: {
     /** The page's host while the view is mounted, or null once it has left. */
     setHost: (next: PluginRuntimeHost | null) => {
       host = next;
+      // A web view can attach before the host exists; its load is bounded once the host does.
+      if (run !== null) next?.loadStarted();
     },
     /** Runs a host delivery script in the attached page, or drops it while none is attached. */
     deliver: (script: string) => run?.(script),
     onAttach: (_post: PostToPage, runScript: RunScript) => {
       run = runScript;
+      host?.loadStarted();
       return () => {
         // A replaced view's late cleanup must not cut off the view that replaced it.
         if (run !== runScript) return;

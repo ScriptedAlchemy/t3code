@@ -36,6 +36,7 @@ import {
   PullRequestFileRouteScreen,
 } from "./features/pull-requests/PullRequestRouteScreen";
 import { PluginSearchScreen } from "./features/plugins/PluginSearchScreen";
+import { SEARCH_SHEET_OPTIONS } from "./features/plugins/searchResultOpening";
 import { WorkspacePanelsScreen } from "./features/plugins/WorkspacePanelsScreen";
 import { WorkspaceRevisionScreen } from "./features/plugins/WorkspaceRevisionScreen";
 import { PullRequestCodeViewRouteScreen } from "./features/pull-requests/PullRequestCodeViewRouteScreen";
@@ -291,9 +292,7 @@ const THREAD_SETTINGS_ROUTE = {
   sheetExpandsWhenScrolledToEdge: false,
 };
 
-// Search sheets push on Android like the branch picker; a formSheet there leaves the list's
-// header peeking above it once the keyboard opens.
-const SEARCH_SHEET_ROUTE = sheetRoute({ detent: 0.75, android: "card", itemStyle: "editor" });
+const SEARCH_SHEET_ROUTE = sheetRoute(SEARCH_SHEET_OPTIONS);
 
 const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({

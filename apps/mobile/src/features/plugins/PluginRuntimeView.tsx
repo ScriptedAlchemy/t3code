@@ -86,6 +86,8 @@ export function PluginRuntimeView(props: {
   readonly settingsValues?: SettingsPageMount["values"];
   /** Runs the page out of sight, for a surface that only answers the host. */
   readonly headless?: boolean;
+  /** Fills a box the host already placed clear of the bar, home indicator and keyboard. */
+  readonly boxed?: boolean;
   /** Each list's current threads on a mounted sidebar collection; sent whenever they change. */
   readonly collectionInputs?: ReadonlyArray<SidebarCollectionRuntimeInput>;
   /** The page's answer, or null once it fails and arranges nothing. */
@@ -109,11 +111,13 @@ export function PluginRuntimeView(props: {
   const iosBottomInset = useContentBottomInset();
   const barOverlap = useBarOverlap();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
-  const frame = pluginRuntimeFrameInsets({
-    barOverlap,
-    bottomInset: Platform.OS === "ios" ? iosBottomInset : insets.bottom,
-    keyboardHeight,
-  });
+  const frame = props.boxed
+    ? undefined
+    : pluginRuntimeFrameInsets({
+        barOverlap,
+        bottomInset: Platform.OS === "ios" ? iosBottomInset : insets.bottom,
+        keyboardHeight,
+      });
   const webView = useRef<WebView>(null);
   const handlers = useRef(props.handlers);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers reach the latest review data, not the data at mount
@@ -162,6 +166,12 @@ export function PluginRuntimeView(props: {
       onSearchResults: (results, query) => searchResults(results, query),
     }),
   );
+  // A web view load that starts before the host exists is bounded once the host does.
+  const loadBeforeHost = useRef(false);
+  const startLoad = () => {
+    if (host.current) host.current.loadStarted();
+    else loadBeforeHost.current = true;
+  };
   // The host ends the load, so its deadline cannot later replace what the web view reported.
   const failLoad = (reason: Extract<PluginRuntimeHostState, { status: "failed" }>["reason"]) =>
     host.current ? host.current.fail(reason) : setState({ status: "failed", reason });
@@ -169,6 +179,7 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     const created = start();
     host.current = created;
+    if (loadBeforeHost.current) created.loadStarted();
     return () => {
       created.dispose();
       host.current = null;
@@ -304,6 +315,8 @@ export function PluginRuntimeView(props: {
         // top of that would leave a second gap.
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
+        // The ready deadline runs from here: a view offline renders no web view and never times out.
+        onLoadStart={startLoad}
         onMessage={({ nativeEvent }) => host.current?.receive(nativeEvent.data)}
         onError={() => failLoad("load-failed")}
         onHttpError={({ nativeEvent }) => failLoad(runtimePageLoadFailure(nativeEvent.statusCode))}

@@ -80,6 +80,8 @@ export function PluginRuntimeView(props: {
   readonly settingsValues?: SettingsPageMount["values"];
   /** Runs the page out of sight, for a surface that only answers the host. */
   readonly headless?: boolean;
+  /** Fills a box the host already placed clear of the home indicator and keyboard. */
+  readonly boxed?: boolean;
   /** Each list's current threads on a mounted sidebar collection; sent whenever they change. */
   readonly collectionInputs?: ReadonlyArray<SidebarCollectionRuntimeInput>;
   /** The page's answer, or null once it fails and arranges nothing. */
@@ -263,7 +265,7 @@ export function PluginRuntimeView(props: {
           ? { position: "absolute", width: 1, height: 1 }
           : props.fitContent
             ? { height }
-            : { flex: 1, paddingBottom: bottomInset }
+            : { flex: 1, paddingBottom: props.boxed ? 0 : bottomInset }
       }
       style={props.headless ? { opacity: 0 } : undefined}
     >

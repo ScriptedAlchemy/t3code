@@ -1,5 +1,6 @@
 import {
   createPluginRuntimeHost,
+  PLUGIN_RUNTIME_READY_DEADLINE_MS,
   type PluginRuntimeHostState,
 } from "@t3tools/client-runtime/pluginRuntime/host";
 import {
@@ -7,7 +8,7 @@ import {
   type PluginRuntimeInbound,
   type PullRequestCodeViewMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { pluginRuntimeWebViewEvents } from "./runtimeWebViewEvents.ts";
 
@@ -112,5 +113,43 @@ describe("Nitro plugin runtime web view events", () => {
     const t = setup();
     t.events.onTerminate();
     expect(t.states).toEqual([{ status: "failed", reason: "crashed" }]);
+  });
+
+  it("bounds each web view's load, even one attached before the host, and never times out while offline", () => {
+    rs.useFakeTimers({ now: 0 });
+    using _clock = { [Symbol.dispose]: () => void rs.useRealTimers() };
+    const states: PluginRuntimeHostState[] = [];
+    const events = pluginRuntimeWebViewEvents({ setState: (state) => states.push(state) });
+    // The native view attaches during the commit, before the view's effect makes the host.
+    const first = events.onAttach(
+      () => {},
+      () => {},
+    );
+    const host = createPluginRuntimeHost({
+      mount,
+      theme: "dark",
+      locale: "en",
+      handlers: () => ({}),
+      send: (message) => events.deliver(pluginRuntimeDelivery(message)),
+      onState: (state) => states.push(state),
+    });
+    events.setHost(host);
+    events.onMessage(JSON.stringify({ _tag: "ready" }));
+    events.onMessage(JSON.stringify({ _tag: "mounted" }));
+    expect(states).toEqual([{ status: "loading" }, { status: "mounted" }]);
+
+    // The connection drops: the web view goes, and stays gone longer than the deadline.
+    first?.();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 3);
+    expect(states.at(-1)).toEqual({ status: "mounted" });
+
+    // Reconnected: a new web view's load is bounded again, and one that never mounts fails.
+    events.onAttach(
+      () => {},
+      () => {},
+    );
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    expect(states.at(-1)).toEqual({ status: "failed", reason: "incompatible" });
+    host.dispose();
   });
 });

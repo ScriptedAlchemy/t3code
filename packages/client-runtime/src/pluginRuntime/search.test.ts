@@ -17,6 +17,7 @@ import {
   pluginSearchAdmitted,
   pluginSearchHits,
   pluginSearchMount,
+  pluginSearchProject,
 } from "./search.ts";
 import { ownedBy } from "./searchRules.ts";
 
@@ -71,6 +72,15 @@ const contributions = [
 ];
 
 describe("plugin search", () => {
+  it("searches only live projects, never a scratch or archived one, as web's palette does", () => {
+    expect(pluginSearchProject({ archivedAt: null })).toBe(true);
+    expect(pluginSearchProject({ archivedAt: undefined })).toBe(true);
+    expect(pluginSearchProject({ archivedAt: null, isScratch: true })).toBe(false);
+    expect(pluginSearchProject({ archivedAt: "2026-12-31T00:00:00.000Z" })).toBe(false);
+    // An unknown project offers nothing until it loads.
+    expect(pluginSearchProject(null)).toBe(false);
+  });
+
   it("searches only releases this environment runs exactly as served", () => {
     const mount = mountFor(config(plugin("tracedecay/workspace"), plugin("t3/unrelated")));
     expect(mount).toMatchObject({

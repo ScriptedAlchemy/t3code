@@ -102,7 +102,9 @@ function harness(mount: PluginRuntimeMount = codeView) {
     onArrangement: (arrangement) => arrangements.push(arrangement),
     onSize: (height) => sizes.push(height),
   });
+  // A web view starting to load the page, as both views report it.
   const load = () => {
+    host.loadStarted();
     page = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
     return page;
   };
@@ -572,6 +574,33 @@ describe("embedded plugin runtime across versions", () => {
     page.post({ _tag: "ready" });
     rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
     expect(t.states).toEqual([loading, { status: "mounted" }, loading, incompatible]);
+    t.host.dispose();
+  });
+
+  it("never times out a view that is offline, however long, and bounds the load once it reconnects", () => {
+    const t = harness();
+    // Made with no connection: no web view, so nothing loads and nothing times out.
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 3);
+    expect(t.states).toEqual([]);
+    const page = t.load();
+    page.post({ _tag: "ready" });
+    page.post({ _tag: "mounted" });
+    // The connection drops for longer than the deadline, then comes back.
+    t.host.detach();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 3);
+    expect(t.states).toEqual([loading, { status: "mounted" }]);
+    // A settled load ignores a late start; only a load the host waits for is bounded.
+    const again = t.load();
+    again.post({ _tag: "ready" });
+    again.post({ _tag: "mounted" });
+    t.host.loadStarted();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2);
+    expect(t.states.at(-1)).toEqual({ status: "mounted" });
+    // A reconnected load that never mounts is still bounded.
+    t.host.detach();
+    t.load();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    expect(t.states.at(-1)).toEqual(incompatible);
     t.host.dispose();
   });
 

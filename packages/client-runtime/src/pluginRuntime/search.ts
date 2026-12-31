@@ -1,5 +1,7 @@
 import type { ServerConfig } from "@t3tools/contracts/server";
 
+import type { EnvironmentProject } from "../state/models.ts";
+
 import { admittedRuntimeReleases } from "./admission.ts";
 import type { PluginRuntimeContribution } from "./contributions.ts";
 import type { FeatureBridgeContext } from "./featureBridge.ts";
@@ -34,6 +36,14 @@ export function pluginReadOwner(scope: {
 
 /** The releases a search queries: each one this environment runs exactly as served that
  * contributes a search source. */
+/** Whether plugins may search a project: a live one, never a scratch or archived project, as web's
+ * palette requires. Null while the project is unknown. */
+export function pluginSearchProject(
+  project: Pick<EnvironmentProject, "isScratch" | "archivedAt"> | null | undefined,
+): boolean {
+  return project != null && project.isScratch !== true && project.archivedAt == null;
+}
+
 export function pluginSearchAdmitted(
   config: Config,
   environmentId: string,

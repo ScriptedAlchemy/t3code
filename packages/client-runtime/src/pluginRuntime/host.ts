@@ -48,6 +48,9 @@ import {
   PLUGIN_RUNTIME_READY_DEADLINE_MS,
 } from "./pageHandshake.ts";
 
+/** How long a started page load may take to mount or fail. */
+export { PLUGIN_RUNTIME_READY_DEADLINE_MS };
+
 /**
  * What a client does for each method its surface may call. The bridge has already checked surface
  * and scope, and answers `unavailable` for a method the client does not handle.
@@ -213,7 +216,8 @@ export function createPluginRuntimeHost(input: {
     ready = false;
     original = startOriginalLoad();
   };
-  armDeadline();
+  // The deadline runs from when a web view starts loading the page (`loadStarted`), not from when
+  // the host is made: a view with no connection renders no web view, and must not time out.
 
   const answer = (id: number, result: unknown) => {
     if (!disposed) send({ _tag: "response", id, result });
@@ -382,7 +386,8 @@ export function createPluginRuntimeHost(input: {
       const before = load;
       load = nextPageLoad(load, message._tag);
       if (load !== "waiting") stopDeadline();
-      else if (before !== "waiting") armDeadline();
+      // A page that speaks is loading, even if the view missed its start; never extend a running one.
+      else if (before !== "waiting" || deadline === undefined) armDeadline();
       switch (message._tag) {
         case "ready":
           // A new page load: whatever the previous load asked is no longer owed to anyone, and it
@@ -498,6 +503,15 @@ export function createPluginRuntimeHost(input: {
       if (disposed) return;
       startNextPage();
       load = "waiting";
+      // Nothing loads until the view starts a web view again, however long it is offline.
+      stopDeadline();
+    },
+    /**
+     * A web view started loading the page. The load the host waits for is bounded from now; a load
+     * that already mounted or failed is left as it is.
+     */
+    loadStarted() {
+      if (disposed || load !== "waiting") return;
       armDeadline();
     },
     /**

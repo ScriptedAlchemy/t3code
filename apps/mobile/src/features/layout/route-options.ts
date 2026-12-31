@@ -2,6 +2,7 @@ import { Platform } from "react-native";
 
 import { GLASS_HEADER_OPTIONS, type AppScreenOptions } from "../../native/glass-header-options";
 import { formSheetDetents } from "../../native/sheet-surface";
+import { sheetIsCard } from "./sheetPresentation";
 
 /**
  * Route presets for the root stack. A route says what it is (a page, a sheet, a modal); the
@@ -106,7 +107,7 @@ export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
     headerBackVisible: false,
     gestureEnabled: true,
   } satisfies AppScreenOptions;
-  if (Platform.OS === "android" && options.android === "card") {
+  if (sheetIsCard(Platform.OS, options.android)) {
     return { ...shared, presentation: "card" };
   }
   if (Platform.OS === "android" && options.android === "fullScreen") {

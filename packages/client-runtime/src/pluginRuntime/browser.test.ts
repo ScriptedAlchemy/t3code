@@ -8,6 +8,7 @@ import {
   browserMount,
   browserNavigationPolicy,
   mobileBrowserBinding,
+  mobileBrowserLifetimeKey,
   mobileBrowserTab,
   mobileBrowserViewData,
   previewAddress,
@@ -183,6 +184,19 @@ describe("browser extensions on mobile", () => {
     expect(pushes.at(-1)).toMatchObject({ control: "agent", title: "Docs" });
     client.post({ _tag: "ready" });
     expect(mounts.at(-1)).toMatchObject({ data: { control: "agent", title: "Docs" } });
+  });
+
+  it("keeps a page across a stream restart but not across a tab or a change in what is admitted", () => {
+    const lens = { pluginId: "example/lens", releaseId: "1" };
+    const notes = { pluginId: "example/notes", releaseId: "2" };
+    const key = mobileBrowserLifetimeKey("env", "t", "tab-1", [lens, notes]);
+    expect(mobileBrowserLifetimeKey("env", "t", "tab-1", [notes, lens])).toBe(key);
+    expect(mobileBrowserLifetimeKey("env", "t", "tab-2", [lens, notes])).not.toBe(key);
+    expect(mobileBrowserLifetimeKey("env", "t", "tab-1", [lens])).not.toBe(key);
+    expect(
+      mobileBrowserLifetimeKey("env", "t", "tab-1", [{ ...lens, releaseId: "3" }, notes]),
+    ).not.toBe(key);
+    expect(mobileBrowserLifetimeKey("env", "t", null, [lens])).toBeNull();
   });
 
   it("admits only releases running here exactly as listed that serve a browser placement", () => {

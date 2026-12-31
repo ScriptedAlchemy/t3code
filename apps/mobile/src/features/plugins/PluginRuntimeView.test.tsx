@@ -1,5 +1,8 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- The view imports native views and the app's connection state. The plugin runtime host and bridge under it are real. */
-import type { PluginRuntimeHandlers } from "@t3tools/client-runtime/pluginRuntime/host";
+import {
+  PLUGIN_RUNTIME_READY_DEADLINE_MS,
+  type PluginRuntimeHandlers,
+} from "@t3tools/client-runtime/pluginRuntime/host";
 import type {
   LinkedItemsViewData,
   PluginRuntimeInbound,
@@ -17,6 +20,7 @@ import { expect, it, onTestFinished, rs } from "@rstest/core";
 interface WebViewProps {
   readonly ref?: Ref<{ injectJavaScript: (script: string) => void; reload: () => void }>;
   readonly onMessage: (event: { nativeEvent: { data: string } }) => void;
+  readonly onLoadStart: () => void;
   readonly onError: () => void;
   readonly onContentProcessDidTerminate: () => void;
   readonly onRenderProcessGone: () => void;
@@ -516,4 +520,38 @@ it("restyles the mounted page when the app's appearance changes, without remount
     id: 0,
     result: { ok: true, value: "kept" },
   });
+});
+
+it("reloads the page after the environment comes back from a disconnect longer than the load deadline", async () => {
+  rs.useFakeTimers({ now: 0 });
+  onTestFinished(() => void rs.useRealTimers());
+  const { root, container } = setup();
+  const render = () =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers([])}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render();
+  act(() => native.props!.onLoadStart());
+  await post({ _tag: "ready" });
+  await post({ _tag: "mounted" });
+
+  native.connection.current = null;
+  render();
+  act(() => rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 3));
+  native.props = null;
+  native.connection.current = { httpBaseUrl: "https://env.example/" };
+  render();
+  expect(native.props).not.toBeNull();
+  expect(container.textContent).not.toContain("couldn't load");
+  native.injected = [];
+  act(() => native.props!.onLoadStart());
+  await post({ _tag: "ready" });
+  expect(delivered().map(({ _tag }) => _tag)).toEqual(["mount"]);
 });
