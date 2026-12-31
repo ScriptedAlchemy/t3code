@@ -80,9 +80,7 @@ export interface NativeCommandTarget {
  * them: an edit naming a stale revision is refused, and each choice is checked against the
  * composer as it is now.
  */
-export function composerCommandHandlers(
-  target: NativeCommandTarget,
-): PluginRuntimeComposerHandlers {
+function composerCommandHandlers(target: NativeCommandTarget): PluginRuntimeComposerHandlers {
   const editable = (expectedRevision: number | undefined) => {
     const now = target.read();
     return mayEdit(now, expectedRevision) ? now : null;
