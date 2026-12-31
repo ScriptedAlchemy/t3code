@@ -43,7 +43,7 @@ const EXTRA_OWNERS = [
     ["@t3tools/mobile-nitro"],
   ],
 ];
-// scripts/tla.test.ts checks every `*.tla.ts` model against the production code it imports.
+// scripts/tla*.test.ts check every `*.tla.ts` model against the production code it imports.
 const MODEL_ROOTS = ["tla", "apps", "packages"];
 const MODEL = /\.tla\.ts$/;
 const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", ".turbo", ".expo"]);
@@ -199,7 +199,8 @@ function decide(files, packages, full, models = modelInputs()) {
 
   for (const file of files ?? []) {
     if (RUST.test(file)) rust = true;
-    const owners = models.has(file) ? (ownersOf(file, roots) ?? []) : ownersOf(file, roots);
+    // A model's own file outside any package (tla/) is read only by the model check.
+    const owners = ownersOf(file, roots) ?? (MODEL.test(file) && models.has(file) ? [] : null);
     if (owners === null) {
       everything = true;
       console.error(`Runs everything: ${file}`);

@@ -1,6 +1,6 @@
 // Plugin selections in the desktop app: the saved one, its window's and its backend's. Production
 // code: restartRelaunch.ts (apps/desktop) and launchSelection.ts (apps/server). Modeled: the user,
-// the backend's exits, the app reading its selection once per launch, and what the page saved.
+// the backend's exits and what the page saved. DesktopEnvironment.test.ts checks one read a launch.
 import {
   isRestartRequest,
   relaunchSteps,

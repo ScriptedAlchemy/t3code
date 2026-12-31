@@ -9,11 +9,11 @@
     "start": "node scripts/start-electron.mjs",
     "test": "rs test run --passWithNoTests",
     "i18n:generate": "gt generate",
-    "build": "node ../../scripts/build-producer.ts desktop && node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && rslib build",
-    "build:bundle": "node ../../scripts/build-producer.ts desktop && node scripts/build-preview-annotation-css.mjs && rslib build",
-    "dev": "node ../../scripts/build-producer.ts desktop && node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && cross-env T3CODE_DESKTOP_DEV=1 rslib build --watch",
+    "build": "pnpm --filter t3 run build && node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && rslib build",
+    "build:bundle": "pnpm --filter t3 run build && node scripts/build-preview-annotation-css.mjs && rslib build",
+    "dev": "pnpm --filter t3 run build && node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && cross-env T3CODE_DESKTOP_DEV=1 rslib build --watch",
     "dev:bundle": "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && rslib build --watch",
-    "dev:electron": "node ../../scripts/build-producer.ts desktop && node scripts/dev-electron.mjs"
+    "dev:electron": "pnpm --filter t3 run build && node scripts/dev-electron.mjs"
   },
   "dependencies": {
     "@clerk/electron": "catalog:",

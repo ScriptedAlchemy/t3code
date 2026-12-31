@@ -1,7 +1,7 @@
 // Two messages steered into one running turn, a then b. Production code decides what each does next.
 // Modeled: user, agent, effect worker, writer reads, run and restarts; at most two of Stop, restart,
 // run failure, archive, delete and provider switch per behavior, so every pair is explored.
-// Checked by scripts/tla.test.ts, or `npx tla@0.0.22 <this file> -noTE`.
+// Checked by scripts/tla-models-*.test.ts, or `npx tla@0.0.22 <this file> -noTE`.
 import { steerQueuePosition } from "./queuePositions.ts";
 import {
   closingSignal,

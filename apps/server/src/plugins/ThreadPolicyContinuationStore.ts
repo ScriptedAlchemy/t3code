@@ -876,12 +876,17 @@ const make = Effect.gen(function* () {
     cancelThread: Effect.fn("ThreadPolicyContinuationStore.cancelThread")(
       function* (threadId, reason) {
         const now = DateTime.formatIso(yield* DateTime.now);
-        const latest = yield* sql<{ readonly ordinal: number }>`
-          SELECT COALESCE(MAX(ordinal), 0) AS ordinal
-          FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
-        `;
-        const fence = yield* readStopFence(threadId);
-        yield* writeStopFence(threadId, stopPolicyFence(fence, latest[0]?.ordinal ?? 0));
+        // Read and write the fence in one transaction, as the single upsert it replaced was atomic.
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const latest = yield* sql<{ readonly ordinal: number }>`
+              SELECT COALESCE(MAX(ordinal), 0) AS ordinal
+              FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
+            `;
+            const fence = yield* readStopFence(threadId);
+            yield* writeStopFence(threadId, stopPolicyFence(fence, latest[0]?.ordinal ?? 0));
+          }),
+        );
         yield* sql`
           UPDATE plugin_thread_policy_observations SET status = 'cancelled', lease_owner = NULL,
             lease_token = NULL, lease_expires_at = NULL, completed_at = ${now}, updated_at = ${now}, last_reason = ${reason}
@@ -893,18 +898,22 @@ const make = Effect.gen(function* () {
     ),
     reopenRun: Effect.fn("ThreadPolicyContinuationStore.reopenRun")(
       function* (threadId, runOrdinal) {
-        const fence = yield* readStopFence(threadId);
-        const started = yield* sql<{ readonly ordinal: number }>`
-          SELECT ordinal FROM orchestration_v2_projection_runs
-          WHERE thread_id = ${threadId} AND ordinal > ${runOrdinal}
-            AND json_extract(payload_json, '$.startedAt') IS NOT NULL
-        `;
-        const reopened = reopenPolicyFence(
-          fence,
-          runOrdinal,
-          started.map((run) => run.ordinal),
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const fence = yield* readStopFence(threadId);
+            const started = yield* sql<{ readonly ordinal: number }>`
+              SELECT ordinal FROM orchestration_v2_projection_runs
+              WHERE thread_id = ${threadId} AND ordinal > ${runOrdinal}
+                AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+            `;
+            const reopened = reopenPolicyFence(
+              fence,
+              runOrdinal,
+              started.map((run) => run.ordinal),
+            );
+            if (reopened !== fence) yield* writeStopFence(threadId, reopened);
+          }),
         );
-        if (reopened !== fence) yield* writeStopFence(threadId, reopened);
       },
       Effect.mapError(storageError("reopen-run")),
     ),

@@ -2123,6 +2123,41 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("session plugin setup ends before Codex loads the first thread", () =>
+    Effect.gen(function* () {
+      let methods = (): ReadonlyArray<string> => [];
+      let atSetupEnd: ReadonlyArray<string> | undefined;
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: "session-plugins",
+        ensureThread: false,
+      }).pipe(
+        Effect.provideService(CodexSessionPlugins, {
+          bind: () => Effect.void,
+          call: (_client, input) =>
+            Effect.gen(function* () {
+              if (input.operation !== "start") return [];
+              // Codex reads its tools when a thread loads, so nothing may load while setup runs.
+              for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
+              atSetupEnd = methods();
+              return [];
+            }),
+        }),
+      );
+      methods = () => controller.requests().map(({ method }) => method);
+      assert.isUndefined(atSetupEnd);
+      yield* harness.ensureThread({
+        threadId: harness.defaultThreadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const loads = (requests: ReadonlyArray<string>) =>
+        requests.filter((method) => method === "thread/start" || method === "thread/resume");
+      assert.isDefined(atSetupEnd);
+      assert.deepEqual(loads(atSetupEnd ?? []), []);
+      assert.isNotEmpty(loads(methods()));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("session plugins see the home first and add context to each turn", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly operation: string; readonly requests: ReadonlyArray<string> }> =

@@ -1,4 +1,4 @@
-// Two steers share a turn; reads, receipts, replies and crashes race. scripts/tla.test.ts breaks each rule.
+// Two steers share a turn; reads, receipts, replies and crashes race. scripts/tlaModels.ts breaks each rule.
 // Production, in steerDeliveryDecisions.ts: every decision about the stored steer and prompt recovery.
 // Modeled: provider copy, worker, queue, run, older server. A steer and its notice commit together.
 // `typed.history` stands for the run-history SQL in ProviderStartEvidence.ts.

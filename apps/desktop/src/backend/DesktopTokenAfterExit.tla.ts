@@ -3,7 +3,8 @@
 // itself, and a shared home's pass can outlive the server. That token must be worthless afterwards.
 
 // Production: token reuse (bearerTokenRules.ts) and session revocation (desktopSessionRules.ts).
-// Modeled: server processes, the session store, the stranger, and revoking before any answer.
+// Modeled: server processes, the session store and the stranger. server.ts revokes in a Layer.tap of
+// the auth layer, so before any request can be answered.
 import {
   endsAtServerStart,
   replacesEarlierSessions,

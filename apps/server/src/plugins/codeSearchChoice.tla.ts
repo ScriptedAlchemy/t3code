@@ -1,6 +1,6 @@
 // The code search choice stays with the source it was made for, and clearing it is said. The rules
-// are codeSearchChoice.ts. Assumed: `select` in FeaturePluginInstaller.ts forgets before it activates,
-// and choosing takes the same lock as installing. An update from the same source keeps the choice.
+// are codeSearchChoice.ts; PluginCatalog.test.ts checks `select` forgets before it activates. Assumed:
+// choosing takes the same lock as installing. An update from the same source keeps the choice.
 import {
   changedPlugins,
   clearedCodeSearch,

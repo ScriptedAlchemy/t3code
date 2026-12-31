@@ -24,11 +24,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import {
-  draftsWithUnsentAhead,
-  forgetUnsent,
-  joinDraftText,
-} from "@t3tools/client-runtime/side-question-rules";
+import { draftsWithUnsentAhead, forgetUnsent } from "@t3tools/client-runtime/side-question-rules";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -407,7 +403,12 @@ function putAhead(
 ): ComposerDraft {
   return {
     ...draft,
-    text: joinDraftText(text, draft.text),
+    text:
+      text === "" || draft.text === text
+        ? draft.text
+        : draft.text === ""
+          ? text
+          : `${text}\n\n${draft.text}`,
     records: [
       ...records,
       ...draft.records.filter(

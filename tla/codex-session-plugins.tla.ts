@@ -1,7 +1,7 @@
 // Plugin setup of a Codex home while a session starts; codexSessionDecisions.ts is production code.
-// Assumed: setup.ts of codex-computer-use (in t3-plugins) leaves a home that already chose alone and
-// loses its write once config.toml changed, and ensureInitialized in CodexAdapter.ts waits for the
-// plugin call before it returns, so setup ends before the first thread loads.
+// Setup ending before the first thread loads is checked in CodexAdapter.test.ts. Assumed: setup.ts
+// of codex-computer-use (in t3-plugins) leaves a home that already chose alone and loses its write
+// once config.toml changed after it read it.
 
 import {
   callsSessionPlugins,

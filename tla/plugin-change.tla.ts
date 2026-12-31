@@ -1,7 +1,7 @@
 // A change made from a plugin's screen: the question before it, a lost answer, and Try again.
 // Production: screenChangeRules.ts (applyPluginScreenChange) and commandRules.ts (DomainCommit,
-// DomainStore). Modeled: the user, the lost answer, and the one transaction that holds the write
-// and its receipt.
+// DomainStore). Modeled: the user and the lost answer. DomainCommit.test.ts checks that the write and
+// its receipt commit together ("a command whose stuck COMMIT fails can be sent again and runs once").
 import { answersFromReceipt, refusesUnconfirmed } from "../apps/server/src/plugins/commandRules.ts";
 import {
   pluginChangeCommandId,

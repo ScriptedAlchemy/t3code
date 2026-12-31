@@ -353,8 +353,10 @@ export const fileReaderTests = (
   ...(files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : []),
-  ...(files.some((file) => file.endsWith(".tla.ts") || models.has(file))
-    ? ["scripts/tla.test.ts"]
+  ...(files.some(
+    (file) => file.endsWith(".tla.ts") || models.has(file) || file === "scripts/tlaModels.ts",
+  )
+    ? ["scripts/tla.test.ts", ...[1, 2, 3, 4].map((part) => `scripts/tla-models-${part}.test.ts`)]
     : []),
 ];
 

@@ -1,5 +1,5 @@
-// The phones' `/side` send: the app can close, or the user sign out or type more, while it runs.
-// Imports the draft rules both apps call; only apps/mobile signs out with drafts. Modeled here: the
+// apps/mobile's `/side` send: the app can close, or the user sign out or type more, while it runs.
+// Imports its draft rules; mobile-nitro shares the save rule but joins text its own way. Modeled: the
 // user, server, file and app closing, and that only text starting with `/side` goes to a side chat.
 
 import {
