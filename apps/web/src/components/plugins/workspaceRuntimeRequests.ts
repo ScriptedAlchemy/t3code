@@ -1,4 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { featureContributionGeneration } from "@t3tools/client-runtime/pluginRuntime/admission";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
@@ -6,7 +7,6 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
   ActivityScope,
   WorkspaceActionResult,
@@ -182,15 +182,7 @@ export function workspaceRuntimeRequestGeneration(
   scope: Pick<ActivityScope, "environmentId">,
   entry: RequestContribution,
 ) {
-  if (config?.environment.environmentId !== scope.environmentId) return null;
-  const plugins = config.featurePlugins?.filter((plugin) => plugin.pluginId === entry.pluginId);
-  const plugin = plugins?.[0];
-  return plugins?.length === 1 &&
-    plugin?.available &&
-    plugin.releaseId === entry.releaseId &&
-    plugin.hostApiVersion === featureHostCompatibility.hostApiVersion
-    ? (plugin.generation ?? null)
-    : null;
+  return featureContributionGeneration(config, scope.environmentId, entry);
 }
 
 const readThreadMembership = createEnvironmentRpcCommand(connectionAtomRuntime, {

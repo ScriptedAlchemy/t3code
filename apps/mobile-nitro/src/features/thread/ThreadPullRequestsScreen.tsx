@@ -48,6 +48,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, prompt, showAlert } from "../../ui/uikit.ts";
 import { PullRequestAvatar } from "../pull-requests/PullRequestListRow.tsx";
+import { useLinkedItemsPlugins } from "./useLinkedItemsPlugins.tsx";
 import {
   changeRequestTermKind,
   pullRequestStatus,
@@ -160,8 +161,10 @@ export function ThreadPullRequestsScreen() {
     threadRef.environmentId,
     thread?.pullRequests,
   );
-  const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
-  const openCount = lines.filter((line) => isOpenLink(line.link)).length;
+  const linked = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
+  const openCount = linked.filter((line) => isOpenLink(line.link)).length;
+  const plugins = useLinkedItemsPlugins(thread, linked);
+  const { lines } = plugins;
 
   const setLinked = (
     reference: { host: string; repository: string; number: number; url: string },
@@ -330,7 +333,7 @@ export function ThreadPullRequestsScreen() {
           : {})}
       />
       <ScrollPage paddingHorizontal={8} paddingBottom={24}>
-        {lines.length === 0 ? (
+        {linked.length === 0 ? (
           <Text
             key="empty"
             fontSize={14}
@@ -344,13 +347,14 @@ export function ThreadPullRequestsScreen() {
           </Text>
         ) : (
           <>
+            {plugins.strip}
             <Text
               key="summary"
               fontSize={12}
               color={theme.muted}
               layout={{ paddingLeft: 16, paddingTop: 8, paddingBottom: 4 }}
             >
-              {m(msg`${{ open: openCount }} open · ${{ linked: lines.length }} linked`)}
+              {m(msg`${{ open: openCount }} open · ${{ linked: linked.length }} linked`)}
             </Text>
             {lines.map((line) => (
               <LinkedPullRequestRow

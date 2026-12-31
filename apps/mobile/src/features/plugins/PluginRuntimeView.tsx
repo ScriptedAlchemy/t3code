@@ -8,6 +8,8 @@ import {
   isPluginRuntimeUrl,
   pluginRuntimeDelivery,
   pluginRuntimeUrl,
+  type LinkedItemsViewData,
+  type PluginRuntimeArrangement,
   type PluginRuntimeMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -32,6 +34,11 @@ export function PluginRuntimeView(props: {
   readonly mount: PluginRuntimeMount;
   readonly handlers: PluginRuntimeHandlers;
   readonly label: string;
+  /** Sizes the page to its content, for a strip beside a native view. */
+  readonly fitContent?: boolean;
+  /** Current rows of a mounted host view; sent to the page whenever they change. */
+  readonly viewData?: LinkedItemsViewData;
+  readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -47,6 +54,10 @@ export function PluginRuntimeView(props: {
     handlers.current = props.handlers;
   });
   const [state, setState] = useState<PluginRuntimeHostState>({ status: "loading" });
+  const [height, setHeight] = useState(0);
+  const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
+    props.onArrangement?.(arrangement),
+  );
   const host = useRef<PluginRuntimeHost | null>(null);
   const start = useEffectEvent(() =>
     createPluginRuntimeHost({
@@ -56,6 +67,8 @@ export function PluginRuntimeView(props: {
       handlers: () => handlers.current,
       send: (message) => webView.current?.injectJavaScript(pluginRuntimeDelivery(message)),
       onState: setState,
+      onArrangement: (arrangement) => arrange(arrangement),
+      onSize: setHeight,
     }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one bridge per mounted page; leaving ends its pending host work
@@ -68,6 +81,18 @@ export function PluginRuntimeView(props: {
     };
   }, []);
 
+  const viewJson = props.viewData === undefined ? null : JSON.stringify(props.viewData);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page holds its own copy of the host view's rows
+  useEffect(() => {
+    if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
+  }, [viewJson]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a failed strip arranges nothing, so the host view shows every row
+  useEffect(() => {
+    if (state.status === "failed") arrange(null);
+  }, [state.status]);
+
+  // A strip that cannot load leaves the native view as it is, like a failed view on the web.
+  if (props.fitContent && (runtimeUrl === null || state.status === "failed")) return null;
   if (runtimeUrl === null || state.status === "failed")
     return (
       <View className="flex-1 items-center justify-center p-6">
@@ -82,7 +107,10 @@ export function PluginRuntimeView(props: {
     );
   const origin = new URL(runtimeUrl).origin;
   return (
-    <View className="flex-1">
+    <View
+      className={props.fitContent ? undefined : "flex-1"}
+      style={props.fitContent ? { height } : undefined}
+    >
       <WebView<object>
         ref={webView}
         source={{ uri: runtimeUrl }}
@@ -105,13 +133,14 @@ export function PluginRuntimeView(props: {
         mediaCapturePermissionGrantType="deny"
         allowsLinkPreview={false}
         allowsBackForwardNavigationGestures={false}
+        scrollEnabled={!props.fitContent}
         onMessage={({ nativeEvent }) => host.current?.receive(nativeEvent.data)}
         onError={() => setState({ status: "failed", reason: "load-failed" })}
         onHttpError={() => setState({ status: "failed", reason: "load-failed" })}
         onContentProcessDidTerminate={() => webView.current?.reload()}
         onRenderProcessGone={() => setState({ status: "failed", reason: "crashed" })}
       />
-      {state.status === "mounted" ? null : (
+      {state.status === "mounted" || props.fitContent ? null : (
         <View
           accessible
           accessibilityRole="progressbar"

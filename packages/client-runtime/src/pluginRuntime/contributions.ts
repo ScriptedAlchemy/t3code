@@ -12,7 +12,10 @@ export interface PluginRuntimeContribution {
   /** `<pluginId>/<localId>`, as the runtime's registry names it. */
   readonly id: string;
   readonly pluginId: string;
+  readonly releaseId: string;
   readonly surface: PluginRuntimeSurface;
+  /** The host view a view contribution attaches to. */
+  readonly view?: string;
   readonly title: string;
   readonly order: number;
 }
@@ -23,23 +26,40 @@ export function pluginRuntimeContributions(
 ): ReadonlyArray<PluginRuntimeContribution> {
   const { plugins } = decodeSelection(selection);
   return plugins
-    .flatMap(({ enabled, release }) =>
-      enabled
-        ? release.contributions.flatMap((contribution) =>
-            contribution.kind === "pull-request.code-view"
-              ? [
-                  {
-                    id: `${release.pluginId}/${contribution.localId}`,
-                    pluginId: release.pluginId,
-                    surface: contribution.kind,
-                    title: contribution.label,
-                    order: contribution.order,
-                  },
-                ]
-              : [],
-          )
-        : [],
-    )
+    .flatMap(({ enabled, release }) => {
+      if (!enabled) return [];
+      const base = (localId: string, order: number) => ({
+        id: `${release.pluginId}/${localId}`,
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        order,
+      });
+      return release.contributions.flatMap((contribution): PluginRuntimeContribution[] => {
+        switch (contribution.kind) {
+          case "pull-request.code-view":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: contribution.kind,
+                title: contribution.label,
+              },
+            ];
+          case "view.contribution":
+          case "view.decorator":
+          case "view.replacement":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: "view",
+                view: contribution.surface,
+                title: contribution.localId,
+              },
+            ];
+          default:
+            return [];
+        }
+      });
+    })
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
 

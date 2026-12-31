@@ -38,6 +38,7 @@ export function PullRequestCodeViewScreen() {
   const canQuery = canRead && config?.environment.capabilities.projectCode === true;
   const files = diff.parsed.kind === "files" ? diff.parsed.files : [];
   const headOid = detail?.headSha ?? null;
+  const activity = AsyncResult.getOrElse(useAtomValue(pullRequests.activity(target)), () => null);
 
   const mount = pullRequestCodeViewMount({
     contributionId: params.contributionId,
@@ -47,6 +48,8 @@ export function PullRequestCodeViewScreen() {
     commitOid: null,
     files,
     hasMoreFiles: diff.nextCursor !== null,
+    reviewThreads: activity?.reviewThreads ?? [],
+    reviewThreadsTruncated: activity?.reviewThreadsTruncated === true,
     canQueryProjectCode: canQuery,
   });
   const handlers = pullRequestCodeViewHandlers({
@@ -62,7 +65,7 @@ export function PullRequestCodeViewScreen() {
         { reportFailure: false, signal },
       );
       if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-      return { text: result.value.newContents, newObjectId: undefined };
+      return { text: result.value.newContents, newObjectId: file.newObjectId };
     },
     reveal: async (path, position) => {
       const reveal = pullRequestRevealTarget(files, path, position);
@@ -95,9 +98,10 @@ export function PullRequestCodeViewScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: params.contributionTitle, subtitle: `#${params.number}` }} />
-      {diff.parsed.kind === "empty" && diff.pending ? null : (
+      {!detail || (diff.parsed.kind === "empty" && diff.pending) ? null : (
         <PluginRuntimeView
-          key={`${params.contributionId}:${headOid ?? ""}`}
+          // A new head, grant or file page is a new mount: the page never sees stale review data.
+          key={`${params.contributionId}:${headOid ?? ""}:${canQuery}:${files.length}`}
           environmentId={environmentId}
           mount={mount}
           handlers={handlers}

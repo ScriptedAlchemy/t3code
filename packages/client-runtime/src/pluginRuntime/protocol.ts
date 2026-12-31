@@ -62,12 +62,59 @@ export const PullRequestCodeViewMount = Schema.Struct({
 });
 export type PullRequestCodeViewMount = typeof PullRequestCodeViewMount.Type;
 
-export const PluginRuntimeMount = Schema.Union([PullRequestCodeViewMount]);
+export const LinkedItemsViewData = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      id: Id,
+      title: Schema.String.check(Schema.isMaxLength(1024)),
+      kind: Schema.Literals(["thread", "pull-request", "issue"]),
+      url: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+      displayKey: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+      repository: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
+      state: Schema.optionalKey(Schema.Literals(["draft", "open", "merged", "closed"])),
+    }),
+  ).check(Schema.isMaxLength(1000)),
+});
+
+/** A host view and the plugin views around it. The host draws the built-in view natively. */
+export const ViewMount = Schema.Struct({
+  surface: Schema.Literal("view"),
+  view: Schema.Literal("thread.linked-items"),
+  scope: Schema.Struct({
+    environmentId: Id,
+    projectId: Schema.NullOr(Id),
+    threadId: Schema.NullOr(Id),
+  }),
+  data: LinkedItemsViewData,
+  /** Releases the host admits for this scope; the page renders no other plugin's view. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+});
+export type ViewMount = typeof ViewMount.Type;
+export type LinkedItemsViewData = typeof LinkedItemsViewData.Type;
+
+export const PluginRuntimeMount = Schema.Union([PullRequestCodeViewMount, ViewMount]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
-/** Every surface the runtime can mount. The parity table's `web-runtime` rows must match it. */
-export const PLUGIN_RUNTIME_SURFACES: ReadonlyArray<PluginRuntimeSurface> =
-  PluginRuntimeMount.members.map((member) => member.fields.surface.literal);
+
+/**
+ * The parity kinds the runtime mounts on mobile. The parity table's `web-runtime` rows must match
+ * it, and each app's route or placement registry must cover every mount surface.
+ */
+export const PLUGIN_RUNTIME_HOSTED_KINDS = [
+  "pull-request.code-view",
+  "view.contribution:thread.linked-items",
+  "view.decorator:thread.linked-items",
+  "view.replacement:thread.linked-items",
+] as const;
+
+const Arrangement = Schema.Struct({
+  hiddenIds: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(1000))),
+  orderedIds: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(1000))),
+  revision: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
+});
+export type PluginRuntimeArrangement = typeof Arrangement.Type;
 
 const Position = Schema.Struct({ side: Schema.Literals(["left", "right"]), line: Schema.Int });
 
@@ -118,6 +165,12 @@ export const PluginRuntimeOutbound = Schema.Union([
   }),
   Schema.TaggedStruct("request", { id: RequestId, method: Method, params: Schema.Unknown }),
   Schema.TaggedStruct("cancel", { id: RequestId }),
+  /** What the plugins around a host view ask of its rows; null once none does. */
+  Schema.TaggedStruct("arrangement", { arrangement: Schema.NullOr(Arrangement) }),
+  /** The page's content height in CSS pixels, for a host that sizes the page to it. */
+  Schema.TaggedStruct("size", {
+    height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
+  }),
 ]);
 export type PluginRuntimeOutbound = typeof PluginRuntimeOutbound.Type;
 
@@ -129,6 +182,8 @@ export const PluginRuntimeInbound = Schema.Union([
     locale: Schema.String.check(Schema.isMaxLength(64)),
   }),
   Schema.TaggedStruct("response", { id: RequestId, result: Schema.Unknown }),
+  /** New data for a mounted host view. */
+  Schema.TaggedStruct("update", { data: LinkedItemsViewData }),
 ]);
 export type PluginRuntimeInbound = typeof PluginRuntimeInbound.Type;
 

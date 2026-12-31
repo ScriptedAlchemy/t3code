@@ -8,6 +8,8 @@ import {
 import {
   pluginRuntimeDelivery,
   pluginRuntimeUrl,
+  type LinkedItemsViewData,
+  type PluginRuntimeArrangement,
   type PluginRuntimeMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -32,6 +34,11 @@ export function PluginRuntimeView(props: {
   readonly mount: PluginRuntimeMount;
   readonly handlers: PluginRuntimeHandlers;
   readonly label: string;
+  /** Sizes the page to its content, for a strip beside a native view. */
+  readonly fitContent?: boolean;
+  /** Current rows of a mounted host view; sent to the page whenever they change. */
+  readonly viewData?: LinkedItemsViewData;
+  readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -49,6 +56,10 @@ export function PluginRuntimeView(props: {
   const run = useRef<RunScript | null>(null);
   const host = useRef<PluginRuntimeHost | null>(null);
   const [state, setState] = useState<PluginRuntimeHostState>({ status: "loading" });
+  const [height, setHeight] = useState(0);
+  const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
+    props.onArrangement?.(arrangement),
+  );
   const start = useEffectEvent(() =>
     createPluginRuntimeHost({
       mount: props.mount,
@@ -57,6 +68,8 @@ export function PluginRuntimeView(props: {
       handlers: () => handlers.current,
       send: (message) => run.current?.(pluginRuntimeDelivery(message)),
       onState: setState,
+      onArrangement: (arrangement) => arrange(arrangement),
+      onSize: setHeight,
     }),
   );
   // One bridge per mounted page; leaving ends its pending host work.
@@ -69,6 +82,18 @@ export function PluginRuntimeView(props: {
     };
   }, []);
 
+  const viewJson = props.viewData === undefined ? null : JSON.stringify(props.viewData);
+  // The page holds its own copy of the host view's rows.
+  useEffect(() => {
+    if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
+  }, [viewJson]);
+  // A failed strip arranges nothing, so the host view shows every row.
+  useEffect(() => {
+    if (state.status === "failed") arrange(null);
+  }, [state.status]);
+
+  // A strip that cannot load leaves the native view as it is, like a failed view on the web.
+  if (props.fitContent && (runtimeUrl === null || state.status === "failed")) return null;
   if (runtimeUrl === null || state.status === "failed")
     return (
       <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
@@ -84,10 +109,12 @@ export function PluginRuntimeView(props: {
       </View>
     );
   return (
-    <View layout={{ flex: 1 }}>
+    <View layout={props.fitContent ? { height } : { flex: 1 }}>
       <WebView
         source={{ url: runtimeUrl }}
         ephemeral
+        nested={props.fitContent === true}
+        scrollEnabled={!props.fitContent}
         onAttach={(_post, runScript) => {
           run.current = runScript;
           return () => {
@@ -99,7 +126,7 @@ export function PluginRuntimeView(props: {
         onTerminate={() => setState({ status: "failed", reason: "crashed" })}
         layout={{ flex: 1 }}
       />
-      {state.status === "mounted" ? null : (
+      {state.status === "mounted" || props.fitContent ? null : (
         <View
           layout={{
             position: "absolute",

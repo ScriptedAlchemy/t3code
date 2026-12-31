@@ -114,6 +114,11 @@ const webOnly: HostRow = { ...web, mobile: null, "mobile-nitro": null };
 /** Mounted by both mobile clients' plugin runtime; client-runtime's tests hold this to its mounts. */
 const embedded: HostRow = { ...web, mobile: "web-runtime", "mobile-nitro": "web-runtime" };
 
+/** Host views both mobile clients draw natively, with the plugin views around them in the runtime. */
+const EMBEDDED_VIEWS: ReadonlySet<string> = new Set(
+  VIEW_KINDS.map((kind) => `${kind}:thread.linked-items`),
+);
+
 /**
  * How each client hosts each surface. `null` means the client cannot host it, so no plugin may
  * declare that surface until it can. Adding a surface kind without a row fails type checking.
@@ -143,7 +148,7 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
     VIEW_KINDS.flatMap((kind) =>
       VIEW_SURFACES.map((surface) => {
         const key = `${kind}:${surface}` as const;
-        return [key, webOnly];
+        return [key, EMBEDDED_VIEWS.has(key) ? embedded : webOnly];
       }),
     ),
   ) as { readonly [K in ViewSurfaceKind]: HostRow }),

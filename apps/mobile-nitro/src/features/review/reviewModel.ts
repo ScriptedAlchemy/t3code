@@ -90,6 +90,8 @@ export interface ReviewRenderableFile {
   readonly path: string;
   readonly previousPath: string | null;
   readonly changeType: ChangeTypes;
+  /** The head blob the patch names, when it names one. */
+  readonly newObjectId?: string | undefined;
   readonly additions: number;
   readonly deletions: number;
   readonly languageHint: string | null;
@@ -550,6 +552,7 @@ function mapRenderableFile(
     path,
     previousPath,
     changeType: file.type,
+    ...(file.newObjectId ? { newObjectId: file.newObjectId } : {}),
     additions,
     deletions,
     languageHint: file.lang ?? null,

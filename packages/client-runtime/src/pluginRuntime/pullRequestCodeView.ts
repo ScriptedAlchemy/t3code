@@ -158,12 +158,48 @@ export async function readProjectCodeForCodeView<A, E>(input: {
   return { ok: false, code: "unavailable" };
 }
 
+/** The parts of a parsed diff hunk that locate its changed lines. */
+export interface ChangedRangeHunk {
+  readonly deletionStart: number;
+  readonly additionStart: number;
+  readonly hunkContent: ReadonlyArray<
+    | { readonly type: "context"; readonly lines: number }
+    | { readonly type: "change"; readonly additions: number; readonly deletions: number }
+  >;
+}
+
+/** The changed line ranges of one file, on each side, as a code view receives them. */
+export function fileChangedRanges(hunks: ReadonlyArray<ChangedRangeHunk>) {
+  const ranges: Array<{ side: "left" | "right"; startLine: number; endLine: number }> = [];
+  for (const hunk of hunks) {
+    let left = hunk.deletionStart;
+    let right = hunk.additionStart;
+    for (const content of hunk.hunkContent) {
+      if (content.type === "context") {
+        left += content.lines;
+        right += content.lines;
+        continue;
+      }
+      if (content.deletions > 0)
+        ranges.push({ side: "left", startLine: left, endLine: left + content.deletions - 1 });
+      if (content.additions > 0)
+        ranges.push({ side: "right", startLine: right, endLine: right + content.additions - 1 });
+      left += content.deletions;
+      right += content.additions;
+    }
+  }
+  return ranges;
+}
+
 export interface CodeViewChangedFile {
   readonly path: string;
   readonly previousPath: string | null;
   readonly changeType: "change" | "rename-pure" | "rename-changed" | "new" | "deleted";
   readonly additions: number;
   readonly deletions: number;
+  /** The head blob the patch names, so a whole-file read can be matched to it. */
+  readonly newObjectId?: string | undefined;
+  readonly hunks?: ReadonlyArray<ChangedRangeHunk> | undefined;
 }
 
 /** What a client mounts for a code view over the review it has loaded. */
@@ -175,8 +211,13 @@ export function pullRequestCodeViewMount(input: {
   readonly commitOid: string | null;
   readonly files: ReadonlyArray<CodeViewChangedFile>;
   readonly hasMoreFiles: boolean;
+  readonly reviewThreads: ReadonlyArray<{ readonly path: string; readonly isResolved: boolean }>;
+  readonly reviewThreadsTruncated: boolean;
   readonly canQueryProjectCode: boolean;
 }): PullRequestCodeViewMount {
+  const unresolved = new Map<string, number>();
+  for (const thread of input.reviewThreads)
+    if (!thread.isResolved) unresolved.set(thread.path, (unresolved.get(thread.path) ?? 0) + 1);
   return {
     surface: "pull-request.code-view",
     contributionId: input.contributionId,
@@ -187,13 +228,14 @@ export function pullRequestCodeViewMount(input: {
       commitOid: input.commitOid,
       files: input.files.map((file) => ({
         path: file.path,
-        ...(file.changeType === "deleted" ? { pathSide: "left" as const } : {}),
+        pathSide: file.changeType === "deleted" ? ("left" as const) : ("right" as const),
+        ...(file.hunks ? { changedRanges: fileChangedRanges(file.hunks) } : {}),
         additions: file.additions,
         deletions: file.deletions,
-        unresolvedThreads: 0,
+        unresolvedThreads: unresolved.get(file.path) ?? 0,
       })),
       hasMoreFiles: input.hasMoreFiles,
-      reviewThreadsTruncated: false,
+      reviewThreadsTruncated: input.reviewThreadsTruncated,
     },
     // A mobile review names no linked thread, so no thread-scoped plugin read has an owner.
     featureContext: null,

@@ -57,7 +57,12 @@ if (root) {
         createRoot(root).render(
           <I18nProvider>
             <SharedTooltipProvider>
-              <PluginRuntimeSurface bridge={bridge} mount={message.mount} registry={registry} />
+              <PluginRuntimeSurface
+                bridge={bridge}
+                mount={message.mount}
+                registry={registry}
+                locale={message.locale}
+              />
             </SharedTooltipProvider>
           </I18nProvider>,
         ),

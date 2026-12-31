@@ -1,7 +1,9 @@
 import * as Schema from "effect/Schema";
 
 import {
+  type LinkedItemsViewData,
   decodePluginRuntimeOutbound,
+  type PluginRuntimeArrangement,
   type PluginRuntimeInbound,
   type PluginRuntimeMethod,
   PluginRuntimeMethods,
@@ -56,6 +58,10 @@ export function createPluginRuntimeHost(input: {
   readonly handlers: () => PluginRuntimeHandlers;
   readonly send: (message: PluginRuntimeInbound) => void;
   readonly onState: (state: PluginRuntimeHostState) => void;
+  /** A view mount's arrangement of the host's rows, or null when no plugin arranges them. */
+  readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
+  /** The page's content height, for a host that sizes the page to its content. */
+  readonly onSize?: (height: number) => void;
 }) {
   const { mount, handlers, send } = input;
   const inFlight = new Map<number, AbortController>();
@@ -70,9 +76,13 @@ export function createPluginRuntimeHost(input: {
       return false;
     if (method === "feature.read") {
       const { operation } = params as PluginRuntimeParams<"feature.read">;
-      return mount.featureContext?.operations.some((entry) => sameOperation(entry, operation));
+      return (
+        mount.surface === "pull-request.code-view" &&
+        mount.featureContext?.operations.some((entry) => sameOperation(entry, operation)) === true
+      );
     }
-    if (method === "projectCode.query") return mount.canQueryProjectCode;
+    if (method === "projectCode.query")
+      return mount.surface === "pull-request.code-view" && mount.canQueryProjectCode;
     return true;
   };
 
@@ -117,9 +127,18 @@ export function createPluginRuntimeHost(input: {
         case "cancel":
           inFlight.get(message.id)?.abort();
           return;
+        case "arrangement":
+          if (mount.surface === "view") input.onArrangement?.(message.arrangement);
+          return;
+        case "size":
+          return input.onSize?.(message.height);
         case "request":
           return request(message.id, message.method, message.params);
       }
+    },
+    /** Sends a mounted view its current data. */
+    update(data: LinkedItemsViewData) {
+      if (!disposed && mount.surface === "view") send({ _tag: "update", data });
     },
     dispose() {
       if (disposed) return;

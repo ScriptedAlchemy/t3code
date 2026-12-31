@@ -55,6 +55,7 @@ export function PullRequestCodeViewRouteScreen({ route }: StaticScreenProps<Para
   const files = diff.parsed.kind === "files" ? diff.parsed.files : [];
   const commitOid = params.commit ?? null;
   const headOid = detail?.headSha ?? null;
+  const activity = useEnvironmentQuery(composerPullRequests.activity(target)).data;
 
   const mount = pullRequestCodeViewMount({
     contributionId: params.contributionId,
@@ -64,6 +65,8 @@ export function PullRequestCodeViewRouteScreen({ route }: StaticScreenProps<Para
     commitOid,
     files,
     hasMoreFiles: diff.nextCursor !== null,
+    reviewThreads: activity?.reviewThreads ?? [],
+    reviewThreadsTruncated: activity?.reviewThreadsTruncated === true,
     canQueryProjectCode: canQuery,
   });
 
@@ -78,7 +81,7 @@ export function PullRequestCodeViewRouteScreen({ route }: StaticScreenProps<Para
         { signal },
       );
       if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-      return { text: result.value.newContents, newObjectId: undefined };
+      return { text: result.value.newContents, newObjectId: file.newObjectId };
     },
     reveal: async (path, position) => {
       const reveal = pullRequestRevealTarget(files, path, position);
@@ -113,9 +116,10 @@ export function PullRequestCodeViewRouteScreen({ route }: StaticScreenProps<Para
   return (
     <View className="flex-1 bg-screen">
       <AppBar title={params.title} onBack={() => navigation.goBack()} />
-      {diff.parsed.kind === "empty" && diff.isPending ? null : (
+      {!detail || (diff.parsed.kind === "empty" && diff.isPending) ? null : (
         <PluginRuntimeView
-          key={`${params.contributionId}:${headOid ?? ""}:${commitOid ?? ""}`}
+          // A new head, grant or file page is a new mount: the page never sees stale review data.
+          key={`${params.contributionId}:${headOid ?? ""}:${commitOid ?? ""}:${canQuery}:${files.length}`}
           environmentId={environmentId}
           mount={mount}
           handlers={handlers}

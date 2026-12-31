@@ -16,6 +16,7 @@ import {
   linkedPullRequestKey,
   useLinkedPullRequestLines,
 } from "./LinkedPullRequestList";
+import { useLinkedItemsPlugins } from "./useLinkedItemsPlugins";
 import { useLinkedPullRequestActions } from "./useLinkedPullRequestActions";
 
 export function ThreadPullRequestsSheet(
@@ -26,12 +27,14 @@ export function ThreadPullRequestsSheet(
   const insets = useSafeAreaInsets();
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
-  const lines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+  const linked = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+  const plugins = useLinkedItemsPlugins(selectedThread, linked);
+  const { lines } = plugins;
   const openCount = useMemo(
     () =>
-      lines.filter((line) => line.link.snapshot === null || line.link.snapshot.state === "open")
+      linked.filter((line) => line.link.snapshot === null || line.link.snapshot.state === "open")
         .length,
-    [lines],
+    [linked],
   );
   const openPullRequest = useOpenPullRequest({
     context: selectedThread ?? undefined,
@@ -79,10 +82,13 @@ export function ThreadPullRequestsSheet(
           paddingHorizontal: 8,
         }}
         ListHeaderComponent={
-          lines.length > 0 ? (
-            <Text className="px-4 pt-2 pb-1 text-xs text-foreground-muted">
-              {gt`${{ open: openCount }} open · ${{ linked: lines.length }} linked`}
-            </Text>
+          linked.length > 0 ? (
+            <>
+              {plugins.strip}
+              <Text className="px-4 pt-2 pb-1 text-xs text-foreground-muted">
+                {gt`${{ open: openCount }} open · ${{ linked: linked.length }} linked`}
+              </Text>
+            </>
           ) : null
         }
         ListEmptyComponent={

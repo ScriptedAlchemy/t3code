@@ -10,6 +10,9 @@ import {
 export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound) => void) {
   let nextId = 0;
   const pending = new Map<number, (result: unknown) => void>();
+  const updateListeners = new Set<
+    (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void
+  >();
   const mountListeners = new Set<
     (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void
   >();
@@ -18,6 +21,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     onMount(listener: (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void) {
       mountListeners.add(listener);
       return () => void mountListeners.delete(listener);
+    },
+    onUpdate(listener: (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void) {
+      updateListeners.add(listener);
+      return () => void updateListeners.delete(listener);
     },
     /** Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. */
     request<M extends PluginRuntimeMethod>(
@@ -47,6 +54,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       if (message === null) return;
       if (message._tag === "mount") {
         for (const listener of mountListeners) listener(message);
+        return;
+      }
+      if (message._tag === "update") {
+        for (const listener of updateListeners) listener(message.data);
         return;
       }
       const settle = pending.get(message.id);

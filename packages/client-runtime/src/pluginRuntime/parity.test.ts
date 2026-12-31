@@ -7,7 +7,7 @@ import {
 } from "@t3tools/plugin-api/surface-parity";
 
 import { pluginRuntimeContributions } from "./contributions.ts";
-import { PLUGIN_RUNTIME_SURFACES } from "./protocol.ts";
+import { PLUGIN_RUNTIME_HOSTED_KINDS } from "./protocol.ts";
 
 const prLens = {
   format: 1,
@@ -57,7 +57,7 @@ const traceDecay = {
 describe("plugin runtime parity", () => {
   it("claims a mobile runtime host exactly for the surfaces the runtime mounts", () => {
     for (const kind of PLUGIN_SURFACE_KINDS) {
-      const mounted = (PLUGIN_RUNTIME_SURFACES as ReadonlyArray<string>).includes(kind);
+      const mounted = (PLUGIN_RUNTIME_HOSTED_KINDS as ReadonlyArray<string>).includes(kind);
       expect({ kind, mobile: PLUGIN_SURFACE_HOSTS[kind].mobile === "web-runtime" }).toEqual({
         kind,
         mobile: mounted,
@@ -76,6 +76,7 @@ describe("plugin runtime parity", () => {
       {
         id: "t3/pr-lens/diagrams",
         pluginId: "t3/pr-lens",
+        releaseId: "1",
         surface: "pull-request.code-view",
         title: "PR Lens",
         order: 10,
@@ -92,7 +93,7 @@ describe("plugin runtime parity", () => {
       "search.source",
       "view.contribution:file.preview.actions",
       "workspace.panel",
-    ].filter((kind) => !(PLUGIN_RUNTIME_SURFACES as ReadonlyArray<string>).includes(kind));
+    ].filter((kind) => !(PLUGIN_RUNTIME_HOSTED_KINDS as ReadonlyArray<string>).includes(kind));
     expect(missing).toEqual(expected);
   });
 });

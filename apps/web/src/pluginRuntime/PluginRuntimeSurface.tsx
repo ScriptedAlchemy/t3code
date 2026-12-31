@@ -1,7 +1,9 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import type {
+  LinkedItemsViewData,
   PluginRuntimeMount,
   PullRequestCodeViewMount,
+  ViewMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { FeatureClientProvider } from "@t3tools/plugin-api/feature-client";
 import type {
@@ -10,13 +12,15 @@ import type {
   PullRequestRead,
   PullRequestRevisionFile,
 } from "@t3tools/plugin-api/ui";
+import { UiViewSurface, useUiViewArrangement } from "@t3tools/plugin-api/ui";
 import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";
-import { Component, useLayoutEffect, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
+import { observeResize } from "../lib/observeResize";
 
-type Bridge = Pick<PluginRuntimeClient, "post" | "request">;
+type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onUpdate">;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
 class Boundary extends Component<{ readonly bridge: Bridge; readonly children: ReactNode }> {
@@ -51,12 +55,12 @@ export function PluginRuntimeSurface(props: {
   readonly bridge: Bridge;
   readonly mount: PluginRuntimeMount;
   readonly registry: ComposerUiRegistry;
+  readonly locale: string;
 }) {
   const snapshot = props.registry.getSnapshot();
-  const surface: PluginRuntimeMount["surface"] = props.mount.surface;
-  switch (surface) {
+  const { mount } = props;
+  switch (mount.surface) {
     case "pull-request.code-view": {
-      const mount = props.mount;
       const view = snapshot.pullRequestCodeViews.find(({ id }) => id === mount.contributionId);
       if (!view) return <Unavailable bridge={props.bridge} />;
       return (
@@ -69,7 +73,70 @@ export function PluginRuntimeSurface(props: {
         </Boundary>
       );
     }
+    case "view":
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <ViewRuntime
+              bridge={props.bridge}
+              mount={mount}
+              registry={props.registry}
+              locale={props.locale}
+            />
+          </Mounted>
+        </Boundary>
+      );
   }
+}
+
+/** The plugin views around a host view. The host draws the built-in view; this reports what the
+ * plugins ask of its rows, and the page's height so the host can size it. */
+function ViewRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: ViewMount;
+  readonly registry: ComposerUiRegistry;
+  readonly locale: string;
+}) {
+  const { bridge, mount } = props;
+  const [data, setData] = useState<LinkedItemsViewData>(mount.data);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sends new rows as the thread's links change
+  useEffect(() => bridge.onUpdate(setData), [bridge]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sizes the page to its content
+  useEffect(() => {
+    const root = document.getElementById("t3-plugin-runtime");
+    if (!root) return;
+    const report = () => bridge.post({ _tag: "size", height: Math.ceil(root.scrollHeight) });
+    report();
+    return observeResize(root, report);
+  }, [bridge]);
+  const admitted = new Set(
+    mount.admitted.map(({ pluginId, releaseId }) => `${pluginId}@${releaseId}`),
+  );
+  return (
+    <FeatureClientProvider client={unavailableFeatureClient}>
+      <UiViewSurface
+        registry={props.registry}
+        surface={mount.view}
+        scope={mount.scope}
+        data={data}
+        locale={props.locale}
+        allowView={(view) => admitted.has(`${view.pluginId}@${view.releaseId}`)}
+      >
+        <ArrangementReporter bridge={bridge} />
+      </UiViewSurface>
+    </FeatureClientProvider>
+  );
+}
+
+/** Stands in for the built-in view the host draws natively. */
+function ArrangementReporter(props: { readonly bridge: Bridge }) {
+  const arrangement = useUiViewArrangement();
+  const json = JSON.stringify(arrangement);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host applies the arrangement to its own rows
+  useEffect(() => {
+    props.bridge.post({ _tag: "arrangement", arrangement: JSON.parse(json) });
+  }, [props.bridge, json]);
+  return null;
 }
 
 function pullRequestCodeViewProps(
