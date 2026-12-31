@@ -8,4 +8,6 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "settings.page": "SettingsPluginPage",
   // The native page route: one deep link and back stack, whichever remote draws the page.
   "navigation.page": "NativePluginPage",
+  // Commands run headless from the thread composer's plugin menu, against its draft.
+  command: "Thread",
 } as const satisfies Record<PluginRuntimeSurface, keyof ReactNavigation.RootParamList>;

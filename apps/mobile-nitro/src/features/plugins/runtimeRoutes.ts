@@ -9,4 +9,6 @@ export const PLUGIN_RUNTIME_ROUTES = {
   view: "ThreadPullRequests",
   "settings.page": "PluginSettingsPage",
   "navigation.page": "PluginPage",
+  // Commands run headless from the thread composer's plugin menu, against its draft.
+  command: "Thread",
 } as const satisfies Record<PluginRuntimeSurface, keyof DetailRoutes>;

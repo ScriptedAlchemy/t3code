@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   createPluginRuntimeHost,
+  type PluginRuntimeCommandResult,
+  type PluginRuntimeComposerHandlers,
   type PluginRuntimeHandlers,
   type PluginRuntimeHost,
   type PluginRuntimeHostState,
@@ -40,6 +42,11 @@ export function PluginRuntimeView(props: {
   /** Current rows of a mounted host view; sent to the page whenever they change. */
   readonly viewData?: LinkedItemsViewData;
   readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
+  /** A command mount's composer edits. */
+  readonly composer?: () => PluginRuntimeComposerHandlers;
+  readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
+  /** The page could not load or run, or this environment has no runtime page. */
+  readonly onFailed?: () => void;
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -63,6 +70,10 @@ export function PluginRuntimeView(props: {
   const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
     props.onArrangement?.(arrangement),
   );
+  const commandResult = useEffectEvent((result: PluginRuntimeCommandResult) =>
+    props.onCommandResult?.(result),
+  );
+  const failed = useEffectEvent(() => props.onFailed?.());
   const start = useEffectEvent(() =>
     createPluginRuntimeHost({
       mount: props.mount,
@@ -73,6 +84,8 @@ export function PluginRuntimeView(props: {
       onState: setState,
       onArrangement: (arrangement) => arrange(arrangement),
       onSize: setHeight,
+      ...(props.composer ? { composer: () => props.composer!() } : {}),
+      onCommandResult: (result) => commandResult(result),
     }),
   );
   // One bridge per mounted page; leaving ends its pending host work.
@@ -94,6 +107,10 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (state.status === "failed") arrange(null);
   }, [state.status]);
+  const unreachable = runtimeUrl === null || state.status === "failed";
+  useEffect(() => {
+    if (unreachable) failed();
+  }, [unreachable]);
 
   // A strip that cannot load leaves the native view as it is, like a failed view on the web.
   if (props.fitContent && (runtimeUrl === null || state.status === "failed")) return null;

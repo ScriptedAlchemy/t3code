@@ -1,6 +1,7 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import {
   type FilePreviewActionsMount,
+  type CommandMount,
   type LinkedItemsViewData,
   PluginSettingState,
   type PluginRuntimeMount,
@@ -12,6 +13,9 @@ import {
 import { FeatureClientProvider } from "@t3tools/plugin-api/feature-client";
 import {
   PluginHostProvider,
+  runUiCommand,
+  type ComposerController,
+  type ComposerSnapshot,
   type PluginPageSettings,
   type PluginPageProps,
   type PullRequestCodeRevealResult,
@@ -91,6 +95,8 @@ export function PluginRuntimeSurface(props: {
         </Boundary>
       );
     }
+    case "command":
+      return <CommandRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "view": {
       if (mount.view === "file.preview.actions") {
         const { selection } = mount;
@@ -192,6 +198,104 @@ function FilePreviewActions(props: {
       </FeatureClientProvider>
     </div>
   );
+}
+
+/**
+ * Runs one plugin command headless, as web's palette does, against the native composer the host
+ * named. Composer edits go to the host, which applies each only while the draft is still at the
+ * revision the command saw; the result is reported once every edit has been answered.
+ */
+function CommandRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: CommandMount;
+  readonly registry: ComposerUiRegistry;
+}) {
+  const { bridge, mount, registry } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the command once and tells the native host how it ended
+  useEffect(() => {
+    const admitted = new Set(
+      mount.admitted.map(({ pluginId, releaseId }) => `${pluginId}@${releaseId}`),
+    );
+    const command = registry
+      .getSnapshot()
+      .commands.find(
+        (entry) =>
+          entry.id === mount.contributionId && admitted.has(`${entry.pluginId}@${entry.releaseId}`),
+      );
+    if (!command) {
+      bridge.post({ _tag: "failed", reason: "unavailable" });
+      return;
+    }
+    bridge.post({ _tag: "mounted" });
+    const edits: Promise<unknown>[] = [];
+    const edit = (request: () => Promise<unknown>) => {
+      edits.push(request());
+      return true;
+    };
+    const composer = mount.composer && commandComposer(mount, mount.composer, edit, bridge);
+    const scope = {
+      environmentId: mount.scope.environmentId,
+      ...(mount.scope.projectId ? { projectId: mount.scope.projectId } : {}),
+      ...(mount.scope.threadId ? { threadId: mount.scope.threadId } : {}),
+    };
+    let current = true;
+    void runUiCommand(command, scope, composer ?? undefined, () => current)
+      .then(async (result) => {
+        await Promise.all(edits);
+        return result;
+      })
+      .then((result) => bridge.post({ _tag: "commandResult", result }));
+    return () => {
+      current = false;
+    };
+  }, [bridge, mount, registry]);
+  return null;
+}
+
+/** Native composers do not share their thread's plan or context window with plugins yet. */
+const NO_THREAD = Object.freeze({
+  contextWindow: null,
+  proposedPlan: null,
+  compaction: null,
+  canStartTurn: false,
+});
+
+function commandComposer(
+  mount: CommandMount,
+  composer: NonNullable<CommandMount["composer"]>,
+  edit: (request: () => Promise<unknown>) => boolean,
+  bridge: Bridge,
+): ComposerController {
+  const snapshot: ComposerSnapshot = Object.freeze({
+    ...composer,
+    environmentId: mount.scope.environmentId,
+    projectId: mount.scope.projectId,
+    threadId: mount.scope.threadId,
+    // The native composer offers no model choice to plugins yet.
+    modelSelection: null,
+    availableModels: [],
+  });
+  const revision = (options?: { readonly expectedRevision?: number }) =>
+    options?.expectedRevision === undefined ? {} : { expectedRevision: options.expectedRevision };
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    thread: { getSnapshot: () => NO_THREAD, subscribe: () => () => {} },
+    actions: {
+      supportsExpectedRevision: true,
+      appendText: (text, options) =>
+        edit(() => bridge.request("composer.appendText", { text, ...revision(options) })),
+      replaceText: (text, options) =>
+        edit(() => bridge.request("composer.replaceText", { text, ...revision(options) })),
+      requestSubmit: (options) =>
+        edit(() => bridge.request("composer.requestSubmit", revision(options))),
+      // Mode, model, compaction and new turns are not bridged to native composers.
+      requestInteractionMode: () => false,
+      requestModelSelection: () => false,
+      requestCompact: () => false,
+      startTurn: async () => false,
+    },
+  };
 }
 
 /** The plugin views around a host view. The host draws the built-in view; this reports what the

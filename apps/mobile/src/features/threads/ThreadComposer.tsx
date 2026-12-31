@@ -80,6 +80,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import { usePluginCommands } from "../plugins/usePluginCommands";
 import { useThreadPluginActions } from "./useThreadPluginActions";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
@@ -857,6 +858,34 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
+  // Web's plugin commands, run in the plugin runtime against this draft.
+  const pluginCommands = usePluginCommands({
+    environmentId: props.environmentId,
+    scope: {
+      environmentId: props.environmentId,
+      projectId: props.selectedThread.projectId,
+      threadId: props.isDraft ? null : props.selectedThread.id,
+    },
+    canEdit: !isEditorLocked,
+    composer: {
+      draftKey: composerDraftKey,
+      read: () => ({
+        text: draftMessage,
+        attachmentCount: draftAttachments.length,
+        canEdit: !isEditorLocked,
+        canSubmit: canSend,
+        disabledReason: sendBlockedReason,
+        isRunning: props.activeThreadBusy,
+        interactionMode: props.selectedThread.interactionMode === "plan" ? "plan" : "default",
+      }),
+      write: (text) => props.onChangeDraftMessage(text),
+      submit: () => {
+        if (!canSend) return false;
+        void handleSend();
+        return true;
+      },
+    },
+  });
 
   const currentModelOption =
     modelOptions.find(
@@ -1025,6 +1054,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
       >
+        {pluginCommands.runner}
         {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
@@ -1142,7 +1172,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               <ComposerAttachmentButton
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isEditorLocked}
-                pluginActions={pluginActions}
+                pluginActions={[...pluginActions, ...pluginCommands.items]}
                 supportsFiles={
                   props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                 }

@@ -140,7 +140,7 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   "settings.page": embedded,
   "workspace.panel": webOnly,
   "search.source": webOnly,
-  command: webOnly,
+  command: embedded,
   "sidebar.collection": webOnly,
   "browser.toolbar": webOnly,
   "browser.menu": webOnly,

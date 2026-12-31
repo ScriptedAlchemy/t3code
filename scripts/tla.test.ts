@@ -234,6 +234,24 @@ const guards = [
     steps: ["press", "agree", "serverRuns", "connectionDrops", "tryAgainFails"],
   },
   {
+    model: "plugin-command-run.tla.ts",
+    off: ["REFUSES_STALE_REVISION"],
+    property: "keepsWhatTheUserTyped",
+    steps: ["start", "userTypes", "pageEdits"],
+  },
+  {
+    model: "plugin-command-run.tla.ts",
+    off: ["STOPS_EDITS_AFTER_RESULT"],
+    property: "noEditAfterResult",
+    steps: ["start", "pageReports", "pageEdits"],
+  },
+  {
+    model: "plugin-command-run.tla.ts",
+    off: ["REPORTS_ONCE"],
+    property: "reportsOnce",
+    steps: ["start", "pageReports", "pageReports"],
+  },
+  {
     model: "plugin-offer.tla.ts",
     off: ["KEEPS_OLD_SETTING"],
     property: "offerIsNotLost",

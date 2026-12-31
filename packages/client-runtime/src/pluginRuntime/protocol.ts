@@ -169,12 +169,48 @@ export const FilePreviewActionsMount = Schema.Struct({
 });
 export type FilePreviewActionsMount = typeof FilePreviewActionsMount.Type;
 
+const DraftText = Schema.String.check(Schema.isMaxLength(200_000));
+
+/** The host composer a command may edit, as it was when the command started. */
+export const PluginRuntimeComposer = Schema.Struct({
+  draftKey: Id,
+  revision: Schema.Int,
+  text: DraftText,
+  attachmentCount: Schema.Int,
+  canEdit: Schema.Boolean,
+  canSubmit: Schema.Boolean,
+  disabledReason: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1024))),
+  isRunning: Schema.Boolean,
+  interactionMode: Schema.Literals(["default", "plan"]),
+});
+export type PluginRuntimeComposer = typeof PluginRuntimeComposer.Type;
+
+/** One run of a plugin command. The page runs it headless and reports its result. */
+export const CommandMount = Schema.Struct({
+  surface: Schema.Literal("command"),
+  /** `<pluginId>/<localId>` of the command to run. */
+  contributionId: Id,
+  scope: Schema.Struct({
+    environmentId: Id,
+    projectId: Schema.NullOr(Id),
+    threadId: Schema.NullOr(Id),
+  }),
+  /** Null when no composer is open for this scope; composer calls are then refused. */
+  composer: Schema.NullOr(PluginRuntimeComposer),
+  /** Releases the host admits for this scope; the page runs no other plugin's command. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+});
+export type CommandMount = typeof CommandMount.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
   SettingsPageMount,
   NavigationPageMount,
   FilePreviewActionsMount,
+  CommandMount,
 ]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
@@ -191,6 +227,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "settings.page",
   "navigation.page",
   "view.contribution:file.preview.actions",
+  "command",
 ] as const;
 
 const Arrangement = Schema.Struct({
@@ -199,6 +236,8 @@ const Arrangement = Schema.Struct({
   revision: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
 });
 export type PluginRuntimeArrangement = typeof Arrangement.Type;
+
+const ExpectedRevision = { expectedRevision: Schema.optionalKey(Schema.Int) };
 
 const Position = Schema.Struct({ side: Schema.Literals(["left", "right"]), line: Schema.Int });
 
@@ -241,6 +280,18 @@ export const PluginRuntimeMethods = {
     surfaces: ["navigation.page"],
     params: Schema.Struct({ pageId: Id }),
   },
+  "composer.appendText": {
+    surfaces: ["command"],
+    params: Schema.Struct({ text: DraftText, ...ExpectedRevision }),
+  },
+  "composer.replaceText": {
+    surfaces: ["command"],
+    params: Schema.Struct({ text: DraftText, ...ExpectedRevision }),
+  },
+  "composer.requestSubmit": {
+    surfaces: ["command"],
+    params: Schema.Struct(ExpectedRevision),
+  },
 } as const satisfies Record<
   string,
   {
@@ -249,6 +300,11 @@ export const PluginRuntimeMethods = {
   }
 >;
 export type PluginRuntimeMethod = keyof typeof PluginRuntimeMethods;
+/** Methods that edit the host's composer; only a command mount with a composer may call them. */
+export type PluginRuntimeComposerMethod = Extract<PluginRuntimeMethod, `composer.${string}`>;
+export const isPluginRuntimeComposerMethod = (
+  method: PluginRuntimeMethod,
+): method is PluginRuntimeComposerMethod => method.startsWith("composer.");
 export type PluginRuntimeParams<M extends PluginRuntimeMethod> =
   (typeof PluginRuntimeMethods)[M]["params"]["Type"];
 
@@ -269,6 +325,10 @@ export const PluginRuntimeOutbound = Schema.Union([
   /** What the plugins around a host view ask of its rows; null once none does. */
   Schema.TaggedStruct("arrangement", { arrangement: Schema.NullOr(Arrangement) }),
   /** The page's content height in CSS pixels, for a host that sizes the page to it. */
+  /** How a command run ended, once. */
+  Schema.TaggedStruct("commandResult", {
+    result: Schema.Literals(["completed", "unavailable", "changed", "failed"]),
+  }),
   Schema.TaggedStruct("size", {
     height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
   }),

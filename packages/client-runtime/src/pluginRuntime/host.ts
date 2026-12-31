@@ -1,9 +1,11 @@
 import * as Schema from "effect/Schema";
 
 import {
+  isPluginRuntimeComposerMethod,
   type LinkedItemsViewData,
   decodePluginRuntimeOutbound,
   type PluginRuntimeArrangement,
+  type PluginRuntimeComposerMethod,
   type PluginRuntimeInbound,
   type PluginRuntimeMethod,
   PluginRuntimeMethods,
@@ -17,11 +19,18 @@ import {
  * and scope, and answers `unavailable` for a method the client does not handle.
  */
 export type PluginRuntimeHandlers = {
-  readonly [M in PluginRuntimeMethod]?: (
+  readonly [M in Exclude<PluginRuntimeMethod, PluginRuntimeComposerMethod>]?: (
     params: PluginRuntimeParams<M>,
     signal: AbortSignal,
   ) => Promise<unknown>;
 };
+
+/** Edits to the composer a command mount names; each answers whether the composer took it. */
+export type PluginRuntimeComposerHandlers = {
+  readonly [M in PluginRuntimeComposerMethod]: (params: PluginRuntimeParams<M>) => boolean;
+};
+
+export type PluginRuntimeCommandResult = "completed" | "unavailable" | "changed" | "failed";
 
 export type PluginRuntimeHostState =
   | { readonly status: "loading" }
@@ -65,12 +74,17 @@ export function createPluginRuntimeHost(input: {
   readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
   /** The page's content height, for a host that sizes the page to its content. */
   readonly onSize?: (height: number) => void;
+  /** A command mount's composer edits, read per request. Without it composer calls are refused. */
+  readonly composer?: () => PluginRuntimeComposerHandlers;
+  /** A command mount's result, reported once. */
+  readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
 }) {
   const { mount, handlers, send } = input;
   // Only the linked-items view takes new rows and arranges the host's; file actions remount.
   const isLinkedItems = mount.surface === "view" && mount.view === "thread.linked-items";
   const inFlight = new Map<number, AbortController>();
   let disposed = false;
+  let commandSettled = false;
 
   const answer = (id: number, result: unknown) => {
     if (!disposed) send({ _tag: "response", id, result });
@@ -104,6 +118,13 @@ export function createPluginRuntimeHost(input: {
         mount.fields.some((field) => field.id === fieldId)
       );
     }
+    if (isPluginRuntimeComposerMethod(method)) {
+      if (mount.surface !== "command" || commandSettled || input.composer === undefined)
+        return false;
+      const composer = mount.composer;
+      if (composer === null || !composer.canEdit) return false;
+      return method !== "composer.requestSubmit" || composer.canSubmit;
+    }
     return true;
   };
 
@@ -117,7 +138,19 @@ export function createPluginRuntimeHost(input: {
     }
     if (!authorize(method, params)) return answer(id, { ok: false, code: "forbidden" });
     if (inFlight.size >= MAX_IN_FLIGHT) return answer(id, { ok: false, code: "busy" });
-    const handle = handlers()[method];
+    if (isPluginRuntimeComposerMethod(method)) {
+      // Composer edits apply in the order the page sent them, so they never wait on other work.
+      let applied = false;
+      try {
+        applied = input.composer!()[method](params as never);
+      } catch {
+        applied = false;
+      }
+      return answer(id, applied ? { ok: true } : { ok: false, code: "refused" });
+    }
+    const handle = handlers()[method as Exclude<M, PluginRuntimeComposerMethod>] as
+      | ((params: PluginRuntimeParams<M>, signal: AbortSignal) => Promise<unknown>)
+      | undefined;
     if (!handle) return answer(id, { ok: false, code: "unavailable" });
     const controller = new AbortController();
     inFlight.set(id, controller);
@@ -154,6 +187,10 @@ export function createPluginRuntimeHost(input: {
           return;
         case "size":
           return input.onSize?.(message.height);
+        case "commandResult":
+          if (mount.surface !== "command" || commandSettled) return;
+          commandSettled = true;
+          return input.onCommandResult?.(message.result);
         case "request":
           return request(message.id, message.method, message.params);
       }

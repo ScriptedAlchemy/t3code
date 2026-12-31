@@ -23,6 +23,9 @@ export interface PluginRuntimeContribution {
   readonly order: number;
   /** The fields a settings page declares, whose saved values the host resolves for it. */
   readonly fields?: ReadonlyArray<PluginSettingField>;
+  /** What a command needs open to run: the host lists it only there. */
+  readonly commandScope?: "environment" | "project" | "thread" | "composer";
+  readonly searchTerms?: ReadonlyArray<string>;
 }
 
 /** The contributions of the enabled browser releases a server serves, by the surface that hosts them. */
@@ -47,6 +50,16 @@ export function pluginRuntimeContributions(
                 ...base(contribution.localId, contribution.order),
                 surface: contribution.kind,
                 title: contribution.label,
+              },
+            ];
+          case "command":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: "command",
+                title: contribution.title,
+                commandScope: contribution.scope,
+                searchTerms: contribution.searchTerms ?? [],
               },
             ];
           case "view.contribution":

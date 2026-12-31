@@ -215,6 +215,7 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
+import { usePluginCommands } from "../plugins/usePluginCommands.tsx";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
@@ -1585,6 +1586,34 @@ export const Composer = memo(function Composer(props: {
       }
     }
   };
+  // Web's plugin commands, run in the plugin runtime against this draft.
+  const pluginCommands = usePluginCommands({
+    environmentId,
+    scope: {
+      environmentId,
+      projectId: picks.projectId ?? null,
+      threadId: props.onSend === undefined ? props.threadRef.threadId : null,
+    },
+    canEdit: editable,
+    composer: {
+      draftKey,
+      read: () => ({
+        text: draftRef.current,
+        attachmentCount: attachments.length,
+        canEdit: editable,
+        canSubmit: canSend,
+        disabledReason: null,
+        isRunning: props.run?.controls.stopTarget != null,
+        interactionMode: "default",
+      }),
+      write: (text) => replaceDraft(text),
+      submit: () => {
+        if (!canSend) return false;
+        void send();
+        return true;
+      },
+    },
+  });
 
   const queuedFollowUp = useRef<{
     readonly draftKey: string;
@@ -1834,7 +1863,7 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
-      pluginActions={pluginActions}
+      pluginActions={[...pluginActions, ...pluginCommands.items]}
       {...(canAddSecret ? { onAddSecret: addSecret } : {})}
       onPick={(source) =>
         void pickDraftAttachments({
@@ -1965,6 +1994,7 @@ export const Composer = memo(function Composer(props: {
       }}
       layout={outerLayout}
     >
+      {pluginCommands.runner}
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={draftKey}
