@@ -265,7 +265,8 @@
     },
     "packages/client-runtime": {
       "includeEntryExports": true,
-      "entry": ["rstack.config.ts", "stories/*.story.ts"],
+      // TLA-ts checks the plugin runtime models from disk.
+      "entry": ["rstack.config.ts", "stories/*.story.ts", "src/**/*.tla.ts"],
     },
     "packages/provider-cursor": {
       "includeEntryExports": true,

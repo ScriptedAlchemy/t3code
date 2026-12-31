@@ -435,7 +435,7 @@ function rollbackConfirmation(
 }
 
 /** What to ask before removing a source. */
-export function sourceRemovalConfirmation(
+function sourceRemovalConfirmation(
   catalog: PluginCatalog,
   registry: PluginRegistryStatus,
 ): PluginConfirmation {

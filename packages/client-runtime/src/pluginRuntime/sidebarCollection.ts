@@ -21,9 +21,8 @@ type CollectionThread = Pick<
 >;
 
 /** The row key a policy names, the same key the web sidebar gives it. */
-export const sidebarCollectionKey = (
-  thread: Pick<EnvironmentThreadShell, "environmentId" | "id">,
-) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+const sidebarCollectionKey = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
+  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 export type SidebarCollectionThreads = Omit<SidebarCollectionRuntimeInput, "channel" | "revision">;
 
