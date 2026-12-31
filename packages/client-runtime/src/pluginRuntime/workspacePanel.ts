@@ -522,7 +522,6 @@ export function workspacePanelHandlers(input: {
     readonly permitted: (resource: WorkspaceFrameResource) => boolean;
     readonly watch?: (resource: WorkspaceFrameResource, recheck: () => void) => () => void;
   };
-  readonly feature?: PluginRuntimeHandlers["feature.invoke"];
 }): PluginRuntimeHandlers {
   /** Attaches an image the host holds, after checking the panel's current grants again. */
   const attachHeldImage = async (image: {
@@ -740,7 +739,6 @@ export function workspacePanelHandlers(input: {
         frameWatches.set(input.mount, (frameWatches.get(input.mount) ?? 1) - 1);
       }
     },
-    ...(input.feature ? { "feature.invoke": input.feature } : {}),
   };
 }
 

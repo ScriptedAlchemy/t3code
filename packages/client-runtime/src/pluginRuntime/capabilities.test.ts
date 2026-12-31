@@ -47,6 +47,8 @@ describe("plugin capabilities", () => {
     expect(Object.keys(handlers)).toEqual(
       expect.arrayContaining(["workspace.openResource", "workspace.readResource"]),
     );
+    // Only the capability's own methods: a workspace service never answers another capability's call.
+    expect(Object.keys(handlers).every((method) => method.startsWith("workspace."))).toBe(true);
     // A mount of another surface gets no workspace handlers even when the client has the service.
     const view = { ...panel, surface: "view" } as unknown as PluginRuntimeMount;
     expect(

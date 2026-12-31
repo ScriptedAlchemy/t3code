@@ -53,15 +53,24 @@ export function capabilityAdmission(
   return owner(method)?.admits(mount, method, params);
 }
 
-/** The handlers of every shared capability for this mount, from the client's services. */
+/**
+ * The handlers of every shared capability for this mount, from the client's services. Each
+ * capability answers only the methods it owns, so none can replace another's handler.
+ */
 export function capabilityHandlers(
   mount: PluginRuntimeMount,
   services: PluginCapabilityServices,
 ): PluginRuntimeHandlers {
-  return Object.assign(
-    {},
-    ...(Object.keys(CAPABILITIES) as Array<keyof ServicesOf>).map((key) =>
-      (CAPABILITIES[key] as PluginCapability<unknown>).handlers(mount, services[key]),
-    ),
-  ) as PluginRuntimeHandlers;
+  const handlers: Record<string, unknown> = {};
+  for (const key of Object.keys(CAPABILITIES) as Array<keyof ServicesOf>) {
+    const capability = CAPABILITIES[key] as PluginCapability<unknown>;
+    const built: Partial<Record<PluginRuntimeMethod, unknown>> = capability.handlers(
+      mount,
+      services[key],
+    );
+    for (const method of capability.methods) {
+      if (built[method] !== undefined) handlers[method] = built[method];
+    }
+  }
+  return handlers as PluginRuntimeHandlers;
 }

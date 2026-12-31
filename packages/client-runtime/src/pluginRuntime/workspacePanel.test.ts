@@ -13,6 +13,7 @@ import {
 } from "./workspacePanelMedia.ts";
 import { WORKSPACE_IMAGE_PART_BYTES } from "./workspacePanelProtocol.ts";
 import {
+  workspacePanelCapability,
   createVerifiedRevisionStore,
   workspacePanelHandlers,
   workspacePanelMount,
@@ -130,6 +131,23 @@ function connect(input: {
 }
 
 describe("workspace panel runtime", () => {
+  it("hands out handlers only for the methods the workspace capability owns", () => {
+    const handlers = workspacePanelCapability.handlers(follow, {
+      access: () => access,
+      open: () => true,
+      readFile: async () => null,
+      readSource: async () => null,
+      readRevision: async () => null,
+      attach: () => true,
+      attachImage: () => true,
+      attachSuffix: { context: "Context", excerpt: "Excerpt" },
+      media: createWorkspacePanelMedia(),
+    });
+    expect(Object.keys(handlers).sort()).toEqual([...workspacePanelCapability.methods].sort());
+    // Without services the panel offers nothing, so every call answers unavailable.
+    expect(workspacePanelCapability.handlers(follow, undefined)).toEqual({});
+  });
+
   it("mounts a listed panel with its project's activity and pushes each new snapshot", () => {
     const { client, host } = connect({});
     const mounts: unknown[] = [];
