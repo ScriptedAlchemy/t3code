@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { displayPluginCatalog } from "@t3tools/client-runtime/pluginCatalog";
 import {
+  callbackPluginDialogs,
   pendingPluginChangeAtom,
   pluginCommandProblem,
   pluginController,
@@ -36,30 +37,7 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
   const controller = pluginController({
     environment,
     m,
-    confirm: ({ title, message, confirm, destructive }) =>
-      new Promise<boolean>((resolve) => {
-        void Dialog.confirm({
-          title,
-          message,
-          confirmText: confirm,
-          destructive,
-          onConfirm: () => resolve(true),
-          onCancel: () => resolve(false),
-        });
-      }),
-    prompt: ({ title, message, placeholder, confirm }) =>
-      new Promise<string | undefined>((resolve) => {
-        void Dialog.prompt({
-          title,
-          message,
-          placeholder,
-          initialValue: "",
-          confirmText: confirm,
-          onConfirm: resolve,
-          onCancel: () => resolve(undefined),
-        });
-      }),
-    alert: (title, message) => Dialog.alert(title, message),
+    ...callbackPluginDialogs(Dialog),
     change: (input) => changePlugins({ environmentId, input }),
     refresh: () => refreshPlugins({ environmentId, input: { refresh: true } }),
     reload: query.refresh,

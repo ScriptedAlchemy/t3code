@@ -14,6 +14,8 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";
 
 import {
+  callbackPluginDialogs,
+  type CallbackDialogs,
   type PluginAction,
   pluginActionInput,
   pluginActions,
@@ -340,6 +342,80 @@ describe("plugin changes", () => {
     expect(await controller.removeSource(withPlugin, { ...source, official: true })).toBe(false);
     expect(await controller.setSourceEnabled({ ...source, readOnly: true }, false)).toBe(false);
     expect(sent).toEqual([{ action: "setRegistryEnabled", id: "example", enabled: false }]);
+  });
+});
+
+describe("callback dialogs", () => {
+  type Confirm = Parameters<CallbackDialogs["confirm"]>[0];
+  type Prompt = Parameters<CallbackDialogs["prompt"]>[0];
+  /** apps/mobile's Dialog, holding each open question for the test to answer. */
+  function dialogs() {
+    const open = { confirms: [] as Confirm[], prompts: [] as Prompt[] };
+    let shown = Promise.withResolvers<void>();
+    /** Resolves when the next question opens. */
+    const asked = () => shown.promise;
+    const show = (questions: unknown[], request: unknown) => {
+      questions.push(request);
+      shown.resolve();
+      shown = Promise.withResolvers<void>();
+    };
+    const sent: PluginChangeInput[] = [];
+    let pending: string | null = null;
+    const controller = pluginController<never>({
+      ...callbackPluginDialogs({
+        confirm: (request) => show(open.confirms, request),
+        prompt: (request) => show(open.prompts, request),
+        alert: () => {},
+      }),
+      environment: "Mac",
+      m: mSource,
+      change: async (input) => {
+        sent.push(input);
+        return AsyncResult.success(catalog);
+      },
+      refresh: async () => AsyncResult.success(catalog),
+      reload: () => {},
+      getPending: () => pending,
+      setPending: (key) => {
+        pending = key;
+      },
+    });
+    return { open, sent, controller, asked };
+  }
+
+  it("cancels a dismissed question once and sends nothing, whatever arrives after", async () => {
+    const { open, sent, controller, asked } = dialogs();
+    let question = asked();
+    const uninstall = controller.perform("uninstall", catalog, plugin);
+    await question;
+    const [first] = open.confirms;
+    expect(first?.title).toBe("Uninstall Example?");
+    // Android's Back press, then a tap rendered before the dialog closed, then Back again.
+    first!.onCancel();
+    first!.onConfirm();
+    first!.onCancel();
+    expect(await uninstall).toBe(false);
+    expect(sent).toEqual([]);
+
+    // The settled question holds nothing back: the next change still asks and runs.
+    question = asked();
+    const again = controller.perform("uninstall", catalog, plugin);
+    await question;
+    open.confirms[1]!.onConfirm();
+    open.confirms[1]!.onCancel();
+    expect(await again).toBe(true);
+    expect(sent).toEqual([{ action: "uninstall", pluginId: plugin.pluginId }]);
+  });
+
+  it("adds no source when the address prompt is dismissed", async () => {
+    const { open, sent, controller, asked } = dialogs();
+    const question = asked();
+    const adding = controller.addSource(catalog);
+    await question;
+    open.prompts[0]!.onCancel();
+    open.prompts[0]!.onConfirm("https://example.com/provider.json");
+    expect(await adding).toBe(false);
+    expect([sent, open.confirms]).toEqual([[], []]);
   });
 });
 

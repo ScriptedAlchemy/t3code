@@ -3,6 +3,8 @@ import type {
   ModelEvaluationGuidance,
   ModelEvaluationListInput,
   ModelEvaluationClearInput,
+  ModelEvaluationRecord,
+  ModelEvaluationReport,
   ModelEvaluationVerdict,
 } from "@t3tools/contracts/modelEvaluation";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -242,4 +244,107 @@ export function modelEvaluationGuidanceKey(guidance: ModelEvaluationGuidance): s
     guidance.taskCategory,
     guidance.scope,
   ]);
+}
+
+/** What to ask before deleting a project's scores and guidance. */
+export const modelEvaluationClearConfirmation = (project: string) => ({
+  title: msg`Clear evaluations for ${{ project }}?`,
+  message: msg("This deletes this project's saved scores and learned guidance."),
+  confirm: msg("Clear history"),
+  destructive: true as const,
+});
+
+/** Clearing needs the grant and something saved, and waits for the report in flight. */
+export const modelEvaluationsCanClear = (input: {
+  readonly allowed: boolean;
+  readonly busy: boolean;
+  readonly report: ModelEvaluationReport | null;
+}) => input.allowed && !input.busy && (input.report?.records.length ?? 0) > 0;
+
+/** The notes above a project's report, as every client words them. */
+export function modelEvaluationReportNotes(
+  report: ModelEvaluationReport,
+  input: { readonly enabled: boolean; readonly active: boolean },
+  resolve: M = mSource,
+): ReadonlyArray<string> {
+  return [
+    resolve(
+      msg`Up to ${{ limit: report.windowLimit }} evaluations from the past 90 days. Scores use 0–4; unknown dimensions stay unscored. Small samples and judge opinions are advisory.`,
+    ),
+    ...(input.enabled
+      ? []
+      : [resolve(msg("Evaluations are off; saved history is still available."))]),
+    ...(report.records.length > 0
+      ? []
+      : [
+          input.active
+            ? resolve(
+                msg(
+                  "No evaluations yet. Complete a task with evaluations enabled to collect scores.",
+                ),
+              )
+            : resolve(msg("No saved evaluations for this project.")),
+        ]),
+  ];
+}
+
+/** One model's guidance as lines: what it is, then what was observed. */
+export function modelEvaluationGuidanceText(
+  guidance: ModelEvaluationGuidance,
+  resolve: M = mSource,
+) {
+  const count = (value: number) => value.toLocaleString();
+  return {
+    title: `${modelEvaluationSelectionLabel(guidance.modelSelection)} · ${guidance.taskCategory} · ${guidance.scope}`,
+    summary: resolve(
+      msg`${{ count: guidance.sampleCount }} scored · ${{ confidence: guidance.confidence }}`,
+    ),
+    details: [
+      resolve(
+        msg`Judge: ${{ judge: modelEvaluationSelectionLabel(guidance.evaluatorSelection) }} · ${{ rubric: guidance.rubricVersion }}`,
+      ),
+      ...modelEvaluationScoreRows(guidance, resolve).map((score) =>
+        resolve(
+          msg`${{ label: score.label }}: ${{ value: score.value }} (${{ count: score.count }} scored)`,
+        ),
+      ),
+      resolve(
+        msg`${{ count: guidance.insufficientEvidenceCount }} observations lacked sufficient evidence.`,
+      ),
+      ...(guidance.sampleCount > 0
+        ? [
+            resolve(
+              msg`Observed prompt lengths: ${{ min: count(guidance.promptChars.min) }}–${{ max: count(guidance.promptChars.max) }} characters (median ${{ median: count(Math.round(guidance.promptChars.median)) }}); this is not a context-window limit.`,
+            ),
+          ]
+        : []),
+    ],
+    observations: [
+      { title: resolve(msg("Observed strengths")), items: guidance.strengths },
+      { title: resolve(msg("Observed limitations")), items: guidance.weaknesses },
+      { title: resolve(msg("Prompting guidance")), items: guidance.promptAdvice },
+    ].filter(({ items }) => items.length > 0),
+  };
+}
+
+/** One saved evaluation as lines. `formatTime` writes `at` the way the client shows times. */
+export function modelEvaluationRecordText(
+  record: ModelEvaluationRecord,
+  formatTime: (at: string) => string,
+  resolve: M = mSource,
+) {
+  return {
+    title: modelEvaluationSelectionLabel(record.modelSelection),
+    lines: [
+      `${record.scope} · ${record.status.replaceAll("_", " ")} · ${formatTime(record.at)}`,
+      resolve(
+        msg`Judge: ${{ judge: modelEvaluationSelectionLabel(record.evaluatorSelection) }} · ${{ rubric: record.rubricVersion }}`,
+      ),
+      ...(record.verdict && record.status === "scored"
+        ? [modelEvaluationScoreSummary(record.verdict.scores, resolve)]
+        : []),
+      ...(record.verdict ? [record.verdict.rationale.text] : []),
+      ...(record.reason ? [record.reason] : []),
+    ],
+  };
 }

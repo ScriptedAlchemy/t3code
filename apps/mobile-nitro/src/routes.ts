@@ -441,6 +441,8 @@ export type SettingsRoutes = {
     /** The registry of this listing, when two list the same plugin. */
     readonly source?: string;
   };
+  /** apps/mobile's SettingsSkillsLibraryIssues. */
+  SkillsLibraryIssues: { readonly environmentId: EnvironmentId };
   /** A screen the plugin declares. */
   PluginView: PluginScreenRoute;
   /** A plugin's own settings page, as web draws it; `projectId` is null for the environment. */

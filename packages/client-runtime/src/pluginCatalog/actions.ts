@@ -481,6 +481,72 @@ export interface PluginControllerHost<E> {
   readonly setPending: (key: string | null) => void;
 }
 
+/** A dialog API that answers through callbacks, as apps/mobile's Dialog does. */
+export interface CallbackDialogs {
+  readonly confirm: (request: {
+    readonly title: string;
+    readonly message: string;
+    readonly confirmText: string;
+    readonly destructive: boolean;
+    readonly onConfirm: () => void;
+    readonly onCancel: () => void;
+  }) => unknown;
+  readonly prompt: (request: {
+    readonly title: string;
+    readonly message: string;
+    readonly placeholder: string;
+    readonly initialValue: string;
+    readonly confirmText: string;
+    readonly onConfirm: (value: string) => void;
+    readonly onCancel: () => void;
+  }) => unknown;
+  readonly alert: (title: string, message: string) => void;
+}
+
+/**
+ * Turns callback dialogs into the controller's questions. Each settles on its first answer: Android
+ * reports Back, a tap outside and a replacing dialog as Cancel, and a late button must not count.
+ */
+export function callbackPluginDialogs(
+  dialog: CallbackDialogs,
+): Pick<PluginControllerHost<unknown>, "confirm" | "prompt" | "alert"> {
+  const answer = <T>(open: (settle: (value: T) => void) => void) =>
+    new Promise<T>((resolve) => {
+      let waiting = true;
+      open((value) => {
+        if (!waiting) return;
+        waiting = false;
+        resolve(value);
+      });
+    });
+  return {
+    confirm: ({ title, message, confirm, destructive }) =>
+      answer<boolean>((settle) => {
+        dialog.confirm({
+          title,
+          message,
+          confirmText: confirm,
+          destructive,
+          onConfirm: () => settle(true),
+          onCancel: () => settle(false),
+        });
+      }),
+    prompt: ({ title, message, placeholder, confirm }) =>
+      answer<string | undefined>((settle) => {
+        dialog.prompt({
+          title,
+          message,
+          placeholder,
+          initialValue: "",
+          confirmText: confirm,
+          onConfirm: settle,
+          onCancel: () => settle(undefined),
+        });
+      }),
+    alert: dialog.alert,
+  };
+}
+
 export const pluginActionKey = (action: PluginAction, plugin: PluginCatalogEntry) =>
   `${action}:${plugin.registryId ?? ""}:${plugin.pluginId}`;
 

@@ -11,6 +11,8 @@ import {
   type TextGeneratorConfig,
 } from "@t3tools/contracts/settings";
 import {
+  modelEvaluationClearConfirmation,
+  modelEvaluationsCanClear,
   modelEvaluationGuidanceKey,
   modelEvaluationOptOutsAtom,
   modelEvaluationScoreRows,
@@ -379,18 +381,23 @@ function ProjectEvaluationReport(props: {
         <Button
           label={gt`Clear history`}
           tone="text"
-          disabled={!canClear || clearing || query.isPending || !query.data?.records.length}
-          onPress={() =>
-            Dialog.confirm({
-              title: gt`Clear evaluations for ${{
-                project: props.projectTitle,
-              }}?`,
-              message: gt`This deletes this project's saved scores and learned guidance.`,
-              confirmText: gt`Clear history`,
-              destructive: true,
-              onConfirm: () => void clearHistory(),
+          disabled={
+            !modelEvaluationsCanClear({
+              allowed: canClear,
+              busy: clearing || query.isPending,
+              report: query.data ?? null,
             })
           }
+          onPress={() => {
+            const question = modelEvaluationClearConfirmation(props.projectTitle);
+            void Dialog.confirm({
+              title: m(question.title),
+              message: m(question.message),
+              confirmText: m(question.confirm),
+              destructive: question.destructive,
+              onConfirm: () => void clearHistory(),
+            });
+          }}
         />
       </View>
       {query.error ? (

@@ -75,7 +75,9 @@ import {
   ToggleRow,
   ValueRow,
 } from "./controls.tsx";
+import { EvaluationReport } from "./EvaluationReport.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
+import { SkillsLibrarySection } from "./SkillsLibrarySection.tsx";
 import { textGeneratorCommands, textGeneratorModels } from "./TextGeneratorScreens.tsx";
 
 type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
@@ -172,19 +174,17 @@ export function PluginOptions(props: {
         <ExternalHistoryPermission environmentId={environmentId} />
       ) : null}
       {config && hostSetting === "skillsLibrary" ? (
-        <HostSwitch
-          environmentId={environmentId}
-          title={m(msg("Skills library"))}
-          footer={m(
-            msg("Share skills across providers and accounts. Off restores separate skill folders."),
-          )}
-          path="skillsLibraryEnabled"
-          value={config.settings.skillsLibraryEnabled}
-          patch={(skillsLibraryEnabled) => ({ skillsLibraryEnabled })}
-        />
+        <SkillsLibrarySection environmentId={environmentId} config={config} />
       ) : null}
       {config && hostSetting === "modelEvaluations" ? (
         <EvaluationSettings environmentId={environmentId} config={config} />
+      ) : null}
+      {config && hostSetting === "modelEvaluations" ? (
+        <EvaluationReport
+          environmentId={environmentId}
+          enabled={config.settings.enableModelEvaluations}
+          active={config.environment.capabilities.modelEvaluations === true}
+        />
       ) : null}
       {shown.length > 0 ? (
         <GroupedSection separated>

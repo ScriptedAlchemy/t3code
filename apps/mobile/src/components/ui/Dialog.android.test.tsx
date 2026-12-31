@@ -93,3 +93,35 @@ it("answers Back like the Cancel button, unless the dialog must stay", () => {
   expect(container.textContent).toContain("Enter this code");
   expect(cancel).toHaveBeenCalledTimes(1);
 });
+
+it("cancels a question closed without an answer once, and never confirms it", () => {
+  mountHost();
+  const answers: string[] = [];
+  const confirm = (title: string) =>
+    Dialog.confirm({
+      title,
+      confirmText: "Remove",
+      onConfirm: () => answers.push(`${title}: confirm`),
+      onCancel: () => answers.push(`${title}: cancel`),
+    });
+
+  act(() => confirm("Back"));
+  const stale = renderedClicks.at(-1)!;
+  act(() => native.back());
+  act(() => stale());
+  act(() => native.back());
+
+  act(() => confirm("Replaced"));
+  act(() =>
+    Dialog.prompt({
+      title: "Address",
+      initialValue: "",
+      confirmText: "Continue",
+      onConfirm: () => answers.push("Address: confirm"),
+      onCancel: () => answers.push("Address: cancel"),
+    }),
+  );
+  act(() => native.back());
+
+  expect(answers).toEqual(["Back: cancel", "Replaced: cancel", "Address: cancel"]);
+});
