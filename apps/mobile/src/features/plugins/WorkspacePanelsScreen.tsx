@@ -1,8 +1,8 @@
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   admittedWorkspacePanels,
-  workspacePanelHandlers,
   workspacePanelMount,
   type WorkspaceResourceDestination,
 } from "@t3tools/client-runtime/pluginRuntime/workspacePanel";
@@ -250,59 +250,60 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
           activity={activity.snapshot}
           handlers={{
             ...bridge.handlers,
-            ...workspacePanelHandlers({
-              mount,
-              access: () => ({ sourceThreadIds: activity.sourceThreadIds, canReadFiles, attach }),
-              open,
-              isShown: () => navigation.isFocused(),
-              media,
-              readFile: async (resource, signal) => {
-                const cwd = checkoutOf(resource.threadId);
-                return cwd === null
-                  ? null
-                  : workspaceFiles.readFile(
-                      { environmentId, cwd, relativePath: resource.path },
-                      signal,
-                    );
+            ...capabilityHandlers(mount, {
+              workspace: {
+                access: () => ({ sourceThreadIds: activity.sourceThreadIds, canReadFiles, attach }),
+                open,
+                isShown: () => navigation.isFocused(),
+                media,
+                readFile: async (resource, signal) => {
+                  const cwd = checkoutOf(resource.threadId);
+                  return cwd === null
+                    ? null
+                    : workspaceFiles.readFile(
+                        { environmentId, cwd, relativePath: resource.path },
+                        signal,
+                      );
+                },
+                readSource: async (location, signal) => {
+                  const cwd = checkoutOf(location.threadId);
+                  return cwd === null
+                    ? null
+                    : workspaceFiles.readSource(
+                        { environmentId, cwd, relativePath: location.path },
+                        signal,
+                      );
+                },
+                // The revision's thread must still work in this project, as web checks its checkout.
+                readRevision: async (fields, signal) =>
+                  checkoutOf(fields.threadId) === null
+                    ? null
+                    : workspaceFiles.readRevision(environmentId, fields, signal),
+                attachSuffix: { context: gt`Context`, excerpt: gt`Excerpt` },
+                ...(attach
+                  ? {
+                      attach: (file) =>
+                        attachWorkspaceContext({
+                          environmentId,
+                          threadId,
+                          maxBytes: attach.maxBytes,
+                          file,
+                        }),
+                      attachImage: (image) =>
+                        attachWorkspaceImage({
+                          environmentId,
+                          threadId,
+                          name: image.name,
+                          bytes: image.bytes,
+                        }),
+                    }
+                  : {}),
+                readActivity: readWorkspaceActivity,
+                frames: workspaceFrames(environmentId, {
+                  pluginId: active.pluginId,
+                  releaseId: active.releaseId,
+                }),
               },
-              readSource: async (location, signal) => {
-                const cwd = checkoutOf(location.threadId);
-                return cwd === null
-                  ? null
-                  : workspaceFiles.readSource(
-                      { environmentId, cwd, relativePath: location.path },
-                      signal,
-                    );
-              },
-              // The revision's thread must still work in this project, as web checks its checkout.
-              readRevision: async (fields, signal) =>
-                checkoutOf(fields.threadId) === null
-                  ? null
-                  : workspaceFiles.readRevision(environmentId, fields, signal),
-              attachSuffix: { context: gt`Context`, excerpt: gt`Excerpt` },
-              ...(attach
-                ? {
-                    attach: (file) =>
-                      attachWorkspaceContext({
-                        environmentId,
-                        threadId,
-                        maxBytes: attach.maxBytes,
-                        file,
-                      }),
-                    attachImage: (image) =>
-                      attachWorkspaceImage({
-                        environmentId,
-                        threadId,
-                        name: image.name,
-                        bytes: image.bytes,
-                      }),
-                  }
-                : {}),
-              readActivity: readWorkspaceActivity,
-              frames: workspaceFrames(environmentId, {
-                pluginId: active.pluginId,
-                releaseId: active.releaseId,
-              }),
             }),
           }}
         />

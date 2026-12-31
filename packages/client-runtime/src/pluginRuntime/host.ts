@@ -47,6 +47,7 @@ import {
 import { acceptsSearchResults, ownPages, searchResultsOwner } from "./searchRules.ts";
 import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
 import { sectionOffers } from "./settingsSectionRules.ts";
+import { capabilityAdmission } from "./capabilities.ts";
 import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
 import type { ViewPreferenceSnapshot } from "./viewPreferences.ts";
 import {
@@ -243,6 +244,9 @@ export function createPluginRuntimeHost(input: {
   const authorize = <M extends PluginRuntimeMethod>(method: M, params: PluginRuntimeParams<M>) => {
     if (!(PluginRuntimeMethods[method].surfaces as ReadonlyArray<string>).includes(mount.surface))
       return false;
+    // A shared capability's own rule decides its calls; the host repeats none of them.
+    const admitted = capabilityAdmission(mount, method, params);
+    if (admitted !== undefined) return admitted;
     // A page opens only its own plugin's pages; the client still checks the page is active.
     if (method === "page.open") {
       const { pageId } = params as PluginRuntimeParams<"page.open">;
@@ -264,25 +268,6 @@ export function createPluginRuntimeHost(input: {
       mount.surface === "file.preview.actions"
     )
       return false;
-    if (mount.surface === "workspace.panel") {
-      // A panel opens, reads, attaches or reveals only what is in its own environment; its
-      // handlers check its threads and grants.
-      // Later image parts name only their transfer, which the first part's checks admitted.
-      if (method === "workspace.imagePart") {
-        const { header } = params as PluginRuntimeParams<"workspace.imagePart">;
-        return (
-          header === undefined ||
-          header.observation.resource.environmentId === mount.scope.environmentId
-        );
-      }
-      const named =
-        method === "workspace.attachObservation"
-          ? (params as PluginRuntimeParams<"workspace.attachObservation">).observation.resource
-          : method === "workspace.openSource"
-            ? (params as PluginRuntimeParams<"workspace.openSource">).location
-            : (params as PluginRuntimeParams<"workspace.openResource">).resource;
-      return named.environmentId === mount.scope.environmentId;
-    }
     if (method === "feature.read") {
       const { operation } = params as PluginRuntimeParams<"feature.read">;
       return (

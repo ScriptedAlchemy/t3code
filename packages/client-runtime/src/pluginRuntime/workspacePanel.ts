@@ -10,7 +10,8 @@ import type { PluginRuntimeContribution } from "./contributions.ts";
 import type { FeatureBridgeContext } from "./featureBridge.ts";
 import type { PluginRuntimeHandlers } from "./host.ts";
 import { WORKSPACE_IMAGE_MAX_BYTES, type WorkspacePanelMedia } from "./workspacePanelMedia.ts";
-import type { PluginRuntimeParams } from "./protocol.ts";
+import type { PluginCapability } from "./capabilities.ts";
+import type { PluginRuntimeMethod, PluginRuntimeMount, PluginRuntimeParams } from "./protocol.ts";
 import {
   WORKSPACE_IMAGE_MIME_TYPES,
   WORKSPACE_RESOURCE_TEXT_LIMIT,
@@ -742,3 +743,51 @@ export function workspacePanelHandlers(input: {
     ...(input.feature ? { "feature.invoke": input.feature } : {}),
   };
 }
+
+/** What a client gives a workspace panel: its platform services, read per request. */
+export type WorkspacePanelServices = Omit<Parameters<typeof workspacePanelHandlers>[0], "mount">;
+
+const WORKSPACE_METHODS = [
+  "workspace.openResource",
+  "workspace.readResource",
+  "workspace.watchFrames",
+  "workspace.attachObservation",
+  "workspace.imagePart",
+  "workspace.openSource",
+] as const satisfies ReadonlyArray<PluginRuntimeMethod>;
+
+/**
+ * Whether a panel may make this call: it opens, reads, attaches or reveals only what is in its own
+ * environment, and its handlers then check its threads and grants. Later image parts name only
+ * their transfer, which the first part's checks admitted.
+ */
+function workspacePanelAdmits(
+  mount: PluginRuntimeMount,
+  method: PluginRuntimeMethod,
+  params: unknown,
+): boolean {
+  if (mount.surface !== "workspace.panel") return false;
+  const { environmentId } = mount.scope;
+  if (method === "workspace.imagePart") {
+    const { header } = params as PluginRuntimeParams<"workspace.imagePart">;
+    return header === undefined || header.observation.resource.environmentId === environmentId;
+  }
+  const named =
+    method === "workspace.attachObservation"
+      ? (params as PluginRuntimeParams<"workspace.attachObservation">).observation.resource
+      : method === "workspace.openSource"
+        ? (params as PluginRuntimeParams<"workspace.openSource">).location
+        : (params as PluginRuntimeParams<"workspace.openResource">).resource;
+  return named.environmentId === environmentId;
+}
+
+/** The workspace panel capability: one admission rule, and handlers from a client's services. */
+export const workspacePanelCapability: PluginCapability<WorkspacePanelServices> = {
+  id: "workspace.panel",
+  methods: WORKSPACE_METHODS,
+  admits: workspacePanelAdmits,
+  handlers: (mount, services) =>
+    mount.surface === "workspace.panel" && services !== undefined
+      ? workspacePanelHandlers({ mount: mount as WorkspacePanelMount, ...services })
+      : {},
+};
