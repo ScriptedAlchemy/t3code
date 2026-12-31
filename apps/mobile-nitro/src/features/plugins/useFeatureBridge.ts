@@ -1,3 +1,4 @@
+import { NO_ENVIRONMENT_ID } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createFeatureBridgeInvoker,
@@ -49,7 +50,7 @@ export function useFeatureBridge(
   readonly handlers: PluginRuntimeHandlers;
 } {
   const environmentId = owner === null ? null : EnvironmentId.make(owner.environmentId);
-  const configAtom = serverEnvironment.configValueAtom(environmentId ?? EnvironmentId.make(""));
+  const configAtom = serverEnvironment.configValueAtom(environmentId ?? NO_ENVIRONMENT_ID);
   const config = useAtomValue(configAtom);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);

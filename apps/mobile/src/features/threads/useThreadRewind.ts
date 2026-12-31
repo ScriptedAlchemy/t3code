@@ -1,3 +1,4 @@
+import { NO_ENVIRONMENT_ID } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { awaitAtomResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-rewind";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { CommandId, EnvironmentId, type MessageId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as Effect from "effect/Effect";
@@ -61,7 +62,7 @@ export function useThreadRewind(input: {
   );
   const environmentId = threadRef?.environmentId ?? null;
   const config = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId ?? EnvironmentId.make("")),
+    serverEnvironment.configValueAtom(environmentId ?? NO_ENVIRONMENT_ID),
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const [rewindingMessageId, setRewindingMessageId] = useState<MessageId | null>(null);

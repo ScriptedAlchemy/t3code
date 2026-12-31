@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  NO_ENVIRONMENT_ID,
+} from "@t3tools/client-runtime/environment";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
 import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import type { ThreadDetailsViewData } from "@t3tools/client-runtime/pluginRuntime/protocol";
@@ -38,8 +42,8 @@ import { useFeatureBridge } from "../plugins/useFeatureBridge";
 
 /** Whether this environment serves a plugin view for a thread's details. */
 export function useHasThreadDetailsPlugins(environmentId: EnvironmentId | null): boolean {
-  return usePluginRuntimeContributions(environmentId ?? EnvironmentId.make(""), "view").some(
-    (view) => isPluginRuntimeKind(view, ...THREAD_DETAILS_KINDS),
+  return usePluginRuntimeContributions(environmentId ?? NO_ENVIRONMENT_ID, "view").some((view) =>
+    isPluginRuntimeKind(view, ...THREAD_DETAILS_KINDS),
   );
 }
 

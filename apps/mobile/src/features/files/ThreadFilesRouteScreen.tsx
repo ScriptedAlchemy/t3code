@@ -1,3 +1,4 @@
+import { NO_ENVIRONMENT_ID } from "@t3tools/client-runtime/environment";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -938,7 +939,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   // A plugin that decorates or replaces the source view gets the server's own read of the file,
   // and quotes lines of it the way this viewer does.
   const composedPreview = useComposedFilePreview({
-    environmentId: environmentId ?? EnvironmentId.make(""),
+    environmentId: environmentId ?? NO_ENVIRONMENT_ID,
     thread:
       environmentId !== null && threadId !== null && selectedThread !== null
         ? { projectId: selectedThread.projectId, threadId }

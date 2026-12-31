@@ -1,3 +1,4 @@
+import { NO_ENVIRONMENT_ID } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
 import {
@@ -62,7 +63,7 @@ export function usePluginPaletteCommands(
   projectId: string | null,
   threadId: string | null,
 ): ReadonlyArray<PluginPaletteCommand> {
-  const environment = environmentId ?? EnvironmentId.make("");
+  const environment = environmentId ?? NO_ENVIRONMENT_ID;
   const config = useAtomValue(serverEnvironment.configValueAtom(environment));
   const { contributions } = usePluginRuntimeSelection(environment);
   return useMemo(() => {
