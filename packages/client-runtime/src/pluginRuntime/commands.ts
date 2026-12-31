@@ -1,12 +1,13 @@
 import type { PluginRuntimeContribution } from "./contributions.ts";
 import type { PluginRuntimeComposerHandlers, PluginRuntimeHandlers } from "./host.ts";
 import {
-  acceptedTurnText,
+  acceptedTurn,
   mayChooseMode,
   mayChooseModel,
   mayCompact,
   mayEdit,
   type NativeComposerState,
+  type PluginTurn,
 } from "./commandRules.ts";
 import type { CommandMount, PluginRuntimeComposer } from "./protocol.ts";
 
@@ -67,11 +68,11 @@ export interface NativeCommandTarget {
   }) => boolean;
   /** Sends `/compact` on its own, leaving the draft alone. */
   readonly compact?: () => boolean;
-  /** Sends `text` as its own message, leaving the draft alone; settles with whether it was taken. */
-  readonly startTurn?: (request: {
-    readonly text: string;
-    readonly interactionMode?: "default" | "plan";
-  }) => Promise<boolean>;
+  /**
+   * Starts the turn the composer took, leaving the draft alone: on this thread, or in a new one
+   * from the same checkout. Settles with whether the server took it.
+   */
+  readonly startTurn?: (turn: PluginTurn) => Promise<boolean>;
 }
 
 /**
@@ -113,14 +114,9 @@ export function composerCommandHandlers(
     "composer.requestCompact": () =>
       target.compact !== undefined && mayCompact(target.read()) && target.compact(),
     "composer.startTurn": async (request) => {
-      const text = acceptedTurnText(target.read(), request);
-      if (text === null || target.startTurn === undefined) return false;
-      return target.startTurn({
-        text,
-        ...(request.interactionMode === undefined
-          ? {}
-          : { interactionMode: request.interactionMode }),
-      });
+      const turn = acceptedTurn(target.read(), request);
+      if (turn === null || target.startTurn === undefined) return false;
+      return target.startTurn(turn);
     },
   };
 }
@@ -128,7 +124,7 @@ export function composerCommandHandlers(
 /** A native composer's full view for a command, as the client reads it now. */
 export interface NativeComposerView extends Omit<
   NativeComposerState,
-  "revision" | "compactionAvailable"
+  "revision" | "compactionAvailable" | "proposedPlanId"
 > {
   readonly attachmentCount: number;
   readonly disabledReason: string | null;
@@ -144,6 +140,12 @@ export interface NativeComposerView extends Omit<
   readonly hasThread: boolean;
   /** Null when the provider cannot compact on request. */
   readonly compaction: { readonly disabledReason: string | null } | null;
+  /** The thread's active proposed plan while it is idle. */
+  readonly proposedPlan: {
+    readonly id: string;
+    readonly title: string | null;
+    readonly markdown: string;
+  } | null;
 }
 
 /**
@@ -185,7 +187,11 @@ export function nativeCommandComposer(input: {
           availableModels: view.availableModels,
         },
         thread: view.hasThread
-          ? { compaction: view.compaction, canStartTurn: view.canStartTurn }
+          ? {
+              compaction: view.compaction,
+              canStartTurn: view.canStartTurn,
+              proposedPlan: view.proposedPlan,
+            }
           : null,
       };
     },
@@ -200,6 +206,8 @@ export function nativeCommandComposer(input: {
             compactionAvailable:
               view.hasThread && view.compaction !== null && view.compaction.disabledReason === null,
             canStartTurn: view.hasThread && view.canStartTurn,
+            canStartNewThread: view.hasThread && view.canStartNewThread,
+            proposedPlanId: view.hasThread ? (view.proposedPlan?.id ?? null) : null,
           };
         },
       });

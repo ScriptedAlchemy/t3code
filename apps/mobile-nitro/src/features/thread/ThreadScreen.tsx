@@ -182,6 +182,7 @@ import { codeIndexLabels, supportsCodeIndex } from "@t3tools/client-runtime/proj
 import { projectCode } from "../../state/projectCode.ts";
 import type { MenuItem as ThreadMenuItem } from "../../ui/NavigationBar.tsx";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
+import { usePluginSearchAction } from "../plugins/usePluginSearchAction.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
@@ -821,6 +822,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
   const pluginActions = useThreadPluginActions("thread-actions", environmentId, project);
+  const pluginSearch = usePluginSearchAction(environmentId, projectId, threadId);
   const hasIndex = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     supportsCodeIndex,
@@ -836,6 +838,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     });
   }
   moreItems.push(...pluginActions);
+  if (pluginSearch) moreItems.push(pluginSearch);
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [

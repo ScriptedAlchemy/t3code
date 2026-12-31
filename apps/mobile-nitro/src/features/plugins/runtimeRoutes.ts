@@ -13,4 +13,6 @@ export const PLUGIN_RUNTIME_ROUTES = {
   command: "Thread",
   // Sidebar collections run out of sight beside the thread list they arrange.
   "sidebar.collection": "Chats",
+  // A search runs in its own screen and opens each result through the page route above.
+  "search.source": "PluginSearch",
 } as const satisfies Record<PluginRuntimeSurface, keyof TabStackRoutes>;

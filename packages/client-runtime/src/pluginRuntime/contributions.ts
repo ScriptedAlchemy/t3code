@@ -92,6 +92,7 @@ export function pluginRuntimeContributions(
               },
             ];
           case "sidebar.collection":
+          case "search.source":
             return [
               {
                 ...base(contribution.localId, contribution.order),

@@ -143,6 +143,8 @@ export const NavigationPageMount = Schema.Struct({
   contributionId: Id,
   scope: NavigationPageScope,
   resultKey: Schema.optionalKey(NavigationPageResultKey),
+  /** Present when the host lets the page read its own plugin's operations in this scope. */
+  feature: Schema.optionalKey(FeatureBridgeContext),
 });
 export type NavigationPageMount = typeof NavigationPageMount.Type;
 
@@ -186,6 +188,10 @@ export const PluginRuntimeComposerThread = Schema.Struct({
     Schema.Struct({ disabledReason: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1024))) }),
   ),
   canStartTurn: Schema.Boolean,
+  /** The thread's active proposed plan while it is idle; the only plan a command may implement. */
+  proposedPlan: Schema.NullOr(
+    Schema.Struct({ id: Id, title: Schema.NullOr(Label), markdown: DraftText }),
+  ),
 });
 export type PluginRuntimeComposerThread = typeof PluginRuntimeComposerThread.Type;
 
@@ -285,6 +291,42 @@ export const SidebarCollectionMount = Schema.Struct({
 });
 export type SidebarCollectionMount = typeof SidebarCollectionMount.Type;
 
+/**
+ * The admitted releases' `search.source` contributions, run in one project or thread. The host
+ * sends each query; a newer query cancels the older one's reads, and the host drops its results.
+ */
+export const SearchMount = Schema.Struct({
+  surface: Schema.Literal("search.source"),
+  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Schema.optionalKey(Id) }),
+  /** Releases this environment runs as served; the page queries no other plugin's source. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+  /** What the sources' reads go through; the host checks each one again. */
+  feature: FeatureBridgeContext,
+});
+export type SearchMount = typeof SearchMount.Type;
+
+/** One page of a source's results for one query. */
+export const SearchResults = Schema.Struct({
+  seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** `<pluginId>/<localId>` of the source. */
+  sourceId: Id,
+  results: Schema.Array(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+      title: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(200)),
+      /** `<pluginId>/<localId>` of the navigation page the result opens. */
+      pageId: Id,
+      resultKey: Schema.optionalKey(NavigationPageResultKey),
+    }),
+  ).check(Schema.isMaxLength(30)),
+  emptyMessage: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+  /** The source has answered this query in full. */
+  done: Schema.Boolean,
+});
+export type SearchResults = typeof SearchResults.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
@@ -293,6 +335,7 @@ export const PluginRuntimeMount = Schema.Union([
   FilePreviewActionsMount,
   CommandMount,
   SidebarCollectionMount,
+  SearchMount,
 ]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
@@ -311,6 +354,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "view.contribution:file.preview.actions",
   "command",
   "sidebar.collection",
+  "search.source",
 ] as const;
 
 const Arrangement = Schema.Struct({
@@ -346,8 +390,9 @@ export const PluginRuntimeMethods = {
     surfaces: ["pull-request.code-view"],
     params: Schema.Struct({ operation: PluginRuntimeOperation, input: Schema.Unknown }),
   },
+  /** On a search, only an admitted release's reads; on a page, only its own plugin's. */
   "feature.invoke": {
-    surfaces: ["view", "settings.page"],
+    surfaces: ["view", "settings.page", "search.source", "navigation.page"],
     params: FeatureInvokeParams,
   },
   "settings.set": {
@@ -435,6 +480,7 @@ export const PluginRuntimeOutbound = Schema.Union([
   Schema.TaggedStruct("size", {
     height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
   }),
+  Schema.TaggedStruct("searchResults", SearchResults.fields),
 ]);
 export type PluginRuntimeOutbound = typeof PluginRuntimeOutbound.Type;
 
@@ -452,6 +498,11 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("settings", { values: Schema.Record(Id, PluginSettingState) }),
   /** New threads for a mounted sidebar collection page. */
   Schema.TaggedStruct("collection", { input: SidebarCollectionRuntimeInput }),
+  /** A search mount's query. An empty query only cancels the previous one. */
+  Schema.TaggedStruct("query", {
+    seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    query: Schema.String.check(Schema.isMaxLength(256)),
+  }),
 ]);
 export type PluginRuntimeInbound = typeof PluginRuntimeInbound.Type;
 

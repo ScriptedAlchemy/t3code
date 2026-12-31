@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { pairedRuntimePage } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import {
   navigationPageHandlers,
@@ -5,12 +6,14 @@ import {
   navigationPageRouteParams,
   navigationPageTarget,
 } from "@t3tools/client-runtime/pluginRuntime/navigationPage";
+import { pluginPageAdmitted, pluginReadOwner } from "@t3tools/client-runtime/pluginRuntime/search";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -18,6 +21,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { PluginSettingsPageView } from "../settings/PluginSettingsPageScreen.tsx";
 import { PluginRuntimeView } from "./PluginRuntimeView.tsx";
 import { PLUGIN_RUNTIME_ROUTES } from "./runtimeRoutes.ts";
+import { useFeatureBridge } from "./useFeatureBridge.ts";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions.ts";
 
 /**
@@ -32,6 +36,14 @@ export function PluginPageScreen() {
   const target = navigationPageTarget(params);
   const environmentId = EnvironmentId.make(params.environmentId);
   const selection = usePluginRuntimeSelection(environmentId);
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  // The page reads only its own plugin's operations, in its own scope. A reloaded release or a
+  // changed grant is a new context, so the page remounts and its old reads end.
+  const bridge = useFeatureBridge(
+    target ? pluginReadOwner(target.scope) : null,
+    pluginPageAdmitted(config, environmentId, params.pluginId),
+  );
+  const feature = bridge.context;
   const pageId = `${params.pluginId}/${params.pageId}`;
   // A sibling, like an `extensions/` link, may name a native page paired with either page kind.
   const isPage = (id: string) => pairedRuntimePage(selection.contributions, id) !== null;
@@ -45,6 +57,7 @@ export function PluginPageScreen() {
       contributionId: pageId,
       scope: target.scope,
       ...(target.resultKey ? { resultKey: target.resultKey } : {}),
+      ...(feature ? { feature } : {}),
     });
 
   // apps/mobile's native page paired with a settings page: the same values, saves and resets as
@@ -75,18 +88,21 @@ export function PluginPageScreen() {
           environmentId={environmentId}
           mount={mount}
           label={contribution?.title ?? params.pageId}
-          handlers={navigationPageHandlers({
-            mount,
-            open: (next) => {
-              // Only a page this environment serves is pushed.
-              if (!isPage(`${next.pluginId}/${next.pageId}`)) return false;
-              navigation.push(
-                PLUGIN_RUNTIME_ROUTES["navigation.page"],
-                navigationPageRouteParams(next),
-              );
-              return true;
-            },
-          })}
+          handlers={{
+            ...bridge.handlers,
+            ...navigationPageHandlers({
+              mount,
+              open: (next) => {
+                // Only a page this environment serves is pushed.
+                if (!isPage(`${next.pluginId}/${next.pageId}`)) return false;
+                navigation.push(
+                  PLUGIN_RUNTIME_ROUTES["navigation.page"],
+                  navigationPageRouteParams(next),
+                );
+                return true;
+              },
+            }),
+          }}
         />
       )}
     </View>

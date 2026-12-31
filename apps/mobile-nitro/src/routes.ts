@@ -1,5 +1,6 @@
 import type { CodeIndexRoute } from "@t3tools/client-runtime/projectCode";
 import type { PluginScreenRoute } from "@t3tools/client-runtime/pluginCatalog/screens";
+import type { PluginSearchScope } from "@t3tools/client-runtime/pluginRuntime/search";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
@@ -91,6 +92,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly title: string;
     readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
   };
+  /** The plugins' own search in a project or thread, run by the plugin runtime. */
+  PluginSearch: PluginSearchScope & { readonly environmentId: EnvironmentId };
   /** A plugin's code view, such as PR Lens, over the pull request's changes. */
   PullRequestCodeView: DetailRoutes["PullRequest"] & {
     readonly contributionId: string;

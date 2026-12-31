@@ -17,6 +17,7 @@ import {
   type SettingsPageMount,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
+  type SearchResults,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -64,6 +65,10 @@ export function PluginRuntimeView(props: {
   readonly collectionInputs?: ReadonlyArray<SidebarCollectionRuntimeInput>;
   /** The page's answer, or null once it fails and arranges nothing. */
   readonly onCollection?: (result: SidebarCollectionRuntimeResult | null) => void;
+  /** A search mount's current query, sent once the page is ready and again on each change. */
+  readonly query?: string;
+  /** A search mount's results, with the query they answer. */
+  readonly onSearchResults?: (results: SearchResults, query: string) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -101,6 +106,9 @@ export function PluginRuntimeView(props: {
     props.onCommandResult?.(result),
   );
   const failed = useEffectEvent(() => props.onFailed?.());
+  const searchResults = useEffectEvent((results: SearchResults, query: string) =>
+    props.onSearchResults?.(results, query),
+  );
   const start = useEffectEvent(() =>
     createPluginRuntimeHost({
       mount: props.mount,
@@ -114,6 +122,7 @@ export function PluginRuntimeView(props: {
       onSize: setHeight,
       ...(props.composer ? { composer: () => props.composer!() } : {}),
       onCommandResult: (result) => commandResult(result),
+      onSearchResults: (results, query) => searchResults(results, query),
     }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one bridge per mounted page; leaving ends its pending host work
@@ -132,6 +141,12 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (settingsJson !== null) host.current?.settings(JSON.parse(settingsJson));
   }, [settingsJson]);
+  const mounted = state.status === "mounted";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page answers queries once it has mounted; a new query cancels the last one there
+  useEffect(() => {
+    if (mounted && props.query !== undefined) host.current?.query(props.query);
+  }, [mounted, props.query]);
+
   const viewJson = props.viewData === undefined ? null : JSON.stringify(props.viewData);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page holds its own copy of the host view's rows
   useEffect(() => {
@@ -152,9 +167,11 @@ export function PluginRuntimeView(props: {
     collect(null);
   }, [state.status]);
   const unreachable = runtimeUrl === null || state.status === "failed";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the command runner its page will never answer
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page that leaves with its connection or fails takes its pending host work with it, and the command runner learns it will never answer
   useEffect(() => {
-    if (unreachable) failed();
+    if (!unreachable) return;
+    host.current?.detach();
+    failed();
   }, [unreachable]);
 
   // A strip that cannot load leaves the native view as it is, like a failed view on the web.
@@ -212,7 +229,11 @@ export function PluginRuntimeView(props: {
         onMessage={({ nativeEvent }) => host.current?.receive(nativeEvent.data)}
         onError={() => setState({ status: "failed", reason: "load-failed" })}
         onHttpError={() => setState({ status: "failed", reason: "load-failed" })}
-        onContentProcessDidTerminate={() => webView.current?.reload()}
+        onContentProcessDidTerminate={() => {
+          // The reloaded page starts over; nothing the ended one asked is answered.
+          host.current?.detach();
+          webView.current?.reload();
+        }}
         onRenderProcessGone={() => setState({ status: "failed", reason: "crashed" })}
       />
       {state.status === "mounted" || props.fitContent || props.headless ? null : (

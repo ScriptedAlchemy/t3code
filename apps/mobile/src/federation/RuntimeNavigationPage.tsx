@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   navigationPageHandlers,
@@ -5,6 +6,7 @@ import {
   navigationPageRouteParams,
   type NavigationPageTarget,
 } from "@t3tools/client-runtime/pluginRuntime/navigationPage";
+import { pluginPageAdmitted, pluginReadOwner } from "@t3tools/client-runtime/pluginRuntime/search";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { NativePageEntry } from "@t3tools/plugin-api/native-registry";
 import { useGT } from "gt-react-native";
@@ -15,7 +17,9 @@ import { AppBar } from "../components/ui/AppBar";
 import { useBarOverlap } from "../components/ui/useBarInset";
 import { PluginRuntimeView } from "../features/plugins/PluginRuntimeView";
 import { PLUGIN_RUNTIME_ROUTES } from "../features/plugins/runtimeRoutes";
+import { useFeatureBridge } from "../features/plugins/useFeatureBridge";
 import { usePluginRuntimeSelection } from "../features/plugins/usePluginRuntimeContributions";
+import { serverEnvironment } from "../state/server";
 
 /**
  * A plugin's web navigation page on a route no native page answers, drawn by the server's plugin
@@ -34,6 +38,14 @@ export function RuntimeNavigationPage(props: {
   const overlap = useBarOverlap();
   const environmentId = EnvironmentId.make(target.scope.environmentId);
   const selection = usePluginRuntimeSelection(environmentId);
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  // The page reads only its own plugin's operations, in its own scope. A reloaded release or a
+  // changed grant is a new context, so the page remounts and its old reads end.
+  const bridge = useFeatureBridge(
+    pluginReadOwner(target.scope),
+    pluginPageAdmitted(config, environmentId, target.pluginId),
+  );
+  const feature = bridge.context;
   const pageId = `${target.pluginId}/${target.pageId}`;
   const isPage = (id: string) =>
     selection.contributions.some(
@@ -46,6 +58,7 @@ export function RuntimeNavigationPage(props: {
     contributionId: pageId,
     scope: target.scope,
     ...(target.resultKey ? { resultKey: target.resultKey } : {}),
+    ...(feature ? { feature } : {}),
   });
   const title = contribution?.title ?? gt`Extensions`;
 
@@ -59,25 +72,29 @@ export function RuntimeNavigationPage(props: {
         environmentId={environmentId}
         mount={mount}
         label={contribution?.title ?? target.pageId}
-        handlers={navigationPageHandlers({
-          mount,
-          open: (next) => {
-            const id = `${next.pluginId}/${next.pageId}`;
-            // Only a page this environment serves, natively or in the runtime, is pushed.
-            const native = props.nativePages.some(
-              (page) =>
-                page.release.pluginId === next.pluginId && page.declaration.localId === next.pageId,
-            );
-            if (!native && !isPage(id)) return false;
-            navigation.dispatch(
-              StackActions.push(
-                PLUGIN_RUNTIME_ROUTES["navigation.page"],
-                navigationPageRouteParams(next),
-              ),
-            );
-            return true;
-          },
-        })}
+        handlers={{
+          ...bridge.handlers,
+          ...navigationPageHandlers({
+            mount,
+            open: (next) => {
+              const id = `${next.pluginId}/${next.pageId}`;
+              // Only a page this environment serves, natively or in the runtime, is pushed.
+              const native = props.nativePages.some(
+                (page) =>
+                  page.release.pluginId === next.pluginId &&
+                  page.declaration.localId === next.pageId,
+              );
+              if (!native && !isPage(id)) return false;
+              navigation.dispatch(
+                StackActions.push(
+                  PLUGIN_RUNTIME_ROUTES["navigation.page"],
+                  navigationPageRouteParams(next),
+                ),
+              );
+              return true;
+            },
+          }),
+        }}
       />
     );
   })();

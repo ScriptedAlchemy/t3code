@@ -43,6 +43,10 @@ export interface NativeComposerState {
   readonly availableModels: ReadonlyArray<{ readonly instanceId: string; readonly model: string }>;
   readonly compactionAvailable: boolean;
   readonly canStartTurn: boolean;
+  /** The thread's active proposed plan, the only one a command may implement. */
+  readonly proposedPlanId: string | null;
+  /** Web's new-thread turn: the thread's project and model can start another thread. */
+  readonly canStartNewThread: boolean;
 }
 
 const revisionCurrent = (state: NativeComposerState, expected: number | undefined) =>
@@ -77,30 +81,45 @@ export const mayChooseModel = (
     (model) => model.instanceId === choice.instanceId && model.model === choice.model,
   );
 
+/** A command's turn request, as web's `ComposerTurnRequest` carries it. */
+export interface PluginTurnRequest {
+  readonly text: string;
+  readonly interactionMode?: "default" | "plan";
+  readonly implementsPlanId?: string;
+  readonly newThread?: { readonly title: string };
+}
+
+/** A turn the composer took: its trimmed text and where and how it runs. */
+export interface PluginTurn {
+  readonly text: string;
+  readonly interactionMode: "default" | "plan" | null;
+  /** The plan the turn implements; always the thread's own active plan. */
+  readonly implementsPlanId: string | null;
+  /** The new thread's title, or null to send on this thread. */
+  readonly newThreadTitle: string | null;
+}
+
 /**
- * The text a command's new turn sends, or null when the composer refuses it, as web's
- * `useComposerThreadHost` does. Native composers implement no proposed plan and open no new
- * thread from a command, so those requests are refused.
+ * The turn a command may start, or null when the composer refuses it, as web's
+ * `useComposerThreadHost` does: the thread is idle, a plan is this thread's active plan, plan
+ * mode only where the composer offers it, and a new thread only where one can start.
  */
-export function acceptedTurnText(
+export function acceptedTurn(
   state: NativeComposerState,
-  request: {
-    readonly text: string;
-    readonly interactionMode?: "default" | "plan";
-    readonly implementsPlanId?: string;
-    readonly newThread?: { readonly title: string };
-  },
-): string | null {
+  request: PluginTurnRequest,
+): PluginTurn | null {
   const text = request.text.trim();
-  if (
-    text === "" ||
-    !state.canStartTurn ||
-    request.implementsPlanId !== undefined ||
-    request.newThread !== undefined ||
-    (request.interactionMode === "plan" && !state.planModeAvailable)
-  )
+  if (text === "" || !state.canStartTurn) return null;
+  if (request.implementsPlanId !== undefined && request.implementsPlanId !== state.proposedPlanId)
     return null;
-  return text;
+  if (request.interactionMode === "plan" && !state.planModeAvailable) return null;
+  if (request.newThread !== undefined && !state.canStartNewThread) return null;
+  return {
+    text,
+    interactionMode: request.interactionMode ?? null,
+    implementsPlanId: request.implementsPlanId ?? null,
+    newThreadTitle: request.newThread === undefined ? null : request.newThread.title.trim(),
+  };
 }
 
 /** Web's `providerSupportsManualCompaction`: the provider takes `/compact`. */

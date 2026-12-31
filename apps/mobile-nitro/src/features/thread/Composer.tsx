@@ -222,6 +222,12 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
 import { usePluginCommands } from "../plugins/usePluginCommands.tsx";
+import {
+  readCommandPlan,
+  readThreadShell,
+  setCommandInteractionMode,
+  startCommandTurn,
+} from "../plugins/pluginCommandTurns.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
@@ -1618,6 +1624,7 @@ export const Composer = memo(function Composer(props: {
           !sendInFlightRef.current &&
           (props.run?.approvals.length ?? 0) === 0 &&
           props.run?.userInput == null;
+        const mode = threadInteractionMode();
         return {
           text: draftRef.current,
           attachmentCount: attachments.length,
@@ -1625,9 +1632,11 @@ export const Composer = memo(function Composer(props: {
           canSubmit: canSend,
           disabledReason: null,
           isRunning: running,
-          // This composer has no plan mode, so its messages take the thread's mode.
-          interactionMode: threadInteractionMode(),
-          planModeAvailable: false,
+          // Messages here take the thread's own mode, which a command sets on the server.
+          interactionMode: mode,
+          // Like apps/mobile's legacy plan mode, which this client has no preference for: plan
+          // mode stays offered only on a thread already in it, where the provider can plan.
+          planModeAvailable: mode === "plan" && local.provider?.showInteractionModeToggle !== false,
           modelSelection: picks.selection && {
             instanceId: picks.selection.instanceId,
             model: picks.selection.model,
@@ -1652,6 +1661,10 @@ export const Composer = memo(function Composer(props: {
               }
             : null,
           canStartTurn: idle && !modelUnavailable,
+          // A new thread starts in this thread's project and checkout, with the composer's model.
+          canStartNewThread:
+            idle && !modelUnavailable && picks.selection !== null && picks.projectId != null,
+          proposedPlan: hasThread ? readCommandPlan(props.threadRef, idle) : null,
         };
       },
       actions: {
@@ -1659,6 +1672,12 @@ export const Composer = memo(function Composer(props: {
         submit: () => {
           if (!canSend) return false;
           void send();
+          return true;
+        },
+        // Changes the thread's mode on the server, so only between runs, never under one.
+        chooseMode: (mode) => {
+          if (props.run?.controls.stopTarget != null) return false;
+          if (mode !== threadInteractionMode()) setCommandInteractionMode(props.threadRef, mode);
           return true;
         },
         chooseModel: (choice) => {
@@ -1679,15 +1698,39 @@ export const Composer = memo(function Composer(props: {
           });
           return true;
         },
-        startTurn: async ({ text, interactionMode }) => {
-          if (interactionMode !== undefined && interactionMode !== threadInteractionMode())
-            return false;
-          const result = await sendMessage({
-            ...props.threadRef,
-            text,
+        startTurn: async (turn) => {
+          const mode = threadInteractionMode();
+          // A plain turn sends as this composer's messages do; a plan, a new thread or another
+          // mode starts through the server commands web uses for them.
+          if (
+            turn.implementsPlanId === null &&
+            turn.newThreadTitle === null &&
+            (turn.interactionMode === null || turn.interactionMode === mode)
+          ) {
+            const result = await sendMessage({
+              ...props.threadRef,
+              text: turn.text,
+              modelSelection: picks.selection,
+            });
+            return result?._tag === "Success";
+          }
+          if (picks.selection === null) return false;
+          const threadId = await startCommandTurn({
+            ref: props.threadRef,
+            turn,
             modelSelection: picks.selection,
+            runtimeMode: picks.runtimeMode,
           });
-          return result?._tag === "Success";
+          if (threadId === null) return false;
+          if (turn.newThreadTitle !== null) {
+            navigation.push("Thread", {
+              environmentId,
+              threadId,
+              title: readThreadShell({ environmentId, threadId })?.title ?? turn.newThreadTitle,
+              subtitle: "",
+            });
+          }
+          return true;
         },
       },
     },

@@ -139,7 +139,7 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   "navigation.page": embedded,
   "settings.page": embedded,
   "workspace.panel": webOnly,
-  "search.source": webOnly,
+  "search.source": embedded,
   command: embedded,
   // Both mobile clients run admitted policies in a headless runtime page beside their thread list.
   "sidebar.collection": embedded,

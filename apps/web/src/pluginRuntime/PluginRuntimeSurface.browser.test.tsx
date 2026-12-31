@@ -57,6 +57,8 @@ async function run(entry: RegisteredUiCommand, releaseId = "1") {
       hasThread: true,
       compaction: { disabledReason: null },
       canStartTurn: true,
+      canStartNewThread: false,
+      proposedPlan: null,
     }),
     actions: () => ({
       write: (text) => (draft.text = text),

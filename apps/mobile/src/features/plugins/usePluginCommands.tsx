@@ -55,12 +55,15 @@ export function usePluginCommands(input: {
   });
   // Made on first use, outside render: it reads the composer as it is when a command asks.
   const native = useRef<ReturnType<typeof nativeCommandComposer> | null>(null);
-  const composer = () =>
-    (native.current ??= nativeCommandComposer({
-      draftKey: () => latest.current.draftKey,
-      read: () => latest.current.read(),
-      actions: () => latest.current.actions,
-    }));
+  const composer = () => {
+    if (native.current === null)
+      native.current = nativeCommandComposer({
+        draftKey: () => latest.current.draftKey,
+        read: () => latest.current.read(),
+        actions: () => latest.current.actions,
+      });
+    return native.current;
+  };
   const admitted = admittedRuntimeReleases(config, input.environmentId);
   const items = availablePluginCommands(
     commands.filter(({ pluginId, releaseId }) =>

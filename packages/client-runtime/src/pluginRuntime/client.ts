@@ -26,8 +26,16 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const mountListeners = new Set<
     (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void
   >();
+  const queryListeners = new Set<
+    (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void
+  >();
   return {
     post,
+    /** A search mount's queries, in the order the host sent them. */
+    onQuery(listener: (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void) {
+      queryListeners.add(listener);
+      return () => void queryListeners.delete(listener);
+    },
     onMount(listener: (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void) {
       mountListeners.add(listener);
       return () => void mountListeners.delete(listener);
@@ -88,6 +96,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       if (message._tag === "collection") {
         latestCollections.set(message.input.channel, message.input);
         for (const listener of collectionListeners) listener(message.input);
+        return;
+      }
+      if (message._tag === "query") {
+        for (const listener of queryListeners) listener(message);
         return;
       }
       if (message._tag === "update") {

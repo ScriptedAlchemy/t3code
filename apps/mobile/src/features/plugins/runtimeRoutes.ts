@@ -12,4 +12,6 @@ export const PLUGIN_RUNTIME_ROUTES = {
   command: "Thread",
   // Sidebar collections run out of sight beside the thread list they arrange.
   "sidebar.collection": "Home",
+  // A search runs in its own sheet and opens each result through the page route above.
+  "search.source": "PluginSearch",
 } as const satisfies Record<PluginRuntimeSurface, keyof ReactNavigation.RootParamList>;

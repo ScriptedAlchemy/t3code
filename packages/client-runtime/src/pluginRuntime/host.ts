@@ -16,8 +16,11 @@ import {
   type SettingsPageMount,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
+  type SearchResults,
 } from "./protocol.ts";
+import { acceptsSearchResults, ownedBy, ownPages, searchResultsOwner } from "./searchRules.ts";
 import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
+import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
 
 /**
  * What a client does for each method its surface may call. The bridge has already checked surface
@@ -87,16 +90,34 @@ export function createPluginRuntimeHost(input: {
   readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A command mount's result, reported once. */
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
+  /** A search mount's results, with the query they answer. Each opens a page of its own plugin. */
+  readonly onSearchResults?: (results: SearchResults, query: string) => void;
 }) {
   const { mount, handlers, send } = input;
   // Only the linked-items view takes new rows and arranges the host's; file actions remount.
   const isLinkedItems = mount.surface === "view" && mount.view === "thread.linked-items";
-  const inFlight = new Map<number, AbortController>();
+  // Requests owed to the current page load. Each `ready`, detach and dispose starts a new load, so
+  // an earlier load's handler, even one that ignores its abort, can never answer or clear a request
+  // the next load sent under the same id.
+  let ledger = EMPTY_LEDGER;
+  const controllers = new Map<number, AbortController>();
   let disposed = false;
   let commandSettled = false;
-  // A settings page opens with the values that apply when its page is ready, not when it was made.
+  // A page opens with what applies when it is ready, not when the host was made: a settings page's
+  // values and the linked items' rows. A reload mounts them again. A sidebar collection's lists are
+  // replayed by the view once the page mounts.
   let latest = mount;
   let ready = false;
+  /** The search query the host last sent. Results for any other are stale. */
+  let currentSeq = -1;
+  let currentQuery = "";
+
+  const startNextPage = () => {
+    for (const controller of controllers.values()) controller.abort();
+    controllers.clear();
+    ledger = startPage(ledger);
+    ready = false;
+  };
 
   const answer = (id: number, result: unknown) => {
     if (!disposed) send({ _tag: "response", id, result });
@@ -113,7 +134,21 @@ export function createPluginRuntimeHost(input: {
         opensOwnPluginPage(mount.contributionId, pageId)
       );
     }
-    if (mount.surface === "navigation.page") return false;
+    if (mount.surface === "navigation.page") {
+      // A page reads only its own plugin's operations, and only when the host gave it a context.
+      if (method !== "feature.invoke" || mount.feature === undefined) return false;
+      const { identity } = params as PluginRuntimeParams<"feature.invoke">;
+      return ownedBy(mount.contributionId, identity.pluginId);
+    }
+    if (mount.surface === "search.source") {
+      // A search reads only the releases it was admitted to query.
+      if (method !== "feature.invoke") return false;
+      const { identity } = params as PluginRuntimeParams<"feature.invoke">;
+      return mount.admitted.some(
+        (release) =>
+          release.pluginId === identity.pluginId && release.releaseId === identity.releaseId,
+      );
+    }
     if (method === "feature.read") {
       const { operation } = params as PluginRuntimeParams<"feature.read">;
       return (
@@ -140,7 +175,8 @@ export function createPluginRuntimeHost(input: {
   };
 
   const request = <M extends PluginRuntimeMethod>(id: number, method: M, raw: unknown) => {
-    if (inFlight.has(id)) return;
+    const admitted = admitRequest(ledger, id);
+    if (admitted === null) return;
     let params: PluginRuntimeParams<M>;
     try {
       params = decoders[method](raw);
@@ -148,18 +184,23 @@ export function createPluginRuntimeHost(input: {
       return answer(id, { ok: false, code: "invalid-input" });
     }
     if (!authorize(method, params)) return answer(id, { ok: false, code: "forbidden" });
-    if (inFlight.size >= MAX_IN_FLIGHT) return answer(id, { ok: false, code: "busy" });
+    if (ledger.open.length >= MAX_IN_FLIGHT) return answer(id, { ok: false, code: "busy" });
     if (isPluginRuntimeComposerMethod(method)) {
       // Composer edits apply in the order the page sent them, so they never wait on other work. A
-      // new turn settles later; disposing the page drops its answer.
+      // new turn settles later; a page that reloads or leaves first never hears its answer.
+      const key = { page: admitted.page, id };
+      ledger = admitted;
+      const settle = (ok: boolean) => {
+        const settled = settleRequest(ledger, key);
+        ledger = settled.ledger;
+        if (settled.answer) answer(id, ok ? { ok: true } : { ok: false, code: "refused" });
+      };
       let applied: boolean | Promise<boolean>;
       try {
         applied = input.composer!()[method](params as never);
       } catch {
         applied = false;
       }
-      const settle = (ok: boolean) =>
-        answer(id, ok ? { ok: true } : { ok: false, code: "refused" });
       if (typeof applied === "boolean") return settle(applied);
       applied.then(settle, () => settle(false));
       return;
@@ -169,16 +210,23 @@ export function createPluginRuntimeHost(input: {
       | undefined;
     if (!handle) return answer(id, { ok: false, code: "unavailable" });
     const controller = new AbortController();
-    inFlight.set(id, controller);
+    const key = { page: admitted.page, id };
+    ledger = admitted;
+    controllers.set(id, controller);
+    const settle = (result: () => unknown) => {
+      const settled = settleRequest(ledger, key);
+      ledger = settled.ledger;
+      if (controllers.get(id) === controller) controllers.delete(id);
+      if (settled.answer) answer(id, result());
+    };
     handle(params, controller.signal).then(
-      (result) => {
-        inFlight.delete(id);
-        answer(id, controller.signal.aborted ? { ok: false, code: "cancelled" } : result);
-      },
-      () => {
-        inFlight.delete(id);
-        answer(id, { ok: false, code: controller.signal.aborted ? "cancelled" : "unavailable" });
-      },
+      (result) =>
+        settle(() => (controller.signal.aborted ? { ok: false, code: "cancelled" } : result)),
+      () =>
+        settle(() => ({
+          ok: false,
+          code: controller.signal.aborted ? "cancelled" : "unavailable",
+        })),
     );
   };
 
@@ -189,6 +237,9 @@ export function createPluginRuntimeHost(input: {
       if (message === null) return;
       switch (message._tag) {
         case "ready":
+          // A new page load: whatever the previous load asked is no longer owed to anyone, and it
+          // mounts with the rows and values that apply now.
+          startNextPage();
           ready = true;
           send({ _tag: "mount", mount: latest, theme: input.theme, locale: input.locale });
           return input.onState({ status: "loading" });
@@ -197,7 +248,7 @@ export function createPluginRuntimeHost(input: {
         case "failed":
           return input.onState({ status: "failed", reason: message.reason });
         case "cancel":
-          inFlight.get(message.id)?.abort();
+          controllers.get(message.id)?.abort();
           return;
         case "arrangement":
           if (isLinkedItems) input.onArrangement?.(message.arrangement);
@@ -211,13 +262,34 @@ export function createPluginRuntimeHost(input: {
           if (mount.surface !== "command" || !takesCommandResult(commandSettled)) return;
           commandSettled = true;
           return input.onCommandResult?.(message.result);
+        case "searchResults": {
+          if (mount.surface !== "search.source" || !acceptsSearchResults(currentSeq, message.seq))
+            return;
+          const { _tag, ...results } = message;
+          const pluginId = searchResultsOwner(mount.admitted, results.sourceId);
+          if (pluginId === undefined) return;
+          // A source opens only its own plugin's pages.
+          return input.onSearchResults?.(
+            { ...results, results: [...ownPages(results.results, pluginId)] },
+            currentQuery,
+          );
+        }
         case "request":
           return request(message.id, message.method, message.params);
       }
     },
     /** Sends a mounted view its current data. */
     update(data: LinkedItemsViewData) {
-      if (!disposed && isLinkedItems) send({ _tag: "update", data });
+      if (disposed || latest.surface !== "view" || latest.view !== "thread.linked-items") return;
+      latest = { ...latest, data };
+      send({ _tag: "update", data });
+    },
+    /**
+     * The page is gone, reloading or crashed: cancel its work. The host stays usable, and the next
+     * page load mounts afresh when it posts `ready`.
+     */
+    detach() {
+      if (!disposed) startNextPage();
     },
     /** Sends a mounted settings page what now applies, after a save from this client or another. */
     settings(values: SettingsPageMount["values"]) {
@@ -230,11 +302,17 @@ export function createPluginRuntimeHost(input: {
       if (!disposed && mount.surface === "sidebar.collection")
         send({ _tag: "collection", input: collection });
     },
+    /** Sends a search mount's next query. Results of earlier queries are dropped from now on. */
+    query(query: string) {
+      if (disposed || mount.surface !== "search.source") return;
+      currentSeq++;
+      currentQuery = query.trim().slice(0, 256);
+      send({ _tag: "query", seq: currentSeq, query: currentQuery });
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const controller of inFlight.values()) controller.abort();
-      inFlight.clear();
+      startNextPage();
     },
   };
 }

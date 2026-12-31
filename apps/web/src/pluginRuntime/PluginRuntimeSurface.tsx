@@ -11,6 +11,7 @@ import {
   type SidebarCollectionMount,
   type ViewMount,
   type NavigationPageMount,
+  type SearchMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { FeatureClientProvider } from "@t3tools/plugin-api/feature-client";
 import {
@@ -42,10 +43,11 @@ import {
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
 import { observeResize } from "../lib/observeResize";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
+import { startRuntimeSearch } from "./runtimeSearch";
 
 type Bridge = Pick<
   PluginRuntimeClient,
-  "post" | "request" | "onUpdate" | "onSettings" | "onCollection"
+  "post" | "request" | "onUpdate" | "onSettings" | "onCollection" | "onQuery"
 >;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
@@ -172,13 +174,19 @@ export function PluginRuntimeSurface(props: {
       return (
         <Boundary bridge={props.bridge}>
           <Mounted bridge={props.bridge}>
-            <FeatureClientProvider client={unavailableFeatureClient}>
+            <NavigationPageReads bridge={props.bridge} mount={mount}>
               <NavigationPage bridge={props.bridge} mount={mount} Page={page.Component} />
-            </FeatureClientProvider>
+            </NavigationPageReads>
           </Mounted>
         </Boundary>
       );
     }
+    case "search.source":
+      return (
+        <Mounted bridge={props.bridge}>
+          <SearchRuntime bridge={props.bridge} mount={mount} registry={props.registry} />
+        </Mounted>
+      );
   }
 }
 
@@ -282,10 +290,10 @@ function commandComposer(
     projectId: mount.scope.projectId,
     threadId: mount.scope.threadId,
   });
-  // Native composers do not share the thread's context window or proposed plan with plugins.
+  // Native composers do not share the thread's context window with plugins.
   const thread = Object.freeze({
     contextWindow: null,
-    proposedPlan: null,
+    proposedPlan: mount.thread?.proposedPlan ?? null,
     compaction: mount.thread?.compaction ?? null,
     canStartTurn: mount.thread?.canStartTurn ?? false,
   });
@@ -355,6 +363,33 @@ function SidebarCollectionRuntime(props: {
     () => serveSidebarCollection(bridge, mount, () => registry.getSnapshot().sidebarCollections),
     [bridge, mount, registry],
   );
+  return null;
+}
+
+/** A page reads its own plugin's operations when the host gave it a context, and nothing otherwise. */
+function NavigationPageReads(props: {
+  readonly bridge: Bridge;
+  readonly mount: NavigationPageMount;
+  readonly children: ReactNode;
+}) {
+  const { bridge, mount } = props;
+  const [client] = useState(() =>
+    mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
+  );
+  return <FeatureClientProvider client={client}>{props.children}</FeatureClientProvider>;
+}
+
+/** Answers the host's queries with the admitted releases' search sources. It draws nothing: the
+ * host shows the results natively. */
+function SearchRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: SearchMount;
+  readonly registry: ComposerUiRegistry;
+}) {
+  const { bridge, mount, registry } = props;
+  // A layout effect, so the listener exists before `Mounted` tells the host to send queries.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the native host's queries; unmounting cancels the current one
+  useLayoutEffect(() => startRuntimeSearch(bridge, mount, registry), [bridge, mount, registry]);
   return null;
 }
 

@@ -1,9 +1,8 @@
-// A plugin command on a phone runs in a page with no session. The page asks the native composer
-// to edit the draft, choose a model, compact or start a turn while the user keeps working. What
-// the composer lets through is commandRules.ts, which composerCommandHandlers calls on both mobile
-// clients. The page, the user and the thread going busy are modeled.
+// A phone's plugin command asks its native composer to edit, choose, compact or start turns.
+// What the composer lets through is commandRules.ts, which composerCommandHandlers calls on both
+// mobile clients. The page, the user, a busy thread, new plans and a removed project are modeled.
 import {
-  acceptedTurnText,
+  acceptedTurn,
   commandMayCall,
   mayChooseModel,
   mayCompact,
@@ -21,7 +20,11 @@ let idle = true;
 let overwroteTyping = false;
 let compactedWhileBusy = false;
 let choseUnlistedModel = false;
-let startedTurnForPlan = false;
+let plan = "first";
+let pageSawPlan = "";
+let implementedAnotherPlan = false;
+let projectKnown = true;
+let openedThreadWithoutProject = false;
 
 // The composer as the host reads it for each request.
 const composer = () => ({
@@ -34,6 +37,9 @@ const composer = () => ({
   availableModels: [{ instanceId: "codex", model: "listed" }],
   compactionAvailable: idle,
   canStartTurn: idle,
+  // The plan a command sees is the thread's active one, and only while the thread is idle.
+  proposedPlanId: idle ? plan : null,
+  canStartNewThread: idle && projectKnown,
 });
 
 // The mount the page runs under: a composer it may edit, on a thread.
@@ -56,7 +62,7 @@ const mount = () =>
       modelSelection: null,
       availableModels: [],
     },
-    thread: { compaction: { disabledReason: null }, canStartTurn: true },
+    thread: { compaction: { disabledReason: null }, canStartTurn: true, proposedPlan: null },
     admitted: [],
   }) as const;
 
@@ -64,6 +70,17 @@ export function start() {
   if (mounted) return;
   mounted = true;
   pageSaw = revision;
+  pageSawPlan = plan;
+}
+
+// The thread's project goes, so a new thread has nowhere to start.
+export function projectRemoved() {
+  projectKnown = false;
+}
+
+// A later run proposes another plan, which supersedes the one the page saw.
+export function threadProposesAgain() {
+  plan = "second";
 }
 
 export function userTypes() {
@@ -98,10 +115,21 @@ export function pageChoosesModel(listed: boolean) {
   if (mayChooseModel(composer(), choice, pageSaw) && !listed) choseUnlistedModel = true;
 }
 
-export function pageImplementsPlan() {
+export function pageImplementsPlan(newThread: boolean) {
   if (!mounted) return;
-  if (acceptedTurnText(composer(), { text: "x", implementsPlanId: "plan" }) !== null)
-    startedTurnForPlan = true;
+  const turn = acceptedTurn(composer(), {
+    text: "x",
+    implementsPlanId: pageSawPlan,
+    ...(newThread ? { newThread: { title: "x" } } : {}),
+  });
+  if (turn === null) return;
+  if (turn.implementsPlanId !== plan || !idle) implementedAnotherPlan = true;
+}
+
+export function pageOpensThread() {
+  if (!mounted || acceptedTurn(composer(), { text: "x", newThread: { title: "x" } }) === null)
+    return;
+  if (!projectKnown) openedThreadWithoutProject = true;
 }
 
 export const keepsWhatTheUserTyped = () => !overwroteTyping;
@@ -109,4 +137,5 @@ export const noEditAfterResult = () => !editedAfterResult;
 export const reportsOnce = () => results <= 1;
 export const compactsOnlyWhenIdle = () => !compactedWhileBusy;
 export const choosesOnlyListedModels = () => !choseUnlistedModel;
-export const startsNoTurnForAPlan = () => !startedTurnForPlan;
+export const implementsOnlyTheActivePlan = () => !implementedAnotherPlan;
+export const opensThreadsOnlyInItsProject = () => !openedThreadWithoutProject;

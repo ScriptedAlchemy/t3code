@@ -27,6 +27,7 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useCodeIndexAction } from "../files/useCodeIndexAction";
 import { useThreadPluginActions } from "./useThreadPluginActions";
+import { usePluginSearchAction } from "../plugins/usePluginSearchAction";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -72,6 +73,11 @@ export function ThreadHeader(props: {
     environmentId,
     projectId: props.projectId,
   });
+  const pluginSearch = usePluginSearchAction(
+    environmentId,
+    props.projectId,
+    props.draft ? undefined : props.thread?.id,
+  );
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
@@ -180,6 +186,7 @@ export function ThreadHeader(props: {
   if (terminalMenu) menus.push(terminalMenu);
   if (indexAction) moreItems.push(indexAction);
   moreItems.push(...pluginActions);
+  if (pluginSearch) moreItems.push(pluginSearch);
   if (moreItems.length) menus.push({ title: gt`More actions`, icon: "ellipsis", items: moreItems });
 
   const bar = (

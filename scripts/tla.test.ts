@@ -570,3 +570,37 @@ it.effect("a replaced session is released after its last wake", () =>
     }
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("a reloaded plugin runtime page hears only its own answers", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* path.fromFileUrl(
+      new URL("../packages/client-runtime/src/pluginRuntime/", import.meta.url),
+    );
+    const model = yield* fs.readFileString(path.join(root, "requestLedger.tla.ts"));
+    const rules = yield* fs.readFileString(path.join(root, "requestLedger.ts"));
+    const run = (source: string) =>
+      Effect.promise(() =>
+        verify("requestLedger.tla.ts", model, new Map([["requestLedger.ts", source]])),
+      );
+    const result = yield* run(rules);
+    expect(result.status).toBe("success");
+    expect(result.distinctStates).toBeGreaterThan(5);
+    for (const [from, to, property] of [
+      ["entry.page === request.page && ", "", "answersReachTheirOwnPage"],
+      ["entry.page !== request.page || ", "", "pendingRequestStaysOwed"],
+      // A kept entry both refuses the new load's request and answers the old one into it.
+      [
+        "page: ledger.page + 1, open: []",
+        "page: ledger.page + 1, open: ledger.open",
+        "ownRequestIsNeverRefused answersReachTheirOwnPage",
+      ],
+      ["page: ledger.page + 1,", "page: ledger.page,", "answersReachTheirOwnPage"],
+    ] as const) {
+      expect(rules).toContain(from);
+      const { violation } = yield* run(rules.replace(from, to));
+      expect(property.split(" "), from).toContain(violation?.name);
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

@@ -1,0 +1,385 @@
+/* oxlint-disable t3code/no-mock-soup-in-tests -- The view imports native views and the app's connection state. The plugin runtime host and bridge under it are real. */
+import type { PluginRuntimeHandlers } from "@t3tools/client-runtime/pluginRuntime/host";
+import type {
+  LinkedItemsViewData,
+  PluginRuntimeInbound,
+  PullRequestCodeViewMount,
+} from "@t3tools/client-runtime/pluginRuntime/protocol";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Option from "effect/Option";
+import { act, type ReactNode, type Ref, useImperativeHandle } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, onTestFinished, rs } from "@rstest/core";
+
+// Lifecycle regressions for the embedded plugin runtime view: mount, unmount, cancellation,
+// reload, disconnect and late answers, driven through the WebView's bridge callbacks.
+
+interface WebViewProps {
+  readonly ref?: Ref<{ injectJavaScript: (script: string) => void; reload: () => void }>;
+  readonly onMessage: (event: { nativeEvent: { data: string } }) => void;
+  readonly onError: () => void;
+  readonly onContentProcessDidTerminate: () => void;
+  readonly onRenderProcessGone: () => void;
+}
+
+const native = rs.hoisted(() => ({
+  props: null as WebViewProps | null,
+  injected: [] as string[],
+  reloads: 0,
+  connection: { current: null as null | { httpBaseUrl: string } },
+}));
+
+rs.mock("react-native", () => {
+  const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
+  return { View: Slot, Platform: { OS: "ios" } };
+});
+rs.mock("react-native-webview", () => ({
+  WebView: (props: WebViewProps) => {
+    native.props = props;
+    useImperativeHandle(props.ref, () => ({
+      injectJavaScript: (script: string) => void native.injected.push(script),
+      reload: () => void (native.reloads += 1),
+    }));
+    return null;
+  },
+}));
+// Layout inputs only; these tests cover the bridge lifecycle, not the frame.
+rs.mock("react-native-keyboard-controller", () => ({
+  useKeyboardState: (select: (keyboard: { height: number }) => number) => select({ height: 0 }),
+}));
+rs.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+rs.mock("../../components/ui/useBarInset", () => ({
+  useBarOverlap: () => 0,
+  useContentBottomInset: () => 0,
+}));
+rs.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+rs.mock("../../components/ui/AppText", () => ({
+  AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
+}));
+rs.mock("../../state/session", () => ({
+  usePreparedConnection: () =>
+    native.connection.current === null ? Option.none() : Option.some(native.connection.current),
+}));
+rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
+}));
+
+import { PluginRuntimeView } from "./PluginRuntimeView";
+
+const environmentId = EnvironmentId.make("env");
+const operation = {
+  pluginId: "t3/tracedecay",
+  releaseId: "1",
+  hostApiVersion: "1",
+  localId: "graph",
+  version: "1",
+  scope: "thread",
+  access: "read",
+} as const;
+const mount: PullRequestCodeViewMount = {
+  surface: "pull-request.code-view",
+  contributionId: "t3/pr-lens/diagrams",
+  props: {
+    environmentId: "env",
+    url: "https://github.com/o/r/pull/1",
+    headOid: null,
+    commitOid: null,
+    files: [],
+    hasMoreFiles: false,
+    reviewThreadsTruncated: false,
+  },
+  featureContext: {
+    scope: { environmentId: "env", projectId: "p", threadId: "t" },
+    operations: [operation],
+  },
+  canQueryProjectCode: false,
+};
+
+type Read = { readonly input: unknown; readonly signal: AbortSignal; settle(v: unknown): void };
+
+function handlers(reads: Read[], label = "first"): PluginRuntimeHandlers {
+  return {
+    "feature.read": ({ input }, signal) =>
+      new Promise((settle) => reads.push({ input: `${label}:${String(input)}`, signal, settle })),
+    "pullRequest.readRevisionFile": async () => ({ status: "unavailable" }),
+    "pullRequest.revealLocation": async () => ({ status: "accepted" }),
+    "projectCode.query": async () => ({ ok: false, code: "forbidden" }),
+  };
+}
+
+/** Messages the view delivered into the page, decoded from the scripts it injected. */
+const delivered = (): PluginRuntimeInbound[] =>
+  native.injected.map((script) =>
+    JSON.parse(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!)),
+  );
+
+const post = (message: unknown) =>
+  act(() => native.props!.onMessage({ nativeEvent: { data: JSON.stringify(message) } }));
+const request = (id: number, input: unknown) =>
+  post({ _tag: "request", id, method: "feature.read", params: { operation, input } });
+const flush = () => act(async () => {});
+
+function setup() {
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  native.props = null;
+  native.injected = [];
+  native.reloads = 0;
+  native.connection.current = { httpBaseUrl: "https://env.example/" };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    rs.unstubAllGlobals();
+  });
+  return { root, container };
+}
+
+it("mounts the page on ready, then cancels and silences its work when the view unmounts", async () => {
+  const { root } = setup();
+  const reads: Read[] = [];
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers(reads)}
+        label="Diagrams"
+      />,
+    ),
+  );
+  await post({ _tag: "ready" });
+  expect(delivered()).toEqual([{ _tag: "mount", mount, theme: "dark", locale: "en" }]);
+  await request(0, "held");
+  expect(reads.map(({ input }) => input)).toEqual(["first:held"]);
+
+  const stale = native.props!;
+  act(() => root.render(null));
+  expect(reads[0]!.signal.aborted).toBe(true);
+  reads[0]!.settle({ ok: true, value: "late" });
+  await flush();
+  act(() => stale.onMessage({ nativeEvent: { data: JSON.stringify({ _tag: "ready" }) } }));
+  expect(delivered()).toHaveLength(1);
+});
+
+it("answers with the newest handlers and cancels a request the page aborts", async () => {
+  const { root } = setup();
+  const reads: Read[] = [];
+  const render = (label: string) =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers(reads, label)}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render("first");
+  await request(0, "a");
+  render("second");
+  await request(1, "b");
+  expect(reads.map(({ input }) => input)).toEqual(["first:a", "second:b"]);
+
+  await post({ _tag: "cancel", id: 1 });
+  expect(reads[1]!.signal.aborted).toBe(true);
+  reads[1]!.settle({ ok: true, value: "ignored" });
+  reads[0]!.settle({ ok: true, value: "a" });
+  await flush();
+  expect(delivered()).toEqual([
+    { _tag: "response", id: 1, result: { ok: false, code: "cancelled" } },
+    { _tag: "response", id: 0, result: { ok: true, value: "a" } },
+  ]);
+});
+
+it("starts a fresh bridge for a new key and keeps the old page's late answer out of it", async () => {
+  const { root } = setup();
+  const reads: Read[] = [];
+  const render = (key: string) =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          key={key}
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers(reads, key)}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render("one");
+  await post({ _tag: "ready" });
+  await request(0, "old");
+  render("two");
+  expect(reads[0]!.signal.aborted).toBe(true);
+  await post({ _tag: "ready" });
+  await request(0, "new");
+  reads[0]!.settle({ ok: true, value: "old" });
+  reads[1]!.settle({ ok: true, value: "new" });
+  await flush();
+  expect(delivered().filter((message) => message._tag === "response")).toEqual([
+    { _tag: "response", id: 0, result: { ok: true, value: "new" } },
+  ]);
+});
+
+it("sends a mounted view only rows that changed", async () => {
+  const { root } = setup();
+  const view = (titles: string[]): LinkedItemsViewData => ({
+    items: titles.map((title) => ({ id: title, title, kind: "issue" as const })),
+  });
+  const render = (data: LinkedItemsViewData) =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={{
+            surface: "view",
+            view: "thread.linked-items",
+            scope: { environmentId: "env", projectId: "p", threadId: "t" },
+            data: view(["a"]),
+            admitted: [],
+          }}
+          handlers={handlers([])}
+          label="Linked items"
+          viewData={data}
+        />,
+      ),
+    );
+  render(view(["a"]));
+  await post({ _tag: "ready" });
+  native.injected = [];
+  render(view(["a"]));
+  expect(delivered()).toEqual([]);
+  render(view(["a", "b"]));
+  expect(delivered()).toEqual([{ _tag: "update", data: view(["a", "b"]) }]);
+});
+
+it("reloads a page iOS ended, and drops a lost Android strip so the native rows show", async () => {
+  const { root, container } = setup();
+  const arrangements: unknown[] = [];
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers([])}
+        label="Strip"
+        fitContent
+        onArrangement={(arrangement) => arrangements.push(arrangement)}
+      />,
+    ),
+  );
+  act(() => native.props!.onContentProcessDidTerminate());
+  expect(native.reloads).toBe(1);
+  await post({ _tag: "arrangement", arrangement: null });
+  expect(arrangements).toEqual([]);
+  act(() => native.props!.onRenderProcessGone());
+  expect(arrangements).toEqual([null]);
+  expect(container.innerHTML).toBe("");
+});
+
+it("asks to connect while the environment is unreachable", () => {
+  const { root, container } = setup();
+  native.connection.current = null;
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers([])}
+        label="Diagrams"
+      />,
+    ),
+  );
+  expect(native.props).toBeNull();
+  expect(container.textContent).toBe("Connect to this environment to open Diagrams.");
+});
+
+it("cancels the previous page's work when iOS reloads the page", async () => {
+  const { root } = setup();
+  const reads: Read[] = [];
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers(reads)}
+        label="Diagrams"
+      />,
+    ),
+  );
+  await post({ _tag: "ready" });
+  await request(0, "before reload");
+  act(() => native.props!.onContentProcessDidTerminate());
+  expect(native.reloads).toBe(1);
+  // Cancelled as the reload starts, before the new page posts `ready`.
+  expect(reads[0]!.signal.aborted).toBe(true);
+  await post({ _tag: "ready" });
+  await request(0, "after reload");
+  reads[0]!.settle({ ok: true, value: "before reload" });
+  await flush();
+  expect(delivered().filter((message) => message._tag === "response")).toEqual([]);
+  reads[1]!.settle({ ok: true, value: "after reload" });
+  await flush();
+  expect(delivered().filter((message) => message._tag === "response")).toEqual([
+    { _tag: "response", id: 0, result: { ok: true, value: "after reload" } },
+  ]);
+});
+
+it("cancels a page's work when its environment disconnects, and serves the page that reconnects", async () => {
+  const { root } = setup();
+  const reads: Read[] = [];
+  const render = () =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers(reads)}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render();
+  await post({ _tag: "ready" });
+  await request(0, "before disconnect");
+  native.connection.current = null;
+  render();
+  expect(reads[0]!.signal.aborted).toBe(true);
+
+  native.connection.current = { httpBaseUrl: "https://env.example/" };
+  render();
+  await post({ _tag: "ready" });
+  await request(0, "after reconnect");
+  expect(reads.map(({ input }) => input)).toEqual([
+    "first:before disconnect",
+    "first:after reconnect",
+  ]);
+});
+
+it("cancels a page's work when it fails to load or its renderer is lost", async () => {
+  for (const lose of ["onError", "onRenderProcessGone"] as const) {
+    const { root } = setup();
+    const reads: Read[] = [];
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          key={lose}
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers(reads)}
+          label="Diagrams"
+        />,
+      ),
+    );
+    await post({ _tag: "ready" });
+    await request(0, lose);
+    act(() => native.props![lose]());
+    expect(reads[0]!.signal.aborted).toBe(true);
+    reads[0]!.settle({ ok: true, value: "late" });
+    await flush();
+    expect(delivered().filter((message) => message._tag === "response")).toEqual([]);
+  }
+});

@@ -45,6 +45,8 @@ function nativeComposer(overrides: Partial<NativeComposerView> = {}) {
     hasThread: true,
     compaction: { disabledReason: null },
     canStartTurn: true,
+    canStartNewThread: true,
+    proposedPlan: { id: "plan-1", title: "Ship it", markdown: "# Ship it" },
     ...overrides,
   };
   const calls: unknown[] = [];
@@ -287,18 +289,71 @@ describe("plugin runtime commands", () => {
         interactionMode: "plan",
       }),
     ).toEqual(ok);
-    expect(calls).toEqual([["turn", { text: "Run the tests", interactionMode: "plan" }]]);
+    expect(calls).toEqual([
+      [
+        "turn",
+        {
+          text: "Run the tests",
+          interactionMode: "plan",
+          implementsPlanId: null,
+          newThreadTitle: null,
+        },
+      ],
+    ]);
     expect(view.text).toBe("Fix");
   });
 
-  it("refuses turns native composers cannot start", async () => {
+  it("implements only this thread's active plan, here or in a new thread", async () => {
+    const { client, calls } = run();
+    expect(
+      await client.request("composer.startTurn", { text: "Build it", implementsPlanId: "plan-1" }),
+    ).toEqual(ok);
+    expect(
+      await client.request("composer.startTurn", {
+        text: "Build it",
+        implementsPlanId: "plan-1",
+        newThread: { title: "  Build  " },
+      }),
+    ).toEqual(ok);
+    // An older plan, another thread's plan, or a plan while the thread works is not this one.
+    expect(
+      await client.request("composer.startTurn", { text: "Build it", implementsPlanId: "plan-0" }),
+    ).toEqual(refused);
+    expect(
+      await run({ proposedPlan: null }).client.request("composer.startTurn", {
+        text: "Build it",
+        implementsPlanId: "plan-1",
+      }),
+    ).toEqual(refused);
+    expect(calls).toEqual([
+      [
+        "turn",
+        {
+          text: "Build it",
+          interactionMode: null,
+          implementsPlanId: "plan-1",
+          newThreadTitle: null,
+        },
+      ],
+      [
+        "turn",
+        {
+          text: "Build it",
+          interactionMode: null,
+          implementsPlanId: "plan-1",
+          newThreadTitle: "Build",
+        },
+      ],
+    ]);
+  });
+
+  it("refuses turns the composer cannot start", async () => {
     const { client, calls, view } = run();
-    for (const request of [
-      { text: "   " },
-      { text: "Go", implementsPlanId: "plan-1" },
-      { text: "Go", newThread: { title: "Elsewhere" } },
-    ])
-      expect(await client.request("composer.startTurn", request)).toEqual(refused);
+    expect(await client.request("composer.startTurn", { text: "   " })).toEqual(refused);
+    view.canStartNewThread = false;
+    expect(
+      await client.request("composer.startTurn", { text: "Go", newThread: { title: "Elsewhere" } }),
+    ).toEqual(refused);
     view.planModeAvailable = false;
     expect(
       await client.request("composer.startTurn", { text: "Go", interactionMode: "plan" }),

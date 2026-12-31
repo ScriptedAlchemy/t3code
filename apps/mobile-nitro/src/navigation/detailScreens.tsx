@@ -25,6 +25,7 @@ import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositori
 import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
 import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
+import { PluginSearchScreen } from "../features/plugins/PluginSearchScreen.tsx";
 import { PullRequestCodeViewScreen } from "../features/pull-requests/PullRequestCodeViewScreen.tsx";
 import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
 import { PullRequestDiscussionScreen } from "../features/pull-requests/PullRequestDiscussionScreen.tsx";
@@ -142,6 +143,11 @@ export function detailScreens(m: MessageResolver) {
             : `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
         }
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="PluginSearch"
+        component={PluginSearchScreen}
+        options={{ title: m(msg("Search plugins")) }}
       />
       <DetailStack.Screen
         name="PullRequestCodeView"

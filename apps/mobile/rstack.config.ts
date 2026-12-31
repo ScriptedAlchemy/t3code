@@ -13,6 +13,7 @@ const reactTests = [
   "src/features/external-history/ExternalHistoryRouteScreen.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/previews/PluginPreviewFrame.test.tsx",
+  "src/features/plugins/PluginRuntimeView.test.tsx",
   "src/features/settings/ReadAloudSection.test.tsx",
   "src/features/threads/ThreadGuestShareSheet.test.tsx",
   "src/features/threads/useSubmitAfterNativeImages.test.tsx",

@@ -81,6 +81,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { usePluginCommands } from "../plugins/usePluginCommands";
+import { readCommandPlan, startCommandTurn } from "../plugins/pluginCommandTurns";
+import { useLegacyPlanModeState } from "./use-legacy-plan-mode-enabled";
+import { waitForThreadShell } from "./threadForkNavigation";
 import { providerOffersCompaction } from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadPluginActions } from "./useThreadPluginActions";
@@ -868,6 +871,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
   // Web's plugin commands, run in the plugin runtime against this draft.
+  const legacyPlanMode = useLegacyPlanModeState();
+  const threadRef = { environmentId: props.environmentId, threadId: props.selectedThread.id };
   const pluginCommands = usePluginCommands({
     environmentId: props.environmentId,
     scope: {
@@ -895,9 +900,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           disabledReason: sendBlockedReason,
           isRunning: props.activeThreadBusy,
           interactionMode: props.selectedThread.interactionMode === "plan" ? "plan" : "default",
+          // The new-task flow's rule: the legacy plan-mode preference, or a thread already in plan.
           planModeAvailable:
             props.onChooseInteractionMode !== undefined &&
-            selectedProviderStatus?.showInteractionModeToggle !== false,
+            selectedProviderStatus?.showInteractionModeToggle !== false &&
+            (legacyPlanMode.enabled || props.selectedThread.interactionMode === "plan"),
           modelSelection: {
             instanceId: currentModelSelection.instanceId,
             model: currentModelSelection.model,
@@ -921,7 +928,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       : gt`This connection cannot change threads.`,
               }
             : null,
-          canStartTurn: idle && props.onSendCommand !== undefined,
+          canStartTurn: idle && !modelUnavailable && props.onSendCommand !== undefined,
+          // A new thread starts in this thread's project and checkout, with the composer's model.
+          canStartNewThread: idle && !modelUnavailable && project != null,
+          proposedPlan: hasThread ? readCommandPlan(threadRef, idle) : null,
         };
       },
       actions: {
@@ -964,11 +974,32 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 void props.onSendCommand?.("/compact");
                 return true;
               },
-              startTurn: async ({ text, interactionMode }) =>
-                (await props.onSendCommand?.(
-                  text,
-                  interactionMode === undefined ? undefined : { interactionMode },
-                )) != null,
+              startTurn: async (turn) => {
+                // A plain turn queues like `/goal` commands do; a plan or a new thread starts
+                // through the server commands web uses for them.
+                if (turn.implementsPlanId === null && turn.newThreadTitle === null) {
+                  const sent = await props.onSendCommand?.(
+                    turn.text,
+                    turn.interactionMode === null
+                      ? undefined
+                      : { interactionMode: turn.interactionMode },
+                  );
+                  return sent != null;
+                }
+                const threadId = await startCommandTurn({
+                  ref: threadRef,
+                  turn,
+                  modelSelection: currentModelSelection,
+                  runtimeMode: props.selectedThread.runtimeMode,
+                });
+                if (threadId === null) return false;
+                if (turn.newThreadTitle !== null) {
+                  const destination = { environmentId: props.environmentId, threadId };
+                  await waitForThreadShell(destination);
+                  navigation.dispatch(StackActions.push("Thread", destination));
+                }
+                return true;
+              },
             }
           : {}),
       },
