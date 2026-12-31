@@ -28,6 +28,8 @@ export const PLUGIN_RUNTIME_ROUTES = {
   // Intent hooks run headless from the thread composer's send, against that send.
   "composer.intent.prepare": "Thread",
   "composer.intent.validate": "Thread",
+  // Codecs read a send's plugin records again, and fill the plugin context picker, from it too.
+  "composer.context.codec": "Thread",
   // A plugin's toolbar and editor draw over the thread composer, which keeps the draft and send.
   toolbar: "Thread",
   // Sidebar collections run out of sight beside the thread list they arrange.

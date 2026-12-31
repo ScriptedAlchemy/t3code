@@ -1,12 +1,15 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  pluginContextReceipt,
+  pluginContextRecordFromChoice,
+} from "@t3tools/client-runtime/pluginRuntime/composerContext";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
   ComposerContextId,
-  ComposerContextRecord,
+  type ComposerContextRecord,
   PluginContextPrepared,
-  PluginContextRecord,
+  type PluginContextRecord,
   type OrchestrationMessageContext,
-  type PluginContextSource,
 } from "@t3tools/contracts/composerContext";
 import type { PluginOperationScope } from "@t3tools/contracts/plugins";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
@@ -40,8 +43,6 @@ type Choice = { readonly label: string; readonly reference: string };
 const decodePrepared = Schema.decodeUnknownSync(PluginContextPrepared, {
   onExcessProperty: "error",
 });
-const isContextRecord = Schema.is(ComposerContextRecord);
-const isPluginContextRecord = Schema.is(PluginContextRecord);
 const unavailable = () => new Error("Composer context unavailable.");
 // An unsent draft must not retain a disconnected transport or a disposed plugin registry.
 const liveOwners = new WeakMap<
@@ -222,22 +223,14 @@ export function bindComposerContext(scope: PluginOperationScope, entry: Register
   /** The same choice as part of a longer message. Its preview only shows; a send reads it again. */
   async function selectInline(choice: Choice, signal: AbortSignal): Promise<PluginContextRecord> {
     const prepared = await prepare(choice, signal);
-    const record = {
-      version: 1,
-      kind: "plugin",
-      contextId: ComposerContextId.make(randomUUID()),
-      label: choice.label.trim(),
-      pluginId: pin.pluginId,
-      codecId: pin.codecId.slice(pin.pluginId.length + 1),
-      schemaVersion: pin.schemaVersion,
-      required: true,
+    const record = pluginContextRecordFromChoice({
       scope: boundScope,
-      scopePolicy: "block",
-      sources: prepared.sources,
-      payload: choice.reference,
+      pin: { ...pin, codecId: pin.codecId },
+      choice,
       prepared,
-    };
-    if (!isPluginContextRecord(record)) throw unavailable();
+      contextId: randomUUID(),
+    });
+    if (!record) throw unavailable();
     return record;
   }
   return { pin, current, search, select, selectInline };
@@ -384,17 +377,6 @@ export function admitPastedComposerContext(
   return record;
 }
 
-const sameSources = (
-  before: ReadonlyArray<PluginContextSource>,
-  after: ReadonlyArray<PluginContextSource>,
-) =>
-  before.length === after.length &&
-  before.every(
-    (source, index) =>
-      source.sourceId === after[index]?.sourceId &&
-      source.sourceRevision === after[index]?.sourceRevision,
-  );
-
 /** Reads every inline record through its live codec. One failure cancels the rest. */
 async function readInlineComposerContexts(
   scope: PluginOperationScope,
@@ -441,24 +423,16 @@ export async function prepareInlineComposerContexts(
 ) {
   const { reads, current } = await readInlineComposerContexts(scope, prompt, records, signal);
   const receipts = reads.map(({ record, fresh }): ComposerContextRecord => {
-    const { pluginId, codecId, schemaVersion, contextId, label } = record;
-    const base = { kind: "plugin" as const, version: 1 as const, contextId, label };
-    if (!fresh) return { ...base, payload: { pluginId, codecId, schemaVersion } };
-    const { pin, prepared } = fresh;
-    if (!sameSources(record.sources, prepared.sources)) throw unavailable();
-    const receipt = {
-      ...base,
-      payload: {
-        pluginId,
-        codecId,
-        schemaVersion,
-        generation: pin.generation,
-        scope: pin.scope,
-        prepared,
+    const receipt = pluginContextReceipt(
+      record,
+      fresh && {
+        scope: fresh.pin.scope,
+        generation: fresh.pin.generation,
+        prepared: fresh.prepared,
       },
-    };
+    );
     // The server drops records it cannot decode, so an oversized one must stop the send.
-    if (!isContextRecord(receipt)) throw unavailable();
+    if (!receipt) throw unavailable();
     return receipt;
   });
   return { records: receipts, current };

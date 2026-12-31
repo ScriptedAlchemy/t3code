@@ -25,7 +25,11 @@ export type FeatureCallerMount =
       readonly selection?: Release | undefined;
       readonly feature?: CallerFeature | undefined;
     }
-  | { readonly surface: "search.source"; readonly admitted: ReadonlyArray<Release> }
+  /** A search, or a send's context codecs: each reads only as a release it was admitted for. */
+  | {
+      readonly surface: "search.source" | "composer.context";
+      readonly admitted: ReadonlyArray<Release>;
+    }
   /** A file preview listing several plugins' views; it reads only for the views listed. */
   | {
       readonly surface: "file.preview";
@@ -64,7 +68,10 @@ export function mayCallFeature(
   identity: Release,
   kind: "read" | "command",
 ): boolean {
-  if (mount.surface === "search.source" && "admitted" in mount)
+  if (
+    (mount.surface === "search.source" || mount.surface === "composer.context") &&
+    "admitted" in mount
+  )
     return (
       kind === "read" &&
       mount.admitted.some(

@@ -52,6 +52,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   hasUnavailablePluginContext,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
@@ -126,6 +127,7 @@ import {
   freshSessionAtom,
   keepUnsentMessage,
   queuedEditDraftKey,
+  addComposerDraftRecord,
   readComposerDraft,
   restoreComposerDraft,
   sentOverSuggestionAtom,
@@ -170,6 +172,8 @@ import {
   providerOffersCompaction,
 } from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import { gatedSendStillCurrent } from "@t3tools/client-runtime/pluginRuntime/intentRules";
+import { draftPluginRecords } from "@t3tools/client-runtime/pluginRuntime/composerContext";
+import { receiptsStillCurrent } from "@t3tools/client-runtime/pluginRuntime/contextRules";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -226,6 +230,7 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
 import { usePluginCommands } from "../plugins/usePluginCommands.tsx";
+import { usePluginContextCodecs } from "../plugins/usePluginContextCodecs.tsx";
 import {
   readCommandPlan,
   readThreadShell,
@@ -1302,8 +1307,18 @@ export const Composer = memo(function Composer(props: {
     text: string,
     records: ReturnType<typeof composerDraftContext>,
     sendingReviewCommentIds: Parameters<typeof takeReviewCommentsForSend>[4],
+    /** Receipts read for this send, sent in place of the draft's plugin records they name. */
+    receipts?: ReadonlyArray<ComposerContextRecord>,
   ) => {
     setError(null);
+    // The draft keeps its own records for a restore; only what leaves carries the receipts.
+    const outgoing = (draft: ReadonlyArray<ComposerContextRecord>) =>
+      receipts === undefined
+        ? draft
+        : draft.map(
+            (record) =>
+              receipts.find((receipt) => receipt.contextId === record.contextId) ?? record,
+          );
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
@@ -1443,7 +1458,7 @@ export const Composer = memo(function Composer(props: {
       restoreDraft(text, records, sending, restoreReviewComments);
     };
     const context: OrchestrationMessageContext | undefined =
-      records.length > 0 ? { version: 1, records } : undefined;
+      records.length > 0 ? { version: 1, records: outgoing(records) } : undefined;
     if (props.onSend) {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
@@ -1478,7 +1493,7 @@ export const Composer = memo(function Composer(props: {
         draftAttachments: sending,
         context:
           reviewComments.records.length > 0
-            ? { version: 1, records: reviewComments.records }
+            ? { version: 1, records: outgoing(reviewComments.records) }
             : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
@@ -1530,7 +1545,7 @@ export const Composer = memo(function Composer(props: {
       text: reviewComments.text,
       attachments: references,
       ...(reviewComments.records.length > 0
-        ? { context: { version: 1, records: reviewComments.records } }
+        ? { context: { version: 1, records: outgoing(reviewComments.records) } }
         : {}),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
@@ -1571,7 +1586,18 @@ export const Composer = memo(function Composer(props: {
     const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     // Saving an edit keeps the queued message's own records, which this draft does not hold.
-    const carried = [...(queuedEdit?.context?.records ?? []), ...records];
+    const carried = [
+      ...(queuedEdit?.context?.records ?? []),
+      // A plugin record of this draft is read again through its codec below, after the hooks;
+      // a queued edit's records are not, as web saves an edit without preparing it again.
+      ...(queuedEdit === null
+        ? records.map((record) =>
+            draftPluginRecords({ records: [record] }).length > 0
+              ? { ...record, required: false }
+              : record,
+          )
+        : records),
+    ];
     if (
       hasUnavailablePluginContext(text, carried, {
         environmentId,
@@ -1620,6 +1646,29 @@ export const Composer = memo(function Composer(props: {
       }
       const gatedFollowUp = gate.dispatchMode === "auto" ? undefined : gate.dispatchMode;
       const gatedRecords = gate.text === text ? records : composerDraftContext(draftKey, gate.text);
+      // Web reads each plugin record again through its live codec for this send.
+      const prepared =
+        queuedEdit === null
+          ? await pluginContext.prepareSend(gate.text, { version: 1, records: gatedRecords })
+          : null;
+      if (prepared === "refused") {
+        setError(m(msg("Some context is unavailable. Remove it from the draft and try again.")));
+        return;
+      }
+      if (
+        prepared !== null &&
+        (!gatedSendStillCurrent({
+          draftKeyAtSend: draftKey,
+          draftKeyNow: latestDraftKey.current,
+          textAtSend: typed,
+          textNow: draftRef.current,
+        }) ||
+          !receiptsStillCurrent(
+            JSON.stringify(gatedRecords),
+            JSON.stringify(composerDraftContext(draftKey, gate.text)),
+          ))
+      )
+        return;
       handOffSucceeded =
         (await performSend(
           gatedFollowUp,
@@ -1628,6 +1677,7 @@ export const Composer = memo(function Composer(props: {
           gate.text,
           gatedRecords,
           sendingReviewCommentIds,
+          prepared?.context?.records,
         )) === true;
     } finally {
       if (!handOffSucceeded) {
@@ -1641,6 +1691,33 @@ export const Composer = memo(function Composer(props: {
   const threadInteractionMode = () =>
     appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))
       ?.interactionMode ?? "default";
+  const pluginContext = usePluginContextCodecs({
+    environmentId,
+    scope:
+      props.onSend === undefined && picks.projectId != null
+        ? { environmentId, projectId: picks.projectId, threadId: props.threadRef.threadId }
+        : null,
+    // Web prepares plugin context only for a live thread that waits on nothing from the user.
+    threadCurrent: () => {
+      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
+      return (
+        shell != null &&
+        shell.archivedAt === null &&
+        !shell.hasPendingApprovals &&
+        !shell.hasPendingUserInput
+      );
+    },
+    canEdit: editable,
+    // A picked record joins the draft with its chip after the text, as a mention does.
+    insert: (record) => {
+      if (!addComposerDraftRecord(draftKey, record)) return false;
+      const text = readComposerDraft(draftKey).text;
+      replaceDraft(
+        `${text}${text === "" || /\s$/.test(text) ? "" : " "}${formatComposerContextReference(record)} `,
+      );
+      return true;
+    },
+  });
   const pluginCommands = usePluginCommands({
     environmentId,
     scope: {
@@ -2038,7 +2115,7 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
-      pluginActions={[...pluginActions, ...pluginCommands.items]}
+      pluginActions={[...pluginActions, ...pluginCommands.items, ...pluginContext.items]}
       {...(canAddSecret ? { onAddSecret: addSecret } : {})}
       onPick={(source) =>
         void pickDraftAttachments({
@@ -2170,6 +2247,7 @@ export const Composer = memo(function Composer(props: {
       layout={outerLayout}
     >
       {pluginCommands.runner}
+      {pluginContext.runner}
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={draftKey}

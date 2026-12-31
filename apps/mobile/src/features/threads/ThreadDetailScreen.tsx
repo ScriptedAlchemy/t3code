@@ -69,6 +69,8 @@ import type {
   RuntimeRequestId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { PreparedSendContext } from "@t3tools/client-runtime/pluginRuntime/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
@@ -375,6 +377,7 @@ export interface ThreadDetailScreenProps {
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
+    preparedContext?: PreparedSendContext<OrchestrationMessageContext | undefined>,
   ) => Promise<MessageId | null>;
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (
@@ -1635,6 +1638,7 @@ function ThreadDetailBody(
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    preparedContext?: PreparedSendContext<OrchestrationMessageContext | undefined>,
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
@@ -1687,18 +1691,23 @@ function ThreadDetailBody(
           }
         : undefined;
     let dismissingKeyboard = false;
-    const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
-      if (
-        scope.aborted ||
-        Platform.OS !== "ios" ||
-        !hasUserMessage ||
-        !isAtEnd ||
-        !KeyboardController.isVisible()
-      )
-        return;
-      setSendingWithKeyboard(true);
-      dismissingKeyboard = true;
-    });
+    const messageId = await props.onSendMessage(
+      followUp,
+      declineBeforeDispatch,
+      () => {
+        if (
+          scope.aborted ||
+          Platform.OS !== "ios" ||
+          !hasUserMessage ||
+          !isAtEnd ||
+          !KeyboardController.isVisible()
+        )
+          return;
+        setSendingWithKeyboard(true);
+        dismissingKeyboard = true;
+      },
+      preparedContext,
+    );
     if (messageId === null || scope.aborted) {
       return messageId;
     }

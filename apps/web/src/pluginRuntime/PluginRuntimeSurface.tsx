@@ -7,6 +7,7 @@ import {
   type FilePreviewActionsMount,
   type FilePreviewMount,
   type CommandMount,
+  type ComposerContextMount,
   type ComposerIntentMount,
   type LinkedItemsViewData,
   PluginSettingState,
@@ -57,6 +58,7 @@ import { unavailableFeatureClient } from "../federation/unavailableFeatureClient
 import { observeResize } from "../lib/observeResize";
 import { bridgedComposerActions, composerSnapshotOf, composerThreadOf } from "./bridgedComposer";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
+import { answerContextMount } from "./contextRuntime";
 import { admittedComposerParts, ComposerSurfaceRuntime } from "./ComposerSurfaceRuntime";
 import { startRuntimeSearch } from "./runtimeSearch";
 import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
@@ -143,6 +145,8 @@ export function PluginRuntimeSurface(props: {
       return <CommandRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "composer.intent":
       return <IntentRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
+    case "composer.context":
+      return <ContextRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "composer.surface": {
       // Nothing admitted to draw: the native composer keeps its own editor and controls.
       const parts = admittedComposerParts(props.registry, mount).getSnapshot();
@@ -501,6 +505,23 @@ function FilePreviewActions(props: {
  * named. Composer edits go to the host, which applies each only while the draft is still at the
  * revision the command saw; the result is reported once every edit has been answered.
  */
+/** Answers one use of the admitted releases' context codecs, headless. */
+function ContextRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: ComposerContextMount;
+  readonly registry: ComposerUiRegistry;
+}) {
+  const { bridge, mount, registry } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers the native host's codec request once
+  useEffect(() => {
+    bridge.post({ _tag: "mounted" });
+    void answerContextMount(bridge, mount, registry).then((result) =>
+      bridge.post({ _tag: "contextResult", result }),
+    );
+  }, [bridge, mount, registry]);
+  return null;
+}
+
 /** Answers one send with the admitted releases' composer intent hooks, headless. */
 function IntentRuntime(props: {
   readonly bridge: Bridge;

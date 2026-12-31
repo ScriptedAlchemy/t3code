@@ -77,6 +77,8 @@ const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");
   // Both intent hooks run under one headless mount per send.
   if (kind.startsWith("composer.intent.")) return "composer.intent";
+  // A codec runs under one headless mount per send, search or pick.
+  if (kind === "composer.context.codec") return "composer.context";
   // The toolbar and the active editor are two parts of one composer mount.
   if (kind === "toolbar" || kind === "composer.editor") return "composer.surface";
   if (head?.startsWith("view.")) return `view:${view}`;
@@ -115,6 +117,7 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   command: probe({ kind: "command", title: "Probe", scope: "thread" }),
   "composer.intent.prepare": probe({ kind: "composer.intent.prepare", fields: ["text"] }),
   "composer.intent.validate": probe({ kind: "composer.intent.validate", required: true }),
+  "composer.context.codec": probe({ kind: "composer.context.codec", schemaVersion: 2 }),
   toolbar: probe({ kind: "toolbar" }),
   "sidebar.collection": probe({ kind: "sidebar.collection", fields: ["visibility"] }),
   "search.source": probe({ kind: "search.source" }),

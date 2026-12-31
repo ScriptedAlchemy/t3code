@@ -59,9 +59,11 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import {
   type ComposerDraftInsertion,
   captureComposerDraftInsertion,
+  insertComposerDraftContext,
   insertComposerDraftText,
   getComposerDraftSnapshot,
   rememberComposerDraftSelection,
@@ -89,6 +91,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { usePluginCommands } from "../plugins/usePluginCommands";
+import { usePluginContextCodecs } from "../plugins/usePluginContextCodecs";
 import { readCommandPlan, startCommandTurn } from "../plugins/pluginCommandTurns";
 import { useLegacyPlanModeState } from "./use-legacy-plan-mode-enabled";
 import { waitForThreadShell } from "./threadForkNavigation";
@@ -97,6 +100,9 @@ import {
   providerOffersCompaction,
 } from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import { gatedSendStillCurrent } from "@t3tools/client-runtime/pluginRuntime/intentRules";
+import { type PreparedSendContext } from "@t3tools/client-runtime/pluginRuntime/composerContext";
+import { receiptsStillCurrent } from "@t3tools/client-runtime/pluginRuntime/contextRules";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadPluginActions } from "./useThreadPluginActions";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
@@ -238,6 +244,8 @@ export interface ThreadComposerProps {
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    /** Receipts read for this send in place of the draft's plugin records. */
+    preparedContext?: PreparedSendContext<OrchestrationMessageContext | undefined>,
   ) => Promise<MessageId | null>;
   /** Opens the limits panel; false when the provider reports none. */
   readonly onShowUsageLimits: () => boolean;
@@ -880,18 +888,34 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     // A prepare hook's text goes out as the draft, so a failed send restores what was sent.
     if (gate.text !== draftAtSend.text) onChangeDraftMessage(gate.text);
     const gatedFollowUp = gate.dispatchMode === "auto" ? undefined : gate.dispatchMode;
+    // Web reads each plugin record again through its live codec for this send; only the receipts
+    // go out, and the draft keeps its own records.
+    const preparedContext = await pluginContext.prepareSend(gate.text, draftAtSend.context);
+    if (preparedContext === "refused") {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      Dialog.alert(
+        gt`Some context is unavailable`,
+        gt`Remove some context from the draft and try again.`,
+      );
+      return;
+    }
+    const contextAtSend = JSON.stringify(draftAtSend.context);
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
         !nativePasteSubmit.isPending() &&
         draft.text === gate.text &&
+        (preparedContext === null ||
+          receiptsStillCurrent(contextAtSend, JSON.stringify(draft.context))) &&
         draft.attachments.length === draftAtSend.attachments.length &&
         draft.attachments.every(
           (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
         )
       );
     };
-    const sent = await settlePromise(() => onSendMessage(gatedFollowUp, stillSendable));
+    const sent = await settlePromise(() =>
+      onSendMessage(gatedFollowUp, stillSendable, preparedContext ?? undefined),
+    );
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
@@ -925,6 +949,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Web's plugin commands, run in the plugin runtime against this draft.
   const legacyPlanMode = useLegacyPlanModeState();
   const threadRef = { environmentId: props.environmentId, threadId: props.selectedThread.id };
+  const pluginContext = usePluginContextCodecs({
+    environmentId: props.environmentId,
+    scope: props.isDraft
+      ? null
+      : {
+          environmentId: props.environmentId,
+          projectId: props.selectedThread.projectId,
+          threadId: props.selectedThread.id,
+        },
+    // Web prepares plugin context only for a live thread that waits on nothing from the user.
+    threadCurrent: () =>
+      props.selectedThread.archivedAt === null &&
+      !props.selectedThread.hasPendingApprovals &&
+      !props.selectedThread.hasPendingUserInput,
+    canEdit: !isEditorLocked,
+    // A picked record joins the draft as an inline chip, as web adds it.
+    insert: (record) =>
+      insertComposerDraftContext(composerDraftKey, {
+        text: formatComposerContextReference(record),
+        context: { version: 1, records: [record] },
+      }),
+  });
   const pluginCommands = usePluginCommands({
     environmentId: props.environmentId,
     scope: {
@@ -1245,6 +1291,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {pluginCommands.runner}
+        {pluginContext.runner}
         {pluginCommands.toolbar}
         {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
@@ -1363,7 +1410,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               <ComposerAttachmentButton
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isEditorLocked}
-                pluginActions={[...pluginActions, ...pluginCommands.items]}
+                pluginActions={[...pluginActions, ...pluginCommands.items, ...pluginContext.items]}
                 supportsFiles={
                   props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                 }

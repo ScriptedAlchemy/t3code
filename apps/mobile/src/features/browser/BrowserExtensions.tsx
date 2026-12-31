@@ -33,7 +33,9 @@ export function useBrowserExtensionReleases(environmentId: EnvironmentId) {
   };
 }
 
-let nextGeneration = 0;
+let lastGeneration = 0;
+// The React Compiler cannot lower an update of a module variable inside a component.
+const nextGeneration = () => ++lastGeneration;
 
 /**
  * apps/web's browser extensions for the thread's server browser tab, in the sessionless plugin
@@ -68,11 +70,11 @@ export function BrowserExtensionsPanel(props: {
   const [lifetime, setLifetime] = useState(() => ({
     key: binding?.key ?? null,
     connection,
-    generation: nextGeneration++,
+    generation: nextGeneration(),
   }));
   let current = lifetime;
   if (lifetime.key !== (binding?.key ?? null) || lifetime.connection !== connection) {
-    current = { key: binding?.key ?? null, connection, generation: nextGeneration++ };
+    current = { key: binding?.key ?? null, connection, generation: nextGeneration() };
     setLifetime(current);
   }
   const committed = { state, binding, navigation: props.releases.navigation };

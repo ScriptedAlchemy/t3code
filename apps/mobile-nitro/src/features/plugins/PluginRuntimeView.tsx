@@ -23,6 +23,7 @@ import {
   type SidebarCollectionRuntimeResult,
   type SearchResults,
   type WorkspacePanelMount,
+  type ComposerContextAnswer,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -64,6 +65,8 @@ export function PluginRuntimeView(props: {
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
   /** A composer intent mount's answer. */
   readonly onIntentResult?: (result: IntentAnswer) => void;
+  /** A composer context mount's answer, once. */
+  readonly onContextResult?: (result: ComposerContextAnswer) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
   /** A file preview's quoted lines, already checked against the text the mount carries. */
@@ -115,6 +118,9 @@ export function PluginRuntimeView(props: {
     props.onCommandResult?.(result),
   );
   const intentResult = useEffectEvent((result: IntentAnswer) => props.onIntentResult?.(result));
+  const contextResult = useEffectEvent((result: ComposerContextAnswer) =>
+    props.onContextResult?.(result),
+  );
   const failed = useEffectEvent(() => props.onFailed?.());
   const quote = useEffectEvent((range: FilePreviewQuoteRange) => props.onQuote?.(range));
   const collect = useEffectEvent((result: SidebarCollectionRuntimeResult | null) =>
@@ -136,6 +142,7 @@ export function PluginRuntimeView(props: {
       onCommandResult: (result) => commandResult(result),
       onQuote: (range) => quote(range),
       onIntentResult: (result) => intentResult(result),
+      onContextResult: (result) => contextResult(result),
       onSearchResults: (results, query) => searchResults(results, query),
     }),
   );

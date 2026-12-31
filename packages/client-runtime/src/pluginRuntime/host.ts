@@ -3,8 +3,10 @@ import * as Schema from "effect/Schema";
 
 import { filePreviewQuoteRange, type FilePreviewQuoteRange } from "./filePreviewQuote.ts";
 import { commandMayCall, takesCommandResult } from "./commandRules.ts";
+import { takesContextAnswer } from "./contextRules.ts";
 import { mayCallFeature } from "./featureBridgeRules.ts";
 import { type IntentAnswer, takesIntentAnswer } from "./intentRules.ts";
+import type { ComposerContextAnswer } from "./protocol.ts";
 import {
   type BrowserViewData,
   isPluginRuntimeComposerMethod,
@@ -122,6 +124,8 @@ export function createPluginRuntimeHost(input: {
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
   /** A composer intent mount's answer, reported once. */
   readonly onIntentResult?: (result: IntentAnswer) => void;
+  /** A composer context mount's answer, reported once. */
+  readonly onContextResult?: (result: ComposerContextAnswer) => void;
   /** A search mount's results, with the query they answer. Each opens a page of its own plugin. */
   readonly onSearchResults?: (results: SearchResults, query: string) => void;
 }) {
@@ -148,6 +152,7 @@ export function createPluginRuntimeHost(input: {
   let disposed = false;
   let commandSettled = false;
   let intentSettled = false;
+  let contextSettled = false;
   // A page opens with what applies when it is ready, not when the host was made: a settings page's
   // values and the linked items' rows. A reload mounts them again. A sidebar collection's lists are
   // replayed by the view once the page mounts.
@@ -380,6 +385,10 @@ export function createPluginRuntimeHost(input: {
           if (range !== null) input.onQuote?.(range);
           return;
         }
+        case "contextResult":
+          if (mount.surface !== "composer.context" || !takesContextAnswer(contextSettled)) return;
+          contextSettled = true;
+          return input.onContextResult?.(message.result);
         case "intentResult":
           if (mount.surface !== "composer.intent" || !takesIntentAnswer(intentSettled)) return;
           intentSettled = true;

@@ -28,6 +28,8 @@ export interface PluginRuntimeContribution {
   readonly viewKind?: "view.contribution" | "view.decorator" | "view.replacement";
   /** Which part a `composer.surface` contribution draws: its toolbar or the active editor. */
   readonly composerPart?: "toolbar" | "editor";
+  /** The payload schema a `composer.context` codec declares; a record of another one is not its. */
+  readonly codecSchemaVersion?: number;
   /** Which composer intent hook a `composer.intent` contribution declares. */
   readonly intentKind?: "composer.intent.prepare" | "composer.intent.validate";
   readonly title: string;
@@ -72,6 +74,15 @@ export function pluginRuntimeContributions(
                 ...base(contribution.localId, contribution.order),
                 surface: "composer.surface",
                 composerPart: contribution.kind === "toolbar" ? "toolbar" : "editor",
+                title: contribution.localId,
+              },
+            ];
+          case "composer.context.codec":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: "composer.context",
+                codecSchemaVersion: contribution.schemaVersion,
                 title: contribution.localId,
               },
             ];
@@ -166,6 +177,7 @@ export function pluginRuntimeKind(
     return contribution.intentKind ?? "composer.intent";
   if (contribution.surface === "composer.surface")
     return contribution.composerPart === "editor" ? "composer.editor" : "toolbar";
+  if (contribution.surface === "composer.context") return "composer.context.codec";
   return contribution.surface;
 }
 

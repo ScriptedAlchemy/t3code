@@ -2281,6 +2281,54 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ["userSends", "userTypes", "pageAllows"],
   },
   {
+    model: "packages/client-runtime/src/pluginRuntime/composerContext.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        'input.answer === "prepared" && input.live',
+        "input.live",
+      ],
+    ],
+    property: "neverSendsUnprepared",
+    steps: ["userSends", "pageRefuses"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerContext.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        " &&\n        live.generation === pin.generation,",
+        ",",
+      ],
+    ],
+    property: "neverSendsAfterAReload",
+    steps: ["userSends", "releaseReloads", "pagePrepares"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerContext.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        "  preparedFrom === draftNow;",
+        "  preparedFrom.length >= 0 && draftNow.length >= 0;",
+      ],
+    ],
+    property: "receiptsMatchTheDraft",
+    steps: ["userSends", "userEditsContext", "pagePrepares"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerContext.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        "export const takesContextAnswer = (settled: boolean) => !settled;",
+        "export const takesContextAnswer = (_settled: boolean) => true;",
+      ],
+    ],
+    property: "sendsOnce",
+    steps: ["userSends", "pagePrepares", "pagePrepares"],
+  },
+  {
     model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
     edits: [
       [

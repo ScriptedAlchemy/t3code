@@ -1,6 +1,8 @@
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextRecord,
+  PluginContextPrepared,
+  PluginContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts/preview";
 import { ServerProviderSkill } from "@t3tools/contracts/server";
@@ -515,6 +517,73 @@ export const ComposerSurfaceMount = Schema.Struct({
 });
 export type ComposerSurfaceMount = typeof ComposerSurfaceMount.Type;
 
+const ContextChoice = Schema.Struct({
+  label: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(200)),
+  reference: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
+});
+export type PluginContextChoice = typeof ContextChoice.Type;
+
+/**
+ * One use of the admitted releases' composer context codecs, answered once and headless, as web's
+ * composer uses them: prepare a send's plugin records again, search one codec's action, or prepare
+ * one picked choice. The native client keeps the draft and the send and builds every receipt; the
+ * page only decodes and prepares, reading through the feature bridge.
+ */
+export const ComposerContextMount = Schema.Struct({
+  surface: Schema.Literal("composer.context"),
+  /** A codec reads a thread: web binds it only to a project's live thread. */
+  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+  /** Releases the host admits for this scope; the page runs no other plugin's codec. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+  feature: FeatureBridgeContext,
+  request: Schema.Union([
+    /** The admitted codecs that offer an action, with the label each shows. */
+    Schema.Struct({ kind: Schema.Literal("actions") }),
+    Schema.Struct({
+      kind: Schema.Literal("prepare"),
+      records: Schema.Array(PluginContextRecord).check(Schema.isMaxLength(64)),
+    }),
+    /** `codecId` is `<pluginId>/<localId>`. */
+    Schema.Struct({
+      kind: Schema.Literal("search"),
+      codecId: Id,
+      query: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)),
+    }),
+    Schema.Struct({ kind: Schema.Literal("select"), codecId: Id, choice: ContextChoice }),
+  ]),
+});
+export type ComposerContextMount = typeof ComposerContextMount.Type;
+
+/** What the codecs answered. Anything that failed, threw or was refused is `unavailable`. */
+export const ComposerContextAnswer = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("prepared"),
+    /** One per record, in order. */
+    prepared: Schema.Array(PluginContextPrepared).check(Schema.isMaxLength(64)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("actions"),
+    actions: Schema.Array(
+      Schema.Struct({
+        codecId: Id,
+        label: Schema.String.check(
+          Schema.isTrimmed(),
+          Schema.isNonEmpty(),
+          Schema.isMaxLength(200),
+        ),
+      }),
+    ).check(Schema.isMaxLength(64)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("choices"),
+    choices: Schema.Array(ContextChoice).check(Schema.isMaxLength(10)),
+  }),
+  Schema.Struct({ kind: Schema.Literal("unavailable") }),
+]);
+export type ComposerContextAnswer = typeof ComposerContextAnswer.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
@@ -530,6 +599,7 @@ export const PluginRuntimeMount = Schema.Union([
   SearchMount,
   BrowserMount,
   WorkspacePanelMount,
+  ComposerContextMount,
 ]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
@@ -558,6 +628,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "command",
   "composer.intent.prepare",
   "composer.intent.validate",
+  "composer.context.codec",
   "toolbar",
   "sidebar.collection",
   "search.source",
@@ -610,6 +681,7 @@ export const PluginRuntimeMethods = {
       "navigation.page",
       "file.preview",
       "workspace.panel",
+      "composer.context",
     ],
     params: FeatureInvokeParams,
   },
@@ -773,6 +845,8 @@ export const PluginRuntimeOutbound = Schema.Union([
       }),
     ]),
   }),
+  /** How the codecs answered a composer context mount, once. */
+  Schema.TaggedStruct("contextResult", { result: ComposerContextAnswer }),
   Schema.TaggedStruct("commandResult", {
     result: Schema.Literals(["completed", "unavailable", "changed", "failed"]),
   }),
