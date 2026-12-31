@@ -3,6 +3,7 @@ import {
   commandRuntimeHandlers,
   nativeCommandComposer,
 } from "@t3tools/client-runtime/pluginRuntime/commands";
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import { createPluginRuntimeHost } from "@t3tools/client-runtime/pluginRuntime/host";
 import { hostDraftAttachments } from "@t3tools/client-runtime/pluginRuntime/hostThumbnails";
 import {
@@ -175,8 +176,10 @@ async function show(
     mount,
     theme: "light",
     locale: "en",
-    handlers: () => commandRuntimeHandlers,
-    composer: () => native.handlers(),
+    handlers: () => ({
+      ...commandRuntimeHandlers,
+      ...capabilityHandlers(mount, { composer: { target: () => native.target() } }),
+    }),
     send: (message: PluginRuntimeInbound) => {
       const script = pluginRuntimeDelivery(message);
       client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));

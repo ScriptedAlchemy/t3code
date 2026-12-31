@@ -111,7 +111,9 @@ export interface NativeCommandTarget {
  * them: an edit naming a stale revision is refused, and each choice is checked against the
  * composer as it is now.
  */
-function composerCommandHandlers(target: NativeCommandTarget): PluginRuntimeComposerHandlers {
+export function composerCommandHandlers(
+  target: NativeCommandTarget,
+): PluginRuntimeComposerHandlers {
   const editable = (expectedRevision: number | undefined) => {
     const now = target.read();
     return mayEdit(now, expectedRevision) ? now : null;
@@ -243,25 +245,28 @@ export function nativeCommandComposer(input: {
         }
       : null,
   });
+  /** The native composer as the composer capability's service, read as it is now. */
+  const target = (): NativeCommandTarget => ({
+    ...input.actions(),
+    read: () => {
+      const { view, revision } = state();
+      return {
+        ...view,
+        revision,
+        compactionAvailable:
+          view.hasThread && view.compaction !== null && view.compaction.disabledReason === null,
+        canStartTurn: view.hasThread && view.canStartTurn,
+        canStartNewThread: view.hasThread && view.canStartNewThread,
+        proposedPlanId: view.hasThread ? (view.proposedPlan?.id ?? null) : null,
+      };
+    },
+  });
   return {
     snapshotOf,
     snapshot: () => snapshotOf(input.draftKey(), input.read()),
+    target,
     handlers(): PluginRuntimeComposerHandlers {
-      return composerCommandHandlers({
-        ...input.actions(),
-        read: () => {
-          const { view, revision } = state();
-          return {
-            ...view,
-            revision,
-            compactionAvailable:
-              view.hasThread && view.compaction !== null && view.compaction.disabledReason === null,
-            canStartTurn: view.hasThread && view.canStartTurn,
-            canStartNewThread: view.hasThread && view.canStartNewThread,
-            proposedPlanId: view.hasThread ? (view.proposedPlan?.id ?? null) : null,
-          };
-        },
-      });
+      return composerCommandHandlers(target());
     },
   };
 }

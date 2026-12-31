@@ -12,6 +12,7 @@ import {
   ownRewindCopy,
   type RewindCopyRef,
 } from "./composerDrafts.ts";
+import { capabilityHandlers } from "./capabilities.ts";
 import { createPluginRuntimeHost } from "./host.ts";
 import { type ComposerDraftsMount, pluginRuntimeDelivery } from "./protocol.ts";
 
@@ -84,18 +85,23 @@ function environment(
     mount,
     theme: "light",
     locale: "en",
-    handlers: () => ({
-      "drafts.rewindPutBack": async (named: RewindCopyRef) => {
-        const copy = ownRewindCopy(kept, mount.environmentId, named);
-        if (copy !== undefined) rewound.push(`put ${copy.commandId}`);
-        return null;
-      },
-      "drafts.rewindDiscard": async (named: RewindCopyRef) => {
-        const copy = ownRewindCopy(kept, mount.environmentId, named);
-        if (copy !== undefined) rewound.push(`discard ${copy.commandId}`);
-        return null;
-      },
-    }),
+    // The composer capability over the app's copies: it reaches only this environment's.
+    handlers: () =>
+      capabilityHandlers(mount, {
+        composer: {
+          drafts: {
+            outboxHolds: (_environmentId, id) => outbox.has(id),
+            rewindCopies: async () => kept,
+            putBack: (copy) => {
+              rewound.push(`put ${copy.commandId}`);
+              return null;
+            },
+            discard: async (copy) => {
+              rewound.push(`discard ${copy.commandId}`);
+            },
+          },
+        },
+      }),
     send: (message) => {
       const script = pluginRuntimeDelivery(message);
       client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));

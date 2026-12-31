@@ -1,7 +1,17 @@
 import { browserCapability, type BrowserServices } from "./browser.ts";
 import type { PluginRuntimeHandlers } from "./host.ts";
 import type { PluginRuntimeMethod, PluginRuntimeMount } from "./protocol.ts";
+import { composerCapability, type ComposerServices } from "./composerCapability.ts";
 import { workspacePanelCapability, type WorkspacePanelServices } from "./workspacePanel.ts";
+
+/**
+ * What the host knows of a mount beyond the form it mounted with: its latest state, as the host
+ * sent the page since, and whether a command mount already reported its result. Read per call.
+ */
+export interface CapabilityHostState {
+  readonly latest: PluginRuntimeMount;
+  readonly commandSettled: boolean;
+}
 
 /**
  * One capability a plugin page may use, shared by every client: the methods it answers, the one
@@ -16,6 +26,7 @@ export interface PluginCapability<Services> {
     mount: PluginRuntimeMount,
     method: PluginRuntimeMethod,
     params: unknown,
+    host: CapabilityHostState,
   ) => boolean;
   /** The handlers for this mount from the client's services, or none when it gave none. */
   readonly handlers: (
@@ -31,6 +42,7 @@ export interface PluginCapability<Services> {
 export interface PluginCapabilityServices {
   readonly workspace?: WorkspacePanelServices;
   readonly browser?: BrowserServices;
+  readonly composer?: ComposerServices;
 }
 
 type ServicesOf = { readonly [K in keyof PluginCapabilityServices]-?: PluginCapabilityServices[K] };
@@ -39,6 +51,7 @@ type ServicesOf = { readonly [K in keyof PluginCapabilityServices]-?: PluginCapa
 const CAPABILITIES: { readonly [K in keyof ServicesOf]: PluginCapability<ServicesOf[K]> } = {
   workspace: workspacePanelCapability,
   browser: browserCapability,
+  composer: composerCapability,
 };
 
 const owner = (method: PluginRuntimeMethod) =>
@@ -52,8 +65,9 @@ export function capabilityAdmission(
   mount: PluginRuntimeMount,
   method: PluginRuntimeMethod,
   params: unknown,
+  host: CapabilityHostState,
 ): boolean | undefined {
-  return owner(method)?.admits(mount, method, params);
+  return owner(method)?.admits(mount, method, params, host);
 }
 
 /**

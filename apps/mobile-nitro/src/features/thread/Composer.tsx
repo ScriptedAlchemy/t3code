@@ -1766,14 +1766,13 @@ export const Composer = memo(function Composer(props: {
             instanceId: picks.selection.instanceId,
             model: picks.selection.model,
           },
-          availableModels: hasThread
-            ? picks.options.map(({ selection, label }) => ({
-                instanceId: selection.instanceId,
-                model: selection.model,
-                label,
-              }))
-            : [],
-          canChoose: hasThread && !operateDenied && !sendInFlightRef.current,
+          // Web's `acceptsComposerExtensionChoice`: a new thread's draft chooses too.
+          availableModels: picks.options.map(({ selection, label }) => ({
+            instanceId: selection.instanceId,
+            model: selection.model,
+            label,
+          })),
+          canChoose: !operateDenied && !sendInFlightRef.current,
           hasThread,
           compaction: providerOffersCompaction(local.provider)
             ? {
@@ -1855,6 +1854,8 @@ export const Composer = memo(function Composer(props: {
         // Changes the thread's mode on the server, so only between runs, never under one.
         chooseMode: (mode) => {
           if (props.run?.controls.stopTarget != null) return false;
+          // A new thread starts in the default mode, which its draft keeps; plan needs a thread.
+          if (!hasThread) return mode === "default";
           if (mode !== threadInteractionMode()) setCommandInteractionMode(props.threadRef, mode);
           return true;
         },

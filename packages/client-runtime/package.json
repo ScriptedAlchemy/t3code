@@ -404,6 +404,7 @@
     "./pluginRuntime/workspacePanels": "./src/pluginRuntime/workspacePanels.ts",
     "./pluginRuntime/workspacePanel": "./src/pluginRuntime/workspacePanel.ts",
     "./pluginRuntime/capabilities": "./src/pluginRuntime/capabilities.ts",
+    "./pluginRuntime/composerCapability": "./src/pluginRuntime/composerCapability.ts",
     "./pluginRuntime/workspacePanelFiles": "./src/pluginRuntime/workspacePanelFiles.ts",
     "./pluginRuntime/workspacePanelMedia": "./src/pluginRuntime/workspacePanelMedia.ts",
     "./pluginRuntime/workspacePanelActivity": "./src/pluginRuntime/workspacePanelActivity.ts",

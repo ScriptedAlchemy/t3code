@@ -1,5 +1,6 @@
 import { within } from "@testing-library/dom";
 import { createPluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import {
   createPluginRuntimeHost,
   type PluginRuntimeCommandResult,
@@ -139,8 +140,10 @@ async function run(entry: RegisteredUiCommand, releaseId = "1") {
     mount,
     theme: "light",
     locale: "en",
-    handlers: () => commandRuntimeHandlers,
-    composer: () => native.handlers(),
+    handlers: () => ({
+      ...commandRuntimeHandlers,
+      ...capabilityHandlers(mount, { composer: { target: () => native.target() } }),
+    }),
     onCommandResult: (result) => {
       results.push(result);
       settle();

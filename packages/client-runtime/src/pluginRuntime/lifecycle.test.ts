@@ -420,28 +420,20 @@ describe("embedded plugin runtime lifecycle", () => {
       admitted: [{ pluginId: "example/plugin", releaseId: "1" }],
     };
     const edits: Array<(applied: boolean) => void> = [];
+    // The composer capability's answers: applied, or refused.
+    const answerOf = (applied: boolean) =>
+      applied ? { ok: true } : { ok: false, code: "refused" };
     const sent: PluginRuntimeInbound[] = [];
     const host = createPluginRuntimeHost({
       mount: command,
       theme: "light",
       locale: "en",
-      handlers: () => ({}),
+      handlers: () => ({
+        "composer.appendText": () =>
+          new Promise<unknown>((resolve) => edits.push((applied) => resolve(answerOf(applied)))),
+      }),
       send: (message) => sent.push(message),
       onState: () => {},
-      composer: () => ({
-        "composer.appendText": () => new Promise<boolean>((resolve) => edits.push(resolve)),
-        "composer.replaceText": () => true,
-        "composer.requestSubmit": () => true,
-        "composer.requestInteractionMode": () => true,
-        "composer.requestModelSelection": () => true,
-        "composer.requestCompact": () => true,
-        "composer.startTurn": () => true,
-        "composer.select": () => true,
-        "composer.removeAttachment": () => true,
-        "composer.interrupt": () => true,
-        "composer.openModelPicker": () => true,
-        "composer.runContextAction": () => true,
-      }),
     });
     const append = (text: string) =>
       host.receive(

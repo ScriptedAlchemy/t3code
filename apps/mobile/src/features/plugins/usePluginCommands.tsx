@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import {
   composerPartsToShow,
   isPluginRuntimeKind,
@@ -168,10 +169,12 @@ export function usePluginCommands(input: {
         key={running.key}
         environmentId={input.environmentId}
         mount={running.mount}
-        handlers={commandRuntimeHandlers}
+        handlers={{
+          ...commandRuntimeHandlers,
+          ...capabilityHandlers(running.mount, { composer: { target: () => composer().target() } }),
+        }}
         label={running.title}
         fitContent
-        composer={() => composer().handlers()}
         onCommandResult={(result) => {
           setRunning(null);
           if (result === "failed") report(running.title);
@@ -243,15 +246,24 @@ export function usePluginCommands(input: {
     const key = JSON.stringify([input.composer.draftKey, part, admitted]);
     const state = { ...partState, editor: part === "toolbar" ? null : input.composer.editor() };
     if (failedParts.has(key)) return null;
+    const mount = {
+      surface: "composer.surface" as const,
+      part,
+      scope: input.scope,
+      ...state,
+      admitted,
+    };
     return (
       <PluginRuntimeView
         key={key}
         environmentId={input.environmentId}
-        mount={{ surface: "composer.surface", part, scope: input.scope, ...state, admitted }}
-        handlers={commandRuntimeHandlers}
+        mount={mount}
+        handlers={{
+          ...commandRuntimeHandlers,
+          ...capabilityHandlers(mount, { composer: { target: () => native.target() } }),
+        }}
         label={part === "toolbar" ? gt`Plugins` : gt`Message editor`}
         fitContent
-        composer={() => native.handlers()}
         composerState={state}
         onFailed={() => setFailedParts((current) => new Set([...current, key]))}
       />

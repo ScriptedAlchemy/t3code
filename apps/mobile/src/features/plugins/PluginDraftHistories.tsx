@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { featureContributionGeneration } from "@t3tools/client-runtime/pluginRuntime/admission";
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
+import type { ComposerDraftsServices } from "@t3tools/client-runtime/pluginRuntime/composerCapability";
 import {
   createDraftsPageDriver,
   draftHistoryReleases,
-  ownRewindCopy,
-  type RewindCopyRef,
 } from "@t3tools/client-runtime/pluginRuntime/composerDrafts";
 import type {
   DraftsResult,
@@ -25,28 +25,20 @@ import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions";
 
 import type { APP_ROOT } from "./runtimeRoutes";
 
-/** One of the environment's rewind copies, as the app has it now; a page reaches no other. */
-const ownCopy = async (environmentId: string, named: RewindCopyRef) => {
-  await rewindCopies.refresh();
-  return ownRewindCopy(rewindCopies.snapshot().copies, environmentId, named);
-};
-
 /**
- * The page asks whether the outbox still holds a message, and has the app put back or discard one
- * of its environment's rewind copies. The outbox sends, and the app keeps the copies' files.
+ * The app's outbox and rewind copies, for the composer capability: a drafts page asks whether the
+ * outbox still holds a message, and has the app put back or discard one of its environment's
+ * rewind copies. The outbox sends, and the app keeps the copies' files.
  */
-const draftsHandlers = (environmentId: string) => ({
-  "drafts.askDelivery": async ({ id }: { readonly id: string }) => !outboxHolds(environmentId, id),
-  "drafts.rewindPutBack": async (named: RewindCopyRef) => {
-    const copy = await ownCopy(environmentId, named);
-    return copy === undefined ? null : putBackRewindCopy(copy);
+const draftsServices: ComposerDraftsServices = {
+  outboxHolds: (environmentId, id) => outboxHolds(environmentId, id),
+  rewindCopies: async () => {
+    await rewindCopies.refresh();
+    return rewindCopies.snapshot().copies;
   },
-  "drafts.rewindDiscard": async (named: RewindCopyRef) => {
-    const copy = await ownCopy(environmentId, named);
-    if (copy !== undefined) await rewindCopies.remove(copy.commandId);
-    return null;
-  },
-});
+  putBack: putBackRewindCopy,
+  discard: (copy) => rewindCopies.remove(copy.commandId),
+};
 
 /**
  * Each environment's selected composer.drafts plugin, running that environment's draft versions in
@@ -81,7 +73,14 @@ function DraftHistoryRuntime(props: {
 }) {
   const gt = useGT();
   const { environmentId, admitted } = props;
-  const handlers = useMemo(() => draftsHandlers(environmentId), [environmentId]);
+  const mount = useMemo(
+    () => ({ surface: "composer.drafts" as const, environmentId, admitted: [...admitted] }),
+    [environmentId, admitted],
+  );
+  const handlers = useMemo(
+    () => capabilityHandlers(mount, { composer: { drafts: draftsServices } }),
+    [mount],
+  );
   const driver = useRef<ReturnType<typeof createDraftsPageDriver> | null>(null);
   const handOver = async (channel: DraftsChannel | null) => {
     const versions = await whenComposerDraftVersions();
@@ -113,7 +112,7 @@ function DraftHistoryRuntime(props: {
   return (
     <PluginRuntimeView
       environmentId={environmentId}
-      mount={{ surface: "composer.drafts", environmentId, admitted: [...admitted] }}
+      mount={mount}
       handlers={handlers}
       label={gt`Plugins`}
       headless

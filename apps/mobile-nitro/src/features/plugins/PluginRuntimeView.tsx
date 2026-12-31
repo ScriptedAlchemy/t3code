@@ -3,7 +3,6 @@ import type { FilePreviewQuoteRange } from "@t3tools/client-runtime/pluginRuntim
 import {
   createPluginRuntimeHost,
   type PluginRuntimeCommandResult,
-  type PluginRuntimeComposerHandlers,
   type PluginRuntimeHandlers,
   type PluginRuntimeHost,
   type PluginRuntimeHostState,
@@ -74,8 +73,6 @@ export function PluginRuntimeView(props: {
   readonly originalHeight?: number;
   /** A page-drawn settings section's data as the client reads it now; sent again on each change. */
   readonly sectionBody?: SettingsSectionBody;
-  /** A command mount's composer edits. */
-  readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A composer part's native draft as it is now; sent to the page whenever it changes. */
   readonly composerState?: Pick<ComposerSurfaceMount, "composer" | "thread" | "editor">;
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
@@ -184,7 +181,6 @@ export function PluginRuntimeView(props: {
       onCollection: (result) => collect(result),
       onRowSizes: (sizes) => rowSizes(sizes),
       onSize: setHeight,
-      ...(props.composer ? { composer: () => props.composer!() } : {}),
       onCommandResult: (result) => commandResult(result),
       onQuote: (range) => quote(range),
       onIntentResult: (result) => intentResult(result),

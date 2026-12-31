@@ -8,7 +8,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { filePreviewQuoteRange, type FilePreviewQuoteRange } from "./filePreviewQuote.ts";
-import { commandMayCall, takesCommandResult } from "./commandRules.ts";
+import { takesCommandResult } from "./commandRules.ts";
 import { takesContextAnswer } from "./contextRules.ts";
 import { mayCallFeature } from "./featureBridgeRules.ts";
 import { type IntentAnswer, takesIntentAnswer } from "./intentRules.ts";
@@ -21,7 +21,6 @@ import type {
 } from "./protocol.ts";
 import {
   type BrowserViewData,
-  isPluginRuntimeComposerMethod,
   isPluginRuntimeFeatureMethod,
   isPluginRuntimeFeedMethod,
   type PluginRuntimeFeedMethod,
@@ -66,9 +65,10 @@ export { PLUGIN_RUNTIME_READY_DEADLINE_MS };
  * and scope, and answers `unavailable` for a method the client does not handle.
  */
 export type PluginRuntimeHandlers = {
-  readonly [
-    M in Exclude<PluginRuntimeMethod, PluginRuntimeComposerMethod | PluginRuntimeFeedMethod>
-  ]?: (params: PluginRuntimeParams<M>, signal: AbortSignal) => Promise<unknown>;
+  readonly [M in Exclude<PluginRuntimeMethod, PluginRuntimeFeedMethod>]?: (
+    params: PluginRuntimeParams<M>,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
 } & {
   /** `feed` resolves once the page has applied the frame, or at once when the request ended. */
   readonly [M in PluginRuntimeFeedMethod]?: (
@@ -143,8 +143,6 @@ export function createPluginRuntimeHost(input: {
   readonly onSize?: (height: number) => void;
   /** A file preview's quoted lines, checked against the text the host sent. */
   readonly onQuote?: (range: FilePreviewQuoteRange) => void;
-  /** A command mount's composer edits, read per request. Without it composer calls are refused. */
-  readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A command mount's result, reported once. */
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
   /** A composer intent mount's answer, reported once. */
@@ -245,7 +243,7 @@ export function createPluginRuntimeHost(input: {
     if (!(PluginRuntimeMethods[method].surfaces as ReadonlyArray<string>).includes(mount.surface))
       return false;
     // A shared capability's own rule decides its calls; the host repeats none of them.
-    const admitted = capabilityAdmission(mount, method, params);
+    const admitted = capabilityAdmission(mount, method, params, { latest, commandSettled });
     if (admitted !== undefined) return admitted;
     // A page opens only its own plugin's pages; the client still checks the page is active.
     if (method === "page.open") {
@@ -299,13 +297,6 @@ export function createPluginRuntimeHost(input: {
       const { fieldId } = params as PluginRuntimeParams<"settings.reset">;
       return mount.surface === "settings.page" && settingsPageMayWrite(mount, fieldId);
     }
-    if (isPluginRuntimeComposerMethod(method)) {
-      if (input.composer === undefined) return false;
-      // A command answers once; a composer part edits the live draft for as long as it shows.
-      if (latest.surface === "composer.surface") return commandMayCall(latest, method, false);
-      if (mount.surface !== "command") return false;
-      return commandMayCall(mount, method, commandSettled);
-    }
     return true;
   };
 
@@ -320,27 +311,9 @@ export function createPluginRuntimeHost(input: {
     }
     if (!authorize(method, params)) return answer(id, { ok: false, code: "forbidden" });
     if (ledger.open.length >= MAX_IN_FLIGHT) return answer(id, { ok: false, code: "busy" });
-    if (isPluginRuntimeComposerMethod(method)) {
-      // Composer edits apply in the order the page sent them, so they never wait on other work. A
-      // new turn settles later; a page that reloads or leaves first never hears its answer.
-      const key = { page: admitted.page, id };
-      ledger = admitted;
-      const settle = (ok: boolean) => {
-        const settled = settleRequest(ledger, key);
-        ledger = settled.ledger;
-        if (settled.answer) answer(id, ok ? { ok: true } : { ok: false, code: "refused" });
-      };
-      let applied: boolean | Promise<boolean>;
-      try {
-        applied = input.composer!()[method](params as never);
-      } catch {
-        applied = false;
-      }
-      if (typeof applied === "boolean") return settle(applied);
-      applied.then(settle, () => settle(false));
-      return;
-    }
-    const handle = handlers()[method as Exclude<M, PluginRuntimeComposerMethod>] as
+    // A handler starts before the request returns, so composer edits apply in the order the page
+    // sent them. A new turn settles later; a page that reloads or leaves first never hears it.
+    const handle = handlers()[method] as
       | ((
           params: PluginRuntimeParams<M>,
           signal: AbortSignal,

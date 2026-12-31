@@ -12,6 +12,7 @@ import {
   pluginCommandMount,
 } from "./commands.ts";
 import { pluginRuntimeContributions } from "./contributions.ts";
+import { capabilityHandlers } from "./capabilities.ts";
 import { createPluginRuntimeHost, type PluginRuntimeCommandResult } from "./host.ts";
 import {
   type CommandMount,
@@ -89,8 +90,10 @@ function connect(mount: PluginRuntimeMount, native = nativeComposer()) {
     mount,
     theme: "light",
     locale: "en",
-    handlers: () => commandRuntimeHandlers,
-    composer: () => native.composer.handlers(),
+    handlers: () => ({
+      ...commandRuntimeHandlers,
+      ...capabilityHandlers(mount, { composer: { target: () => native.composer.target() } }),
+    }),
     onCommandResult: (result) => results.push(result),
     send: (message: PluginRuntimeInbound) => {
       // Round-trip through the exact script the native view injects.
