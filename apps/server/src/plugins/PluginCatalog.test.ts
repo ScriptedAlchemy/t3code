@@ -12,6 +12,10 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import * as NetService from "@t3tools/shared/Net";
+import * as TestConsole from "effect/testing/TestConsole";
+
+import { runCliWith } from "../binCli.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PluginCatalog from "./PluginCatalog.ts";
@@ -51,7 +55,9 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const setupCatalog = Effect.fnUntraced(function* (host?: { site: string; catalog: string }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const stateDir = yield* fs.makeTempDirectoryScoped();
+  const baseDir = yield* fs.makeTempDirectoryScoped();
+  const stateDir = path.join(baseDir, "userdata");
+  yield* fs.makeDirectory(stateDir);
   const site = host?.site ?? (yield* fs.makeTempDirectoryScoped());
   const registries = new Map<string, unknown>();
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
@@ -90,6 +96,7 @@ const setupCatalog = Effect.fnUntraced(function* (host?: { site: string; catalog
   const online = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
   return {
+    baseDir,
     stateDir,
     site,
     registries,
@@ -161,6 +168,90 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         yield* service.enable(site, pin);
         expect((yield* list()).plugins[0]?.intelligence).toEqual(options(false));
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("says when a change of source clears the code search choice", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir, stateDir, site, publish, publishFiles, activation, list, change } =
+        yield* setup;
+      const release = (releaseId: string) =>
+        writeCompanion(path.join(site, releaseId), { nodeOnly: true, codeQuery: true, releaseId });
+      const v1 = yield* release("v1");
+      const v2 = yield* release("v2");
+      const local = yield* release("v3");
+      const { pluginId } = v1;
+      yield* publishFiles;
+      const offer = Effect.fnUntraced(function* (version: typeof v1) {
+        publish(official, [listing(version, version.releaseId)]);
+        yield* list(true);
+        return yield* change({ action: "install", registryId: "official", pluginId });
+      });
+      const choose = change({
+        action: "setIntelligencePlugin",
+        pluginId,
+        capability: "code",
+        selected: true,
+      });
+      const choice = fs
+        .readFileString(path.join(stateDir, "feature-artifacts", "intelligence.json"))
+        .pipe(Effect.flatMap(decodeJson));
+      const kept = { format: 1, choices: { code: pluginId } };
+      const cleared = { format: 1, choices: {} };
+      const enableLocally = runCliWith(
+        [
+          "plugins",
+          "feature",
+          "enable",
+          path.join(site, "v3"),
+          "--manifest-sha256",
+          local.pin,
+          "--base-dir",
+          baseDir,
+        ],
+        { version: "0.0.0" },
+      ).pipe(
+        Effect.andThen(TestConsole.logLines),
+        Effect.map((lines) => lines.join("\n")),
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            NetService.layer,
+            FetchHttpClient.layer,
+            TestConsole.layer,
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, { T3CODE_PLUGIN_REGISTRY_URL: official }),
+        onCompanionHost,
+      );
+      const notice = `no longer uses ${pluginId} for code search`;
+
+      yield* offer(v1);
+      expect(yield* choose).not.toHaveProperty("notice");
+      expect(yield* offer(v2), "update from its own source").not.toHaveProperty("notice");
+      expect(yield* choice).toEqual(kept);
+
+      const output = yield* enableLocally;
+      expect(yield* choice).toEqual(cleared);
+      expect(output).toContain(notice);
+      expect(output).toContain("Settings → Plugins");
+
+      yield* choose;
+      const rolledBack = yield* change({ action: "rollback", kind: "feature" });
+      expect(yield* choice).toEqual(cleared);
+      expect(rolledBack).toMatchObject({ notice: expect.stringContaining(notice) });
+
+      // The choice goes before the activation, so a change that then fails has cleared it too.
+      yield* choose;
+      const before = yield* activation;
+      yield* fs.makeDirectory(path.join(stateDir, "settings.json"));
+      const failed = yield* enableLocally.pipe(Effect.flip);
+      expect(yield* activation).toBe(before);
+      expect(yield* choice).toEqual(cleared);
+      expect(String(failed)).toContain(notice);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("keeps the catalog usable and backs up only invalid intelligence settings", () =>

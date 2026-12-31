@@ -78,8 +78,18 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
     const ok = await run(
       pluginActionKey(action, plugin),
       mNow(msg("Could not change plugins")),
-      () =>
-        runAtomCommand(appAtomRegistry, serverEnvironment.changePlugins, { environmentId, input }),
+      async () => {
+        const outcome = await runAtomCommand(appAtomRegistry, serverEnvironment.changePlugins, {
+          environmentId,
+          input,
+        });
+        if (outcome._tag === "Success" && outcome.value.notice)
+          void showAlert(
+            mNow(msg("Project intelligence")),
+            [environment, outcome.value.notice].join(" · "),
+          );
+        return outcome;
+      },
     );
     if (ok) done?.();
   };

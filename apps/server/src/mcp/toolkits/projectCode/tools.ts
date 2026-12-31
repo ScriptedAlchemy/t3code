@@ -4,6 +4,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import {
   ProjectCodeQueryInput,
+  ProjectCodeQueryLimit,
   ProjectCodeQueryResult,
   ProjectFileHistoryInput,
   ProjectFileHistoryResult,
@@ -53,6 +54,7 @@ export const ProjectCodeToolkit = Toolkit.make(
         Schema.Struct({
           operation: Schema.Literal("worktrees"),
           offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+          limit: ProjectCodeQueryLimit,
         }),
       ]),
       worktreeId: Schema.optional(

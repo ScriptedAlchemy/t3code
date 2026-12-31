@@ -2,7 +2,10 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, ProjectId, RunId, ThreadId, TurnItemId } from "./baseSchemas.ts";
 
-const limit = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })));
+/** How many rows an operation may return. */
+export const ProjectCodeQueryLimit = Schema.optional(
+  Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })),
+);
 const depth = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 })));
 const pathDepth = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 })));
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
@@ -24,19 +27,19 @@ export const ProjectCodeQuery = Schema.Union([
   Schema.Struct({
     operation: Schema.Literal("search"),
     text: NonEmptyText.check(Schema.isMaxLength(2048)),
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   Schema.Struct({
     operation: Schema.Literal("dead-code"),
     filePath: NonEmptyText.check(Schema.isMaxLength(2048)),
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   // Without a name, lists the declarations in `filePath`.
   Schema.Struct({
     operation: Schema.Literal("symbols"),
     name: Schema.optional(NonEmptyText.check(Schema.isMaxLength(512))),
     filePath: Schema.optional(BoundedPath),
-    limit,
+    limit: ProjectCodeQueryLimit,
   }).check(
     Schema.makeFilter(
       (query) =>
@@ -49,37 +52,37 @@ export const ProjectCodeQuery = Schema.Union([
     operation: Schema.Literal("callers"),
     symbol: ProjectCodeSymbolSelector,
     depth,
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   Schema.Struct({
     operation: Schema.Literal("callees"),
     symbol: ProjectCodeSymbolSelector,
     depth,
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   Schema.Struct({
     operation: Schema.Literal("references"),
     symbol: ProjectCodeSymbolSelector,
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   Schema.Struct({
     operation: Schema.Literal("dependencies"),
     filePath: NonEmptyText.check(Schema.isMaxLength(2048)),
     direction: Schema.Literals(["imports", "imported-by"]),
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   Schema.Struct({
     operation: Schema.Literal("impact"),
     symbol: ProjectCodeSymbolSelector,
     depth,
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   // Callers walked toward test files; a static reachability candidate, not coverage.
   Schema.Struct({
     operation: Schema.Literal("tests"),
     symbol: ProjectCodeSymbolSelector,
     depth,
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   // Declarations in `filePath` overlapping `lineRanges` (all of them when omitted), each with
   // its callers and the tests that reach it. One request so a review costs one index pass.
@@ -91,7 +94,7 @@ export const ProjectCodeQuery = Schema.Union([
         Schema.isMaxLength(200),
       ),
     ),
-    limit,
+    limit: ProjectCodeQueryLimit,
   }),
   // Whether `from` reaches `to` along outgoing call edges, breadth first, within `depth` hops
   // and a fixed visit budget. Not finding a path is bounded, never proof there is none.

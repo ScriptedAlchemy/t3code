@@ -10,6 +10,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { clearedCodeSearch } from "./codeSearchChoice.ts";
+
 const id = Schema.optionalKey(PluginOperationInput.fields.pluginId);
 const Choices = Schema.Struct({ code: id });
 type Choices = typeof Choices.Type;
@@ -95,6 +97,29 @@ export const forget = Effect.fn("IntelligencePlugins.forget")(function* (
   const saved = result.success;
   const kept = Object.entries(saved).filter(([, pluginId]) => !changed.has(pluginId));
   if (kept.length !== Object.keys(saved).length) yield* write(root, Object.fromEntries(kept));
+});
+
+/**
+ * Runs a plugin change and tells the user when it cleared the code search choice. `forget` runs
+ * before the activation, so a change that fails can have cleared it too.
+ */
+export const withClearedNotice = Effect.fn("IntelligencePlugins.withClearedNotice")(function* <
+  A,
+  R,
+>(root: string, change: Effect.Effect<A, ProviderInstallationError, R>) {
+  const saved = read(root).pipe(Effect.map(({ code }) => code));
+  const before = yield* saved.pipe(Effect.orElseSucceed(() => undefined));
+  const result = yield* Effect.result(change);
+  const after = yield* saved.pipe(Effect.orElseSucceed(() => before));
+  const pluginId = clearedCodeSearch(before, after);
+  const notice =
+    pluginId &&
+    `This change cleared your code search choice. After a restart, T3 Code no longer uses ${pluginId} for code search. To choose a plugin again, open it in Settings → Plugins, turn on "Code search in drafts and threads" and restart.`;
+  if (result._tag === "Success") return { value: result.success, ...(notice && { notice }) };
+  const { failure } = result;
+  return yield* notice
+    ? new ProviderInstallationError({ problem: `${failure.problem} ${notice}`, cause: failure })
+    : failure;
 });
 
 export function resolve(environment: NodeJS.ProcessEnv, saved: Choices = {}) {

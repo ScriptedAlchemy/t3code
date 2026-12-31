@@ -185,10 +185,11 @@ const get = Command.make("get", {
           );
         }
         const { registryId } = row;
-        yield* catalog
+        const { notice } = yield* catalog
           .change({ action: "install", registryId, pluginId })
           .pipe(Effect.provideService(ProviderAccountMode, allowAccounts ? "allow" : "refuse"));
         yield* Console.log(`Installed ${pluginId} ${row.available?.releaseId}. ${restart}`);
+        if (notice) yield* Console.log(notice);
       }),
     ),
   ),
@@ -200,9 +201,11 @@ const uninstall = Command.make("uninstall", { pluginId, baseDir: baseDirFlag }).
   ),
   Command.withHandler(({ pluginId, baseDir }) =>
     withCatalog(baseDir, (catalog) =>
-      catalog
-        .change({ action: "uninstall", pluginId })
-        .pipe(Effect.andThen(Console.log(`Removed ${pluginId}. ${restart}`))),
+      Effect.gen(function* () {
+        const { notice } = yield* catalog.change({ action: "uninstall", pluginId });
+        yield* Console.log(`Removed ${pluginId}. ${restart}`);
+        if (notice) yield* Console.log(notice);
+      }),
     ),
   ),
 );

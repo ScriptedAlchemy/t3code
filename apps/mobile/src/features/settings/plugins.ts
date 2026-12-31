@@ -67,9 +67,12 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
     const input = pluginActionInput(action, plugin);
     if (input === null || pending !== null) return;
     const start = () =>
-      void run(pluginActionKey(action, plugin), gt`Could not change plugins`, () =>
-        changePlugins({ environmentId, input }),
-      ).then((ok) => {
+      void run(pluginActionKey(action, plugin), gt`Could not change plugins`, async () => {
+        const result = await changePlugins({ environmentId, input });
+        if (result._tag === "Success" && result.value.notice)
+          Dialog.alert(gt`Project intelligence`, [environment, result.value.notice].join(" · "));
+        return result;
+      }).then((ok) => {
         if (ok) done?.();
       });
     const question = pluginConfirmation(action, catalog, plugin, environment);
