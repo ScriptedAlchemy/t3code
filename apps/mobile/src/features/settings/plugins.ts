@@ -2,18 +2,11 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { displayPluginCatalog } from "@t3tools/client-runtime/pluginCatalog";
 import {
   pendingPluginChangeAtom,
-  type PluginAction,
-  pluginActionInput,
   pluginCommandProblem,
-  pluginConfirmation,
+  pluginController,
 } from "@t3tools/client-runtime/pluginCatalog/actions";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  isAtomCommandOutcomeUnknown,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PluginCatalog, PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import { useGT, useMessages } from "gt-react-native";
 import { useContext } from "react";
 
@@ -26,7 +19,6 @@ const PLUGIN_LIST_INPUT = {};
 
 /** The plugins on one environment and what this connection may do with them. */
 export function usePlugins(environmentId: EnvironmentId, environment: string) {
-  const gt = useGT();
   const m = useMessages();
   const query = useEnvironmentQuery(
     serverEnvironment.pluginCatalog({ environmentId, input: PLUGIN_LIST_INPUT }),
@@ -41,53 +33,39 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
   const registry = useContext(RegistryContext);
   const pendingAtom = pendingPluginChangeAtom(environmentId);
   const pending = useAtomValue(pendingAtom);
-
-  const run = async <A, E>(
-    key: string,
-    failed: string,
-    work: () => Promise<AtomCommandResult<A, E>>,
-  ) => {
-    // A confirmation can be answered after another change began, before this render sees it.
-    if (registry.get(pendingAtom) !== null) return false;
-    registry.set(pendingAtom, key);
-    const result = await work();
-    // Another client may already have changed the plugin that this action targeted.
-    if (result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)) query.refresh();
-    registry.set(pendingAtom, null);
-    const problem = pluginCommandProblem(result, m);
-    if (problem !== null) Dialog.alert(failed, [environment, problem].join(" · "));
-    return problem === null;
-  };
-  const perform = (
-    action: PluginAction,
-    catalog: PluginCatalog,
-    plugin: PluginCatalogEntry,
-    done?: () => void,
-  ) => {
-    const input = pluginActionInput(action, plugin);
-    if (input === null || pending !== null) return;
-    const start = () =>
-      void run(pluginActionKey(action, plugin), gt`Could not change plugins`, async () => {
-        const result = await changePlugins({ environmentId, input });
-        if (result._tag === "Success" && result.value.notice)
-          Dialog.alert(gt`Project intelligence`, [environment, result.value.notice].join(" · "));
-        return result;
-      }).then((ok) => {
-        if (ok) done?.();
-      });
-    const question = pluginConfirmation(action, catalog, plugin, environment);
-    if (question === null) {
-      start();
-      return;
-    }
-    void Dialog.confirm({
-      title: m(question.title),
-      message: question.lines.map((line) => m(line)).join("\n\n"),
-      confirmText: m(question.confirm),
-      destructive: question.destructive,
-      onConfirm: start,
-    });
-  };
+  const controller = pluginController({
+    environment,
+    m,
+    confirm: ({ title, message, confirm, destructive }) =>
+      new Promise<boolean>((resolve) => {
+        void Dialog.confirm({
+          title,
+          message,
+          confirmText: confirm,
+          destructive,
+          onConfirm: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      }),
+    prompt: ({ title, message, placeholder, confirm }) =>
+      new Promise<string | undefined>((resolve) => {
+        void Dialog.prompt({
+          title,
+          message,
+          placeholder,
+          initialValue: "",
+          confirmText: confirm,
+          onConfirm: resolve,
+          onCancel: () => resolve(undefined),
+        });
+      }),
+    alert: (title, message) => Dialog.alert(title, message),
+    change: (input) => changePlugins({ environmentId, input }),
+    refresh: () => refreshPlugins({ environmentId, input: { refresh: true } }),
+    reload: query.refresh,
+    getPending: () => registry.get(pendingAtom),
+    setPending: (key) => registry.set(pendingAtom, key),
+  });
   return {
     catalog:
       query.data &&
@@ -101,16 +79,9 @@ export function usePlugins(environmentId: EnvironmentId, environment: string) {
     retry: query.refresh,
     canChange,
     pending,
-    perform,
-    checkForUpdates: () =>
-      void run("refresh", gt`Could not check for updates`, () =>
-        refreshPlugins({ environmentId, input: { refresh: true } }),
-      ),
+    ...controller,
   };
 }
-
-export const pluginActionKey = (action: PluginAction, plugin: PluginCatalogEntry) =>
-  `${action}:${plugin.registryId ?? ""}:${plugin.pluginId}`;
 
 /** Restarts one environment's server, after asking. */
 export function useServerRestart(environmentId: EnvironmentId, environment: string) {

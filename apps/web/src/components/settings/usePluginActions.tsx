@@ -1,5 +1,5 @@
 import type { PluginCatalogEntry, PluginKind } from "@t3tools/contracts/pluginCatalog";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
@@ -15,6 +15,10 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import type { usePluginCatalog } from "./pluginCatalog";
 import { isOfficialPlugin, pluginSource } from "@t3tools/client-runtime/pluginCatalog";
+import {
+  describeRollbackRelease,
+  pluginRollbackPreview,
+} from "@t3tools/client-runtime/pluginCatalog/actions";
 
 interface Confirmation {
   readonly title: string;
@@ -50,6 +54,7 @@ export function usePluginActions(
   onInstalled?: (plugin: PluginCatalogEntry) => void,
 ) {
   const gt = useGT();
+  const m = useMessages();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [open, setOpen] = useState(false);
   const allowed = confirmation?.providerSetting ? api.canChangeSettings : api.canChange;
@@ -249,20 +254,8 @@ export function usePluginActions(
       });
       return;
     }
-    const { rollback: target, plugins } = result.value;
-    if (!target) return;
-    const current = plugins.filter((plugin) => plugin.kind === kind && plugin.installed);
-    const ids = new Set([...current, ...target.plugins].map(({ pluginId }) => pluginId));
-    const editor = current
-      .flatMap((plugin) => plugin.composerEditors ?? [])
-      .find((item) => item.selected)?.id;
-    const footer = current
-      .flatMap((plugin) => plugin.composerFooters ?? [])
-      .find((item) => item.selected)?.id;
-    const describe = (release?: { releaseId: string; enabled: boolean }) =>
-      release
-        ? [release.releaseId, release.enabled ? gt`Enabled` : gt`Disabled`].join(" · ")
-        : gt`Not installed`;
+    const preview = pluginRollbackPreview(kind, result.value);
+    if (!preview) return;
     ask({
       title: kind === "provider" ? gt`Roll back provider plugins?` : gt`Roll back app plugins?`,
       description: (
@@ -272,38 +265,35 @@ export function usePluginActions(
             update. It can't restore an uninstalled plugin.
           </T>
           <ul className="mt-3 max-h-60 space-y-2 overflow-auto break-all">
-            {Array.from(ids, (id) => {
-              const plugin = current.find((item) => item.pluginId === id);
-              const before = plugin?.installed;
-              const after = target.plugins.find((item) => item.pluginId === id);
-              const sameRelease = before?.releaseId === after?.releaseId;
-              if (
-                sameRelease &&
-                before?.enabled === after?.enabled &&
-                before?.digest === after?.digest
-              )
-                return null;
-              return (
-                <li key={id}>
-                  <div className="font-medium text-foreground">{plugin?.title ?? id}</div>
-                  <div>
-                    {describe(before)} → {describe(after)}
-                  </div>
-                  {sameRelease && before?.digest !== after?.digest ? gt`Files changed` : null}
-                  {plugin && before?.enabled && !after?.enabled ? affected(plugin, null) : null}
-                </li>
-              );
-            })}
-            {editor !== target.selectedEditor ? (
+            {preview.rows.map((row) => (
+              <li key={row.pluginId}>
+                <div className="font-medium text-foreground">{row.title}</div>
+                <div>
+                  {describeRollbackRelease(row.before, m)} → {describeRollbackRelease(row.after, m)}
+                </div>
+                {row.filesChanged ? gt`Files changed` : null}
+                {row.accounts.length > 0 ? (
+                  <>
+                    <T>These accounts will stop working. Their settings are kept.</T>
+                    <ul className="my-2 list-disc ps-5 text-foreground">
+                      {row.accounts.map((name) => (
+                        <li key={name}>{name}</li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+              </li>
+            ))}
+            {preview.editor ? (
               <li>
                 <div className="font-medium text-foreground">{gt`Composer`}</div>
-                {editor ?? gt`Default`} → {target.selectedEditor ?? gt`Default`}
+                {preview.editor.before ?? gt`Default`} → {preview.editor.after ?? gt`Default`}
               </li>
             ) : null}
-            {footer !== target.selectedReplacement ? (
+            {preview.footer ? (
               <li>
                 <div className="font-medium text-foreground">{gt`Composer footer`}</div>
-                {footer ?? gt`Default`} → {target.selectedReplacement ?? gt`Default`}
+                {preview.footer.before ?? gt`Default`} → {preview.footer.after ?? gt`Default`}
               </li>
             ) : null}
           </ul>
@@ -313,7 +303,7 @@ export function usePluginActions(
       focusAfter: "plugins",
       run: () =>
         run(
-          { action: "rollback", kind, revision: target.revision },
+          { action: "rollback", kind, revision: preview.revision },
           { done: gt`Plugins rolled back` },
         ),
     });

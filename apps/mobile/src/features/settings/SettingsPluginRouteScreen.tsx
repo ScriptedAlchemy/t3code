@@ -1,7 +1,9 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
 import {
+  accountRequestDisclosure,
   type PluginAction,
+  pluginActionKey,
   pluginActions,
   pluginCodeSearch,
   pluginNotes,
@@ -29,7 +31,7 @@ import { PluginModelUse } from "./PluginGenerationSettings";
 import { PluginModelRoles } from "./PluginModelRoles";
 import { PluginOptions } from "./PluginOptions";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
-import { pluginActionKey, usePlugins } from "./plugins";
+import { usePlugins } from "./plugins";
 
 /** One plugin on one environment. */
 export function SettingsPluginRouteScreen({
@@ -62,9 +64,9 @@ export function SettingsPluginRouteScreen({
   const code = catalog && plugin ? pluginCodeSearch(catalog, plugin) : null;
   const perform = (action: PluginAction) => {
     if (!catalog || !plugin) return;
-    plugins.perform(action, catalog, plugin, () => {
+    void plugins.perform(action, catalog, plugin).then((done) => {
       // Files installed by hand are listed nowhere once they are gone.
-      if (action === "uninstall" && !plugin.available && navigation.isFocused())
+      if (done && action === "uninstall" && !plugin.available && navigation.isFocused())
         navigation.goBack();
     });
   };
@@ -112,6 +114,15 @@ export function SettingsPluginRouteScreen({
                 />
               );
             })}
+            {plugin.accountRequest ? (
+              <Notice
+                tone="warning"
+                icon="exclamationmark.triangle"
+                message={accountRequestDisclosure(plugin.accountRequest, label)
+                  .map((line) => m(line.text))
+                  .join("\n")}
+              />
+            ) : null}
             {catalog.restartRequired ? (
               <RestartSection
                 environmentId={environmentId}
@@ -130,11 +141,7 @@ export function SettingsPluginRouteScreen({
                   ? {
                       footer: gt`The plugin starts after you restart T3 Code on ${{ environment: label }}.`,
                     }
-                  : plugin.registryId !== undefined || plugin.installed.source?.type === "registry"
-                    ? {
-                        footer: gt`Change a plugin's sources in Settings → Plugins on web or desktop.`,
-                      }
-                    : {})}
+                  : {})}
               >
                 {plugin.installed ? (
                   <SettingsSwitchRow
@@ -156,6 +163,24 @@ export function SettingsPluginRouteScreen({
                     loading={isPending("update")}
                     disabled={pending !== null}
                     onPress={() => perform("update")}
+                  />
+                ) : null}
+                {actions.includes("replaceFiles") ? (
+                  <ListActionRow
+                    icon="exclamationmark.triangle"
+                    label={isPending("replaceFiles") ? gt`Updating…` : gt`Review`}
+                    loading={isPending("replaceFiles")}
+                    disabled={pending !== null}
+                    onPress={() => perform("replaceFiles")}
+                  />
+                ) : null}
+                {actions.includes("allowAccounts") ? (
+                  <ListActionRow
+                    icon="checkmark.circle"
+                    label={gt`Allow accounts`}
+                    loading={isPending("allowAccounts")}
+                    disabled={pending !== null}
+                    onPress={() => perform("allowAccounts")}
                   />
                 ) : null}
                 {actions.includes("install") ? (

@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
 import {
+  accountRequestDisclosure,
   type PluginAction,
+  pluginActionKey,
   pluginActions,
   pluginCodeSearch,
   pluginNotes,
@@ -20,7 +22,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
-import { pluginActionKey, usePlugins } from "./plugins.ts";
+import { usePlugins } from "./plugins.ts";
 import { PluginModelUse } from "./PluginGenerationSettings.tsx";
 import { PluginModelRoles } from "./PluginModelRoles.tsx";
 import { PluginOptions } from "./PluginOptions.tsx";
@@ -47,9 +49,9 @@ export function PluginScreen() {
   const code = catalog && plugin ? pluginCodeSearch(catalog, plugin) : null;
   const perform = (action: PluginAction) => {
     if (!catalog || !plugin) return;
-    void plugins.perform(action, catalog, plugin, () => {
+    void plugins.perform(action, catalog, plugin).then((done) => {
       // Files installed by hand are listed nowhere once they are gone.
-      if (action === "uninstall" && !plugin.available && navigation.isFocused())
+      if (done && action === "uninstall" && !plugin.available && navigation.isFocused())
         navigation.goBack();
     });
   };
@@ -90,11 +92,18 @@ export function PluginScreen() {
             {pluginNotes(catalog, plugin, label).map((note) => {
               const text = m(note.text);
               return (
-                <Note key={text} tone="danger">
+                <Note key={text} tone={note.tone}>
                   {text}
                 </Note>
               );
             })}
+            {plugin.accountRequest ? (
+              <Note key="account-request" tone="warning">
+                {accountRequestDisclosure(plugin.accountRequest, label)
+                  .map((line) => m(line.text))
+                  .join("\n")}
+              </Note>
+            ) : null}
             {catalog.restartRequired ? (
               <RestartSection
                 key="restart"
@@ -140,6 +149,29 @@ export function PluginScreen() {
                     spinner
                     disabled={pending !== null}
                     onPress={() => perform("update")}
+                  />
+                ) : null}
+                {actions.includes("replaceFiles") ? (
+                  <ActionRow
+                    key="replace-files"
+                    icon="exclamationmark.triangle"
+                    title={m(msg("Review"))}
+                    busyTitle={m(msg("Updating…"))}
+                    busy={isPending("replaceFiles")}
+                    spinner
+                    disabled={pending !== null}
+                    onPress={() => perform("replaceFiles")}
+                  />
+                ) : null}
+                {actions.includes("allowAccounts") ? (
+                  <ActionRow
+                    key="allow-accounts"
+                    icon="checkmark.circle"
+                    title={m(msg("Allow accounts"))}
+                    busy={isPending("allowAccounts")}
+                    spinner
+                    disabled={pending !== null}
+                    onPress={() => perform("allowAccounts")}
                   />
                 ) : null}
                 {actions.includes("install") ? (

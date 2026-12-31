@@ -55,12 +55,13 @@ export function SettingsPage(props: {
   );
 }
 
-export function Note(props: { readonly children: string; readonly tone?: "danger" }) {
+export function Note(props: { readonly children: string; readonly tone?: "danger" | "warning" }) {
   const theme = useTheme();
+  const color = { danger: theme.danger, warning: theme.warningForeground };
   return (
     <Text
       fontSize={14}
-      color={props.tone === "danger" ? theme.danger : theme.secondary}
+      color={props.tone ? color[props.tone] : theme.secondary}
       numberOfLines={0}
       layout={{ paddingLeft: 4, paddingRight: 4 }}
     >

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { pluginChanges, pluginSourceFacts } from "@t3tools/client-runtime/pluginCatalog/actions";
 import { pluginWithModelRoles } from "@t3tools/client-runtime/pluginCatalog/modelRoles";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
@@ -28,7 +29,6 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { looksLikeAnotherName } from "@t3tools/shared/displayText";
 import { ensureLocalApi } from "~/localApi";
 
 import { useUiCompositionValue } from "../../federation/uiComposition";
@@ -298,6 +298,7 @@ function PluginSummary({
   const homepage = pluginHomepage(plugin.homepage);
   const busy = api.pending !== null;
   const locked = catalog.overridden[plugin.kind];
+  const changes = pluginChanges(plugin);
   const installing = api.pending === installKey(plugin);
   const from = installed?.source;
   const facts = [
@@ -335,7 +336,7 @@ function PluginSummary({
         </div>
         {api.canChange ? (
           <div className="flex items-center gap-2">
-            {installed ? (
+            {changes.includes("uninstall") ? (
               <>
                 <Button
                   size="sm"
@@ -350,13 +351,13 @@ function PluginSummary({
                   variant="outline"
                   disabled={locked}
                   {...waitWhile(busy, () =>
-                    installed.enabled ? actions.disable(plugin) : actions.enable(plugin),
+                    changes.includes("disable") ? actions.disable(plugin) : actions.enable(plugin),
                   )}
                 >
-                  {installed.enabled ? gt`Disable` : gt`Enable`}
+                  {changes.includes("disable") ? gt`Disable` : gt`Enable`}
                 </Button>
               </>
-            ) : available && available.problem === undefined ? (
+            ) : changes.includes("install") ? (
               <Button
                 size="sm"
                 disabled={locked}
@@ -377,7 +378,11 @@ function PluginSummary({
           environmentLabel={environmentLabel}
           busy={busy}
           disabled={locked}
-          onAllow={api.canChange ? () => actions.allowAccounts(plugin) : undefined}
+          onAllow={
+            api.canChange && changes.includes("allowAccounts")
+              ? () => actions.allowAccounts(plugin)
+              : undefined
+          }
         />
       ) : null}
       {!installed && available?.problem ? (
@@ -412,7 +417,10 @@ function PluginSummary({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={locked || available.problem !== undefined}
+                disabled={
+                  locked ||
+                  !changes.some((change) => change === "update" || change === "replaceFiles")
+                }
                 {...waitWhile(busy, () => actions.update(plugin))}
               >
                 {installing
@@ -460,29 +468,20 @@ type RequestSource = NonNullable<PluginCatalogEntry["accountRequest"]>["previous
 
 /** A registry chooses its own name, so the address comes first and names are only what it says. */
 function SourceFacts({
-  source: { origin, publisher, url },
+  source,
   registry,
 }: {
   readonly source: NonNullable<RequestSource>;
   readonly registry?: string | undefined;
 }) {
-  const gt = useGT();
+  const m = useMessages();
   return (
     <div>
-      {url ? (
-        <p className="font-medium">{url}</p>
-      ) : origin === "local" ? (
-        <p>{gt`Installed from a local copy.`}</p>
-      ) : origin === "unknown" ? (
-        <p>{gt`T3 Code cannot tell where this copy came from.`}</p>
-      ) : null}
-      {publisher ? <p>{gt`Publisher: ${{ publisher }}`}</p> : null}
-      {registry ? <p>{gt`Name of the registry: ${{ registry }}`}</p> : null}
-      {[publisher, registry].some((name) => name && looksLikeAnotherName(name)) ? (
-        <p className="font-medium">
-          {gt`A name here uses letters from another alphabet that look like others. Check the address.`}
+      {pluginSourceFacts(source, registry).map((line) => (
+        <p key={m(line.text)} className={line.strong ? "font-medium" : undefined}>
+          {m(line.text)}
         </p>
-      ) : null}
+      ))}
     </div>
   );
 }
