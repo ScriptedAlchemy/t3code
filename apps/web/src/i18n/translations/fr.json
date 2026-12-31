@@ -718,6 +718,7 @@
   "6fe2a1d2cdd2b639": "Il est peut-être surchargé, en veille ou hors réseau.",
   "c6c80d1c6ec01dc3": "La recherche dans l’historique externe est indisponible sur ce serveur. Votre autorisation est enregistrée.",
   "9e69a6991ad695e0": "Sur ce serveur, mettez à jour T3 Code et le plugin de recherche dans l’historique externe.",
+  "15f3744fd066db33": "Les réglages de l’environnement ne sont pas encore chargés.",
   "b9893cb196bfbe1d": "La notation est indisponible. Dès qu’un plugin de notation démarrera, chaque note nécessitera un appel supplémentaire au modèle. Pour l’éviter, désactivez les évaluations. Vos notes enregistrées sont conservées.",
   "271d872255cf7896": "La notation est indisponible et l’utilisation des modèles par les plugins est suspendue. Si vous levez cette suspension alors qu’un plugin de notation est en cours d’exécution, chaque note nécessitera un appel supplémentaire au modèle. Pour l’éviter, désactivez les évaluations. Vos notes enregistrées sont conservées.",
   "74b24304248f9b46": "Les évaluations sont désactivées. Vous pourrez les réactiver lorsqu’un plugin de notation sera en cours d’exécution.",

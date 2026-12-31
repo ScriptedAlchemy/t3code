@@ -725,6 +725,7 @@
   "6fe2a1d2cdd2b639": "Ele pode estar sobrecarregado, em repouso ou fora da rede.",
   "c6c80d1c6ec01dc3": "A busca no histórico externo não está disponível neste servidor. Sua permissão continua salva.",
   "9e69a6991ad695e0": "Neste servidor, atualize o T3 Code e o plugin que permite buscar no histórico externo.",
+  "15f3744fd066db33": "As configurações do ambiente ainda não foram carregadas.",
   "b9893cb196bfbe1d": "Não é possível calcular pontuações no momento. Quando um plugin de pontuação for iniciado, cada pontuação exigirá uma chamada adicional ao modelo. Para evitar isso, desative as avaliações. Suas pontuações salvas serão mantidas.",
   "271d872255cf7896": "Não é possível calcular pontuações e o uso de modelos por plugins está pausado. Se você retomar o uso de modelos enquanto um plugin de pontuação estiver em execução, cada pontuação exigirá uma chamada adicional ao modelo. Para evitar isso, desative as avaliações. Suas pontuações salvas serão mantidas.",
   "74b24304248f9b46": "As avaliações estão desativadas. Você pode reativá-las quando um plugin de pontuação estiver em execução.",

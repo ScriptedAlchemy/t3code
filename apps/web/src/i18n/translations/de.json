@@ -725,6 +725,7 @@
   "6fe2a1d2cdd2b639": "Er ist möglicherweise überlastet, im Ruhezustand oder nicht im Netzwerk.",
   "c6c80d1c6ec01dc3": "Die Suche im externen Verlauf ist auf diesem Server nicht verfügbar. Deine Berechtigung bleibt gespeichert.",
   "9e69a6991ad695e0": "Aktualisiere auf diesem Server T3 Code und das Plugin für die Suche im externen Verlauf.",
+  "15f3744fd066db33": "Die Einstellungen der Umgebung sind noch nicht geladen.",
   "b9893cb196bfbe1d": "Bewertungen sind derzeit nicht möglich. Sobald ein Bewertungsplugin startet, erfordert jede Bewertung einen zusätzlichen Modellaufruf. Deaktiviere die Bewertungen, um das zu verhindern. Deine gespeicherten Bewertungen bleiben erhalten.",
   "271d872255cf7896": "Bewertungen sind derzeit nicht möglich und die Modellnutzung durch Plugins ist pausiert. Wenn du die Pause aufhebst, während ein Bewertungsplugin läuft, erfordert jede Bewertung einen zusätzlichen Modellaufruf. Deaktiviere die Bewertungen, um das zu verhindern. Deine gespeicherten Bewertungen bleiben erhalten.",
   "74b24304248f9b46": "Bewertungen sind deaktiviert. Du kannst sie wieder aktivieren, sobald ein Bewertungsplugin läuft.",

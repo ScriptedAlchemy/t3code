@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
   MAX_CONTEXT_RESTART_ABOVE_TOKENS,
@@ -5,18 +6,22 @@ import {
 } from "@t3tools/contracts/settings";
 import {
   EXTERNAL_HISTORY_PLUGIN_ID,
+  externalHistoryLock,
   externalHistoryNeedsPlugin,
   externalHistoryPluginNotice,
   externalHistoryUpdateNotice,
+  saveExternalHistory,
 } from "@t3tools/client-runtime/externalHistory";
 import { externalHistoryNeedsUpdate } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -144,6 +149,14 @@ function ExternalHistoryRow() {
   );
 }
 
+/** The environment's settings and this connection's access as they are now, for a save. */
+const readExternalHistoryAccess = (environmentId: EnvironmentId) => ({
+  config: appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+  canWrite:
+    readEnvironmentScope(environmentId, AuthSettingsWriteScope) &&
+    appAtomRegistry.get(serverEnvironment.updateSettings.permissionAtom(environmentId)),
+});
+
 /** The plugin draws the search. The host only keeps the permission that every read needs. */
 function ExternalHistoryPermission({
   environment: { environmentId, label, serverConfig },
@@ -152,17 +165,23 @@ function ExternalHistoryPermission({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const allowed = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope) && allowed;
+  const lock = externalHistoryLock({ config: serverConfig, canWrite });
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async (enabled: boolean) => {
+    if (pending) return;
+    const sending = saveExternalHistory(
+      () => readExternalHistoryAccess(environmentId),
+      enabled,
+      (patch) => update({ environmentId, input: { patch } }),
+    );
+    if (sending === null) return;
     setPending(true);
     setError(null);
-    const result = await update({
-      environmentId,
-      input: { patch: { externalHistory: { enabled } } },
-    });
+    const result = await sending;
     setPending(false);
     if (result._tag === "Failure") setError(String(squashAtomCommandFailure(result)));
   };
@@ -174,7 +193,7 @@ function ExternalHistoryPermission({
         <Switch
           aria-label={allow}
           checked={serverConfig?.settings.externalHistory.enabled === true}
-          disabled={pending || !canWrite}
+          disabled={pending || lock !== null}
           onCheckedChange={(enabled) => void save(enabled)}
         />
       </div>
@@ -190,7 +209,7 @@ function ExternalHistoryPermission({
           </PluginDetailsLink>
         </>
       )}
-      {!canWrite ? <p>{m(msg("This connection cannot change environment settings."))}</p> : null}
+      {lock ? <p>{m(lock)}</p> : null}
       {error ? (
         <p role="alert" className="text-destructive">
           {error}

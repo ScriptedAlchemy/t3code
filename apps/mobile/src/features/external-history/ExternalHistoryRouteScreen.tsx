@@ -1,8 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   EXTERNAL_HISTORY_PLUGIN_ID,
+  externalHistoryLock,
   externalHistoryPluginNotice,
   externalHistoryUpdateNotice,
+  saveExternalHistory,
 } from "@t3tools/client-runtime/externalHistory";
 import { externalHistoryNeedsUpdate } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -15,7 +18,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "../settings/components/SettingsRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -85,23 +89,38 @@ export function ExternalHistoryRouteScreen({
 }
 
 /** Every read needs this permission, which the host keeps. The plugin's own page shows it too. */
+/** The environment's settings and this connection's access as they are now, for a save. */
+const readExternalHistoryAccess = (environmentId: EnvironmentId) => ({
+  config: appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+  canWrite:
+    readEnvironmentScope(environmentId, AuthSettingsWriteScope) &&
+    appAtomRegistry.get(serverEnvironment.updateSettings.permissionAtom(environmentId)),
+});
+
 export function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentId }) {
   const { environmentId } = props;
   const m = useMessages();
-  const enabled =
-    useEnvironments().environments.find((entry) => entry.environmentId === environmentId)
-      ?.serverConfig?.settings.externalHistory.enabled === true;
-  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const config = useEnvironments().environments.find(
+    (entry) => entry.environmentId === environmentId,
+  )?.serverConfig;
+  const enabled = config?.settings.externalHistory.enabled === true;
+  const allowed = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope) && allowed;
+  const lock = externalHistoryLock({ config, canWrite });
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
-  const save = async (enabled: boolean) => {
+  const save = async (next: boolean) => {
+    if (pending) return;
+    const sending = saveExternalHistory(
+      () => readExternalHistoryAccess(environmentId),
+      next,
+      (patch) => update({ environmentId, input: { patch } }),
+    );
+    if (sending === null) return;
     setPending(true);
     setError(undefined);
-    const result = await update({
-      environmentId,
-      input: { patch: { externalHistory: { enabled } } },
-    });
+    const result = await sending;
     setPending(false);
     if (result._tag === "Failure") setError(String(squashAtomCommandFailure(result)));
   };
@@ -109,19 +128,19 @@ export function ExternalHistoryPermission(props: { readonly environmentId: Envir
     <SettingsSection
       problem={error}
       footer={
-        canWrite
+        lock === null
           ? m(
               msg(
                 "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
               ),
             )
-          : m(msg("This connection cannot change environment settings."))
+          : m(lock)
       }
     >
       <SettingsSwitchRow
         label={m(msg("Allow external history search"))}
         value={enabled}
-        disabled={pending || !canWrite}
+        disabled={pending || lock !== null}
         onValueChange={(next) => void save(next)}
       />
     </SettingsSection>

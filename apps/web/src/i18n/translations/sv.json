@@ -719,6 +719,7 @@
   "6fe2a1d2cdd2b639": "Den kan vara överbelastad, i viloläge eller utanför nätverket.",
   "c6c80d1c6ec01dc3": "Det går inte att söka i extern historik på den här servern. Ditt tillstånd finns kvar.",
   "9e69a6991ad695e0": "Uppdatera T3 Code och pluginet för sökning i extern historik på den här servern.",
+  "15f3744fd066db33": "Miljöns inställningar har inte lästs in än.",
   "b9893cb196bfbe1d": "Det går inte att göra bedömningar just nu. När ett bedömningsplugin startar kräver varje bedömning ett extra modellanrop. Stäng av utvärderingar för att undvika det. Dina sparade poäng finns kvar.",
   "271d872255cf7896": "Det går inte att göra bedömningar just nu och insticksprogrammens modellanvändning är pausad. Om du återupptar modellanvändningen medan ett bedömningsplugin körs kräver varje bedömning ett extra modellanrop. Stäng av utvärderingar för att undvika det. Dina sparade poäng finns kvar.",
   "74b24304248f9b46": "Utvärderingar är avstängda. Du kan slå på dem igen när ett bedömningsplugin körs.",

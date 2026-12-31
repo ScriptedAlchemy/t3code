@@ -1033,6 +1033,7 @@
   "6fe2a1d2cdd2b639": "Może być przeciążony, uśpiony lub poza siecią.",
   "c6c80d1c6ec01dc3": "Wyszukiwanie w historii zewnętrznej jest niedostępne na tym serwerze. Twoja zgoda została zapisana.",
   "9e69a6991ad695e0": "Zaktualizuj na tym serwerze T3 Code i wtyczkę do wyszukiwania w historii zewnętrznej.",
+  "15f3744fd066db33": "Ustawienia środowiska nie zostały jeszcze wczytane.",
   "b9893cb196bfbe1d": "Ocenianie jest niedostępne. Gdy uruchomi się wtyczka do oceniania, każda ocena będzie wymagać dodatkowego wywołania modelu. Aby tego uniknąć, wyłącz oceny. Dotychczasowe wyniki pozostaną zapisane.",
   "271d872255cf7896": "Ocenianie jest niedostępne, a korzystanie z modeli przez wtyczki jest wstrzymane. Jeśli wznowisz korzystanie z modeli, gdy działa wtyczka do oceniania, każda ocena będzie wymagać dodatkowego wywołania modelu. Aby tego uniknąć, wyłącz oceny. Dotychczasowe wyniki pozostaną zapisane.",
   "74b24304248f9b46": "Oceny są wyłączone. Możesz je ponownie włączyć, gdy będzie działać wtyczka do oceniania.",

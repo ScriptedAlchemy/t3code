@@ -720,6 +720,7 @@
   "6fe2a1d2cdd2b639": "It may be overloaded, asleep, or off the network.",
   "c6c80d1c6ec01dc3": "External history search is unavailable on this server. Your permission is saved.",
   "9e69a6991ad695e0": "Update T3 Code and the plugin that provides external history search on this server.",
+  "15f3744fd066db33": "The environment's settings haven't loaded yet.",
   "b9893cb196bfbe1d": "Scoring is unavailable. When a scoring plugin starts, each score will use an extra model call. Turn off evaluations to prevent this. Your saved scores are kept.",
   "271d872255cf7896": "Scoring is unavailable and plugin model use is paused. If you resume model use with a scoring plugin running, each score will use an extra model call. Turn off evaluations to prevent this. Your saved scores are kept.",
   "74b24304248f9b46": "Evaluations are off. You can turn them back on when a scoring plugin is running.",
