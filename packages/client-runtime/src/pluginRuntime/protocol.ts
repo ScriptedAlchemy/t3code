@@ -5,8 +5,8 @@ import * as Schema from "effect/Schema";
  * reaches the host only through these messages, and the host authorizes each one against the
  * mounted surface. There is no general RPC passthrough.
  */
-export const PLUGIN_RUNTIME_PATH = "/plugin-runtime.html";
-export const PLUGIN_RUNTIME_MESSAGE_LIMIT = 2 * 1024 * 1024;
+const PLUGIN_RUNTIME_PATH = "/plugin-runtime.html";
+const PLUGIN_RUNTIME_MESSAGE_LIMIT = 2 * 1024 * 1024;
 
 const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
 const Path = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));

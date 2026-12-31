@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { page } from "@rstest/browser";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import stylesheet from "~/index.css?inline";
@@ -134,6 +135,39 @@ describe("PreviewPanelShell resize", () => {
       clientWidthSpy.mockRestore();
       styles.remove();
       localStorage.removeItem(storageKey);
+    }
+  });
+});
+
+describe("PreviewPanelShell compact width", () => {
+  it("keeps its content on screen when the saved width is wider than the window", async () => {
+    const { innerWidth, innerHeight } = window;
+    await page.viewport(320, 740);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+    };
+    const styles = document.createElement("style");
+    styles.textContent = stylesheet;
+    document.head.append(styles);
+    try {
+      await using screen = await render(
+        <div style={{ width: 320, display: "flex", overflow: "hidden" }}>
+          <PreviewPanelShell
+            mode="inline"
+            defaultWidth={400}
+            widthStorageKey="test:preview-panel-compact-width"
+            open
+          >
+            <div role="region" aria-label="Panel content" style={{ height: 10 }} />
+          </PreviewPanelShell>
+        </div>,
+      );
+      const content = within(screen.container).getByRole("region", { name: "Panel content" });
+      const bounds = content.getBoundingClientRect();
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(320);
+    } finally {
+      styles.remove();
     }
   });
 });

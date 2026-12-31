@@ -29,7 +29,7 @@ export type PullRequestReadResult =
   | { readonly ok: false; readonly code: string; readonly message?: string };
 
 /** Whether `bytes` are the Git blob `oid` names, so a whole-file read can be trusted line for line. */
-export function matchesGitBlob(bytes: Uint8Array, oid: string | undefined): boolean {
+function matchesGitBlob(bytes: Uint8Array, oid: string | undefined): boolean {
   if (!oid || !/^[0-9a-f]{7,40}$/.test(oid)) return false;
   const header = new TextEncoder().encode(`blob ${bytes.length}\0`);
   const blob = new Uint8Array(header.length + bytes.length);
@@ -51,39 +51,6 @@ export function pullRequestRevisionFile(input: {
   const revision =
     input.commitOid ?? (matchesGitBlob(bytes, input.newObjectId) ? input.headOid : null);
   return { status: "ok", revision, text: input.text };
-}
-
-/** Read operations a linked review may offer a code view: project or thread scope, never environment. */
-export function pullRequestCodeViewOperations(
-  featurePlugins: ReadonlyArray<{
-    readonly pluginId: string;
-    readonly releaseId: string;
-    readonly hostApiVersion: string;
-    readonly operations: ReadonlyArray<{
-      readonly localId: string;
-      readonly version: string;
-      readonly scope: string;
-      readonly access: string;
-    }>;
-  }>,
-): ReadonlyArray<PluginRuntimeOperation> {
-  return featurePlugins.flatMap(({ pluginId, releaseId, hostApiVersion, operations }) =>
-    operations.flatMap((operation) =>
-      (operation.scope === "project" || operation.scope === "thread") && operation.access === "read"
-        ? [
-            {
-              pluginId,
-              releaseId,
-              hostApiVersion,
-              localId: operation.localId,
-              version: operation.version,
-              scope: operation.scope,
-              access: "read" as const,
-            },
-          ]
-        : [],
-    ),
-  );
 }
 
 export interface PullRequestCodeViewHost {

@@ -72,7 +72,7 @@ export function PluginRuntimeSurface(props: {
   }
 }
 
-export function pullRequestCodeViewProps(
+function pullRequestCodeViewProps(
   bridge: Bridge,
   mount: PullRequestCodeViewMount,
 ): PullRequestCodeViewProps {
