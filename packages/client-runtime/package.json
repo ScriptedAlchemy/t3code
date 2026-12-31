@@ -356,6 +356,7 @@
     "./pluginRuntime/settingsPage": "./src/pluginRuntime/settingsPage.ts",
     "./pluginRuntime/navigationPage": "./src/pluginRuntime/navigationPage.ts",
     "./pluginRuntime/sidebarCollection": "./src/pluginRuntime/sidebarCollection.ts",
+    "./pluginRuntime/viewPlacements": "./src/pluginRuntime/viewPlacements.ts",
     "./externalHistory": "./src/externalHistory/index.ts",
     "./projectCode": "./src/projectCode/index.ts",
     "./provider-plugins": "./src/providerPlugins.ts",

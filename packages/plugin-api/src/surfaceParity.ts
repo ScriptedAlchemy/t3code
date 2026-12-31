@@ -117,8 +117,10 @@ const embedded: HostRow = { ...web, mobile: "web-runtime", "mobile-nitro": "web-
 /** Host views both mobile clients draw natively, with the plugin views around them in the runtime. */
 const EMBEDDED_VIEWS: ReadonlySet<string> = new Set([
   ...VIEW_KINDS.map((kind) => `${kind}:thread.linked-items`),
-  // Each mobile client opens a file's actions, one contribution at a time, over the file it read.
+  // Each mobile client opens a file's actions and preview contributions, one at a time, over the
+  // file it read.
   "view.contribution:file.preview.actions",
+  "view.contribution:file.preview",
 ]);
 
 /**

@@ -1,5 +1,6 @@
 import type { CodeIndexRoute } from "@t3tools/client-runtime/projectCode";
 import type { PluginScreenRoute } from "@t3tools/client-runtime/pluginCatalog/screens";
+import type { FileViewSurface } from "@t3tools/client-runtime/pluginRuntime/viewPlacements";
 import type { PluginSearchScope } from "@t3tools/client-runtime/pluginRuntime/search";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
@@ -230,6 +231,8 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** A plugin's actions for a saved workspace file, such as TraceDecay's callers and tests. */
   FilePreviewActions: DetailRoutes["ThreadFile"] & {
+    /** The file surface the contribution belongs to: the preview or its actions. */
+    readonly view: FileViewSurface;
     readonly contributionId: string;
     readonly pluginId: string;
     readonly releaseId: string;

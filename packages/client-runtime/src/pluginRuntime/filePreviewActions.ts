@@ -20,6 +20,7 @@ import {
   type FilePreviewActionsMount,
   type FilePreviewActionsViewData,
 } from "./protocol.ts";
+import type { FileViewSurface } from "./viewPlacements.ts";
 
 type Config = Pick<ServerConfig, "environment" | "featurePlugins"> | null | undefined;
 type Scope = FilePreviewActionsMount["scope"];
@@ -136,6 +137,7 @@ function filePreviewActionsFeature(
 }
 
 function filePreviewActionsMount(input: {
+  readonly view: FileViewSurface;
   readonly scope: Scope;
   readonly selection: Selection;
   readonly data: FilePreviewActionsViewData;
@@ -143,7 +145,7 @@ function filePreviewActionsMount(input: {
 }): FilePreviewActionsMount {
   return {
     surface: "view",
-    view: "file.preview.actions",
+    view: input.view,
     scope: input.scope,
     data: input.data,
     selection: input.selection,
@@ -189,6 +191,8 @@ export type FilePreviewActionsScreenState =
  * large for one mount is reported, never mounted shortened.
  */
 export function filePreviewActionsScreen(input: {
+  /** The file surface the listed contribution belongs to. */
+  readonly view: FileViewSurface;
   readonly config: Config;
   readonly scope: Scope | null;
   readonly contribution: Pick<PluginRuntimeContribution, "id" | "pluginId" | "releaseId">;
@@ -207,8 +211,14 @@ export function filePreviewActionsScreen(input: {
   const feature = filePreviewActionsFeature(config, scope, selection.pluginId, input.session);
   return {
     status: "mounted",
-    mount: filePreviewActionsMount({ scope, selection, data: file.data, feature }),
-    // A changed file or release is a new page.
-    key: JSON.stringify([selection, file.key]),
+    mount: filePreviewActionsMount({
+      view: input.view,
+      scope,
+      selection,
+      data: file.data,
+      feature,
+    }),
+    // A changed file, release or view is a new page.
+    key: JSON.stringify([input.view, selection, file.key]),
   };
 }

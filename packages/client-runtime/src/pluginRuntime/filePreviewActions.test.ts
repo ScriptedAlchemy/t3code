@@ -49,6 +49,7 @@ const file = (overrides: Partial<FilePreviewActionsFile> = {}): FilePreviewActio
 });
 const screen = (overrides: Partial<Parameters<typeof filePreviewActionsScreen>[0]> = {}) =>
   filePreviewActionsScreen({
+    view: "file.preview.actions",
     config,
     scope,
     contribution,
@@ -135,6 +136,16 @@ describe("file preview actions", () => {
         }),
       ).key,
     );
+  });
+
+  it("opens a file preview contribution over the same read, as its own page", () => {
+    const actions = mounted(screen());
+    const preview = mounted(screen({ view: "file.preview" }));
+    expect(actions.mount.view).toBe("file.preview.actions");
+    expect(preview.mount.view).toBe("file.preview");
+    // The same admission, scope and file reach either view; only the view and its page differ.
+    expect({ ...preview.mount, view: "file.preview.actions" }).toEqual(actions.mount);
+    expect(preview.key).not.toEqual(actions.key);
   });
 
   it("never opens a contribution under another release or a release that stopped", () => {

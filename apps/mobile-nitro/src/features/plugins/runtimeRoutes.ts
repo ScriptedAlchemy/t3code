@@ -14,6 +14,8 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "view.replacement:thread.linked-items": "ThreadPullRequests",
   // A file's actions open one contribution at a time over the file it read.
   "view.contribution:file.preview.actions": "FilePreviewActions",
+  // File preview contributions open the same way, over the same read.
+  "view.contribution:file.preview": "FilePreviewActions",
   "settings.page": "PluginSettingsPage",
   "navigation.page": "PluginPage",
   // Commands run headless from the thread composer's plugin menu, against its draft.

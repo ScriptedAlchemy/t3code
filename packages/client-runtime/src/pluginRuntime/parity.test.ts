@@ -16,6 +16,7 @@ import {
   PluginRuntimeMount,
   type PluginRuntimeHostedKind,
 } from "./protocol.ts";
+import { MOBILE_VIEW_HOSTED_KINDS, MOBILE_VIEW_PLACEMENTS } from "./viewPlacements.ts";
 
 const prLens = {
   format: 1,
@@ -63,12 +64,14 @@ const traceDecay = {
 };
 
 /** What each mount the runtime page accepts places: its surface, or a host view by name. */
-const MOUNT_PLACEMENTS = PluginRuntimeMount.members.map((member) => {
+const MOUNT_PLACEMENTS = PluginRuntimeMount.members.flatMap((member) => {
   const { surface, view } = member.fields as {
     readonly surface: { readonly literal: string };
-    readonly view?: { readonly literal: string };
+    readonly view?: { readonly literal?: string; readonly literals?: ReadonlyArray<string> };
   };
-  return view ? `view:${view.literal}` : surface.literal;
+  if (!view) return [surface.literal];
+  // One mount may place several host views, such as a file's actions and its preview.
+  return (view.literals ?? [view.literal ?? ""]).map((name) => `view:${name}`);
 });
 const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");
@@ -96,6 +99,7 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
     kind: "view.contribution",
     surface: "file.preview.actions",
   }),
+  "view.contribution:file.preview": probe({ kind: "view.contribution", surface: "file.preview" }),
   "settings.page": probe({ kind: "settings.page", title: "Probe" }),
   "navigation.page": probe({ kind: "navigation.page", title: "Probe" }),
   command: probe({ kind: "command", title: "Probe", scope: "thread" }),
@@ -266,6 +270,35 @@ describe("plugin runtime parity", () => {
         order: 0,
       },
     ]);
+  });
+
+  it("hosts on mobile exactly the view kinds the placement table lists", () => {
+    expect(
+      PLUGIN_RUNTIME_HOSTED_KINDS.filter((kind) => kind.startsWith("view.")).toSorted(),
+    ).toEqual([...MOBILE_VIEW_HOSTED_KINDS].toSorted());
+    const viewKinds = PLUGIN_SURFACE_KINDS.filter((kind) => kind.startsWith("view."));
+    for (const kind of viewKinds) {
+      const [viewKind, surface] = kind.split(":") as [string, keyof typeof MOBILE_VIEW_PLACEMENTS];
+      const placed = (MOBILE_VIEW_PLACEMENTS[surface] as ReadonlyArray<string>).includes(viewKind);
+      expect({ kind, hosted: PLUGIN_SURFACE_HOSTS[kind].mobile === "web-runtime" }).toEqual({
+        kind,
+        hosted: placed,
+      });
+    }
+    // A file lists contributions it can open, and never a view that wraps the native file view.
+    const listedOnFile = (
+      view: string,
+      viewKind: "view.contribution" | "view.decorator" | "view.replacement",
+    ) =>
+      isPluginRuntimeKind(
+        { surface: "view", view, viewKind },
+        "view.contribution:file.preview.actions",
+        "view.contribution:file.preview",
+      );
+    expect(listedOnFile("file.preview", "view.contribution")).toBe(true);
+    expect(listedOnFile("file.preview.actions", "view.contribution")).toBe(true);
+    expect(listedOnFile("file.preview", "view.decorator")).toBe(false);
+    expect(listedOnFile("file.preview", "view.replacement")).toBe(false);
   });
 
   it("reports TraceDecay's surfaces that a mobile client cannot host yet", () => {

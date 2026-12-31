@@ -4,6 +4,7 @@ import {
   filePreviewActionsHandlers,
   filePreviewActionsScreen,
 } from "@t3tools/client-runtime/pluginRuntime/filePreviewActions";
+import type { FileViewSurface } from "@t3tools/client-runtime/pluginRuntime/viewPlacements";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react-native";
@@ -27,6 +28,7 @@ type Params = {
   readonly cwd: string;
   readonly path: string;
   readonly line?: string;
+  readonly view: FileViewSurface;
   readonly contributionId: string;
   readonly pluginId: string;
   readonly releaseId: string;
@@ -60,6 +62,7 @@ export function FilePreviewActionsRouteScreen({ route }: StaticScreenProps<Param
   useEffect(() => reread(), []);
   const read = filePreviewActionsRead(fileQuery, requested);
   const state = filePreviewActionsScreen({
+    view: params.view,
     config,
     scope: {
       environmentId: params.environmentId,

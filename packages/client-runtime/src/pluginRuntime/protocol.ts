@@ -1,6 +1,7 @@
 import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts/preview";
 import { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import { ExtensionSettingValue } from "@t3tools/contracts/settings";
+import type { PluginSurfaceKind } from "@t3tools/plugin-api/surface-parity";
 import * as Schema from "effect/Schema";
 
 import { FeatureBridgeContext, FeatureInvokeParams } from "./featureBridge.ts";
@@ -164,12 +165,13 @@ export const FilePreviewActionsViewData = Schema.Struct({
 export type FilePreviewActionsViewData = typeof FilePreviewActionsViewData.Type;
 
 /**
- * One plugin's actions under a saved workspace file. Unlike a host view's strip, the user chose one
- * contribution, so the page renders only that one, from exactly the release it was listed from.
+ * One plugin's view of a saved workspace file: its actions, or a contribution to the file preview.
+ * Unlike a host view's strip, the user chose one contribution, so the page renders only that one,
+ * from exactly the release it was listed from.
  */
 export const FilePreviewActionsMount = Schema.Struct({
   surface: Schema.Literal("view"),
-  view: Schema.Literal("file.preview.actions"),
+  view: Schema.Literals(["file.preview", "file.preview.actions"]),
   scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
   data: FilePreviewActionsViewData,
   selection: Schema.Struct({ contributionId: Id, pluginId: Id, releaseId: Id }),
@@ -393,13 +395,14 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "settings.page",
   "navigation.page",
   "view.contribution:file.preview.actions",
+  "view.contribution:file.preview",
   "command",
   "sidebar.collection",
   "search.source",
   "browser.toolbar",
   "browser.menu",
   "browser.panel",
-] as const;
+] as const satisfies ReadonlyArray<PluginSurfaceKind>;
 export type PluginRuntimeHostedKind = (typeof PLUGIN_RUNTIME_HOSTED_KINDS)[number];
 
 const Arrangement = Schema.Struct({

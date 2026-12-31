@@ -126,7 +126,7 @@ export function PluginRuntimeSurface(props: {
     case "command":
       return <CommandRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "view": {
-      if (mount.view === "file.preview.actions") {
+      if (mount.view !== "thread.linked-items") {
         const { selection } = mount;
         // The page renders exactly the contribution the user chose, from the release it was
         // listed from. A reloaded or replaced release reports itself unavailable instead.
@@ -136,7 +136,7 @@ export function PluginRuntimeSurface(props: {
             entry.pluginId === selection.pluginId &&
             entry.releaseId === selection.releaseId &&
             entry.kind === "view.contribution" &&
-            entry.surface === "file.preview.actions",
+            entry.surface === mount.view,
         );
         if (!view) return <Unavailable bridge={props.bridge} />;
         return (
@@ -311,7 +311,10 @@ function BrowserRuntime(props: {
   );
 }
 
-/** One plugin's actions for a saved file, over the text the host read. A changed file remounts. */
+/**
+ * One plugin's view of a saved file, over the text the host read: its actions, or its
+ * contribution to the file preview. A changed file remounts.
+ */
 function FilePreviewActions(props: {
   readonly bridge: Bridge;
   readonly mount: FilePreviewActionsMount;
@@ -322,14 +325,16 @@ function FilePreviewActions(props: {
   const [client] = useState(() =>
     mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
   );
+  // The preview's views receive the web preview's data, without the actions' workspace revision.
+  const { workspaceRevision: _, ...previewData } = mount.data;
   return (
     <div className="p-3">
       <FeatureClientProvider client={client}>
         <UiViewSurface
           registry={props.registry}
-          surface="file.preview.actions"
+          surface={mount.view}
           scope={mount.scope}
-          data={mount.data}
+          data={mount.view === "file.preview" ? previewData : mount.data}
           locale={props.locale}
           contributionsOnly
           allowView={(view) =>

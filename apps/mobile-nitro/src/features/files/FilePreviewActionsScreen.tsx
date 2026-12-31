@@ -53,6 +53,7 @@ export function FilePreviewActionsScreen() {
     setRequested(fileAtom);
   }, [fileAtom]);
   const state = filePreviewActionsScreen({
+    view: params.view,
     config,
     scope:
       projectId === null

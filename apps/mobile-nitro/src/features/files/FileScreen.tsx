@@ -1,3 +1,4 @@
+import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -5,7 +6,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
-import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import {
   fileBasename,
   isAbsolutePath,
@@ -318,7 +318,12 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   });
   const config = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
   const fileActions = usePluginRuntimeContributions(threadRef.environmentId, "view").filter(
-    (view) => isPluginRuntimeKind(view, "view.contribution:file.preview.actions"),
+    (view) =>
+      isPluginRuntimeKind(
+        view,
+        "view.contribution:file.preview.actions",
+        "view.contribution:file.preview",
+      ),
   );
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(
@@ -494,6 +499,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
                 threadId: threadRef.threadId,
                 path,
                 ...(props.line === undefined ? {} : { line: props.line }),
+                view: action.view === "file.preview" ? "file.preview" : "file.preview.actions",
                 contributionId: action.id,
                 pluginId: action.pluginId,
                 releaseId: action.releaseId,

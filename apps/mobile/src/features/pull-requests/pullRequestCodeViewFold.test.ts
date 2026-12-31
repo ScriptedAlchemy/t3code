@@ -1,5 +1,8 @@
 import { describe, expect, it } from "@rstest/core";
-import { pluginRuntimeContributions } from "@t3tools/client-runtime/pluginRuntime/contributions";
+import {
+  pluginRuntimeContributions,
+  pluginRuntimeKind,
+} from "@t3tools/client-runtime/pluginRuntime/contributions";
 import { pullRequestListKey } from "@t3tools/client-runtime/pull-request-list";
 import { PLUGIN_SURFACE_HOSTS } from "@t3tools/plugin-api/surface-parity";
 
@@ -108,10 +111,11 @@ describe("PR code view review layouts on an iPhone Fold", () => {
     expect(views.map(({ id }) => id)).toEqual(["t3/heat/map", "t3/pr-lens/diagrams"]);
 
     for (const view of views) {
+      expect(pluginRuntimeKind(view)).toBe("pull-request.code-view");
       // What PullRequestCodeViewEntries navigates to for each layout.
       const route = {
         key: `code-view-${view.id}`,
-        name: PLUGIN_RUNTIME_ROUTES[view.surface],
+        name: PLUGIN_RUNTIME_ROUTES["pull-request.code-view"],
         params: { ...pr, contributionId: view.id, title: view.title },
       };
       expect(route.name).toBe("PullRequestCodeView");
