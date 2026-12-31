@@ -1,5 +1,4 @@
 {
-  "1f02c6099b718001": "Search the project's current checkout.",
   "3a467d9d088f83f8": "The Android device list may be incomplete. Check the device host and try again.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
@@ -12141,7 +12140,7 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "Code analysis failed for this workspace.",
   "496fc9e4772e4714": "Code search is not available on this server.",
-  "3e1749a1f67076a5": ["Code search with ", ["plugin"], " took too long. Try a narrower search."],
+  "06691c779ed7404c": ["Code search with ", ["plugin"], " took too long. The computer may be busy. Try again."],
   "5b0c76b51989d46e": ["Code search with ", ["plugin"], " found too much to return at once. Try a narrower search."],
   "62521f9693700a45": ["The selected code search plugin ", ["plugin"], " is not installed on this server. Check Settings → Plugins."],
   "4f47cda9f9c17f0b": "No code search plugin is selected. Choose one in Settings → Plugins, then restart the server.",
@@ -12155,6 +12154,7 @@
   "d5c8832b2b4728fd": ["Callers and callees · ", ["path"]],
   "d069c54d2534822a": "No matching messages.",
   "3a9260ed092e824b": "No matching symbols.",
+  "f3ec9a6467fbea39": "Still reading this checkout. More matches may appear.",
   "f2671be8d9f10117": "No calls found in the indexed code.",
   "f194d2534edd7af7": "Find a symbol or enter a file path to explore callers and callees.",
   "6d2537bcb225589c": "Conversations",

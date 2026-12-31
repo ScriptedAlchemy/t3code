@@ -243,7 +243,6 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
           canReadFiles,
           lifetime,
           false,
-          undefined,
           source.pluginId,
         );
       const projectClient = clientFor(projectScope);

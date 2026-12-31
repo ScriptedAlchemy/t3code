@@ -15,6 +15,7 @@ import { render } from "../../test/render";
 
 const state = rs.hoisted(() => ({
   queries: [] as Array<{ kind: string; input: unknown }>,
+  reading: false,
 }));
 
 rs.mock(import("../state/server"), () => {
@@ -125,6 +126,15 @@ const codeResult: ProjectCodeQueryResult = {
     limitations: [],
   },
 };
+const readingIndex: ProjectCodeQueryResult["index"] = {
+  state: "indexing",
+  indexedCommit: null,
+  headCommit: null,
+  generation: 1,
+  indexedAt: null,
+  changedFiles: 0,
+  changedPaths: [],
+};
 rs.mock(
   import("../state/projectCode"),
   () =>
@@ -133,7 +143,11 @@ rs.mock(
         query: Object.assign(
           (target: { input: unknown }) => {
             state.queries.push({ kind: "symbols", input: target.input });
-            return Atom.make(AsyncResult.success(codeResult));
+            return Atom.make(
+              state.reading
+                ? AsyncResult.success({ ...codeResult, index: readingIndex }, { waiting: true })
+                : AsyncResult.success(codeResult),
+            );
           },
           { permissionAtom: () => Atom.make(true) },
         ),
@@ -189,6 +203,7 @@ function ThreadFindView(props: { readonly threadId: ThreadId }) {
 
 function setup() {
   state.queries.length = 0;
+  state.reading = false;
   useRightPanelStore.setState({ byThreadKey: {} });
   return { registry: AtomRegistry.make(), setOpen: rs.fn() };
 }
@@ -239,4 +254,23 @@ it("opens symbols and conversations", async () => {
     query: "refresh",
     start: { entryId: "message-b", occurrence: 0 },
   });
+});
+
+it("opens a symbol while the rest of the checkout is still being read", async () => {
+  const { registry, setOpen } = setup();
+  state.reading = true;
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <OpenProjectSearchPalette target={target} setOpen={setOpen} />
+    </RegistryContext.Provider>,
+    { router: "/env/thread-a" },
+  );
+
+  await screen.getByRole("combobox").fill("refresh token");
+
+  await expect
+    .element(screen.getByText("Still reading this checkout. More matches may appear."))
+    .toBeVisible();
+  await screen.getByText("function · src/auth.ts:42").click();
+  expect(setOpen).toHaveBeenCalledWith(false);
 });

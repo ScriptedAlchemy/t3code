@@ -4,7 +4,6 @@ import type {
   PluginProjectCollectionWatchFrame,
   PluginSubscriptionError,
 } from "@t3tools/contracts/plugins";
-import type { ProjectCodeSymbol } from "@t3tools/contracts/projectCode";
 import type {
   ThreadPolicyOperationError,
   ThreadPolicyRebindResult,
@@ -164,18 +163,7 @@ export type FeatureCommandResult<Output, Error> =
       readonly pluginError?: Error;
     };
 
-export interface ProjectSymbolSearchResult {
-  readonly symbols: ReadonlyArray<Pick<ProjectCodeSymbol, "name" | "kind" | "path" | "startLine">>;
-  readonly indexNotice?: string;
-}
-
-export interface ProjectSymbolSearch {
-  readonly checkoutDescription: string;
-  readonly search: (text: string, signal: AbortSignal) => Promise<ProjectSymbolSearchResult | null>;
-}
-
 export interface FeatureClient {
-  readonly projectSymbolSearch?: ProjectSymbolSearch;
   /**
    * Calls a web service the named plugin declared for the mounted scope. `localId` is the alias
    * the plugin declared for the dependency, and only a web provider can satisfy it. Present only

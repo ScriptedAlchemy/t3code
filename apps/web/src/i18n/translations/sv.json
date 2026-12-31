@@ -1,5 +1,4 @@
 {
-  "1f02c6099b718001": "Sök i projektets aktuella utcheckning.",
   "3a467d9d088f83f8": "Listan över Android-enheter kan vara ofullständig. Kontrollera enhetsvärden och försök igen.",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "86e2b95d33827ca8": "Röstinställningar",
@@ -12423,7 +12422,7 @@
   "f1eddd198cc249a6": "En symbols sökväg ligger utanför den här utcheckningen.",
   "d2889ff87c60c046": "Kodanalysen för den här arbetsytan misslyckades.",
   "496fc9e4772e4714": "Kodsökning är inte tillgänglig på den här servern.",
-  "3e1749a1f67076a5": ["Kodsökningen med ", ["plugin"], " tog för lång tid. Prova en snävare sökning."],
+  "06691c779ed7404c": ["Kodsökningen med ", ["plugin"], " tog för lång tid. Datorn kan vara upptagen. Försök igen."],
   "5b0c76b51989d46e": ["Kodsökningen med ", ["plugin"], " hittade för mycket för ett enda svar. Prova en snävare sökning."],
   "62521f9693700a45": ["Det valda pluginet för kodsökning, ", ["plugin"], ", är inte installerat på den här servern. Kontrollera Inställningar → Plugins."],
   "4f47cda9f9c17f0b": "Inget plugin har valts för kodsökning. Välj ett i Inställningar → Plugins och starta sedan om servern.",
@@ -12437,6 +12436,7 @@
   "d5c8832b2b4728fd": ["Anropare och anropade funktioner · ", ["path"]],
   "d069c54d2534822a": "Inga matchande meddelanden.",
   "3a9260ed092e824b": "Inga matchande symboler.",
+  "f3ec9a6467fbea39": "Den här utcheckningen läses fortfarande. Fler träffar kan dyka upp.",
   "f2671be8d9f10117": "Inga anrop hittades i den indexerade koden.",
   "f194d2534edd7af7": "Sök efter en symbol eller ange en filsökväg för att se vilka funktioner som anropar den och vilka den anropar.",
   "6d2537bcb225589c": "Konversationer",

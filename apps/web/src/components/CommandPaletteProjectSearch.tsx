@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { codeIndexLabels } from "@t3tools/client-runtime/projectCode";
 import type { ProjectCodeError } from "@t3tools/contracts/projectCode";
 import { useNavigate } from "@tanstack/react-router";
 import { BracesIcon, MessageSquareIcon, NetworkIcon } from "lucide-react";
@@ -49,7 +50,12 @@ type GroupState =
   | { readonly status: "unavailable"; readonly message: string }
   | { readonly status: "pending" }
   | { readonly status: "error"; readonly message: string }
-  | { readonly status: "ready"; readonly items: ReadonlyArray<CommandPaletteActionItem> };
+  | {
+      readonly status: "ready";
+      readonly items: ReadonlyArray<CommandPaletteActionItem>;
+      /** Why matches can still be missing. */
+      readonly note?: string;
+    };
 
 function useProjectSearchTarget(): ProjectSearchTarget | null {
   const { activeDraftThread, activeThread } = useHandleNewThread();
@@ -218,7 +224,9 @@ function useSymbolGroups(target: ProjectSearchTarget, query: string | null): Sym
       message: projectCodeErrorMessage(search.failure, m) ?? search.error,
     });
   }
-  if (!search.data || search.isPending) return only({ status: "pending" });
+  // The text is part of the query's key, so an answer that is still filling in belongs to it.
+  const reading = search.data?.index?.state === "indexing";
+  if (!search.data || (search.isPending && !reading)) return only({ status: "pending" });
   if (search.data.coverage.state === "unavailable") {
     return only({
       status: "unavailable",
@@ -230,6 +238,7 @@ function useSymbolGroups(target: ProjectSearchTarget, query: string | null): Sym
   return {
     symbols: {
       status: "ready",
+      ...(reading ? { note: m(codeIndexLabels.reading) } : {}),
       items: matches.slice(0, GROUP_LIMIT).map(({ symbol }) => ({
         kind: "action" as const,
         value: `symbol:${symbol.id}`,
@@ -290,20 +299,20 @@ function toGroup(
   state: GroupState,
   resolve: MessageResolver,
 ): CommandPaletteGroup {
-  if (state.status === "ready" && state.items.length > 0) {
-    return { value, label, items: state.items };
-  }
-  // Status rows are disabled so keyboard navigation only lands on real results.
+  const items = state.status === "ready" ? state.items : [];
   const message =
     state.status === "ready"
-      ? resolve(EMPTY_MESSAGE[value])
+      ? (state.note ?? (items.length > 0 ? null : resolve(EMPTY_MESSAGE[value])))
       : state.status === "pending"
         ? resolve(msg("Searching…"))
         : state.message;
+  if (message === null) return { value, label, items };
   return {
     value,
     label,
     items: [
+      ...items,
+      // Status rows are disabled so keyboard navigation only lands on real results.
       {
         kind: "action",
         value: `${value}:status`,

@@ -55,6 +55,7 @@ export default function CodeIndexBrowser({
   const { data, badge, refresh, pending } = index;
   const summary = data && codeIndexSummary(data, m);
   const results = !search.error && search.data ? codeIndexResults(search.data, m) : null;
+  const searching = search.isPending && search.data?.index?.state !== "indexing";
   return (
     <div data-code-index-overview className="flex flex-col gap-4">
       <form
@@ -102,8 +103,8 @@ export default function CodeIndexBrowser({
       </form>
       {submitted && (
         <div className="max-h-72 overflow-auto">
-          <QueryState pending={search.isPending} error={search.error} onRetry={search.refresh} />
-          {!search.isPending && results?.note && <EmptyNote>{results.note}</EmptyNote>}
+          <QueryState pending={searching} error={search.error} onRetry={search.refresh} />
+          {!searching && results?.note && <EmptyNote>{results.note}</EmptyNote>}
           {results?.symbols.map((symbol) => (
             <button
               key={symbol.id}

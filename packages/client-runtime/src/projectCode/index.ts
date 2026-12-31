@@ -13,6 +13,7 @@ import type {
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -51,7 +52,7 @@ const requireProjectCode = Effect.fn("ProjectCode.requireCapability")(function* 
 const pluginFailureMessage = (plugin: string, failure: ProjectCodePluginFailure): Marked => {
   switch (failure) {
     case "timed-out":
-      return msg`Code search with ${{ plugin }} took too long. Try a narrower search.`;
+      return msg`Code search with ${{ plugin }} took too long. The computer may be busy. Try again.`;
     case "too-large":
       return msg`Code search with ${{ plugin }} found too much to return at once. Try a narrower search.`;
     case "not-installed":
@@ -72,7 +73,7 @@ const pluginFailureMessage = (plugin: string, failure: ProjectCodePluginFailure)
 };
 
 /** Wire failures are tagged data, which every view shows as a generic error. */
-export function projectCodeFailure<E>(error: E | ProjectCodeError) {
+function projectCodeFailure<E>(error: E | ProjectCodeError) {
   if (!isAnalysisFailure(error)) return error;
   if (error.settingsProblem)
     return Object.assign(new Error(error.settingsProblem), {
@@ -98,9 +99,33 @@ const queryProjectCode = Effect.fn("ProjectCode.request")(function* (input: Proj
   );
 });
 
+// Reading a large checkout takes a few rounds. Far more means that it never settles.
+const MAX_SEARCH_ROUNDS = 12;
+
+/** A search can answer before every file is read. Shows that answer and asks for the rest. */
+const searchProjectCode = Effect.fn("ProjectCode.search")(function* (
+  input: ProjectCodeQueryInput,
+  emit: (value: ProjectCodeQueryResult) => Effect.Effect<void>,
+  isLatest: () => boolean,
+) {
+  let answer = yield* queryProjectCode(input);
+  if (input.query.operation !== "search") return answer;
+  for (let round = 1; answer.index?.state === "indexing" && round < MAX_SEARCH_ROUNDS; round++) {
+    yield* emit(answer);
+    if (!isLatest()) break;
+    // A failure here only means that the rest is missing, so the matches so far stay.
+    const next = yield* Effect.option(queryProjectCode(input));
+    if (Option.isNone(next)) break;
+    answer = next.value;
+  }
+  return answer;
+});
+
 export function createProjectCodeAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  // The server answers one question at a time, so an older search must not hold up a newer one.
+  let latestSearch: ProjectCodeQueryInput | undefined;
   const freshness = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
     label: "project-code:freshness",
     tag: WS_METHODS.projectCodeQuery,
@@ -113,8 +138,9 @@ export function createProjectCodeAtoms<R, E>(
       label: "project-code:query",
       tag: WS_METHODS.projectCodeQuery,
       staleTimeMs: 0,
-      execute: Effect.fn("ProjectCode.query")(function* (input: ProjectCodeQueryInput) {
-        const result = yield* queryProjectCode(input);
+      execute: Effect.fn("ProjectCode.query")(function* (input: ProjectCodeQueryInput, emit) {
+        if (input.query.operation === "search") latestSearch = input;
+        const result = yield* searchProjectCode(input, emit, () => latestSearch === input);
         if (result.index && input.query.operation !== "freshness") {
           const registry = yield* AtomRegistry.AtomRegistry;
           const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -274,6 +300,7 @@ export const codeIndexLabels = {
   callees: msg("Callees"),
   open: msg("Open source"),
   empty: msg("No matching symbols."),
+  reading: msg("Still reading this checkout. More matches may appear."),
   noCalls: msg("No calls found in the indexed code."),
   hint: msg("Find a symbol or enter a file path to explore callers and callees."),
   unavailable: msg("Code search is not available on this server."),
@@ -328,6 +355,7 @@ export function codeIndexResults(data: ProjectCodeQueryResult, resolve: M) {
   let note: string | undefined;
   if (data.selection.state === "ambiguous") note = resolve(codeIndexLabels.ambiguous);
   else if (data.selection.state === "not-found") note = resolve(codeIndexLabels.missing);
+  else if (data.index?.state === "indexing") note = resolve(codeIndexLabels.reading);
   else if (data.coverage.resultLimitReached) note = resolve(codeIndexLabels.limited);
   else if (!symbols.length)
     note = resolve(

@@ -1,5 +1,4 @@
 {
-  "1f02c6099b718001": "Pesquise na cópia de trabalho atual do projeto.",
   "3a467d9d088f83f8": "A lista de dispositivos Android pode estar incompleta. Verifique o host de dispositivos e tente novamente.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
@@ -12640,7 +12639,7 @@
   "f1eddd198cc249a6": "O caminho de um símbolo está fora desta cópia de trabalho.",
   "d2889ff87c60c046": "A análise de código deste workspace falhou.",
   "496fc9e4772e4714": "A busca de código não está disponível neste servidor.",
-  "3e1749a1f67076a5": ["A busca de código com ", ["plugin"], " demorou demais. Tente uma busca mais específica."],
+  "06691c779ed7404c": ["A busca de código com ", ["plugin"], " demorou demais. O computador pode estar ocupado. Tente novamente."],
   "5b0c76b51989d46e": ["A busca de código com ", ["plugin"], " encontrou resultados demais para uma única resposta. Tente uma busca mais específica."],
   "62521f9693700a45": ["O plugin ", ["plugin"], ", selecionado para a busca de código, não está instalado neste servidor. Confira Configurações → Plugins."],
   "4f47cda9f9c17f0b": "Nenhum plugin de busca de código está selecionado. Escolha um em Configurações → Plugins e reinicie o servidor.",
@@ -12654,6 +12653,7 @@
   "d5c8832b2b4728fd": ["Funções chamadoras e chamadas · ", ["path"]],
   "d069c54d2534822a": "Nenhuma mensagem correspondente.",
   "3a9260ed092e824b": "Nenhum símbolo correspondente.",
+  "f3ec9a6467fbea39": "Esta cópia de trabalho ainda está sendo lida. Mais resultados podem aparecer.",
   "f2671be8d9f10117": "Nenhuma chamada encontrada no código indexado.",
   "f194d2534edd7af7": "Pesquise um símbolo ou insira o caminho de um arquivo para explorar as funções que o chamam e as que ele chama.",
   "6d2537bcb225589c": "Conversas",

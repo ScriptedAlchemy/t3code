@@ -1,14 +1,11 @@
 import * as ClientServices from "@t3tools/client-runtime/client-feature-services";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import * as Rpc from "@t3tools/client-runtime/rpc";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import * as FeatureOperations from "@t3tools/client-runtime/rpc/feature-operations";
 import * as FeatureCommands from "@t3tools/client-runtime/rpc/feature-commands";
 import * as FeatureSubscriptions from "@t3tools/client-runtime/rpc/feature-subscriptions";
 import * as Runtime from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectCodeQueryResult } from "@t3tools/contracts/projectCode";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { defineFeatureCommand } from "@t3tools/plugin-api/feature-domain";
@@ -18,12 +15,9 @@ import { defineFeatureSubscription } from "@t3tools/plugin-api/feature-subscript
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
-import { type M, mSource } from "gt-react";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, rs } from "@rstest/core";
 
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { serverEnvironment } from "../state/server";
 import { createHostFeatureClient, createWebServiceClient } from "./featureClient";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 import { createWebServiceContainer } from "./webServices";
@@ -487,144 +481,6 @@ describe("host feature client", () => {
     expect(client.availability(identity, operation, threadScope)).toMatchObject({
       available: true,
     });
-  });
-
-  it("binds symbol search to the draft or saved checkout and reports missing plugins", async () => {
-    const environmentId = EnvironmentId.make(projectScope.environmentId);
-    const draftConfig = {
-      ...config(),
-      environment: {
-        ...config().environment,
-        capabilities: { projectCode: true },
-      },
-    } as Pick<ServerConfig, "environment" | "featurePlugins">;
-    const readAtom = appAtomRegistry.get.bind(appAtomRegistry);
-    using _config = rs
-      .spyOn(appAtomRegistry, "get")
-      .mockImplementation((atom) =>
-        atom === serverEnvironment.configValueAtom(environmentId) ? draftConfig : readAtom(atom),
-      );
-    using _provide = rs
-      .spyOn(Runtime, "provideAtomRuntime")
-      .mockReturnValue(<A, E, R>(effect: Effect.Effect<A, E, R>) => effect as never);
-    using _run = rs
-      .spyOn(Runtime, "runEnvironmentCommand")
-      .mockImplementation(((_environmentId: EnvironmentId, effect: never) => effect) as never);
-    const answer = (index: Partial<ProjectCodeQueryResult["index"]>, names: string[] = []) =>
-      ({
-        coverage: { state: names.length === 0 ? "unavailable" : "complete" },
-        index: { indexedCommit: null, ...index },
-        matches: names.map((name) => ({
-          symbol: { name, kind: "function", path: "src/a.ts", startLine: 3 },
-        })),
-      }) as unknown as ProjectCodeQueryResult;
-    const interrupted = Promise.withResolvers<void>();
-    const inFlight = Promise.withResolvers<void>();
-    using query = rs
-      .spyOn(Rpc, "requestInSession")
-      .mockReturnValueOnce(
-        Effect.fail({
-          _tag: "analysis-failed",
-          path: "/a",
-          reason: "worker-failed",
-          plugin: { id: "", failure: "not-installed" },
-        }) as never,
-      )
-      .mockReturnValueOnce(Effect.succeed(answer({ state: "partial" }, ["needle"])) as never)
-      .mockReturnValueOnce(
-        Effect.callback<never>(() => {
-          inFlight.resolve();
-          return Effect.sync(() => interrupted.resolve());
-        }) as never,
-      );
-    const session = fakeSession("first");
-    const lifetime = createFeatureClientLifetime();
-    const draft = createHostFeatureClient(
-      { environmentId: projectScope.environmentId, projectId: projectScope.projectId },
-      session,
-      draftConfig,
-      false,
-      true,
-      lifetime,
-      false,
-      mSource,
-    );
-    const mixed = {
-      ...draftConfig,
-      featurePlugins:
-        draftConfig.featurePlugins?.flatMap((entry) => [
-          entry,
-          { ...entry, pluginId: "example/scoped", projectFolder: true as const },
-        ]) ?? [],
-    };
-    const composer = (pluginId: string) =>
-      createHostFeatureClient(
-        projectScope,
-        session,
-        mixed,
-        true,
-        true,
-        lifetime,
-        false,
-        ((message: string) => message) as M,
-        pluginId,
-      );
-    expect(composer(identity.pluginId).projectSymbolSearch).toBeDefined();
-    expect(composer("example/scoped").projectSymbolSearch).toBeUndefined();
-    const scoped = createHostFeatureClient(
-      { environmentId: projectScope.environmentId, projectId: projectScope.projectId },
-      session,
-      {
-        ...draftConfig,
-        featurePlugins:
-          draftConfig.featurePlugins?.map((entry) => ({ ...entry, projectFolder: true })) ?? [],
-      },
-      true,
-      true,
-      lifetime,
-      false,
-      ((message: string) => message) as M,
-    );
-    expect(scoped.projectSymbolSearch).toBeUndefined();
-    const search = () =>
-      draft.projectSymbolSearch?.search(" needle ", new AbortController().signal);
-    await expect(search()).resolves.toEqual({
-      symbols: [],
-      indexNotice: expect.stringContaining("Choose one in Settings → Plugins"),
-    });
-    await expect(search()).resolves.toEqual({
-      symbols: [{ name: "needle", kind: "function", path: "src/a.ts", startLine: 3 }],
-    });
-    for (const [boundSession, method, input] of query.mock.calls) {
-      expect(boundSession).toBe(session);
-      expect(method).toBe(WS_METHODS.projectCodeQuery);
-      expect(input).toEqual({
-        projectId: projectScope.projectId,
-        query: { operation: "search", text: "needle", limit: 10 },
-      });
-    }
-
-    const saved = createHostFeatureClient(
-      threadScope,
-      session,
-      draftConfig,
-      true,
-      true,
-      lifetime,
-      false,
-      mSource,
-    );
-    const abandoned = saved.projectSymbolSearch?.search("needle", new AbortController().signal);
-    expect(abandoned).toBeDefined();
-    await inFlight.promise;
-    expect(query).toHaveBeenLastCalledWith(session, WS_METHODS.projectCodeQuery, {
-      projectId: threadScope.projectId,
-      threadId: threadScope.threadId,
-      query: { operation: "search", text: "needle", limit: 10 },
-    });
-    lifetime.dispose();
-    await interrupted.promise;
-    await expect(abandoned).resolves.toBeNull();
   });
 });
 

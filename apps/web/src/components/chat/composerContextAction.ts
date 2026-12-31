@@ -137,7 +137,6 @@ function bindContextCodec(scope: PluginOperationScope, entry: RegisteredContextC
       false,
       lifetime,
       false,
-      undefined,
       pluginId,
     );
     const identity = {
