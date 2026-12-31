@@ -88,6 +88,13 @@ export function usePluginActions(
     const result = await api.change(input, key);
     setAnnouncement(result.ok ? done : "");
     if (!result.ok) reportError(gt`Could not change plugins`, result.message);
+    else if (result.value.notice)
+      toastManager.add({
+        type: "warning",
+        title: gt`Project intelligence`,
+        description: [environmentLabel, result.value.notice].join(" · "),
+        timeout: 0,
+      });
     return result.ok;
   };
   const checkForUpdates = async () => {

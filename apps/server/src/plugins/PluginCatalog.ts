@@ -200,6 +200,14 @@ export class PluginCatalog extends Context.Service<
     readonly exclusive: <A, E, R>(
       change: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ProviderInstallationError, R>;
+    /** `exclusive`, plus what the user must hear about it. A failed change says so in its error. */
+    readonly exclusiveWithNotice: <A, R>(
+      change: Effect.Effect<A, ProviderInstallationError, R>,
+    ) => Effect.Effect<
+      { readonly value: A; readonly notice?: string },
+      ProviderInstallationError,
+      R
+    >;
   }
 >()("t3/plugins/PluginCatalog") {}
 
@@ -758,6 +766,14 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       changes.withPermits(1),
     );
 
+  const exclusiveWithNotice: PluginCatalog["Service"]["exclusiveWithNotice"] = (change) =>
+    exclusive(
+      featureInstallationRoot(stateDir).pipe(
+        Effect.flatMap((root) => IntelligencePlugins.withClearedNotice(root, change)),
+        Effect.provide(files),
+      ),
+    );
+
   // Another client or the CLI can change either side of a rollback while the dialog is open.
   const rollbackRevision = Effect.fn("PluginCatalog.rollbackRevision")(function* (
     kind: PluginKind,
@@ -892,13 +908,20 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       case "setRegistryEnabled":
         yield* registries.setEnabled(input.id, input.enabled);
         break;
-      default:
+      case "setIntelligencePlugin":
         yield* exclusive(beforeChange(input, (revoke) => applyPlugin(input, revoke)));
+        break;
+      default: {
+        const { notice } = yield* exclusiveWithNotice(
+          beforeChange(input, (revoke) => applyPlugin(input, revoke)),
+        );
+        return { ...(yield* listed), ...(notice && { notice }) };
+      }
     }
     return yield* listed;
   });
 
-  return PluginCatalog.of({ list, change, exclusive });
+  return PluginCatalog.of({ list, change, exclusive, exclusiveWithNotice });
 });
 
 export const layer = (stateDir: string, running: Parameters<typeof make>[1] = {}) =>

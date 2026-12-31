@@ -224,6 +224,8 @@ export type PluginRegistryPreview = typeof PluginRegistryPreview.Type;
 
 export const PluginChangeResult = Schema.Struct({
   ...PluginCatalog.fields,
+  /** Something else this change did that the user must know. Written for users. */
+  notice: Schema.optionalKey(Schema.String),
   /** Present only for `previewRegistry`, which saves nothing. */
   preview: Schema.optionalKey(PluginRegistryPreview),
   rollback: Schema.optionalKey(

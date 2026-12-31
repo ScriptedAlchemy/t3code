@@ -123,7 +123,8 @@ An app plugin keeps its permissions when you update or roll back with the same s
 publisher. Switching either one clears those permissions, even if the files are identical or
 you roll back to the original publisher. Review the new copy before you grant access again.
 For example, you may need to allow external history search or model evaluations again.
-For [code search](#set-up-code-search), turn the switch back on and restart.
+For [code search](#set-up-code-search), turn the switch back on and restart. T3 Code tells you
+when a change turned it off.
 
 - **Disable** turns a plugin off and keeps its options and its permission to use your accounts. If provider accounts depend on it, T3 Code
   names them first. Disabling Peekaboo also turns off the access you gave it, so turn that

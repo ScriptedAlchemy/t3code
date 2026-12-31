@@ -191,12 +191,18 @@ const runFeature = Effect.fn("plugins.feature.run")(function* <R>(
   ) => Effect.Effect<FeatureStatus | string | undefined, ProviderInstallationError, R>,
   access: "change" | "read" = "change",
 ) {
-  const result = yield* withCatalog(configuredBaseDir, ({ exclusive }) =>
-    Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
-      access === "change" ? exclusive : Function.identity,
-    ),
-  );
-  yield* Console.log(typeof result === "string" ? result : formatFeatureStatus(result));
+  const {
+    value,
+    notice,
+  }: { readonly value: FeatureStatus | string | undefined; readonly notice?: string } =
+    yield* withCatalog(configuredBaseDir, ({ exclusiveWithNotice }) => {
+      const used = Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use);
+      return access === "change"
+        ? exclusiveWithNotice(used)
+        : Effect.map(used, (value) => ({ value }));
+    });
+  yield* Console.log(typeof value === "string" ? value : formatFeatureStatus(value));
+  if (notice) yield* Console.log(notice);
 });
 
 const manifestSha256Flag = Flag.String("manifest-sha256").pipe(
