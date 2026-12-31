@@ -448,6 +448,28 @@ export const ComposerIntentMount = Schema.Struct({
 });
 export type ComposerIntentMount = typeof ComposerIntentMount.Type;
 
+/**
+ * A composer part a plugin draws over the native composer: its toolbar, or its editor as the
+ * active editor. The native composer keeps the draft and the send; the page edits that draft
+ * through the composer methods and hears each change of it as `composerUpdate`.
+ */
+export const ComposerSurfaceMount = Schema.Struct({
+  surface: Schema.Literal("composer.surface"),
+  part: Schema.Literals(["toolbar", "editor"]),
+  scope: Schema.Struct({
+    environmentId: Id,
+    projectId: Schema.NullOr(Id),
+    threadId: Schema.NullOr(Id),
+  }),
+  composer: PluginRuntimeComposer,
+  thread: Schema.NullOr(PluginRuntimeComposerThread),
+  /** Releases the host admits for this scope; the page draws no other plugin's part. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+});
+export type ComposerSurfaceMount = typeof ComposerSurfaceMount.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
@@ -458,6 +480,7 @@ export const PluginRuntimeMount = Schema.Union([
   SettingsSectionMount,
   CommandMount,
   ComposerIntentMount,
+  ComposerSurfaceMount,
   SidebarCollectionMount,
   SearchMount,
   BrowserMount,
@@ -487,6 +510,8 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "command",
   "composer.intent.prepare",
   "composer.intent.validate",
+  "toolbar",
+  "composer.editor",
   "sidebar.collection",
   "search.source",
   "browser.toolbar",
@@ -570,28 +595,31 @@ export const PluginRuntimeMethods = {
     params: Schema.Struct({ pageId: Id }),
   },
   "composer.appendText": {
-    surfaces: ["command"],
+    surfaces: ["command", "composer.surface"],
     params: Schema.Struct({ text: DraftText, ...ExpectedRevision }),
   },
   "composer.replaceText": {
-    surfaces: ["command"],
+    surfaces: ["command", "composer.surface"],
     params: Schema.Struct({ text: DraftText, ...ExpectedRevision }),
   },
   "composer.requestSubmit": {
-    surfaces: ["command"],
+    surfaces: ["command", "composer.surface"],
     params: Schema.Struct(ExpectedRevision),
   },
   "composer.requestInteractionMode": {
-    surfaces: ["command"],
+    surfaces: ["command", "composer.surface"],
     params: Schema.Struct({ mode: InteractionMode, ...ExpectedRevision }),
   },
   "composer.requestModelSelection": {
-    surfaces: ["command"],
+    surfaces: ["command", "composer.surface"],
     params: Schema.Struct({ choice: ModelChoice, ...ExpectedRevision }),
   },
-  "composer.requestCompact": { surfaces: ["command"], params: Schema.Struct({}) },
+  "composer.requestCompact": {
+    surfaces: ["command", "composer.surface"],
+    params: Schema.Struct({}),
+  },
   "composer.startTurn": {
-    surfaces: ["command"],
+    surfaces: ["command", "composer.surface"],
     params: Schema.Struct({
       text: DraftText,
       interactionMode: Schema.optionalKey(InteractionMode),
@@ -686,6 +714,11 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("feed", { id: RequestId, seq: FeedSeq, update: Schema.Unknown }),
   /** New data for a mounted host view. */
   Schema.TaggedStruct("update", { data: LinkedItemsViewData }),
+  /** The native draft as it is now, for a mounted composer part. */
+  Schema.TaggedStruct("composerUpdate", {
+    composer: PluginRuntimeComposer,
+    thread: Schema.NullOr(PluginRuntimeComposerThread),
+  }),
   /** What now applies to each field of a mounted settings page, after a save from anywhere. */
   Schema.TaggedStruct("settings", { values: Schema.Record(Id, PluginSettingState) }),
   /** What a mounted browser mount's tab now shows and allows. */

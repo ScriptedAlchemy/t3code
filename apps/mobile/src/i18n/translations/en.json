@@ -5927,6 +5927,7 @@
   "9bd836962df8fce4": "Saved.",
   "87440f3a6a5da83d": "This connection can't make changes with this plugin.",
   "60b330d6c0b5f65c": "Plugins",
+  "9da2aa370f25707f": "Message editor",
   "2ccf064abc3b5dc8": ["Update T3 Code on ", ["environment"], " to manage its plugins here."],
   "5d220201e7afa2a4": ["Restarting T3 Code on ", ["environment"], "…"],
   "e327168e876f141a": "This page reconnects by itself.",

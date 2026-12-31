@@ -24,7 +24,7 @@ import type {
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import * as Dialog from "../../components/ui/Dialog";
@@ -38,6 +38,28 @@ export interface PluginCommandComposer {
   readonly read: () => NativeComposerView;
   /** The actions this composer supports; one left out refuses its request. */
   readonly actions: Omit<NativeCommandTarget, "read">;
+}
+
+const renderedComposers = new WeakMap<object, PluginCommandComposer>();
+const nativeComposers = new WeakMap<object, ReturnType<typeof nativeCommandComposer>>();
+
+/** The hook's native composer, reading whatever its composer last rendered as. */
+function nativeComposerFor(token: object) {
+  let native = nativeComposers.get(token);
+  if (native === undefined) {
+    const rendered = () => {
+      const composer = renderedComposers.get(token);
+      if (composer === undefined) throw new Error("The composer has not rendered yet.");
+      return composer;
+    };
+    native = nativeCommandComposer({
+      draftKey: () => rendered().draftKey,
+      read: () => rendered().read(),
+      actions: () => rendered().actions,
+    });
+    nativeComposers.set(token, native);
+  }
+  return native;
 }
 
 let runs = 0;
@@ -61,6 +83,10 @@ export function usePluginCommands(input: {
   readonly runner: ReactNode;
   /** Runs a send through the admitted releases' composer intent hooks, as web does first. */
   readonly gateSend: (send: GatedSend) => Promise<SendDecision>;
+  /** A plugin's editor, drawn by web's composer renderer as the active editor; null for native. */
+  readonly editor: ReactNode;
+  /** The admitted plugins' composer toolbar, beside the native controls. */
+  readonly toolbar: ReactNode;
 } {
   const gt = useGT();
   const config = useAtomValue(serverEnvironment.configValueAtom(input.environmentId));
@@ -69,6 +95,11 @@ export function usePluginCommands(input: {
   const intentHooks = selection.contributions.filter((entry) =>
     isPluginRuntimeKind(entry, "composer.intent.prepare", "composer.intent.validate"),
   );
+  const composerParts = selection.contributions.filter((entry) =>
+    isPluginRuntimeKind(entry, "toolbar", "composer.editor"),
+  );
+  // A part whose page failed, or found nothing it may draw, gives way to the native composer.
+  const [failedParts, setFailedParts] = useState<ReadonlySet<string>>(() => new Set());
   const [gating, setGating] = useState<{
     readonly key: number;
     readonly mount: ComposerIntentMount;
@@ -79,22 +110,14 @@ export function usePluginCommands(input: {
     readonly title: string;
     readonly mount: CommandMount;
   } | null>(null);
-  const latest = useRef(input.composer);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a running command acts on the composer as it is now, not as it was at the press
+  // One native composer per mounted hook; requests read the composer as it last rendered.
+  const [token] = useState(() => ({}));
+  const native = nativeComposerFor(token);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a running command or composer part acts on the composer as it is now, not as it was when it started
   useLayoutEffect(() => {
-    latest.current = input.composer;
+    renderedComposers.set(token, input.composer);
   });
-  // Made on first use, outside render: it reads the composer as it is when a command asks.
-  const native = useRef<ReturnType<typeof nativeCommandComposer> | null>(null);
-  const composer = () => {
-    if (native.current === null)
-      native.current = nativeCommandComposer({
-        draftKey: () => latest.current.draftKey,
-        read: () => latest.current.read(),
-        actions: () => latest.current.actions,
-      });
-    return native.current;
-  };
+  const composer = () => native;
   const admitted = admittedRuntimeReleases(config, input.environmentId);
   const items = availablePluginCommands(
     commands.filter(({ pluginId, releaseId }) =>
@@ -189,7 +212,34 @@ export function usePluginCommands(input: {
         onFailed={() => gating.wait.fail()}
       />
     );
+  const shownParts = composerParts.filter(({ pluginId, releaseId }) =>
+    admitted.some((entry) => entry.pluginId === pluginId && entry.releaseId === releaseId),
+  );
+  const partState =
+    shownParts.length === 0
+      ? null
+      : native.snapshotOf(input.composer.draftKey, input.composer.read());
+  const composerPart = (part: "toolbar" | "editor") => {
+    if (partState === null || !shownParts.some((entry) => entry.composerPart === part)) return null;
+    const key = JSON.stringify([input.composer.draftKey, part, admitted]);
+    if (failedParts.has(key)) return null;
+    return (
+      <PluginRuntimeView
+        key={key}
+        environmentId={input.environmentId}
+        mount={{ surface: "composer.surface", part, scope: input.scope, ...partState, admitted }}
+        handlers={commandRuntimeHandlers}
+        label={part === "editor" ? gt`Message editor` : gt`Plugins`}
+        fitContent
+        composer={() => native.handlers()}
+        composerState={partState}
+        onFailed={() => setFailedParts((current) => new Set([...current, key]))}
+      />
+    );
+  };
   return {
+    editor: composerPart("editor"),
+    toolbar: composerPart("toolbar"),
     items,
     runner: (
       <>

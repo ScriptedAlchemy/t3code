@@ -156,43 +156,49 @@ export function nativeCommandComposer(input: {
   readonly actions: () => Omit<NativeCommandTarget, "read">;
 }) {
   const revisions = new Map<string, (text: string) => number>();
-  const state = () => {
-    const draftKey = input.draftKey();
+  const revisionOf = (draftKey: string, text: string) => {
     let revision = revisions.get(draftKey);
     if (revision === undefined) {
       revision = draftRevision();
       revisions.set(draftKey, revision);
     }
-    const view = input.read();
-    return { draftKey, view, revision: revision(view.text) };
+    return revision(text);
   };
-  return {
-    snapshot(): Pick<CommandMount, "composer" | "thread"> {
-      const { draftKey, view, revision } = state();
-      return {
-        composer: {
-          draftKey,
-          revision,
-          text: view.text,
-          attachmentCount: view.attachmentCount,
-          canEdit: view.canEdit,
-          canSubmit: view.canSubmit,
-          disabledReason: view.disabledReason,
-          isRunning: view.isRunning,
-          interactionMode: view.interactionMode,
-          planModeAvailable: view.planModeAvailable,
-          modelSelection: view.modelSelection,
-          availableModels: view.availableModels,
-        },
-        thread: view.hasThread
-          ? {
-              compaction: view.compaction,
-              canStartTurn: view.canStartTurn,
-              proposedPlan: view.proposedPlan,
-            }
-          : null,
-      };
+  const state = () => {
+    const draftKey = input.draftKey();
+    const view = input.read();
+    return { draftKey, view, revision: revisionOf(draftKey, view.text) };
+  };
+  /** The mount snapshot of a given draft and view, such as the ones a render just read. */
+  const snapshotOf = (
+    draftKey: string,
+    view: NativeComposerView,
+  ): { readonly composer: PluginRuntimeComposer; readonly thread: CommandMount["thread"] } => ({
+    composer: {
+      draftKey,
+      revision: revisionOf(draftKey, view.text),
+      text: view.text,
+      attachmentCount: view.attachmentCount,
+      canEdit: view.canEdit,
+      canSubmit: view.canSubmit,
+      disabledReason: view.disabledReason,
+      isRunning: view.isRunning,
+      interactionMode: view.interactionMode,
+      planModeAvailable: view.planModeAvailable,
+      modelSelection: view.modelSelection,
+      availableModels: view.availableModels,
     },
+    thread: view.hasThread
+      ? {
+          compaction: view.compaction,
+          canStartTurn: view.canStartTurn,
+          proposedPlan: view.proposedPlan,
+        }
+      : null,
+  });
+  return {
+    snapshotOf,
+    snapshot: () => snapshotOf(input.draftKey(), input.read()),
     handlers(): PluginRuntimeComposerHandlers {
       return composerCommandHandlers({
         ...input.actions(),

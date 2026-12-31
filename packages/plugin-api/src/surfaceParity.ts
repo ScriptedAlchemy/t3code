@@ -134,10 +134,10 @@ const EMBEDDED_VIEWS: ReadonlySet<string> = new Set([
  */
 export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow } = {
   "pull-request.code-view": embedded,
-  toolbar: webOnly,
+  toolbar: embedded,
   decorator: webOnly,
   replacement: webOnly,
-  "composer.editor": webOnly,
+  "composer.editor": embedded,
   "composer.drafts": webOnly,
   "composer.layout": webOnly,
   "composer.intent.prepare": embedded,

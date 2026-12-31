@@ -27,7 +27,6 @@ import {
   PluginHostProvider,
   runUiCommand,
   type ComposerController,
-  type ComposerSnapshot,
   type PluginPageSettings,
   type PluginPageProps,
   type PullRequestCodeRevealResult,
@@ -56,13 +55,22 @@ import {
 import ReadOnlySourcePreview from "../components/files/ReadOnlySourcePreview";
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
 import { observeResize } from "../lib/observeResize";
+import { bridgedComposerActions, composerSnapshotOf, composerThreadOf } from "./bridgedComposer";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
+import { admittedComposerParts, ComposerSurfaceRuntime } from "./ComposerSurfaceRuntime";
 import { startRuntimeSearch } from "./runtimeSearch";
 import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
 
 type Bridge = Pick<
   PluginRuntimeClient,
-  "post" | "request" | "onUpdate" | "onSettings" | "onCollection" | "onQuery" | "onBrowser"
+  | "post"
+  | "request"
+  | "onUpdate"
+  | "onSettings"
+  | "onCollection"
+  | "onQuery"
+  | "onBrowser"
+  | "onComposerUpdate"
 >;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
@@ -132,6 +140,24 @@ export function PluginRuntimeSurface(props: {
       return <CommandRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "composer.intent":
       return <IntentRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
+    case "composer.surface": {
+      // Nothing admitted to draw: the native composer keeps its own editor and controls.
+      const parts = admittedComposerParts(props.registry, mount).getSnapshot();
+      if (mount.part === "editor" ? parts.editor === null : parts.toolbar.length === 0)
+        return <Unavailable bridge={props.bridge} />;
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <ComposerSurfaceRuntime
+              bridge={props.bridge}
+              mount={mount}
+              registry={props.registry}
+              locale={props.locale}
+            />
+          </Mounted>
+        </Boundary>
+      );
+    }
     case "file.preview": {
       // Exactly the decorators and replacement the host listed, from the releases it listed them
       // from. When none of them is registered here, the host keeps its native preview.
@@ -505,79 +531,19 @@ function CommandRuntime(props: {
   return null;
 }
 
-const answered = (result: unknown) =>
-  typeof result === "object" && result !== null && "ok" in result && result.ok === true;
-
 function commandComposer(
   mount: CommandMount,
   composer: NonNullable<CommandMount["composer"]>,
   edit: (request: () => Promise<unknown>) => boolean,
   bridge: Bridge,
 ): ComposerController {
-  const { planModeAvailable, ...fields } = composer;
-  const snapshot: ComposerSnapshot = Object.freeze({
-    ...fields,
-    environmentId: mount.scope.environmentId,
-    projectId: mount.scope.projectId,
-    threadId: mount.scope.threadId,
-  });
-  // Native composers do not share the thread's context window with plugins.
-  const thread = Object.freeze({
-    contextWindow: null,
-    proposedPlan: mount.thread?.proposedPlan ?? null,
-    compaction: mount.thread?.compaction ?? null,
-    canStartTurn: mount.thread?.canStartTurn ?? false,
-  });
-  const revision = (options?: { readonly expectedRevision?: number }) =>
-    options?.expectedRevision === undefined ? {} : { expectedRevision: options.expectedRevision };
+  const snapshot = composerSnapshotOf(mount.scope, composer);
+  const thread = composerThreadOf(mount.thread);
   return {
     getSnapshot: () => snapshot,
     subscribe: () => () => {},
     thread: { getSnapshot: () => thread, subscribe: () => () => {} },
-    actions: {
-      supportsExpectedRevision: true,
-      appendText: (text, options) =>
-        edit(() => bridge.request("composer.appendText", { text, ...revision(options) })),
-      replaceText: (text, options) =>
-        edit(() => bridge.request("composer.replaceText", { text, ...revision(options) })),
-      requestSubmit: (options) =>
-        edit(() => bridge.request("composer.requestSubmit", revision(options))),
-      // What the snapshot already rules out is refused here, as web's composer refuses it at once.
-      requestInteractionMode: (mode, options) =>
-        (mode === "default" || planModeAvailable) &&
-        edit(() =>
-          bridge.request("composer.requestInteractionMode", { mode, ...revision(options) }),
-        ),
-      requestModelSelection: (choice, options) =>
-        composer.availableModels.some(
-          (model) => model.instanceId === choice.instanceId && model.model === choice.model,
-        ) &&
-        edit(() =>
-          bridge.request("composer.requestModelSelection", {
-            choice: { instanceId: choice.instanceId, model: choice.model },
-            ...revision(options),
-          }),
-        ),
-      requestCompact: () =>
-        thread.compaction !== null &&
-        thread.compaction.disabledReason === null &&
-        edit(() => bridge.request("composer.requestCompact", {})),
-      // Settles with the host's answer, which waits for the server to take the turn.
-      startTurn: async (request) => {
-        const answer = bridge.request("composer.startTurn", {
-          text: request.text,
-          ...(request.interactionMode === undefined
-            ? {}
-            : { interactionMode: request.interactionMode }),
-          ...(request.implementsPlanId === undefined
-            ? {}
-            : { implementsPlanId: request.implementsPlanId }),
-          ...(request.newThread === undefined ? {} : { newThread: request.newThread }),
-        });
-        edit(() => answer);
-        return answered(await answer);
-      },
-    },
+    actions: bridgedComposerActions(() => ({ composer, thread: mount.thread }), edit, bridge),
   };
 }
 

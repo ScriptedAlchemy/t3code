@@ -77,6 +77,8 @@ const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");
   // Both intent hooks run under one headless mount per send.
   if (kind.startsWith("composer.intent.")) return "composer.intent";
+  // The toolbar and the active editor are two parts of one composer mount.
+  if (kind === "toolbar" || kind === "composer.editor") return "composer.surface";
   if (head?.startsWith("view.")) return `view:${view}`;
   return head?.startsWith("browser.") ? "browser" : kind;
 };
@@ -118,6 +120,8 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   command: probe({ kind: "command", title: "Probe", scope: "thread" }),
   "composer.intent.prepare": probe({ kind: "composer.intent.prepare", fields: ["text"] }),
   "composer.intent.validate": probe({ kind: "composer.intent.validate", required: true }),
+  toolbar: probe({ kind: "toolbar" }),
+  "composer.editor": probe({ kind: "composer.editor" }),
   "sidebar.collection": probe({ kind: "sidebar.collection", fields: ["visibility"] }),
   "search.source": probe({ kind: "search.source" }),
   "browser.toolbar": probe({ kind: "browser.toolbar" }),

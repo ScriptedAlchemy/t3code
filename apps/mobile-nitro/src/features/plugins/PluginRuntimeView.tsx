@@ -12,6 +12,7 @@ import {
   type BrowserViewData,
   pluginRuntimeDelivery,
   pluginRuntimeUrl,
+  type ComposerSurfaceMount,
   type LinkedItemsViewData,
   type PluginRuntimeArrangement,
   type PluginRuntimeMount,
@@ -54,6 +55,8 @@ export function PluginRuntimeView(props: {
   readonly onSlot?: (slot: SettingsSectionSlot) => void;
   /** A command mount's composer edits. */
   readonly composer?: () => PluginRuntimeComposerHandlers;
+  /** A composer part's native draft as it is now; sent to the page whenever it changes. */
+  readonly composerState?: Pick<ComposerSurfaceMount, "composer" | "thread">;
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
   /** A composer intent mount's answer. */
   readonly onIntentResult?: (result: IntentAnswer) => void;
@@ -150,6 +153,11 @@ export function PluginRuntimeView(props: {
     if (mounted && props.query !== undefined) host.current?.query(props.query);
   }, [mounted, props.query]);
 
+  const composerJson =
+    props.composerState === undefined ? null : JSON.stringify(props.composerState);
+  useEffect(() => {
+    if (composerJson !== null) host.current?.updateComposer(JSON.parse(composerJson));
+  }, [composerJson]);
   const viewJson = props.viewData === undefined ? null : JSON.stringify(props.viewData);
   // The page holds its own copy of the host view's rows.
   useEffect(() => {

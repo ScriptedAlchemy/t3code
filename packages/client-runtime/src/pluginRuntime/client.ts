@@ -23,6 +23,9 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const pending = new Map<number, (result: unknown) => void>();
   /** Running watches' frame handlers, by request. */
   const feeds = new Map<number, (seq: number, update: unknown) => Promise<void>>();
+  const composerListeners = new Set<
+    (update: Extract<PluginRuntimeInbound, { _tag: "composerUpdate" }>) => void
+  >();
   const updateListeners = new Set<
     (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void
   >();
@@ -55,6 +58,13 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     onMount(listener: (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void) {
       mountListeners.add(listener);
       return () => void mountListeners.delete(listener);
+    },
+    /** The native draft each time it changes, for a mounted composer part. */
+    onComposerUpdate(
+      listener: (update: Extract<PluginRuntimeInbound, { _tag: "composerUpdate" }>) => void,
+    ) {
+      composerListeners.add(listener);
+      return () => void composerListeners.delete(listener);
     },
     onUpdate(listener: (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void) {
       updateListeners.add(listener);
@@ -159,6 +169,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "feed") {
         void feeds.get(message.id)?.(message.seq, message.update);
+        return;
+      }
+      if (message._tag === "composerUpdate") {
+        for (const listener of composerListeners) listener(message);
         return;
       }
       const settle = pending.get(message.id);

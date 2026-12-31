@@ -21,6 +21,7 @@ import {
   type PluginRuntimeParams,
   type SettingsPageMount,
   type SettingsSectionSlot,
+  type ComposerSurfaceMount,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
   type SearchResults,
@@ -221,7 +222,10 @@ export function createPluginRuntimeHost(input: {
       return mount.surface === "settings.page" && settingsPageMayWrite(mount, fieldId);
     }
     if (isPluginRuntimeComposerMethod(method)) {
-      if (mount.surface !== "command" || input.composer === undefined) return false;
+      if (input.composer === undefined) return false;
+      // A command answers once; a composer part edits the live draft for as long as it shows.
+      if (latest.surface === "composer.surface") return commandMayCall(latest, method, false);
+      if (mount.surface !== "command") return false;
       return commandMayCall(mount, method, commandSettled);
     }
     return true;
@@ -370,6 +374,12 @@ export function createPluginRuntimeHost(input: {
         case "request":
           return request(message.id, message.method, message.params);
       }
+    },
+    /** Sends a mounted composer part the native draft as it is now. */
+    updateComposer(state: Pick<ComposerSurfaceMount, "composer" | "thread">) {
+      if (disposed || latest.surface !== "composer.surface") return;
+      latest = { ...latest, ...state };
+      if (ready) send({ _tag: "composerUpdate", ...state });
     },
     /** Sends a mounted view its current data. */
     update(data: LinkedItemsViewData) {

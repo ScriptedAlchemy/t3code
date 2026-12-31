@@ -26,6 +26,8 @@ export interface PluginRuntimeContribution {
   readonly view?: string;
   /** Whether a view adds itself, wraps the host's view or replaces it. */
   readonly viewKind?: "view.contribution" | "view.decorator" | "view.replacement";
+  /** Which part a `composer.surface` contribution draws: its toolbar or the active editor. */
+  readonly composerPart?: "toolbar" | "editor";
   /** Which composer intent hook a `composer.intent` contribution declares. */
   readonly intentKind?: "composer.intent.prepare" | "composer.intent.validate";
   readonly title: string;
@@ -61,6 +63,16 @@ export function pluginRuntimeContributions(
                 ...base(contribution.localId, contribution.order),
                 surface: contribution.kind,
                 title: contribution.label,
+              },
+            ];
+          case "toolbar":
+          case "composer.editor":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: "composer.surface",
+                composerPart: contribution.kind === "toolbar" ? "toolbar" : "editor",
+                title: contribution.localId,
               },
             ];
           case "composer.intent.prepare":
@@ -144,13 +156,15 @@ export function pluginRuntimeContributions(
 export function pluginRuntimeKind(
   contribution: Pick<
     PluginRuntimeContribution,
-    "surface" | "view" | "viewKind" | "browserPlacement" | "intentKind"
+    "surface" | "view" | "viewKind" | "browserPlacement" | "intentKind" | "composerPart"
   >,
 ): string {
   if (contribution.surface === "view") return `${contribution.viewKind}:${contribution.view}`;
   if (contribution.surface === "browser") return contribution.browserPlacement ?? "browser";
   if (contribution.surface === "composer.intent")
     return contribution.intentKind ?? "composer.intent";
+  if (contribution.surface === "composer.surface")
+    return contribution.composerPart === "editor" ? "composer.editor" : "toolbar";
   return contribution.surface;
 }
 
@@ -161,7 +175,7 @@ export function pluginRuntimeKind(
 export function isPluginRuntimeKind(
   contribution: Pick<
     PluginRuntimeContribution,
-    "surface" | "view" | "viewKind" | "browserPlacement" | "intentKind"
+    "surface" | "view" | "viewKind" | "browserPlacement" | "intentKind" | "composerPart"
   >,
   ...kinds: ReadonlyArray<PluginRuntimeHostedKind>
 ): boolean {

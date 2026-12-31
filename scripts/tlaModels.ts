@@ -2263,6 +2263,23 @@ export const guards: ReadonlyArray<Guard> = [
     property: "neverSendsAStaleDraft",
     steps: ["userSends", "userTypes", "pageAllows"],
   },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        '    case "composer.replaceText":\n      return composer.canEdit;',
+        '    case "composer.replaceText":\n      return true;',
+      ],
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "state.canEdit && revisionCurrent(state, expectedRevision)",
+        "revisionCurrent(state, expectedRevision)",
+      ],
+    ],
+    property: "neverEditsALockedDraft",
+    steps: ["draftLocks", "pageEdits"],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.

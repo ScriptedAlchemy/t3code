@@ -6,7 +6,7 @@ import type { CommandMount, PluginRuntimeComposerMethod } from "./protocol.ts";
  * live composer again.
  */
 export function commandMayCall(
-  mount: CommandMount,
+  mount: Pick<CommandMount, "composer" | "thread">,
   method: PluginRuntimeComposerMethod,
   settled: boolean,
 ): boolean {
