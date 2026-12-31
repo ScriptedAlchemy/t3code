@@ -102,7 +102,8 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
-import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
+import { ReadAloudSection } from "../read-aloud/ReadAloudSection.tsx";
+import { useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -892,12 +893,7 @@ export function VoiceScreen() {
         />
       </GroupedSection>
       {sectionChoice.chooser}
-      {/* Nitro has no read aloud; the section's contributions still show. */}
-      <SettingsSectionViews
-        key="read-aloud"
-        sectionId="read-aloud-section"
-        environmentId={sectionChoice.environmentId}
-      />
+      <ReadAloudSection key="read-aloud" viewsEnvironmentId={sectionChoice.environmentId} />
     </SettingsPage>
   );
 }

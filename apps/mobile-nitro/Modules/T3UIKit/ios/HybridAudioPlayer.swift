@@ -12,6 +12,8 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
   private var listener: (any Callback<(AudioPlayerStatus), Void>)?
   private var didJustFinish = false
   private var errorMessage = ""
+  /// Applied to each player `load` makes; `play` starts at it.
+  private var rate: Float = 1
 
   deinit {
     cleanup()
@@ -53,6 +55,18 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
     }
   }
 
+  func setRate(rate: Double) throws {
+    guard rate.isFinite, rate > 0 else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.rate = Float(rate)
+      guard let player = self.player else { return }
+      player.defaultRate = self.rate
+      // Only a playing player changes speed now; setting `rate` otherwise would start it.
+      if player.timeControlStatus != .paused { player.rate = self.rate }
+    }
+  }
+
   func release() throws {
     DispatchQueue.main.async { [weak self] in
       self?.cleanup()
@@ -71,6 +85,7 @@ final class HybridAudioPlayer: HybridAudioPlayerSpec {
     guard !urlString.isEmpty, let url = URL(string: urlString) else { return }
     let item = AVPlayerItem(url: url)
     let newPlayer = AVPlayer(playerItem: item)
+    newPlayer.defaultRate = rate
     player = newPlayer
 
     statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in

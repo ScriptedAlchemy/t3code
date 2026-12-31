@@ -1,3 +1,4 @@
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { ThreadPolicyApprovalCard } from "./ThreadPolicyApprovalCard.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -52,6 +53,7 @@ import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -103,6 +105,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import { ForkButton } from "./ForkButton.tsx";
+import { ReadAloudButton } from "../read-aloud/ReadAloudButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
@@ -154,6 +157,12 @@ export interface TimelineActions {
   readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
+  /** Rewinding to a user message: the messages that can, and the one being rewound. */
+  readonly rewind: {
+    readonly targets: ReadonlyMap<MessageId, number>;
+    readonly rewindingMessageId: MessageId | null;
+    readonly start: (messageId: MessageId) => void;
+  };
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -956,12 +965,36 @@ const UserMessage = memo(function UserMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
+          <RewindButton messageId={message.id} />
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>
     </View>
   );
 });
+
+/** apps/mobile's "Edit from here" on a user message: rewinds the thread to before it. */
+function RewindButton(props: { readonly messageId: MessageId }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { rewind } = useActions();
+  if (!rewind.targets.has(props.messageId)) return null;
+  const busy = rewind.rewindingMessageId === props.messageId;
+  return (
+    <Pressable
+      onPress={() => rewind.start(props.messageId)}
+      disabled={rewind.rewindingMessageId !== null}
+      accessibilityTitle={m(msg("Edit from here"))}
+      layout={COPY_LAYOUT_28}
+    >
+      {busy ? (
+        <ActivityIndicator />
+      ) : (
+        <Icon name="arrow.uturn.backward" size={13} color={theme.iconSubtle} />
+      )}
+    </Pressable>
+  );
+}
 
 const noStreamingText = Atom.make<string | null>(null);
 const noThread = Atom.make(null);
@@ -1026,6 +1059,14 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={text} size={30} />
+          {hasText && !message.streaming ? (
+            <ReadAloudButton
+              threadKey={scopedThreadKey(threadRef)}
+              id={message.id}
+              text={text}
+              layout={COPY_LAYOUT_30}
+            />
+          ) : null}
           {canQuote && hasText ? (
             <Pressable
               onPress={() =>

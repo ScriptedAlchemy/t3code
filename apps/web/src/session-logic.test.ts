@@ -42,6 +42,10 @@ import {
 } from "./session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
+  deriveRevertTurnCounts,
+  rewindItemsFromTurnItems,
+} from "@t3tools/client-runtime/state/thread-rewind";
+import {
   makeStreamingTimelineFixture,
   makeStreamingWorkTimelineFixture,
   makeThreadProjectionFixture,
@@ -373,6 +377,59 @@ describe("V2 session presentation", () => {
         );
       expect(rewindTargets([1, 100, 101], true)).toEqual({ "user-1": 0, "user-101": 100 });
       expect(rewindTargets([1, 99, 100, 101], false)["user-100"]).toBe(99);
+    });
+
+    it("gives native clients, which read turn items, the targets the timeline gives", () => {
+      const fixture = makeStreamingTimelineFixture();
+      const prompt = fixture.visibleTurnItems[0]!;
+      if (prompt.item.type !== "user_message") throw new Error("Expected a user message fixture.");
+      const item = prompt.item;
+      const userRow = (ordinal: number) => {
+        const id = TurnItemId.make(`prompt-${ordinal}`);
+        return {
+          ...prompt,
+          position: ordinal,
+          sourceItemId: id,
+          item: {
+            ...item,
+            id,
+            ordinal,
+            runId: runId(ordinal),
+            messageId: MessageId.make(`user-${ordinal}`),
+          },
+        };
+      };
+      const inherited = fixture.visibleTurnItems
+        .filter(({ item }) => item.runId === fixture.historyRunId)
+        .map((row) => ({ ...row, visibility: "inherited" as const }));
+      const cases = [
+        { items: [1, 100, 101].map(userRow), gap: true },
+        { items: [1, 99, 100, 101].map(userRow), gap: false },
+        { items: [...inherited, ...[1, 2].map(userRow)], gap: false },
+        { items: fixture.visibleTurnItems, gap: false },
+      ];
+      const results = cases.map(({ items, gap }) => {
+        const input = {
+          checkpoints: [checkpoint(1), checkpoint(2), checkpoint(99), checkpoint(100)],
+          historyGaps: gap ? [{ seamItemId: "prompt-100", ordinal: 100 }] : undefined,
+          threadStartCheckpointAvailable: true,
+        };
+        const timeline = Object.fromEntries(
+          deriveRevertTurnCountByUserMessageId({
+            ...input,
+            timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+              visibleTurnItems: items,
+              optimisticMessages: [],
+            }),
+          }),
+        );
+        const native = Object.fromEntries(
+          deriveRevertTurnCounts({ ...input, items: rewindItemsFromTurnItems(items) }),
+        );
+        expect(native).toEqual(timeline);
+        return native;
+      });
+      expect(results[0]).toEqual({ "user-1": 0, "user-101": 100 });
     });
 
     it("can edit a cancelled run but cannot target its checkpoint without a provider turn", () => {

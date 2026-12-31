@@ -1,3 +1,4 @@
+import { useThreadRewind } from "./useThreadRewind.ts";
 import { PluginPreviewScreen } from "../previews/PluginPreviewScreen.tsx";
 import { usePluginPreviewSessionCount } from "../../state/pluginPreviews.ts";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
@@ -234,6 +235,8 @@ import {
   type TimelineRow,
 } from "./Timeline.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
+import { ReadAloudBar } from "../read-aloud/ReadAloudBar.tsx";
+import { stopReadingInThread } from "../read-aloud/playback.ts";
 import {
   syncWorktreeSetupDetails,
   useWorktreeSetup,
@@ -514,6 +517,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   useAtomMount(threadStreamHaptics(threadRef));
+  const readAloudKey = scopedThreadKey(threadRef);
+  // Leaving the thread stops reading a reply it started, as apps/mobile does. A preview reads nothing.
+  useEffect(
+    () => (inspectorPreview === undefined ? () => stopReadingInThread(readAloudKey) : undefined),
+    [inspectorPreview, readAloudKey],
+  );
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
@@ -1394,6 +1403,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <ThreadPolicyRecoveryNotice threadRef={threadRef} projectId={projectId} />
         )}
         <ChildThreadApprovals threadRef={threadRef} />
+        <ReadAloudBar threadKey={readAloudKey} />
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1442,6 +1452,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       missingWorkspace,
       openThreadReview,
       projectId,
+      readAloudKey,
       runControls.queuedCount,
       shell,
       sideChatsShown,
@@ -2255,9 +2266,25 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const quoteLocked = useComposerQuoteLocked(threadRef);
   const canQuote = canQuoteBase && !quoteLocked;
 
+  const threadRewind = useThreadRewind(threadRef);
+  // The rows' action reads the latest rewind, which knows whether a turn has started meanwhile.
+  const startRewind = useRef(threadRewind.rewind);
+  // Keeps the memoized row action on the latest thread state.
+  useLayoutEffect(() => {
+    startRewind.current = threadRewind.rewind;
+  });
+  const rewind = useMemo(
+    () => ({
+      targets: threadRewind.targets,
+      rewindingMessageId: threadRewind.rewindingMessageId,
+      start: (messageId: MessageId) => void startRewind.current(messageId),
+    }),
+    [threadRewind.targets, threadRewind.rewindingMessageId],
+  );
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
+      rewind,
       workspaceRoot: cwd,
       canQuote,
       canQuoteBase,
@@ -2300,7 +2327,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      openAgents,
+      rewind,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(

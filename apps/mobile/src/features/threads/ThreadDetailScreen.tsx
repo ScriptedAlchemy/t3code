@@ -1,3 +1,5 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useThreadRewind } from "./useThreadRewind";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -1883,6 +1885,14 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  // A native subagent's conversation belongs to its parent, which rewinds it.
+  const threadRewind = useThreadRewind({
+    threadRef: isProviderSubagent
+      ? null
+      : scopeThreadRef(props.environmentId, props.selectedThread.id),
+    detailRef: props.selectedThreadDetailRef,
+    history: props.historyControls ?? null,
+  });
   const feedProps = {
     toolCallVisibility,
     foldBackgroundUpdates,
@@ -1921,6 +1931,7 @@ function ThreadDetailBody(
     // Cancel on the edit banner would discard it.
     onEditPendingMessage:
       isProviderSubagent || pendingMessageEditBlocked ? null : handleEditPendingMessage,
+    rewind: threadRewind,
     contentPresentation: props.contentPresentation,
     syncing: props.syncing,
     threadTitle: props.selectedThread.title,

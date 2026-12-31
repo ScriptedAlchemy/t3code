@@ -19,6 +19,54 @@ export interface Guard {
 
 export const guards: ReadonlyArray<Guard> = [
   {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        'return saved ? "dispatch" : "abort";',
+        'return "dispatch";',
+      ],
+    ],
+    property: "nothingIsSentWithoutASavedCopy",
+    steps: ["tap", "copyFailsToSave", "sendRequest"],
+  },
+  {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        "return !inFlight.has(threadKey);",
+        "return true;",
+      ],
+    ],
+    property: "aThreadRewindsOnceAtATime",
+    steps: ["tap", "copySaves", "sendRequest", "tap", "copySaves", "sendRequest"],
+  },
+  {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        '  if (input.outcomeUnknown) return "lost";\n',
+        "",
+      ],
+    ],
+    property: "aRewoundMessageKeepsItsCopy",
+    steps: ["tap", "copySaves", "sendRequest", "replyLostAfterRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        'return reply !== "refused";',
+        "return true;",
+      ],
+    ],
+    property: "aRefusalLeavesNoCopy",
+    steps: ["tap", "copySaves", "sendRequest", "serverRefuses"],
+  },
+  {
     model: "packages/client-runtime/src/state/rewindCopies.tla.ts",
     edits: [
       [

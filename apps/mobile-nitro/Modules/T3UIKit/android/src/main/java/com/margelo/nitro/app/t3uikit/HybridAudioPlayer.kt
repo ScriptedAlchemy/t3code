@@ -17,6 +17,8 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
   private var isLoaded = false
   private var didJustFinish = false
   private var errorMessage = ""
+  // Applied each time playback starts; MediaPlayer starts playing if given a speed while paused.
+  private var rate = 1f
   private var listener: Callback<(status: AudioPlayerStatus) -> Unit>? = null
 
   private val ticker = object : Runnable {
@@ -75,7 +77,10 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
       didJustFinish = false
       val start = initialPositionMs ?: 0
       if (start > 0) runCatching { mp.seekTo(start) }
-      runCatching { mp.start() }.onSuccess { initialPositionMs = null }
+      runCatching { mp.start() }.onSuccess {
+        initialPositionMs = null
+        applyRate(mp)
+      }
       mainHandler.removeCallbacks(ticker)
       mainHandler.postDelayed(ticker, 250L)
       emitStatus()
@@ -105,6 +110,22 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
         runCatching { mp.seekTo(target) }
       }
       emitStatus()
+    }
+  }
+
+  override fun setRate(rate: Double) {
+    if (!rate.isFinite() || rate <= 0.0) return
+    mainHandler.post {
+      this.rate = rate.toFloat()
+      val mp = player ?: return@post
+      if (isLoaded && runCatching { mp.isPlaying }.getOrDefault(false)) applyRate(mp)
+    }
+  }
+
+  /** Call only while playing: a speed set on a paused player would start it. */
+  private fun applyRate(mp: MediaPlayer) {
+    runCatching {
+      if (mp.playbackParams.speed != rate) mp.playbackParams = mp.playbackParams.setSpeed(rate)
     }
   }
 

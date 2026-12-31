@@ -167,8 +167,45 @@ describe("decodePreferences", () => {
       planModeEnabled: true,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      readAloud: {
+        provider: "local",
+        environmentId: EnvironmentId.make("env-speech"),
+        model: "kokoro",
+        voice: "af_heart",
+        speed: 1.25,
+        language: "en",
+        skipCodeBlocks: false,
+        backgroundPlayback: false,
+      },
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
+  });
+
+  it("reads read-aloud settings as apps/mobile saves them", () => {
+    const saved = {
+      provider: "elevenlabs",
+      environmentId: "env-1",
+      model: "",
+      voice: "",
+      speed: 1.5,
+      language: "auto",
+      skipCodeBlocks: true,
+    };
+    // Settings saved before background playback existed take its default.
+    expect(decodePreferences(JSON.stringify({ readAloud: saved })).readAloud).toEqual({
+      ...saved,
+      backgroundPlayback: true,
+    });
+    // OpenAI's retired speech models turn read aloud off rather than failing.
+    expect(
+      decodePreferences(JSON.stringify({ readAloud: { ...saved, provider: "chatgpt" } })).readAloud
+        .provider,
+    ).toBe("off");
+    // A speed outside the range, or no settings at all, leaves read aloud at its defaults.
+    expect(
+      decodePreferences(JSON.stringify({ readAloud: { ...saved, speed: 3 } })).readAloud,
+    ).toEqual(DEFAULT_PREFERENCES.readAloud);
+    expect(DEFAULT_PREFERENCES.readAloud.provider).toBe("off");
   });
 });
 

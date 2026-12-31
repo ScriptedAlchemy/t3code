@@ -491,6 +491,12 @@ function nowTimestampMs(): number {
   return performance.now();
 }
 
+export interface ThreadFeedRewind {
+  readonly targets: ReadonlyMap<MessageId, number>;
+  readonly rewind: (messageId: MessageId) => Promise<void>;
+  readonly rewindingMessageId: MessageId | null;
+}
+
 export interface ThreadFeedHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
@@ -518,6 +524,8 @@ export interface ThreadFeedProps {
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly onEditPendingMessage: ((message: QueuedThreadMessage) => void) | null;
+  /** Rewinding to a user message: the messages that can, and the one being rewound. */
+  readonly rewind?: ThreadFeedRewind | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   /** Null while the thread's creation is queued: reading detail then caches a not-found as deleted. */
@@ -2356,6 +2364,7 @@ function renderFeedEntry(
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
+    | "rewind"
     | "threadId"
     | "workspaceRoot"
     | "worktreeSetup"
@@ -3170,6 +3179,26 @@ function renderFeedEntry(
                   }}
                 >
                   <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
+                </Pressable>
+              ) : null}
+              {props.rewind?.targets.has(message.id) && !entry.pendingMessage ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={m(msg("Edit from here"))}
+                  accessibilityState={{
+                    busy: props.rewind.rewindingMessageId === message.id,
+                    disabled: props.rewind.rewindingMessageId !== null,
+                  }}
+                  disabled={props.rewind.rewindingMessageId !== null}
+                  hitSlop={8}
+                  className="size-7 items-center justify-center"
+                  onPress={() => void props.rewind?.rewind(message.id)}
+                >
+                  {props.rewind.rewindingMessageId === message.id ? (
+                    <AppActivityIndicator size="small" />
+                  ) : (
+                    <SymbolView name="arrow.uturn.backward" size={14} tintColor={iconSubtleColor} />
+                  )}
                 </Pressable>
               ) : null}
               {renderedText.trim().length > 0 ? (
@@ -4596,6 +4625,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
     canEditPending: props.onEditPendingMessage !== null,
+    // Rows show the rewind button and its progress from these.
+    rewindTargets: props.rewind?.targets,
+    rewindingMessageId: props.rewind?.rewindingMessageId ?? null,
     unsettledTurnId,
     runlessWorkActive,
     copiedRowId,
@@ -5491,6 +5523,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             setupDetailsOpen,
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,
+            rewind: props.rewind,
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             canCiteInThread: props.canCiteInThread === true,

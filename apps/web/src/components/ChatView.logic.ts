@@ -8,12 +8,11 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import type { RunAttemptId } from "@t3tools/contracts/baseSchemas";
 import {
-  findProviderHandoffAtRewindBoundary,
-  type OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts/orchestrationV2";
-import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
+  isRewindThreadChangedError,
+  isRunRolledBack as isProjectionRunRolledBack,
+  waitForThreadRewind,
+} from "@t3tools/client-runtime/state/thread-rewind";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
 import * as Option from "effect/Option";
@@ -1062,18 +1061,13 @@ export function getStartedThreadModelChangeBlockReason(
   };
 }
 
-/** The server took a rewind and then reported that it failed for good. */
-class RewindFailedError extends Schema.TaggedError<RewindFailedError>()("RewindFailedError", {
-  message: Schema.String,
-}) {}
-
-export const isRewindFailedError = Schema.is(RewindFailedError);
+export { isRewindFailedError } from "@t3tools/client-runtime/state/thread-rewind";
 
 export function isRunRolledBack(threadRef: ScopedThreadRef, runId: RunId | null): boolean {
-  const projection = Option.getOrNull(
-    appAtomRegistry.get(environmentThreadDetails.stateAtom(threadRef)).data,
+  return isProjectionRunRolledBack(
+    Option.getOrNull(appAtomRegistry.get(environmentThreadDetails.stateAtom(threadRef)).data),
+    runId,
   );
-  return projection?.runs.some((run) => run.id === runId && run.status === "rolled_back") === true;
 }
 
 /**
@@ -1089,83 +1083,24 @@ export async function waitForRevertedMessage(
   timeoutMs = 120_000,
 ): Promise<ReadonlyArray<string> | null> {
   const threadAtom = environmentThreadDetails.stateAtom(threadRef);
-  const readProjection = () => Option.getOrNull(appAtomRegistry.get(threadAtom).data);
-  const initial = readProjection();
-  const providerThreadId = initial?.thread.activeProviderThreadId;
-  const initialProviderThread = initial?.providerThreads.find(
-    (providerThread) => providerThread.id === providerThreadId,
-  );
-  const initialProviderThreadIds = new Set(initial?.providerThreads.map((thread) => thread.id));
-  // Paging can omit the source run. Rollback commits the entire settled suffix atomically.
-  const witness = initial?.runs.reduce<(typeof initial.runs)[number] | undefined>((latest, run) => {
-    if (
-      run.ordinal <= turnCount ||
-      (run.status !== "completed" &&
-        run.status !== "interrupted" &&
-        run.status !== "failed" &&
-        run.status !== "cancelled")
-    )
-      return latest;
-    return latest === undefined || run.ordinal > latest.ordinal ? run : latest;
-  }, undefined);
-  if (witness === undefined) {
-    throw new Error(
-      (await getMessages())(msg("The thread has changed. Select a message to rewind again.")),
-    );
+  try {
+    return await waitForThreadRewind({
+      read: () => Option.getOrNull(appAtomRegistry.get(threadAtom).data),
+      subscribe: (listener) => appAtomRegistry.subscribe(threadAtom, listener),
+      turnCount,
+      requestId,
+      revert,
+      timeoutMs,
+    });
+  } catch (error) {
+    if (isRewindThreadChangedError(error)) {
+      throw new Error(
+        (await getMessages())(msg("The thread has changed. Select a message to rewind again.")),
+        { cause: error },
+      );
+    }
+    throw error;
   }
-  return new Promise<ReadonlyArray<string> | null>((resolve, reject) => {
-    let settled = false;
-    let accepted = false;
-    let unsubscribe = () => {};
-    let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
-    const finish = (error?: unknown) => {
-      if (settled) return;
-      settled = true;
-      if (timeout !== undefined) globalThis.clearTimeout(timeout);
-      unsubscribe();
-      if (error !== undefined) return reject(error);
-      const unrestored = readProjection()?.thread.rollbackUnrestored;
-      resolve(unrestored?.requestId === requestId ? unrestored.repositories : []);
-    };
-    const inspect = () => {
-      const thread = readProjection();
-      if (!thread) return;
-      const failure = thread.thread.rollbackFailure;
-      if (failure?.requestId === requestId) {
-        finish(new RewindFailedError({ message: failure.message }));
-        return;
-      }
-      if (
-        accepted &&
-        thread.providerThreads.some(
-          (providerThread) =>
-            (providerThread.id === providerThreadId ||
-              // Claude resets to a fresh root session when rewinding to thread start.
-              ((turnCount === 0 || initialProviderThread?.firstRunOrdinal === turnCount + 1) &&
-                providerThread.ownerNodeId === null &&
-                providerThread.appThreadId === initial?.thread.id &&
-                providerThread.providerInstanceId === initialProviderThread?.providerInstanceId &&
-                !initialProviderThreadIds.has(providerThread.id))) &&
-            providerThread.lastRunOrdinal === (turnCount === 0 ? null : turnCount),
-        ) &&
-        thread.runs.some((run) => run.id === witness.id && run.status === "rolled_back")
-      )
-        finish();
-    };
-    unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
-    timeout = globalThis.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      unsubscribe();
-      resolve(null);
-    }, timeoutMs);
-    Promise.resolve()
-      .then(revert)
-      .then(() => {
-        accepted = true;
-        inspect();
-      }, finish);
-  });
 }
 
 export interface LocalDispatchSnapshot {
@@ -1801,77 +1736,10 @@ export function presentThreadShellFromProjection(
   };
 }
 
-export function hasThreadStartCheckpoint(
-  projection: ThreadStructure | null,
-  hasMoreHistory: boolean,
-) {
-  if (!projection || !findRevertCheckpoint(projection, 0)) return false;
-  // The current fork's marker separates the paged parent prefix from all local runs.
-  return (
-    !hasMoreHistory ||
-    projection.visibleTurnItems.some(
-      (row) =>
-        row.visibility === "synthetic" &&
-        row.item.type === "fork" &&
-        row.item.targetThreadId === projection.thread.id,
-    )
-  );
-}
-
-/** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
-export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null) {
-  const available = new Map<RunId | null, number>();
-  const providerThread = projection?.providerThreads.find(
-    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-  );
-  if (
-    !providerThread?.providerSessionId ||
-    providerThread.providerInstanceId !== projection?.thread.modelSelection.instanceId
-  )
-    return available;
-  available.set(null, 0);
-  const captured = new Set(
-    projection.checkpoints.flatMap((checkpoint) =>
-      checkpoint.runId !== null &&
-      checkpoint.appRunOrdinal !== null &&
-      checkpoint.status !== "stale"
-        ? [checkpoint.runId]
-        : [],
-    ),
-  );
-  const attemptsById = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
-  const providerTurnsById = new Map<
-    OrchestrationV2ProviderTurn["id"],
-    OrchestrationV2ProviderTurn
-  >();
-  const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationV2ProviderTurn>();
-  for (const turn of projection.providerTurns) {
-    providerTurnsById.set(turn.id, turn);
-    if (turn.runAttemptId === null) continue;
-    const latest = latestTurnByAttempt.get(turn.runAttemptId);
-    if (latest === undefined || turn.ordinal > latest.ordinal) {
-      latestTurnByAttempt.set(turn.runAttemptId, turn);
-    }
-  }
-  for (const run of projection.runs) {
-    if (
-      providerThread.firstRunOrdinal === run.ordinal + 1 &&
-      findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)?.delivery
-        ?.status === "inline" &&
-      findRevertCheckpoint(projection, run.ordinal)?.conversationOnly
-    ) {
-      available.set(run.id, run.ordinal);
-    }
-    if (run.activeAttemptId === null || !captured.has(run.id)) continue;
-    const attempt = attemptsById.get(run.activeAttemptId);
-    const providerTurn =
-      latestTurnByAttempt.get(run.activeAttemptId) ??
-      (attempt?.providerTurnId == null ? undefined : providerTurnsById.get(attempt.providerTurnId));
-    // A ready file checkpoint alone cannot restore the provider conversation.
-    if (providerTurn?.providerThreadId === providerThread.id) available.set(run.id, run.ordinal);
-  }
-  return available;
-}
+export {
+  deriveAvailableRevertTurnCounts,
+  hasThreadStartCheckpoint,
+} from "@t3tools/client-runtime/state/thread-rewind";
 
 /** An imported native session is bound before it has messages or runs, and its cwd is fixed. */
 export function isThreadEnvironmentLocked(input: {
