@@ -359,10 +359,15 @@ export interface PluginParityGap {
   readonly clients: ReadonlyArray<PluginClient>;
 }
 
+/** Each gap once, though a companion repeats its release for every platform variant. */
 export function pluginParityGaps(input: unknown): ReadonlyArray<PluginParityGap> {
+  const seen = new Set<string>();
   return pluginSurfaceParity(input).flatMap(({ id, kind, hosts }) => {
     const clients = PLUGIN_CLIENTS.filter((client) => hosts[client] === null);
-    return clients.length === 0 ? [] : [{ id, kind, clients }];
+    const key = `${id}\u0000${kind}`;
+    if (clients.length === 0 || seen.has(key)) return [];
+    seen.add(key);
+    return [{ id, kind, clients }];
   });
 }
 

@@ -5,6 +5,17 @@ import {
   type PluginRuntimeOutbound,
   type PluginRuntimeParams,
 } from "./protocol.ts";
+import { unreadableMessageReply } from "./pageHandshake.ts";
+
+/** The `_tag` of a host message, read without trusting the rest of it. */
+function tagOf(raw: string): unknown {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return typeof value === "object" && value !== null ? (value as { _tag?: unknown })._tag : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The runtime page's end of the bridge. `post` delivers to the host; feed host messages to `receive`. */
 export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound) => void) {
@@ -94,7 +105,13 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     },
     receive(raw: string) {
       const message = decodePluginRuntimeInbound(raw);
-      if (message === null) return;
+      if (message === null) {
+        // A client from another T3 Code version may send a mount this page cannot read. Say so,
+        // or the client waits for a page that never renders.
+        const reply = unreadableMessageReply(tagOf(raw));
+        if (reply !== null) post(reply);
+        return;
+      }
       if (message._tag === "mount") {
         for (const listener of mountListeners) listener(message);
         return;

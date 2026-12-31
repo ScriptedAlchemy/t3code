@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { createPluginRuntimeClient, type PluginRuntimeClient } from "./client.ts";
 import {
@@ -6,6 +6,7 @@ import {
   type PluginRuntimeHandlers,
   type PluginRuntimeHostState,
 } from "./host.ts";
+import { PLUGIN_RUNTIME_READY_DEADLINE_MS } from "./pageHandshake.ts";
 import type {
   CommandMount,
   LinkedItemsViewData,
@@ -434,5 +435,183 @@ describe("embedded plugin runtime lifecycle", () => {
     expect(sent.filter((message) => message._tag === "response")).toEqual([
       { _tag: "response", id: 0, result: { ok: false, code: "refused" } },
     ]);
+  });
+});
+
+// The phone, the server that serves the runtime page and the page ship separately. Each page load
+// must mount or fail within the deadline, whatever an older or newer side says in between.
+describe("embedded plugin runtime across versions", () => {
+  beforeEach(() => {
+    rs.useFakeTimers({ now: 0 });
+  });
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
+  const incompatible = { status: "failed", reason: "incompatible" } as const;
+  const loading = { status: "loading" } as const;
+
+  it("fails a page load that never speaks, as an older server's app page", () => {
+    const t = harness();
+    t.load();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS - 1);
+    expect(t.states).toEqual([]);
+    rs.advanceTimersByTime(1);
+    expect(t.states).toEqual([incompatible]);
+    t.host.dispose();
+  });
+
+  it("fails a page that says ready and then ignores its mount, as an older page", () => {
+    const t = harness();
+    // An older page never subscribes to the mount, so it neither mounts nor fails.
+    t.host.receive(JSON.stringify({ _tag: "ready" }));
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    expect(t.states).toEqual([loading, incompatible]);
+    t.host.dispose();
+  });
+
+  it("does not extend the deadline for sizes, requests or repeated ready", async () => {
+    const t = harness();
+    const page = t.load();
+    page.post({ _tag: "ready" });
+    for (let step = 0; step < 3; step++) {
+      rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS / 4);
+      page.post({ _tag: "size", height: 100 + step });
+      page.post({ _tag: "ready" });
+    }
+    const pending = page.request("feature.read", { operation, input: "held" });
+    expect(t.reads[0]!.signal.aborted).toBe(false);
+    expect(t.states.filter(({ status }) => status === "failed")).toEqual([]);
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS / 4);
+    expect(t.states.at(-1)).toEqual(incompatible);
+    expect(t.sizes).toEqual([100, 101, 102]);
+    // The failed load's work is cancelled, and its handler's late answer reaches nobody.
+    expect(t.reads.every((read) => read.signal.aborted)).toBe(true);
+    t.reads[0]!.settle({ ok: true, value: "held" });
+    let settled = false;
+    void pending.then(() => (settled = true));
+    await flush();
+    expect(settled).toBe(false);
+    t.host.dispose();
+  });
+
+  it("ignores everything a timed-out load posts later", async () => {
+    const t = harness();
+    const page = t.load();
+    page.post({ _tag: "ready" });
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    const sent = t.sent.length;
+    page.post({ _tag: "mounted" });
+    page.post({ _tag: "failed", reason: "load-failed" });
+    page.post({ _tag: "size", height: 300 });
+    page.post({ _tag: "ready" });
+    void page.request("feature.read", { operation, input: "late" });
+    await flush();
+    expect(t.states).toEqual([loading, incompatible]);
+    expect(t.sizes).toEqual([]);
+    expect(t.reads).toEqual([]);
+    expect(t.sent.length).toBe(sent);
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2);
+    expect(t.states).toEqual([loading, incompatible]);
+    t.host.dispose();
+  });
+
+  it("keeps a load that mounted or failed in time, however long it then runs", async () => {
+    const mounted = harness();
+    const page = mounted.load();
+    page.post({ _tag: "ready" });
+    page.post({ _tag: "mounted" });
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 3);
+    const served = page.request("feature.read", { operation, input: "later" });
+    mounted.reads[0]!.settle({ ok: true, value: "later" });
+    expect(await served).toEqual({ ok: true, value: "later" });
+    expect(mounted.states).toEqual([loading, { status: "mounted" }]);
+
+    const failed = harness();
+    failed.load().post({ _tag: "failed", reason: "load-failed" });
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2);
+    expect(failed.states).toEqual([{ status: "failed", reason: "load-failed" }]);
+    mounted.host.dispose();
+    failed.host.dispose();
+  });
+
+  it("holds a page that reloads itself after mounting to a new deadline", () => {
+    const t = harness();
+    const page = t.load();
+    page.post({ _tag: "ready" });
+    page.post({ _tag: "mounted" });
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2);
+    page.post({ _tag: "ready" });
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    expect(t.states).toEqual([loading, { status: "mounted" }, loading, incompatible]);
+    t.host.dispose();
+  });
+
+  it("starts a bounded load on each detach, and a timed-out view recovers on the next one", () => {
+    const t = harness();
+    t.load().post({ _tag: "ready" });
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    expect(t.states.at(-1)).toEqual(incompatible);
+
+    t.host.detach();
+    const next = t.load();
+    next.post({ _tag: "ready" });
+    next.post({ _tag: "mounted" });
+    expect(t.states.at(-1)).toEqual({ status: "mounted" });
+
+    t.host.detach();
+    t.load();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    expect(t.states.at(-1)).toEqual(incompatible);
+    t.host.dispose();
+  });
+
+  it("keeps the reason of a failure the web view saw past the deadline, and cancels the load's work", async () => {
+    const t = harness();
+    const page = t.load();
+    page.post({ _tag: "ready" });
+    void page.request("feature.read", { operation, input: "held" });
+    t.host.fail("crashed");
+    expect(t.reads[0]!.signal.aborted).toBe(true);
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2);
+    expect(t.states).toEqual([loading, { status: "failed", reason: "crashed" }]);
+
+    // After a timeout the load has already failed; a later web view error changes nothing.
+    const late = harness();
+    late.load();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    late.host.fail("load-failed");
+    expect(late.states).toEqual([incompatible]);
+
+    // The next load after a reported failure is bounded again.
+    t.host.detach();
+    t.load();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS);
+    expect(t.states.at(-1)).toEqual(incompatible);
+    t.host.dispose();
+    late.host.dispose();
+  });
+
+  it("reports nothing once the view has left", () => {
+    const t = harness();
+    t.load().post({ _tag: "ready" });
+    t.host.dispose();
+    rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2);
+    expect(t.states).toEqual([loading]);
+  });
+
+  it("fails a mount the page cannot read, from a client of another version", () => {
+    const t = harness();
+    const page = t.load();
+    const mounts: unknown[] = [];
+    page.onMount((message) => mounts.push(message));
+    page.receive(JSON.stringify({ _tag: "future", data: 1 }));
+    page.receive("not json");
+    expect(t.states).toEqual([]);
+    const newer = { ...codeView, props: { ...codeView.props, futureProp: true } };
+    page.receive(JSON.stringify({ _tag: "mount", mount: newer, theme: "light", locale: "en" }));
+    expect(mounts).toEqual([]);
+    expect(t.states).toEqual([{ status: "failed", reason: "incompatible" }]);
+    t.host.dispose();
   });
 });

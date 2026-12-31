@@ -87,6 +87,85 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ["finishWork", 'dispatchWake("new")', "endRun(TRUE)"],
   },
   {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'if (tag === "mounted" || tag === "failed") return "settled";',
+        'if (tag !== "") return "settled";',
+      ],
+    ],
+    property: "spinnerAlwaysEnds",
+    steps: ["olderPage", "pageSaysReady", "pageReceivesMount"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'if (tag === "ready" && load === "settled") return "waiting";',
+        "",
+      ],
+    ],
+    property: "spinnerAlwaysEnds",
+    steps: [
+      "pageSaysReady",
+      "pageReceivesMount",
+      "pageMounts",
+      "pageReloadsItself(TRUE)",
+      "pageSaysReady",
+      "pageReceivesMount",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'return load !== "timedOut";',
+        "return true;",
+      ],
+    ],
+    property: "timedOutLoadStaysFailed",
+    steps: ["deadlinePasses", "pageSaysReady"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'return load === "waiting";',
+        "return false;",
+      ],
+    ],
+    property: "spinnerAlwaysEnds",
+    steps: ["olderServer"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'return tag === "mount" ? { _tag: "failed", reason: "incompatible" } : null;',
+        "return null;",
+      ],
+    ],
+    property: "unreadableMountFailsAtOnce",
+    steps: ["newerPhone", "pageSaysReady", "pageReceivesMount"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'if (tag === "mounted" || tag === "failed") return "settled";',
+        'if (tag === "mounted") return "settled";',
+      ],
+    ],
+    property: "webViewFailureKeepsItsReason",
+    steps: ["webViewFails", "deadlinePasses"],
+  },
+  {
     model: "tla/device-listing.tla.ts",
     edits: [
       [

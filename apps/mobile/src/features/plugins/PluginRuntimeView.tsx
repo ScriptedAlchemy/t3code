@@ -134,6 +134,9 @@ export function PluginRuntimeView(props: {
       onSearchResults: (results, query) => searchResults(results, query),
     }),
   );
+  // The host ends the load, so its deadline cannot later replace what the web view reported.
+  const failLoad = (reason: Extract<PluginRuntimeHostState, { status: "failed" }>["reason"]) =>
+    host.current ? host.current.fail(reason) : setState({ status: "failed", reason });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one bridge per mounted page; leaving ends its pending host work
   useEffect(() => {
     const created = start();
@@ -243,16 +246,14 @@ export function PluginRuntimeView(props: {
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         onMessage={({ nativeEvent }) => host.current?.receive(nativeEvent.data)}
-        onError={() => setState({ status: "failed", reason: "load-failed" })}
-        onHttpError={({ nativeEvent }) =>
-          setState({ status: "failed", reason: runtimePageLoadFailure(nativeEvent.statusCode) })
-        }
+        onError={() => failLoad("load-failed")}
+        onHttpError={({ nativeEvent }) => failLoad(runtimePageLoadFailure(nativeEvent.statusCode))}
         onContentProcessDidTerminate={() => {
           // The reloaded page starts over; nothing the ended one asked is answered.
           host.current?.detach();
           webView.current?.reload();
         }}
-        onRenderProcessGone={() => setState({ status: "failed", reason: "crashed" })}
+        onRenderProcessGone={() => failLoad("crashed")}
       />
       {state.status === "mounted" || props.fitContent || props.headless ? null : (
         <View

@@ -23,6 +23,13 @@ import {
 import { acceptsSearchResults, ownedBy, ownPages, searchResultsOwner } from "./searchRules.ts";
 import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
 import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
+import {
+  nextPageLoad,
+  type PageLoad,
+  pageLoadTimesOut,
+  pageMessageCounts,
+  PLUGIN_RUNTIME_READY_DEADLINE_MS,
+} from "./pageHandshake.ts";
 
 /**
  * What a client does for each method its surface may call. The bridge has already checked surface
@@ -116,6 +123,26 @@ export function createPluginRuntimeHost(input: {
   /** The search query the host last sent. Results for any other are stale. */
   let currentSeq = -1;
   let currentQuery = "";
+  // Each page load must mount or fail within the deadline. An older server's app page never
+  // speaks, and an older page may say `ready` and ignore its mount; neither may spin forever.
+  let load: PageLoad = "waiting";
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const stopDeadline = () => {
+    clearTimeout(deadline);
+    deadline = undefined;
+  };
+  const armDeadline = () => {
+    stopDeadline();
+    // oxlint-disable-next-line effecttsgo/global-timers -- Both mobile clients drive the host outside an Effect runtime.
+    deadline = setTimeout(() => {
+      deadline = undefined;
+      if (disposed || !pageLoadTimesOut(load)) return;
+      // The load has failed: its work is cancelled and nothing it posts later counts.
+      load = "timedOut";
+      startNextPage();
+      input.onState({ status: "failed", reason: "incompatible" });
+    }, PLUGIN_RUNTIME_READY_DEADLINE_MS);
+  };
 
   const startNextPage = () => {
     for (const controller of controllers.values()) controller.abort();
@@ -123,6 +150,7 @@ export function createPluginRuntimeHost(input: {
     ledger = startPage(ledger);
     ready = false;
   };
+  armDeadline();
 
   const answer = (id: number, result: unknown) => {
     if (!disposed) send({ _tag: "response", id, result });
@@ -239,7 +267,11 @@ export function createPluginRuntimeHost(input: {
     receive(raw: string) {
       if (disposed) return;
       const message = decodePluginRuntimeOutbound(raw);
-      if (message === null) return;
+      if (message === null || !pageMessageCounts(load)) return;
+      const before = load;
+      load = nextPageLoad(load, message._tag);
+      if (load !== "waiting") stopDeadline();
+      else if (before !== "waiting") armDeadline();
       switch (message._tag) {
         case "ready":
           // A new page load: whatever the previous load asked is no longer owed to anyone, and it
@@ -298,7 +330,21 @@ export function createPluginRuntimeHost(input: {
      * page load mounts afresh when it posts `ready`.
      */
     detach() {
-      if (!disposed) startNextPage();
+      if (disposed) return;
+      startNextPage();
+      load = "waiting";
+      armDeadline();
+    },
+    /**
+     * A failure the view saw itself: a load error, an HTTP status or a crashed renderer. It ends the
+     * current load with that reason, so the deadline cannot later replace it, and cancels its work.
+     */
+    fail(reason: Extract<PluginRuntimeHostState, { status: "failed" }>["reason"]) {
+      if (disposed || !pageMessageCounts(load)) return;
+      load = nextPageLoad(load, "failed");
+      stopDeadline();
+      startNextPage();
+      input.onState({ status: "failed", reason });
     },
     /** Sends a mounted settings page what now applies, after a save from this client or another. */
     settings(values: SettingsPageMount["values"]) {
@@ -327,6 +373,7 @@ export function createPluginRuntimeHost(input: {
     dispose() {
       if (disposed) return;
       disposed = true;
+      stopDeadline();
       startNextPage();
     },
   };
