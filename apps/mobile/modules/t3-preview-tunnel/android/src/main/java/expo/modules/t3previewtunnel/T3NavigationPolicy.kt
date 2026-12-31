@@ -23,18 +23,20 @@ internal class T3NavigationPolicy {
 
   fun refuses(url: String): Boolean {
     val current = rules
-    if (current == null || current.blocksAll) return !url.startsWith("about:", ignoreCase = true)
-    val origin = originOf(url) ?: return false
-    return origin in current.origins
+    return if (current == null || current.blocksAll) {
+      !url.startsWith("about:", ignoreCase = true)
+    } else {
+      originOf(url)?.let { it in current.origins } ?: false
+    }
   }
 
   companion object {
     /** The URL's origin in the form `new URL(url).origin` gives, or null when it has none. */
     fun originOf(url: String): String? {
-      val uri = runCatching { URI(url) }.getOrNull() ?: return null
-      val scheme = uri.scheme?.lowercase() ?: return null
-      if (scheme != "http" && scheme != "https") return null
-      val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+      val uri = runCatching { URI(url) }.getOrNull()
+      val scheme = uri?.scheme?.lowercase()?.takeIf { it == "http" || it == "https" }
+      val host = uri?.host?.lowercase()?.takeIf { it.isNotEmpty() }
+      if (uri == null || scheme == null || host == null) return null
       val shown = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
       val defaultPort = if (scheme == "http") 80 else 443
       return if (uri.port == -1 || uri.port == defaultPort) {

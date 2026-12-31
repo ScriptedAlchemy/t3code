@@ -245,22 +245,18 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
 
   fun loadUrl(url: String) {
     val wv = webView
-    // A programmatic load never asks shouldOverrideUrlLoading, so the rules are checked here.
-    if (!policy.known) {
-      pendingUrl = url
-      return
+    // A programmatic load never asks shouldOverrideUrlLoading, so the rules are checked here,
+    // and only once they are known: until then the load waits, as it does for the proxy.
+    when {
+      !policy.known -> pendingUrl = url
+      !allows(url) -> pendingUrl = null
+      !proxied || wv == null -> pendingUrl = url
+      else -> {
+        pendingUrl = null
+        lastFailedUrl = null
+        main.post { wv.loadUrl(url) }
+      }
     }
-    if (!allows(url)) {
-      pendingUrl = null
-      return
-    }
-    if (!proxied || wv == null) {
-      pendingUrl = url
-      return
-    }
-    pendingUrl = null
-    lastFailedUrl = null
-    main.post { wv.loadUrl(url) }
   }
 
   fun goBack() = main.post { step(-1) }

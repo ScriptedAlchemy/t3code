@@ -229,21 +229,17 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
   /** Opens `url`, even when it is the address already showing. */
   fun loadUrl(url: String) {
     val webView = webView
-    // A programmatic load never asks shouldOverrideUrlLoading, so the rules are checked here.
-    if (!policy.known) {
-      pendingUrl = url
-      return
+    // A programmatic load never asks shouldOverrideUrlLoading, so the rules are checked here,
+    // and only once they are known: until then the load waits, as it does for the proxy.
+    when {
+      !policy.known -> pendingUrl = url
+      !allows(url) -> pendingUrl = null
+      !proxied || webView == null -> pendingUrl = url
+      else -> {
+        pendingUrl = null
+        webView.loadUrl(url)
+      }
     }
-    if (!allows(url)) {
-      pendingUrl = null
-      return
-    }
-    if (!proxied || webView == null) {
-      pendingUrl = url
-      return
-    }
-    pendingUrl = null
-    webView.loadUrl(url)
   }
 
   fun goBack() = main.post { step(-1) }
