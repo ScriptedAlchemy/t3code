@@ -35,6 +35,8 @@ export function filePreviewComposition(input: {
   readonly initialLine: number | null;
   readonly session: SessionGrantInput | null;
   readonly feature: FeatureBridgeContext | null;
+  /** Whether the client's native viewer would quote lines of this file into its composer. */
+  readonly canQuote: boolean;
 }): FilePreviewComposition {
   const { config, scope, file, session } = input;
   if (scope === null || file === null || session === null) return NATIVE;
@@ -72,9 +74,10 @@ export function filePreviewComposition(input: {
       scope,
       data: { path, text, initialLine },
       views,
+      canQuote: input.canQuote,
       ...(input.feature === null ? {} : { feature: input.feature }),
     },
-    // A changed file, release or grant is a new page.
-    key: JSON.stringify([views, read.key, input.feature]),
+    // A changed file, release, grant or quoting permission is a new page.
+    key: JSON.stringify([views, read.key, input.feature, input.canQuote]),
   };
 }

@@ -96,6 +96,9 @@ import {
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
 import { useComposedFilePreview } from "./ComposedFilePreview";
+import { composedFileQuoteTarget } from "./composedFileQuote";
+import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
+import { reviewCommentComposerDraft } from "../review/reviewCommentSelection";
 
 function FilesBrowserHeader(props: {
   readonly projectName: string;
@@ -834,16 +837,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const fileContents = fullText ?? fileData?.contents ?? decodedText?.text ?? null;
   const fileTruncated =
     (fileData?.truncated === true && fullText === null) || decodedText?.truncated === true;
-  // A plugin that decorates or replaces the source view gets the server's own read of the file.
-  const composedPreview = useComposedFilePreview({
-    environmentId: environmentId ?? EnvironmentId.make(""),
-    thread:
-      environmentId !== null && threadId !== null && selectedThread !== null
-        ? { projectId: selectedThread.projectId, threadId }
-        : null,
-    file: resolvedActiveMode === "source" ? fileData : null,
-    initialLine: targetLine,
-  });
   const mediaSource: MediaActionsSource | undefined =
     environmentId !== null &&
     relativePath !== null &&
@@ -941,6 +934,30 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     nativeReviewDiffData: sourceCommentData,
     selectionMode: "file",
     onQuoted: () => setQuotedToastCount((count) => count + 1),
+  });
+  // A plugin that decorates or replaces the source view gets the server's own read of the file,
+  // and quotes lines of it the way this viewer does.
+  const composedPreview = useComposedFilePreview({
+    environmentId: environmentId ?? EnvironmentId.make(""),
+    thread:
+      environmentId !== null && threadId !== null && selectedThread !== null
+        ? { projectId: selectedThread.projectId, threadId }
+        : null,
+    file: resolvedActiveMode === "source" ? fileData : null,
+    initialLine: targetLine,
+    canQuote: canQuoteLines,
+    onQuote: (range) => {
+      if (environmentId === null || threadId === null || fileData === null) return;
+      const target = composedFileQuoteTarget(fileData.relativePath, fileData.contents, range);
+      if (
+        target !== null &&
+        appendReviewCommentToDraft(
+          { environmentId, threadId, draft: reviewCommentComposerDraft(target, "") },
+          messages,
+        )
+      )
+        setQuotedToastCount((count) => count + 1);
+    },
   });
 
   const handleSelectFile = (path: string) => {

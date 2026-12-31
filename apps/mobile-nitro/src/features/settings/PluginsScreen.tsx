@@ -341,6 +341,11 @@ function EnvironmentPlugins(props: {
           ))}
         </GroupedSection>
       )}
+      <SettingsSectionViews
+        key="startup"
+        sectionId="plugins-startup"
+        environmentId={environmentId}
+      />
       {searching ? null : (
         <SettingsSectionViews
           key="sources"

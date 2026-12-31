@@ -233,7 +233,34 @@ export function PluginScreen() {
               />
             ) : null}
             {plugin.installed ? (
-              <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
+              <>
+                <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
+                <SettingsSectionViews
+                  key="peekaboo-access"
+                  sectionId="peekaboo-access"
+                  environmentId={environmentId}
+                />
+                <SettingsSectionViews
+                  key="plugin-accounts"
+                  sectionId="plugin-accounts"
+                  environmentId={environmentId}
+                />
+                <SettingsSectionViews
+                  key="plugin-composer-editor"
+                  sectionId="plugin-composer-editor"
+                  environmentId={environmentId}
+                />
+                <SettingsSectionViews
+                  key="plugin-places"
+                  sectionId="plugin-places"
+                  environmentId={environmentId}
+                />
+                <SettingsSectionViews
+                  key="plugin-tool-approvals"
+                  sectionId="plugin-tool-approvals"
+                  environmentId={environmentId}
+                />
+              </>
             ) : null}
             {actions.includes("uninstall") ? (
               <GroupedSection key="remove">

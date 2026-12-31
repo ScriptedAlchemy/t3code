@@ -1,6 +1,5 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import type { SettingsSectionMount } from "@t3tools/client-runtime/pluginRuntime/protocol";
-import { settingsSectionSlot } from "@t3tools/client-runtime/pluginRuntime/settingsSection";
 import { FeatureClientProvider } from "@t3tools/plugin-api/feature-client";
 import { UiViewSurface } from "@t3tools/plugin-api/ui";
 import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
@@ -10,11 +9,12 @@ import { unavailableFeatureClient } from "../federation/unavailableFeatureClient
 import { observeResize } from "../lib/observeResize";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
 
-type Bridge = Pick<PluginRuntimeClient, "post" | "request">;
+type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onSection">;
 
 /**
- * A settings section's plugin views. The native client draws the section; a slot stands in for it,
- * so its decorators and replacement place it as they would on web, and the client learns where.
+ * A settings section's plugin views. The native client draws the section; a slot as tall as it
+ * stands in for it, so the views place it as they would on web, and the client lays the section over
+ * the slot at the offset reported here.
  */
 export function SettingsSectionRuntime(props: {
   readonly bridge: Bridge;
@@ -25,20 +25,25 @@ export function SettingsSectionRuntime(props: {
   const { bridge, mount } = props;
   const slot = useRef<HTMLSpanElement | null>(null);
   const sent = useRef("");
+  const [reserved, setReserved] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native client measures its section and says how tall a slot to keep
+  useEffect(() => bridge.onSection(setReserved), [bridge]);
   // A replacement may drop or restore the section on any render, so each render reports again.
   const report = () => {
     const root = document.getElementById("t3-plugin-runtime");
     if (!root) return;
     const height = Math.ceil(root.scrollHeight);
     const top = slot.current
-      ? slot.current.getBoundingClientRect().top - root.getBoundingClientRect().top
+      ? Math.max(
+          0,
+          Math.round(slot.current.getBoundingClientRect().top - root.getBoundingClientRect().top),
+        )
       : null;
-    const position = settingsSectionSlot(top, height);
-    const next = `${height}:${position}`;
+    const next = JSON.stringify([height, top, reserved]);
     if (next === sent.current) return;
     sent.current = next;
     bridge.post({ _tag: "size", height });
-    bridge.post({ _tag: "slot", slot: position });
+    bridge.post({ _tag: "slot", top, reserved, height });
   };
   const reportResize = useEffectEvent(report);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the native client where the views put its section after every render
@@ -66,8 +71,14 @@ export function SettingsSectionRuntime(props: {
         data={mount.data}
         locale={props.locale}
         allowView={(view) => admitted.has(`${view.pluginId}@${view.releaseId}`)}
+        contributionsOnly={mount.contributionsOnly}
       >
-        <span ref={slot} data-settings-section-slot="" className="block h-0" />
+        <span
+          ref={slot}
+          data-settings-section-slot=""
+          // Inline, since the slot's room must not depend on the page's stylesheet.
+          style={{ display: "block", height: reserved }}
+        />
       </UiViewSurface>
     </FeatureClientProvider>
   );

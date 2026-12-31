@@ -1,3 +1,4 @@
+import { KEYBINDING_GROUP_IDS } from "@t3tools/client-runtime/keybinding-groups";
 import { mSource } from "gt-react";
 import { assert, describe, expect, it } from "@rstest/core";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
@@ -9,6 +10,7 @@ import { resolveShortcutCommand } from "../../keybindings";
 import type { MessageResolver } from "../../i18n/messages";
 
 import {
+  KEYBINDING_GROUP_ORDER,
   buildKeybindingRows,
   buildWhenVariableOptions,
   filterKeybindingRows,
@@ -391,5 +393,11 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
+  });
+});
+
+describe("keybinding groups", () => {
+  it("lists the groups mobile's settings sections follow, in order", () => {
+    expect(KEYBINDING_GROUP_ORDER).toEqual(KEYBINDING_GROUP_IDS);
   });
 });

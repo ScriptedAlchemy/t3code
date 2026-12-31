@@ -16,6 +16,8 @@ import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/prefer
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
 import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { SettingsSectionViews, useSoleSettingsEnvironmentId } from "./SettingsSectionViews.tsx";
+import { KEYBINDING_GROUP_IDS } from "@t3tools/client-runtime/keybinding-groups";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -42,6 +44,7 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
 
 /** apps/mobile's Keyboard page. The composer reads `composerEnterBehavior` from preferences. */
 export function KeyboardScreen() {
+  const soleEnvironment = useSoleSettingsEnvironmentId();
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
   return (
@@ -74,6 +77,13 @@ export function KeyboardScreen() {
         <GroupedRow title={m(msg("Copy PR link or thread"))} detail="⇧⌘C" />
         <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
       </GroupedSection>
+      {KEYBINDING_GROUP_IDS.map((group) => (
+        <SettingsSectionViews
+          key={`keybindings-${group}`}
+          sectionId={`keybindings-${group}`}
+          environmentId={soleEnvironment}
+        />
+      ))}
     </SettingsPage>
   );
 }

@@ -3,6 +3,7 @@ import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/a
 import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import { filePreviewComposition } from "@t3tools/client-runtime/pluginRuntime/filePreview";
 import type { FilePreviewActionsFile } from "@t3tools/client-runtime/pluginRuntime/filePreviewActions";
+import type { FilePreviewQuoteRange } from "@t3tools/client-runtime/pluginRuntime/filePreviewQuote";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -24,6 +25,9 @@ export function useComposedFilePreview(input: {
   readonly thread: { readonly projectId: string; readonly threadId: string } | null;
   readonly file: FilePreviewActionsFile | null;
   readonly initialLine: number | null;
+  /** Whether the native viewer would quote this file's lines, and how it quotes them. */
+  readonly canQuote: boolean;
+  readonly onQuote: (range: FilePreviewQuoteRange) => void;
 }): ReactNode {
   const m = useMessages();
   const { environmentId, thread } = input;
@@ -55,6 +59,7 @@ export function useComposedFilePreview(input: {
     initialLine: input.initialLine,
     session,
     feature: bridge.context ?? null,
+    canQuote: input.canQuote,
   });
   // A page that fails keeps the native preview until the file, release or grant changes.
   const [failed, setFailed] = useState<string | null>(null);
@@ -68,6 +73,7 @@ export function useComposedFilePreview(input: {
       handlers={bridge.handlers}
       label={m(msg("File preview"))}
       onFailed={() => setFailed(key)}
+      onQuote={input.onQuote}
     />
   );
 }

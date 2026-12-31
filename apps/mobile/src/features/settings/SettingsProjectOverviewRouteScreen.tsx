@@ -499,6 +499,17 @@ function ProjectOverviewContent(props: {
           </SettingsSectionViews>
         );
       })}
+      {/* Sections web shows for a project that have no native control here. */}
+      <SettingsSectionViews
+        sectionId="project-actions"
+        environmentId={props.members.length === 1 ? props.members[0]!.environmentId : null}
+        projectId={props.members.length === 1 ? props.members[0]!.id : null}
+      />
+      <SettingsSectionViews
+        sectionId="project-worktree-layout"
+        environmentId={props.members.length === 1 ? props.members[0]!.environmentId : null}
+        projectId={props.members.length === 1 ? props.members[0]!.id : null}
+      />
       <SettingsSection title={gt({ context: "section heading for destructive actions" })`Danger`}>
         <SettingsActionRow
           icon="trash"

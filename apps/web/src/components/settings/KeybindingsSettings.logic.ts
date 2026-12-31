@@ -6,6 +6,7 @@ import {
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts/keybindings";
+import type { KeybindingGroupId } from "@t3tools/client-runtime/keybinding-groups";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -292,11 +293,21 @@ const KEYBINDING_GROUPS = [
     prefixes: ["theme", "appearance", "themeEditor"],
   },
   { id: "scripts", title: msg("Project scripts"), prefixes: ["script"] },
-] as const;
+] as const satisfies ReadonlyArray<{
+  readonly id: KeybindingGroupId;
+  readonly title: string | Msg;
+  readonly prefixes: ReadonlyArray<string>;
+}>;
 const OTHER_KEYBINDING_GROUP = {
   id: "other",
   title: msg({ context: "keybinding group" })`Other`,
-} as const;
+} as const satisfies { readonly id: KeybindingGroupId; readonly title: string | Msg };
+
+/** The groups in the order this page lists them, which mobile's sections follow. */
+export const KEYBINDING_GROUP_ORDER: ReadonlyArray<KeybindingGroupId> = [
+  ...KEYBINDING_GROUPS,
+  OTHER_KEYBINDING_GROUP,
+].map(({ id }) => id);
 
 function keybindingGroupFor(command: KeybindingCommand): { id: string; title: string | Msg } {
   const prefix = String(command).split(".")[0] ?? "";

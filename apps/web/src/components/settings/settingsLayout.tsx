@@ -47,6 +47,7 @@ import {
   type SettingInheritanceState,
   type SettingOverridingProject,
 } from "./SettingInheritance";
+import { settingsSectionOwner } from "./settingsSectionOwner";
 
 const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
 const EMPTY_MANAGED_PATHS: readonly string[] = [];
@@ -294,15 +295,9 @@ export function SettingsSectionViews({
   readonly sectionId: string;
   readonly children: ReactNode;
 }) {
-  const context = useOptionalSettingsScope();
-  const target =
-    context && !context.deviceOnly && context.targets.length === 1 ? context.targets[0] : null;
+  const owner = settingsSectionOwner(useOptionalSettingsScope());
   return (
-    <HostViewSurface
-      surface="settings.section"
-      owner={target ? { environmentId: target.environmentId, projectId: target.projectId } : null}
-      data={{ sectionId }}
-    >
+    <HostViewSurface surface="settings.section" owner={owner} data={{ sectionId }}>
       {children}
     </HostViewSurface>
   );

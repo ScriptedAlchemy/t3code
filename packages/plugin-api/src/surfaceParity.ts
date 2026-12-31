@@ -124,8 +124,9 @@ const EMBEDDED_VIEWS: ReadonlySet<string> = new Set([
   // A file that a plugin decorates or replaces opens in the runtime, over web's source viewer.
   "view.decorator:file.preview",
   "view.replacement:file.preview",
-  // Each mobile client hosts a section's views beside the native section under web's section id.
-  ...VIEW_KINDS.map((kind) => `${kind}:settings.section`),
+  // Each mobile client shows a section's contributions with it under web's section id. Decorators
+  // and replacements wait until both clients have every section web scopes as a native control.
+  "view.contribution:settings.section",
 ]);
 
 /**

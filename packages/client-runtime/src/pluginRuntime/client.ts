@@ -39,6 +39,9 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     string,
     Extract<PluginRuntimeInbound, { _tag: "collection" }>["input"]
   >();
+  const sectionListeners = new Set<(height: number) => void>();
+  // The page subscribes once it renders, after the host may already have said.
+  let sectionHeight: number | null = null;
   const mountListeners = new Set<
     (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void
   >();
@@ -92,6 +95,12 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       for (const input of latestCollections.values()) listener(input);
       return () => void collectionListeners.delete(listener);
     },
+    /** The height of the native section a settings section's page keeps room for. */
+    onSection(listener: (height: number) => void) {
+      sectionListeners.add(listener);
+      if (sectionHeight !== null) listener(sectionHeight);
+      return () => void sectionListeners.delete(listener);
+    },
     /**
      * Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. A watch
      * passes `onFeed`: each frame is applied before the host sends the next, and a frame that fails
@@ -144,6 +153,11 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "mount") {
         for (const listener of mountListeners) listener(message);
+        return;
+      }
+      if (message._tag === "section") {
+        sectionHeight = message.height;
+        for (const listener of sectionListeners) listener(message.height);
         return;
       }
       if (message._tag === "settings") {

@@ -23,7 +23,10 @@ import {
   settingsPageMount,
   settingsPageRefresh,
 } from "@t3tools/client-runtime/pluginRuntime/settingsPage";
-import { settingsSectionMount } from "@t3tools/client-runtime/pluginRuntime/settingsSection";
+import {
+  settingsSectionComposition,
+  settingsSectionMount,
+} from "@t3tools/client-runtime/pluginRuntime/settingsSection";
 import type { SettingsSectionSlot } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PluginSettingField } from "@t3tools/contracts/pluginScreens";
@@ -270,7 +273,7 @@ describe("plugin runtime composer intent", () => {
 });
 
 describe("plugin runtime file preview", () => {
-  const view = (localId: string, kind: RegisteredUiView["kind"], text: string) =>
+  const view = (localId: string, kind: RegisteredUiView["kind"], text: string, selected = true) =>
     ({
       id: `acme/lens/${localId}`,
       pluginId: "acme/lens",
@@ -278,7 +281,7 @@ describe("plugin runtime file preview", () => {
       instanceId: 1,
       surface: "file.preview",
       kind,
-      selected: true,
+      selected,
       Component: (props: {
         readonly Original?: ComponentType;
         readonly data: { path: string };
@@ -313,6 +316,7 @@ describe("plugin runtime file preview", () => {
       scope: { environmentId: "env", projectId: "p", threadId: "t" },
       data: { path: "src/lib.ts", text: "export const answer = 42;\n", initialLine: null },
       views: [{ contributionId: "acme/lens/frame", pluginId: "acme/lens", releaseId: "1" }],
+      canQuote: false,
     };
     const posted: string[] = [];
     const client = createPluginRuntimeClient((message) => {
@@ -345,11 +349,64 @@ describe("plugin runtime file preview", () => {
       scope: { environmentId: "env", projectId: "p", threadId: "t" },
       data: { path: "src/lib.ts", text: "x", initialLine: null },
       views: [{ contributionId: "acme/lens/frame", pluginId: "acme/lens", releaseId: "2" }],
+      canQuote: false,
     };
     await using _screen = await render(
       <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />,
     );
     await expect.poll(() => posted).toEqual(["failed:unavailable"]);
+  });
+
+  /** One file mount listing `localIds`, rendered over a registry of exactly `views`. */
+  async function replacement(views: ReadonlyArray<RegisteredUiView>) {
+    const own = { views };
+    const posted: string[] = [];
+    const client = createPluginRuntimeClient((message) => {
+      posted.push(message._tag === "failed" ? `failed:${message.reason}` : message._tag);
+    });
+    const mount: FilePreviewMount = {
+      surface: "file.preview",
+      view: "file.preview",
+      scope: { environmentId: "env", projectId: "p", threadId: "t" },
+      data: { path: "src/lib.ts", text: "export const answer = 42;\n", initialLine: null },
+      views: [{ contributionId: "acme/lens/swap", pluginId: "acme/lens", releaseId: "1" }],
+      canQuote: false,
+    };
+    const screen = await render(
+      <PluginRuntimeSurface
+        bridge={client}
+        mount={mount}
+        registry={
+          {
+            subscribe: () => () => {},
+            getSnapshot: () => own,
+            reportRenderFailure: () => {},
+          } as unknown as ComposerUiRegistry
+        }
+        locale="en"
+      />,
+    );
+    return { screen, posted };
+  }
+
+  it("draws the selected replacement in place of the viewer", async () => {
+    const { screen, posted } = await replacement([
+      view("swap", "view.replacement", "Lens swap", true),
+    ]);
+    await using _screen = screen;
+    await expect
+      .element(screen.getByRole("region", { name: "Lens swap" }))
+      .toContainText("Lens swap src/lib.ts");
+    expect(posted).toEqual(["mounted"]);
+  });
+
+  it("keeps the native viewer when the only listed replacement is not selected", async () => {
+    const { screen, posted } = await replacement([
+      view("swap", "view.replacement", "Lens swap", false),
+    ]);
+    await using _screen = screen;
+    await expect.poll(() => posted).toEqual(["failed:unavailable"]);
+    await expect.element(screen.getByText("Lens swap")).not.toBeAttached();
   });
 });
 
@@ -556,14 +613,21 @@ describe("plugin runtime settings pages", () => {
 });
 
 /** A settings section's views in the runtime and a native host, joined as the WebView joins them. */
-async function openSettingsSection(views: ReadonlyArray<RegisteredUiView>, sectionId = "plugins") {
-  const slots: SettingsSectionSlot[] = [];
-  const mount = settingsSectionMount({
+async function openSettingsSection(
+  views: ReadonlyArray<RegisteredUiView>,
+  options: { readonly sectionHeight?: number; readonly contributionsOnly?: boolean } = {},
+) {
+  const slots: Array<SettingsSectionSlot | null> = [];
+  const base = settingsSectionMount({
     environmentId: "env",
     projectId: null,
-    sectionId,
+    sectionId: "plugins",
     admitted: [{ pluginId: release.pluginId, releaseId: release.releaseId }],
   });
+  const mount =
+    options.contributionsOnly === undefined
+      ? base
+      : { ...base, contributionsOnly: options.contributionsOnly };
   let client: ReturnType<typeof createPluginRuntimeClient>;
   const host = createPluginRuntimeHost({
     mount,
@@ -578,6 +642,9 @@ async function openSettingsSection(views: ReadonlyArray<RegisteredUiView>, secti
     onSlot: (slot) => slots.push(slot),
   });
   client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+  // The native client measured its section before the page was ready.
+  host.section(options.sectionHeight ?? 80);
+  client.post({ _tag: "ready" });
   const snapshot = { views };
   const registry = {
     getSnapshot: () => snapshot,
@@ -607,40 +674,74 @@ const sectionView = (
     Component,
   }) as RegisteredUiView;
 
-const Note = (props: { readonly data: { readonly sectionId: string } }) => (
-  <p style={{ height: 24, margin: 0 }}>{`Note for ${props.data.sectionId}`}</p>
-);
+const line = (text: string) => <p style={{ height: 24, margin: 0 }}>{text}</p>;
+const Note = (props: { readonly data: { readonly sectionId: string } }) =>
+  line(`Note for ${props.data.sectionId}`);
 
 describe("plugin runtime settings sections", () => {
-  it("keeps the section first beside a contribution, as web renders contributions after it", async () => {
+  it("keeps room for the measured section before a contribution", async () => {
     const page = await openSettingsSection([sectionView("view.contribution", Note as never)]);
     await using _screen = page.screen;
     await expect.element(page.screen.getByText("Note for plugins")).toBeVisible();
-    expect(page.slots.at(-1)).toBe("start");
+    await expect.poll(() => page.slots.at(-1)).toEqual({ top: 0, reserved: 80, height: 104 });
+    expect(settingsSectionComposition(page.slots.at(-1)!, 80)).toEqual({
+      mode: "overlay",
+      height: 104,
+      sectionTop: 0,
+    });
   });
 
-  it("reports a decorator that renders before the section", async () => {
-    const Banner = (props: { readonly Original: ComponentType }) => (
+  it("keeps views before and after the section in order around it", async () => {
+    const Around = (props: { readonly Original: ComponentType }) => (
       <>
-        <p style={{ height: 24, margin: 0 }}>Banner</p>
+        {line("Before")}
         <props.Original />
+        {line("After")}
       </>
     );
-    const page = await openSettingsSection([sectionView("view.decorator", Banner as never)]);
+    const page = await openSettingsSection([sectionView("view.decorator", Around as never)], {
+      contributionsOnly: false,
+    });
     await using _screen = page.screen;
-    await expect.element(page.screen.getByText("Banner")).toBeVisible();
-    expect(page.slots.at(-1)).toBe("end");
+    await expect.element(page.screen.getByText("After")).toBeVisible();
+    await expect.poll(() => page.slots.at(-1)).toEqual({ top: 24, reserved: 80, height: 128 });
+    // The native section lies over the slot between the two, not after both.
+    expect(settingsSectionComposition(page.slots.at(-1)!, 80)).toEqual({
+      mode: "overlay",
+      height: 128,
+      sectionTop: 24,
+    });
   });
 
   it("reports a replacement that leaves the section out, and renders no unadmitted release", async () => {
-    const Instead = () => <p style={{ height: 24, margin: 0 }}>Instead</p>;
-    const page = await openSettingsSection([
-      sectionView("view.replacement", Instead as never),
-      sectionView("view.contribution", Note as never, "r0"),
-    ]);
+    const Instead = () => line("Instead");
+    const page = await openSettingsSection(
+      [
+        sectionView("view.replacement", Instead as never),
+        sectionView("view.contribution", Note as never, "r0"),
+      ],
+      { contributionsOnly: false },
+    );
     await using _screen = page.screen;
     await expect.element(page.screen.getByText("Instead")).toBeVisible();
-    expect(page.slots.at(-1)).toBe("absent");
+    await expect.poll(() => page.slots.at(-1)?.top).toBeNull();
     await expect.element(page.screen.getByText("Note for plugins")).not.toBeAttached();
+  });
+
+  it("renders no decorator while mobile hosts only a section's contributions", async () => {
+    const Banner = (props: { readonly Original: ComponentType }) => (
+      <>
+        {line("Banner")}
+        <props.Original />
+      </>
+    );
+    const page = await openSettingsSection([
+      sectionView("view.decorator", Banner as never),
+      sectionView("view.contribution", Note as never),
+    ]);
+    await using _screen = page.screen;
+    await expect.element(page.screen.getByText("Note for plugins")).toBeVisible();
+    await expect.element(page.screen.getByText("Banner")).not.toBeAttached();
+    await expect.poll(() => page.slots.at(-1)?.top).toBe(0);
   });
 });

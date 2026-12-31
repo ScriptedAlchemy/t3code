@@ -3,36 +3,12 @@ import { useMemo } from "react";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import type { NativeReviewDiffRow } from "../review/nativeReviewDiffTypes.ts";
-import type { ReviewRenderableLineRow } from "../review/reviewModel.ts";
 import { ReviewDiffView } from "../review/ReviewDiffView.tsx";
+import { buildSourceCommentLines, sourceLineRowId, splitSourceFileLines } from "./sourceLines.ts";
+
+export { buildSourceCommentLines, sourceLineRowId, splitSourceFileLines };
 
 const SOURCE_FILE_ID = "source-file";
-
-export function sourceLineRowId(index: number): string {
-  return `source-line:${index}`;
-}
-
-export function splitSourceFileLines(contents: string): ReadonlyArray<string> {
-  return contents.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
-}
-
-export function buildSourceCommentLines(
-  lines: ReadonlyArray<string>,
-): ReadonlyArray<ReviewRenderableLineRow> {
-  return lines.map((content, index) => ({
-    kind: "line",
-    id: sourceLineRowId(index),
-    change: "context",
-    oldLineNumber: index + 1,
-    newLineNumber: index + 1,
-    oldPosition: index + 1,
-    newPosition: index + 1,
-    content,
-    additionTokenIndex: null,
-    deletionTokenIndex: null,
-    comparison: null,
-  }));
-}
 
 /**
  * apps/mobile's SourceFileSurface: a text file as numbered, highlighted lines in the native diff

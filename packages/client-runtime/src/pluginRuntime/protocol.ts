@@ -206,6 +206,8 @@ export const FilePreviewMount = Schema.Struct({
     Schema.isNonEmpty(),
     Schema.isMaxLength(64),
   ),
+  /** Whether the client quotes lines of this file into its composer, as its native viewer does. */
+  canQuote: Schema.Boolean,
   feature: Schema.optionalKey(FeatureBridgeContext),
 });
 export type FilePreviewMount = typeof FilePreviewMount.Type;
@@ -223,15 +225,23 @@ export const SettingsSectionMount = Schema.Struct({
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
     Schema.isMaxLength(64),
   ),
+  /** Renders contributions only, while mobile hosts no decorator or replacement of a section. */
+  contributionsOnly: Schema.Boolean,
   feature: Schema.optionalKey(FeatureBridgeContext),
 });
 export type SettingsSectionMount = typeof SettingsSectionMount.Type;
 
+const Pixels = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 }));
+
 /**
- * Where a page's views placed the host's own section: before or after their content, between it,
- * or nowhere, when a replacement leaves it out.
+ * Where a page's views put the host's own section: the offset of the slot kept for it, or null when
+ * a replacement leaves it out, the height the slot reserves for it, and the page's height.
  */
-export const SettingsSectionSlot = Schema.Literals(["start", "end", "middle", "absent"]);
+export const SettingsSectionSlot = Schema.Struct({
+  top: Schema.NullOr(Pixels),
+  reserved: Pixels,
+  height: Pixels,
+});
 export type SettingsSectionSlot = typeof SettingsSectionSlot.Type;
 
 const DraftText = Schema.String.check(Schema.isMaxLength(200_000));
@@ -505,8 +515,6 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "view.decorator:file.preview",
   "view.replacement:file.preview",
   "view.contribution:settings.section",
-  "view.decorator:settings.section",
-  "view.replacement:settings.section",
   "command",
   "composer.intent.prepare",
   "composer.intent.validate",
@@ -693,12 +701,17 @@ export const PluginRuntimeOutbound = Schema.Union([
   }),
   /** A sidebar collection page's answer for one input revision. */
   Schema.TaggedStruct("collection", { result: SidebarCollectionRuntimeResult }),
+  /** Lines a file preview page asks to quote. The host quotes them from the text it sent. */
+  Schema.TaggedStruct("quote", {
+    startLine: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+    endLine: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  }),
   Schema.TaggedStruct("size", {
     height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
   }),
   Schema.TaggedStruct("searchResults", SearchResults.fields),
   /** Where a settings section's views put the host's section, whenever it changes. */
-  Schema.TaggedStruct("slot", { slot: SettingsSectionSlot }),
+  Schema.TaggedStruct("slot", SettingsSectionSlot.fields),
 ]);
 export type PluginRuntimeOutbound = typeof PluginRuntimeOutbound.Type;
 
@@ -719,6 +732,8 @@ export const PluginRuntimeInbound = Schema.Union([
     composer: PluginRuntimeComposer,
     thread: Schema.NullOr(PluginRuntimeComposerThread),
   }),
+  /** The height of the native section a settings section's page keeps a slot for. */
+  Schema.TaggedStruct("section", { height: Pixels }),
   /** What now applies to each field of a mounted settings page, after a save from anywhere. */
   Schema.TaggedStruct("settings", { values: Schema.Record(Id, PluginSettingState) }),
   /** What a mounted browser mount's tab now shows and allows. */

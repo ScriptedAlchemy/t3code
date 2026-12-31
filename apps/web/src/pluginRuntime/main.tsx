@@ -14,6 +14,7 @@ import { startI18n, whenLocaleReady } from "../i18n/runtime";
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { initializeInstalledFeatures } from "../federation/featurePlugins";
 import { getUiComposition } from "../federation/uiComposition";
+import { setAppearanceMode } from "../hooks/useTheme";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
 
 declare global {
@@ -37,7 +38,11 @@ async function composeInstalledPlugins() {
     redirect: "error",
   });
   if (response.status !== 200) throw new Error("No installed plugins.");
-  await initializeInstalledFeatures(undefined, await response.json());
+  // The same UI selection the web app composes with, so a selected view replacement shows here too.
+  await initializeInstalledFeatures(
+    import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim() || undefined,
+    await response.json(),
+  );
   return getUiComposition();
 }
 
@@ -51,7 +56,9 @@ if (root) {
   bridge.onMount((message: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => {
     if (rendered) return;
     rendered = true;
-    document.documentElement.classList.toggle("dark", message.theme === "dark");
+    // The app's own appearance, including its override, rather than the web view's system default.
+    if (!setAppearanceMode(message.theme))
+      document.documentElement.classList.toggle("dark", message.theme === "dark");
     void Promise.all([composition, whenLocaleReady()]).then(
       ([registry]) =>
         createRoot(root).render(

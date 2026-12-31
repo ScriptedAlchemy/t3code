@@ -268,6 +268,7 @@ function EnvironmentPlugins(props: {
           ))}
         </SettingsSection>
       )}
+      <SettingsSectionViews sectionId="plugins-startup" environmentId={environmentId} />
       {searching ? null : (
         <SettingsSectionViews sectionId="plugin-sources" environmentId={environmentId}>
           <SettingsSection

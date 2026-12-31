@@ -1,3 +1,4 @@
+import type { FilePreviewQuoteRange } from "@t3tools/client-runtime/pluginRuntime/filePreviewQuote";
 import {
   createPluginRuntimeHost,
   runtimePageLoadFailure,
@@ -57,8 +58,10 @@ export function PluginRuntimeView(props: {
   /** Current rows of a mounted host view; sent to the page whenever they change. */
   readonly viewData?: LinkedItemsViewData;
   readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
-  /** Where a settings section's views put the host's own section. */
-  readonly onSlot?: (slot: SettingsSectionSlot) => void;
+  /** Where a settings section's views put the host's own section; null once the page fails. */
+  readonly onSlot?: (slot: SettingsSectionSlot | null) => void;
+  /** The measured height of the native section a settings section's page keeps room for. */
+  readonly sectionHeight?: number;
   /** A command mount's composer edits. */
   readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A composer part's native draft as it is now; sent to the page whenever it changes. */
@@ -68,6 +71,8 @@ export function PluginRuntimeView(props: {
   readonly onIntentResult?: (result: IntentAnswer) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
+  /** A file preview's quoted lines, already checked against the text the mount carries. */
+  readonly onQuote?: (range: FilePreviewQuoteRange) => void;
   /** What a browser mount's tab now shows and allows; sent whenever it changes. */
   readonly browserData?: BrowserViewData;
   /** What now applies to a mounted settings page's fields; sent whenever it changes. */
@@ -111,7 +116,7 @@ export function PluginRuntimeView(props: {
   const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
     props.onArrangement?.(arrangement),
   );
-  const placeSection = useEffectEvent((slot: SettingsSectionSlot) => props.onSlot?.(slot));
+  const placeSection = useEffectEvent((slot: SettingsSectionSlot | null) => props.onSlot?.(slot));
   const collect = useEffectEvent((result: SidebarCollectionRuntimeResult | null) =>
     props.onCollection?.(result),
   );
@@ -121,6 +126,7 @@ export function PluginRuntimeView(props: {
   );
   const intentResult = useEffectEvent((result: IntentAnswer) => props.onIntentResult?.(result));
   const failed = useEffectEvent(() => props.onFailed?.());
+  const quote = useEffectEvent((range: FilePreviewQuoteRange) => props.onQuote?.(range));
   const searchResults = useEffectEvent((results: SearchResults, query: string) =>
     props.onSearchResults?.(results, query),
   );
@@ -138,6 +144,7 @@ export function PluginRuntimeView(props: {
       onSize: setHeight,
       ...(props.composer ? { composer: () => props.composer!() } : {}),
       onCommandResult: (result) => commandResult(result),
+      onQuote: (range) => quote(range),
       onIntentResult: (result) => intentResult(result),
       onSearchResults: (results, query) => searchResults(results, query),
     }),
@@ -155,6 +162,10 @@ export function PluginRuntimeView(props: {
     };
   }, []);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page keeps a slot as tall as the native section it measured
+  useEffect(() => {
+    if (props.sectionHeight !== undefined) host.current?.section(props.sectionHeight);
+  }, [props.sectionHeight]);
   const settingsJson =
     props.settingsValues === undefined ? null : JSON.stringify(props.settingsValues);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a mounted settings page shows saves from anywhere, as desktop does
@@ -197,7 +208,7 @@ export function PluginRuntimeView(props: {
     arrange(null);
     collect(null);
     // A section whose views cannot load shows as it is, like a failed view on web.
-    placeSection("start");
+    placeSection(null);
   }, [state.status]);
   const unreachable = runtimeUrl === null || state.status === "failed";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page that leaves with its connection or fails takes its pending host work with it, and the command runner learns it will never answer

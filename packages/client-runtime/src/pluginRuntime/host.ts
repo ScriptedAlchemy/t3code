@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { filePreviewQuoteRange, type FilePreviewQuoteRange } from "./filePreviewQuote.ts";
 import { commandMayCall, takesCommandResult } from "./commandRules.ts";
 import { mayCallFeature } from "./featureBridgeRules.ts";
 import { type IntentAnswer, takesIntentAnswer } from "./intentRules.ts";
@@ -112,6 +113,8 @@ export function createPluginRuntimeHost(input: {
   readonly onSize?: (height: number) => void;
   /** Where a settings section's views put the host's own section. */
   readonly onSlot?: (slot: SettingsSectionSlot) => void;
+  /** A file preview's quoted lines, checked against the text the host sent. */
+  readonly onQuote?: (range: FilePreviewQuoteRange) => void;
   /** A command mount's composer edits, read per request. Without it composer calls are refused. */
   readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A command mount's result, reported once. */
@@ -149,6 +152,7 @@ export function createPluginRuntimeHost(input: {
   // replayed by the view once the page mounts.
   let latest = mount;
   let ready = false;
+  let latestSection: number | null = null;
   /** The search query the host last sent. Results for any other are stale. */
   let currentSeq = -1;
   let currentQuery = "";
@@ -328,6 +332,7 @@ export function createPluginRuntimeHost(input: {
           startNextPage();
           ready = true;
           send({ _tag: "mount", mount: latest, theme: input.theme, locale: input.locale });
+          if (latestSection !== null) send({ _tag: "section", height: latestSection });
           return input.onState({ status: "loading" });
         case "mounted":
           return input.onState({ status: "mounted" });
@@ -347,13 +352,23 @@ export function createPluginRuntimeHost(input: {
           return;
         case "size":
           return input.onSize?.(message.height);
+        case "quote": {
+          if (mount.surface !== "file.preview") return;
+          const range = filePreviewQuoteRange(mount, message.startLine, message.endLine);
+          if (range !== null) input.onQuote?.(range);
+          return;
+        }
         case "intentResult":
           if (mount.surface !== "composer.intent" || !takesIntentAnswer(intentSettled)) return;
           intentSettled = true;
           return input.onIntentResult?.(message.result);
         case "slot":
           if (mount.surface === "view" && mount.view === "settings.section")
-            input.onSlot?.(message.slot);
+            input.onSlot?.({
+              top: message.top,
+              reserved: message.reserved,
+              height: message.height,
+            });
           return;
         case "commandResult":
           if (mount.surface !== "command" || !takesCommandResult(commandSettled)) return;
@@ -431,6 +446,12 @@ export function createPluginRuntimeHost(input: {
       currentSeq++;
       currentQuery = query.trim().slice(0, 256);
       send({ _tag: "query", seq: currentSeq, query: currentQuery });
+    },
+    /** Tells a settings section's page how tall the native section is, so it keeps that room. */
+    section(height: number) {
+      if (disposed || mount.surface !== "view" || mount.view !== "settings.section") return;
+      latestSection = height;
+      if (ready) send({ _tag: "section", height });
     },
     dispose() {
       if (disposed) return;

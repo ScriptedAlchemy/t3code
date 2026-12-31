@@ -796,6 +796,8 @@ export function ServerSettingsScreen() {
                 )}
               </GroupedSection>
             </SettingsSectionViews>
+            <SettingsSectionViews sectionId="devices" {...sectionScope} />
+            <SettingsSectionViews sectionId="snooze" {...sectionScope} />
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
@@ -1055,16 +1057,34 @@ function MaintenanceSections(props: {
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {props.projectSelected ? null : (
-        <SettingsSectionViews
-          sectionId="storage-database"
-          environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
-        >
-          <DatabaseStorageNotice
-            targets={props.targets.filter(
-              (target) => target.serverConfig.environment.capabilities.databaseStorage === true,
-            )}
+        <>
+          <SettingsSectionViews
+            sectionId="storage-database"
+            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+          >
+            <DatabaseStorageNotice
+              targets={props.targets.filter(
+                (target) => target.serverConfig.environment.capabilities.databaseStorage === true,
+              )}
+            />
+          </SettingsSectionViews>
+          <SettingsSectionViews
+            sectionId="storage-artifacts"
+            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
           />
-        </SettingsSectionViews>
+          <SettingsSectionViews
+            sectionId="storage-cleanup"
+            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+          />
+          <SettingsSectionViews
+            sectionId="storage-cleanup-last-run"
+            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+          />
+          <SettingsSectionViews
+            sectionId="storage-worktrees"
+            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+          />
+        </>
       )}
       {props.projectSelected ? null : (
         <GroupedSection title={m(msg("Manage environments"))}>

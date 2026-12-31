@@ -22,9 +22,9 @@ export const MOBILE_VIEW_PLACEMENTS = {
   "sidebar.thread": [],
   // Neither mobile client has a thread details panel to place views in.
   "thread.details": [],
-  // A strip beside each native settings section under web's section id. A replacement that leaves
-  // the section out hides it; see settingsSection.ts for where each client places each section.
-  "settings.section": ["view.contribution", "view.decorator", "view.replacement"],
+  // Contributions with each section under web's section id, alone where an app has no native
+  // control for it, so no decorator or replacement has a section to wrap. See settingsSection.ts.
+  "settings.section": ["view.contribution"],
 } as const satisfies { readonly [Surface in UiViewName]: ReadonlyArray<ViewKind> };
 
 export const MOBILE_VIEW_HOSTED_KINDS: ReadonlyArray<PluginSurfaceKind> = Object.entries(

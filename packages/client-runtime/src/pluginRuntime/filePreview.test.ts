@@ -46,6 +46,7 @@ const compose = (overrides: Partial<Parameters<typeof filePreviewComposition>[0]
     initialLine: 3,
     session: grants,
     feature: null,
+    canQuote: true,
     ...overrides,
   });
 
@@ -131,5 +132,41 @@ describe("file preview composition", () => {
       { _tag: "response", id: 1, result: { ok: false, code: "forbidden" } },
       { _tag: "response", id: 0, result: { ok: true } },
     ]);
+  });
+
+  it("hands the client only the quoted lines of the text it sent, and only where it quotes", () => {
+    const quoted = (canQuote: boolean, ranges: ReadonlyArray<readonly [number, number]>) => {
+      const composed = compose({
+        canQuote,
+        file: file({ contents: "one\r\ntwo\nthree\n", byteLength: 15 }),
+      });
+      if (composed.status !== "composed") throw new Error("expected a composed preview");
+      const received: unknown[] = [];
+      const host = createPluginRuntimeHost({
+        mount: composed.mount,
+        theme: "light",
+        locale: "en",
+        handlers: () => ({}),
+        send: () => {},
+        onState: () => {},
+        onQuote: (range) => received.push(range),
+      });
+      for (const [startLine, endLine] of ranges)
+        host.receive(JSON.stringify({ _tag: "quote", startLine, endLine }));
+      return received;
+    };
+    expect(
+      quoted(true, [
+        [2, 3],
+        [1, 1],
+        [3, 2],
+        [0, 1],
+        [1, 5],
+      ]),
+    ).toEqual([
+      { startLine: 2, endLine: 3 },
+      { startLine: 1, endLine: 1 },
+    ]);
+    expect(quoted(false, [[1, 2]])).toEqual([]);
   });
 });

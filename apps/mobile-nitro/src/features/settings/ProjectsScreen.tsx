@@ -440,6 +440,16 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           />
         </SettingsSectionViews>
       ))}
+      <SettingsSectionViews
+        sectionId="project-actions"
+        environmentId={members.length === 1 ? members[0]!.environmentId : null}
+        projectId={members.length === 1 ? members[0]!.id : null}
+      />
+      <SettingsSectionViews
+        sectionId="project-worktree-layout"
+        environmentId={members.length === 1 ? members[0]!.environmentId : null}
+        projectId={members.length === 1 ? members[0]!.id : null}
+      />
       <GroupedSection>
         <ConfirmRow
           icon="trash"

@@ -30,8 +30,13 @@ import {
   resolveMobileSettingsTargets,
   uniformMobileSetting,
 } from "./settings-scoped-server";
+import {
+  SettingsSectionViews,
+  useSoleSettingsEnvironmentId,
+} from "./components/SettingsSectionViews";
 
 export function SettingsLabsRouteScreen() {
+  const soleEnvironment = useSoleSettingsEnvironmentId();
   const m = useMessages();
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -128,6 +133,7 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
+        <SettingsSectionViews sectionId="legacy-features" environmentId={soleEnvironment} />
       </ScrollView>
     </SettingsScreen>
   );

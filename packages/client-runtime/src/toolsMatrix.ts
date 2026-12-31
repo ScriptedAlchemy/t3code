@@ -1404,3 +1404,53 @@ export function addedServerReport(
 
 /** How long a sign-in may follow the save that asked for it before it would come as a surprise. */
 export const ADDED_SIGN_IN_LIMIT_MS = 30_000;
+
+/** The servers that failed to start or wait for a sign-in somewhere, as web's Needs attention. */
+export function toolRowsNeedingAttention(rows: ReadonlyArray<ToolRow>): ReadonlyArray<ToolRow> {
+  return rows.filter((row) => row.cells.some((cell) => cell.failures.length > 0));
+}
+
+/**
+ * The environment's servers, and each project's own servers apart from them, as web lists them. A
+ * project names its checkout when it has exactly one, which binds its plugin views like web.
+ */
+export function splitProjectToolRows(rows: ReadonlyArray<ToolRow>): {
+  readonly environmentRows: ReadonlyArray<ToolRow>;
+  readonly projects: ReadonlyArray<{
+    readonly key: string;
+    readonly label: string;
+    readonly rows: ReadonlyArray<ToolRow>;
+    readonly checkout: {
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+    } | null;
+  }>;
+} {
+  const projects = new Map<string, { key: string; label: string; rows: ToolRow[] }>();
+  for (const row of rows) {
+    if (!row.project) continue;
+    const entry = projects.get(row.project.key) ?? { ...row.project, rows: [] };
+    entry.rows.push(row);
+    projects.set(row.project.key, entry);
+  }
+  return {
+    environmentRows: rows.filter((row) => !row.project),
+    projects: [...projects.values()].map((project) => {
+      const checkouts = new Map(
+        project.rows.flatMap((row) =>
+          row.cells.flatMap((cell) =>
+            cell.project
+              ? [
+                  [
+                    `${cell.environment.environmentId}:${cell.project.id}`,
+                    { environmentId: cell.environment.environmentId, projectId: cell.project.id },
+                  ] as const,
+                ]
+              : [],
+          ),
+        ),
+      );
+      return { ...project, checkout: checkouts.size === 1 ? [...checkouts.values()][0]! : null };
+    }),
+  };
+}

@@ -15,6 +15,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { KEYBINDING_GROUP_IDS } from "@t3tools/client-runtime/keybinding-groups";
+import {
+  SettingsSectionViews,
+  useSoleSettingsEnvironmentId,
+} from "./components/SettingsSectionViews";
 
 const SEND_MODIFIER = Platform.OS === "android" ? "Ctrl" : "Command";
 
@@ -36,6 +41,7 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
 ];
 
 export function SettingsKeyboardRouteScreen() {
+  const soleEnvironment = useSoleSettingsEnvironmentId();
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
@@ -73,6 +79,13 @@ export function SettingsKeyboardRouteScreen() {
         <Text className="px-2 text-sm text-foreground-muted">
           <T>Applies to the composer when a hardware keyboard is connected.</T>
         </Text>
+        {KEYBINDING_GROUP_IDS.map((group) => (
+          <SettingsSectionViews
+            key={group}
+            sectionId={`keybindings-${group}`}
+            environmentId={soleEnvironment}
+          />
+        ))}
       </ScrollView>
     </SettingsScreen>
   );

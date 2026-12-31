@@ -71,6 +71,7 @@ type Bridge = Pick<
   | "onQuery"
   | "onBrowser"
   | "onComposerUpdate"
+  | "onSection"
 >;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
@@ -160,7 +161,8 @@ export function PluginRuntimeSurface(props: {
     }
     case "file.preview": {
       // Exactly the decorators and replacement the host listed, from the releases it listed them
-      // from. When none of them is registered here, the host keeps its native preview.
+      // from. A replacement counts only when it is the selected one, as on web. When none of them
+      // would draw here, the host keeps its native preview.
       const listed = new Set(
         mount.views.map((view) => `${view.contributionId}@${view.pluginId}@${view.releaseId}`),
       );
@@ -170,7 +172,8 @@ export function PluginRuntimeSurface(props: {
         !snapshot.views.some(
           (view) =>
             view.surface === "file.preview" &&
-            (view.kind === "view.decorator" || view.kind === "view.replacement") &&
+            (view.kind === "view.decorator" ||
+              (view.kind === "view.replacement" && view.selected)) &&
             allowed(view),
         )
       )
@@ -415,7 +418,17 @@ function FilePreviewRuntime(props: {
           locale={props.locale}
           allowView={props.allowView}
         >
-          <ReadOnlySourcePreview name={mount.data.path} text={mount.data.text} />
+          <ReadOnlySourcePreview
+            name={mount.data.path}
+            text={mount.data.text}
+            // The host quotes the named lines from its own read; the page never sends their text.
+            {...(mount.canQuote
+              ? {
+                  onQuoteSelection: ({ startLine, endLine }) =>
+                    bridge.post({ _tag: "quote", startLine, endLine }),
+                }
+              : {})}
+          />
         </UiViewSurface>
       </FeatureClientProvider>
     </div>

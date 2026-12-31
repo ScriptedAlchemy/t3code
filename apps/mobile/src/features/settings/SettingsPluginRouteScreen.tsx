@@ -246,6 +246,18 @@ export function SettingsPluginRouteScreen({
                   />
                 ) : null}
                 <PluginOptions environmentId={environmentId} plugin={plugin} />
+                {/* Sections web shows on a plugin's page that have no native control here. */}
+                <SettingsSectionViews sectionId="peekaboo-access" environmentId={environmentId} />
+                <SettingsSectionViews sectionId="plugin-accounts" environmentId={environmentId} />
+                <SettingsSectionViews
+                  sectionId="plugin-composer-editor"
+                  environmentId={environmentId}
+                />
+                <SettingsSectionViews sectionId="plugin-places" environmentId={environmentId} />
+                <SettingsSectionViews
+                  sectionId="plugin-tool-approvals"
+                  environmentId={environmentId}
+                />
               </>
             ) : null}
             {actions.includes("uninstall") ? (

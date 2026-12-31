@@ -541,6 +541,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </SettingsSection>
                 </SettingsSectionViews>
+                <SettingsSectionViews sectionId="devices" {...sectionScope} />
+                <SettingsSectionViews sectionId="snooze" {...sectionScope} />
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {rememberedApprovals.length > 0 ? (
                   <SettingsSectionViews sectionId="remembered-tool-approvals" {...sectionScope}>
@@ -850,14 +852,20 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "maintenance" ? (
               <>
                 {!projectSelected ? (
-                  <SettingsSectionViews sectionId="storage-database" {...sectionScope}>
-                    <DatabaseStorageNotice
-                      targets={selectedTargets.filter(
-                        (target) =>
-                          target.serverConfig.environment.capabilities.databaseStorage === true,
-                      )}
-                    />
-                  </SettingsSectionViews>
+                  <>
+                    <SettingsSectionViews sectionId="storage-database" {...sectionScope}>
+                      <DatabaseStorageNotice
+                        targets={selectedTargets.filter(
+                          (target) =>
+                            target.serverConfig.environment.capabilities.databaseStorage === true,
+                        )}
+                      />
+                    </SettingsSectionViews>
+                    <SettingsSectionViews sectionId="storage-artifacts" {...sectionScope} />
+                    <SettingsSectionViews sectionId="storage-cleanup" {...sectionScope} />
+                    <SettingsSectionViews sectionId="storage-cleanup-last-run" {...sectionScope} />
+                    <SettingsSectionViews sectionId="storage-worktrees" {...sectionScope} />
+                  </>
                 ) : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>

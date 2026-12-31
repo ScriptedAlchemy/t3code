@@ -77,6 +77,7 @@ import {
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 import { useComposedFilePreview } from "./ComposedFilePreview.tsx";
+import { composedFileQuoteTarget } from "./composedFileQuote.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { ZipArchiveView } from "./ZipArchiveView.tsx";
 import { isZipFile } from "./zipFile.ts";
@@ -531,6 +532,20 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         : { projectId: props.projectId, threadId: String(threadRef.threadId) },
     file: showsSource ? file : null,
     initialLine: props.line ?? null,
+    canQuote: showsSource,
+    onQuote: (range) => {
+      if (file === null) return;
+      const target = composedFileQuoteTarget(path, file.contents, range);
+      if (target === null) return;
+      if (!addReviewComment(threadRef, target, "")) {
+        alert(
+          m(msg("Too many context items")),
+          m(msg("Remove some context from the draft and try again.")),
+        );
+        return;
+      }
+      setQuotedCount((count) => count + 1);
+    },
   });
 
   const body = (() => {

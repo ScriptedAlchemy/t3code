@@ -7,6 +7,8 @@ import {
   toolRowNote,
   toolsLoading,
   type ToolsEnvironment,
+  splitProjectToolRows,
+  toolRowsNeedingAttention,
   unreadToolsEnvironments,
 } from "@t3tools/client-runtime/tools-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -52,6 +54,18 @@ export function ToolsScreen() {
     navigation.push("ToolsServer", { serverKey, everywhere });
   const onAdded = useAddedServerSignIn(environments, open);
   const footer = [addLock, gatewayOffNote(online)].flatMap((line) => line ?? []);
+  // As web's Tools page: servers that need attention, each project's own, then the environment's.
+  const attention = toolRowsNeedingAttention(rows);
+  const { environmentRows, projects } = splitProjectToolRows(rows);
+  const soleEnvironment = online.length === 1 ? online[0]!.environmentId : null;
+  const matrix = {
+    environments: online,
+    renderIcon: (row: (typeof rows)[number]) => (
+      <McpServerIcon icon={row.icon} command={row.command} />
+    ),
+    note: (row: (typeof rows)[number]) => toolRowNote(row, online),
+    onOpen: (row: (typeof rows)[number]) => open(row.key),
+  };
   return (
     <View layout={{ flex: 1 }}>
       <SettingsFilterBar title={m(TOOLS_TITLE)} />
@@ -64,18 +78,36 @@ export function ToolsScreen() {
         {unreadToolsEnvironments(environments).length > 0 ? (
           <UnreadToolsSection key="unread" environments={environments} />
         ) : null}
+        {online.length === 0 || attention.length === 0 ? null : (
+          <SettingsSectionViews
+            key="attention"
+            sectionId="mcp-failures"
+            environmentId={soleEnvironment}
+          >
+            <EnvironmentMatrix title={m(msg("Needs attention"))} rows={attention} {...matrix} />
+          </SettingsSectionViews>
+        )}
+        {online.length === 0
+          ? null
+          : projects.map((project) => (
+              <SettingsSectionViews
+                key={`project:${project.key}`}
+                sectionId={`project-mcp-servers-${project.checkout?.projectId ?? project.key}`}
+                environmentId={project.checkout?.environmentId ?? null}
+                projectId={project.checkout?.projectId ?? null}
+              >
+                <EnvironmentMatrix title={project.label} rows={project.rows} {...matrix} />
+              </SettingsSectionViews>
+            ))}
         {online.length === 0 ? null : (
           <SettingsSectionViews
+            key="servers"
             sectionId="mcp-servers"
-            environmentId={online.length === 1 ? online[0]!.environmentId : null}
+            environmentId={soleEnvironment}
           >
             <EnvironmentMatrix
-              key="servers"
-              rows={rows}
-              environments={online}
-              renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
-              note={(row) => toolRowNote(row, online)}
-              onOpen={(row) => open(row.key)}
+              rows={environmentRows}
+              {...matrix}
               {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
             >
               {rows.length > 0 ? null : (
