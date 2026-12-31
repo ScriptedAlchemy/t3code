@@ -3,7 +3,7 @@ import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/
 import { setAppearanceMode } from "../hooks/useTheme";
 
 /** Shows the page in the app's appearance, override included, rather than the system default. */
-export function applyRuntimeTheme(theme: "light" | "dark"): void {
+function applyRuntimeTheme(theme: "light" | "dark"): void {
   if (!setAppearanceMode(theme))
     document.documentElement.classList.toggle("dark", theme === "dark");
 }

@@ -11,6 +11,7 @@ import { useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } fr
 
 import { serverEnvironment } from "../../state/server";
 import { PluginRuntimeView } from "../plugins/PluginRuntimeView";
+import type { PLUGIN_RUNTIME_PLACEMENTS } from "../plugins/runtimeRoutes";
 import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions";
 import { sidebarCollectionPages } from "./useSidebarCollection";
 
@@ -27,6 +28,8 @@ const tellEveryList = (
 /** The shared sidebar collection pages this list hosts. They draw nothing. */
 export function SidebarCollectionPages(props: {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** Which declared sidebar collection placement this mount is. */
+  readonly placement: (typeof PLUGIN_RUNTIME_PLACEMENTS)["sidebar.collection"][number];
 }) {
   return props.environmentIds.map((environmentId) => (
     <SidebarCollectionPage key={environmentId} environmentId={environmentId} />

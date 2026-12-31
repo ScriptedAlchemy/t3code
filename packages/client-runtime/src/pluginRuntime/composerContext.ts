@@ -36,7 +36,7 @@ const isPluginContextRecord = Schema.is(PluginContextRecord);
 const unavailable: ComposerContextAnswer = { kind: "unavailable" };
 
 /** How long a codec may read before web gives up on it; the host waits a little longer. */
-export const CODEC_DEADLINE_MS = 20_000;
+const CODEC_DEADLINE_MS = 20_000;
 export const COMPOSER_CONTEXT_TIMEOUT_MS = 25_000;
 
 /**

@@ -234,13 +234,6 @@ export async function readPluginRuntimeSelection(
   };
 }
 
-export async function readPluginRuntimeContributions(
-  httpBaseUrl: string,
-  signal: AbortSignal,
-): Promise<ReadonlyArray<PluginRuntimeContribution>> {
-  return (await readPluginRuntimeSelection(httpBaseUrl, signal)).contributions;
-}
-
 /**
  * The runtime page a native page opens on a client without React Native remotes: the same-named
  * `navigation.page`, else `settings.page`, that the native release must pair it with. Null when the

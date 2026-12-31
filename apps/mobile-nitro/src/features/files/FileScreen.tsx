@@ -1,4 +1,3 @@
-import { isPluginRuntimeKind } from "@t3tools/client-runtime/pluginRuntime/contributions";
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -60,6 +59,7 @@ import {
   reviewCommentSelectionAtom,
 } from "../review/reviewCommentSelection.ts";
 import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
+import { filePreviewActionEntries } from "./filePreviewActionEntries.ts";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -321,14 +321,15 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     input: { cwd, relativePath: path },
   });
   const config = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
-  const fileActions = usePluginRuntimeContributions(threadRef.environmentId, "view").filter(
-    (view) =>
-      isPluginRuntimeKind(
-        view,
-        "view.contribution:file.preview.actions",
-        "view.contribution:file.preview",
-      ),
-  );
+  const views = usePluginRuntimeContributions(threadRef.environmentId, "view");
+  const fileActions = filePreviewActionEntries({
+    contributions: views,
+    threadRef,
+    path,
+    line: props.line,
+    titleOf: (pluginId) =>
+      config?.featurePlugins?.find((plugin) => plugin.pluginId === pluginId)?.title,
+  });
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(
     threadRef.environmentId,
@@ -489,28 +490,12 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     // Offered for every loaded file; the actions screen explains a file too large to open.
     ...(file === null
       ? []
-      : fileActions.map((action) => {
-          const title =
-            config?.featurePlugins?.find(({ pluginId }) => pluginId === action.pluginId)?.title ??
-            action.pluginId;
-          return {
-            id: `file-action:${action.id}`,
-            title,
-            icon: "point.3.connected.trianglepath.dotted",
-            onPress: () =>
-              navigation.push("FilePreviewActions", {
-                environmentId: threadRef.environmentId,
-                threadId: threadRef.threadId,
-                path,
-                ...(props.line === undefined ? {} : { line: props.line }),
-                view: action.view === "file.preview" ? "file.preview" : "file.preview.actions",
-                contributionId: action.id,
-                pluginId: action.pluginId,
-                releaseId: action.releaseId,
-                contributionTitle: title,
-              }),
-          };
-        })),
+      : fileActions.map((action) => ({
+          id: action.id,
+          title: action.title,
+          icon: "point.3.connected.trianglepath.dotted",
+          onPress: () => navigation.push(action.route, action.params),
+        }))),
     ...(file === null
       ? []
       : [

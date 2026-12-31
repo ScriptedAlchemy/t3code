@@ -606,8 +606,8 @@ export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
 
 /**
  * The parity kinds the runtime mounts on mobile. The parity table's `web-runtime` rows must match
- * it, every kind must reach a mount above, and each app's `PLUGIN_RUNTIME_ROUTES` names the
- * screen that places each kind.
+ * it, every kind must reach a mount above, and each app's `PLUGIN_RUNTIME_PLACEMENTS` names every
+ * place that mounts each kind.
  */
 /**
  * `composer.editor` joins once both mobile clients' slash and mention menus, voice input and
@@ -638,6 +638,25 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "workspace.panel",
 ] as const satisfies ReadonlyArray<PluginSurfaceKind>;
 export type PluginRuntimeHostedKind = (typeof PLUGIN_RUNTIME_HOSTED_KINDS)[number];
+
+/**
+ * Every real place an app mounts each hosted kind: a route, or a named place beside the routes such
+ * as a sidebar. A kind may have several. The first is the route that opens it.
+ */
+export type PluginRuntimePlacements<P extends string> = {
+  readonly [K in PluginRuntimeHostedKind]: readonly [P, ...P[]];
+};
+
+type FirstPlacement<P> = P extends readonly [infer First, ...unknown[]] ? First : never;
+
+/** The route that opens each hosted kind: its first placement. */
+export function pluginRuntimeRoutes<const T extends PluginRuntimePlacements<string>>(
+  placements: T,
+): { readonly [K in keyof T]: FirstPlacement<T[K]> } {
+  return Object.fromEntries(Object.entries(placements).map(([kind, [route]]) => [kind, route])) as {
+    readonly [K in keyof T]: FirstPlacement<T[K]>;
+  };
+}
 
 const Arrangement = Schema.Struct({
   hiddenIds: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(1000))),

@@ -11,7 +11,7 @@ import {
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
-import { SidebarCollectionPages } from "./SidebarCollectionPages";
+import { WorkspaceSidebarCollections } from "./WorkspaceSidebarCollections";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -903,7 +903,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return (
       <>
         {header}
-        <SidebarCollectionPages environmentIds={collectionPages} />
+        <WorkspaceSidebarCollections environmentIds={collectionPages} />
         <View ref={bindContainer} className="flex-1">
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -960,7 +960,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // Android: the bar floats below the list.
   return (
     <View testID="thread-navigation-sidebar" className="flex-1 bg-header">
-      <SidebarCollectionPages environmentIds={collectionPages} />
+      <WorkspaceSidebarCollections environmentIds={collectionPages} />
       <View
         ref={bindContainer}
         className="flex-1"

@@ -1,44 +1,59 @@
-import type { PluginRuntimeHostedKind } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import {
+  type PluginRuntimePlacements,
+  pluginRuntimeRoutes,
+} from "@t3tools/client-runtime/pluginRuntime/protocol";
 
 /**
- * The screen that places each hosted kind. A kind the runtime hosts fails type checking until a
- * real screen here places it.
+ * The workspace's thread sidebar, beside whichever route is open on a wide screen. Only
+ * `WorkspaceSidebarCollections` mounts it, so dropping that mount leaves its module unused.
  */
-export const PLUGIN_RUNTIME_ROUTES = {
-  "pull-request.code-view": "PullRequestCodeView",
+export const WORKSPACE_SIDEBAR = "workspace-sidebar";
+
+/**
+ * Every real place each hosted kind mounts: the routes whose screens mount it, and any named place
+ * beside them. A kind the runtime hosts fails type checking until it has one.
+ */
+export const PLUGIN_RUNTIME_PLACEMENTS = {
+  "pull-request.code-view": ["PullRequestCodeView"],
   // Host views mount beside the native view they arrange: the thread's linked pull requests.
-  "view.contribution:thread.linked-items": "ThreadPullRequests",
-  "view.decorator:thread.linked-items": "ThreadPullRequests",
-  "view.replacement:thread.linked-items": "ThreadPullRequests",
+  "view.contribution:thread.linked-items": ["ThreadPullRequests"],
+  "view.decorator:thread.linked-items": ["ThreadPullRequests"],
+  "view.replacement:thread.linked-items": ["ThreadPullRequests"],
   // A file's actions open one contribution at a time over the file it read.
-  "view.contribution:file.preview.actions": "FilePreviewActions",
+  "view.contribution:file.preview.actions": ["FilePreviewActions"],
   // File preview contributions open the same way, over the same read.
-  "view.contribution:file.preview": "FilePreviewActions",
+  "view.contribution:file.preview": ["FilePreviewActions"],
   // A file a plugin decorates or replaces opens over web's source viewer on the file screen.
-  "view.decorator:file.preview": "ThreadFile",
-  "view.replacement:file.preview": "ThreadFile",
+  "view.decorator:file.preview": ["ThreadFile"],
+  "view.replacement:file.preview": ["ThreadFile"],
   // Each settings section's contributions sit with it, on the Settings screen that shows it.
-  "view.contribution:settings.section": "Settings",
-  "settings.page": "SettingsPluginPage",
+  "view.contribution:settings.section": ["Settings"],
+  "settings.page": ["SettingsPluginPage"],
   // The native page route: one deep link and back stack, whichever remote draws the page.
-  "navigation.page": "NativePluginPage",
-  // Commands run headless from the thread composer's plugin menu, against its draft.
-  command: "Thread",
-  // Intent hooks run headless from the thread composer's send, against that send.
-  "composer.intent.prepare": "Thread",
-  "composer.intent.validate": "Thread",
-  // Codecs read a send's plugin records again, and fill the plugin context picker, from it too.
-  "composer.context.codec": "Thread",
-  // A plugin's toolbar and editor draw over the thread composer, which keeps the draft and send.
-  toolbar: "Thread",
-  // Sidebar collections run out of sight beside the thread list they arrange.
-  "sidebar.collection": "Home",
-  // A search runs in its own sheet and opens each result through the page route above.
-  "search.source": "PluginSearch",
-  // Browser extensions open beside the thread browser's stream, from its bar.
-  "browser.toolbar": "ThreadBrowserPreview",
-  "browser.menu": "ThreadBrowserPreview",
-  "browser.panel": "ThreadBrowserPreview",
+  "navigation.page": ["NativePluginPage"],
+  // Commands, send intent hooks and a plugin's composer toolbar run with the thread composer, which
+  // keeps the draft and send: on the thread route (a new draft included) and on the thread maximized
+  // from the inspector.
+  command: ["Thread", "ThreadInspectorFullscreen"],
+  "composer.intent.prepare": ["Thread", "ThreadInspectorFullscreen"],
+  "composer.intent.validate": ["Thread", "ThreadInspectorFullscreen"],
+  // Codecs read a send's plugin records again, and fill the plugin context picker, there too.
+  "composer.context.codec": ["Thread", "ThreadInspectorFullscreen"],
+  toolbar: ["Thread", "ThreadInspectorFullscreen"],
   // A project's workspace panels: one page per panel, switched, closed and reopened there.
-  "workspace.panel": "WorkspacePanels",
-} as const satisfies Record<PluginRuntimeHostedKind, keyof ReactNavigation.RootParamList>;
+  "workspace.panel": ["WorkspacePanels"],
+  // Sidebar collections run out of sight beside the thread list they arrange: Home's, and the
+  // workspace sidebar's on a wide screen.
+  "sidebar.collection": ["Home", WORKSPACE_SIDEBAR],
+  // A search runs in its own sheet and opens each result through the page route above.
+  "search.source": ["PluginSearch"],
+  // Browser extensions open beside the thread browser's stream, from its bar.
+  "browser.toolbar": ["ThreadBrowserPreview"],
+  "browser.menu": ["ThreadBrowserPreview"],
+  "browser.panel": ["ThreadBrowserPreview"],
+} as const satisfies PluginRuntimePlacements<
+  keyof ReactNavigation.RootParamList | typeof WORKSPACE_SIDEBAR
+>;
+
+/** The route that opens each hosted kind: its first placement. */
+export const PLUGIN_RUNTIME_ROUTES = pluginRuntimeRoutes(PLUGIN_RUNTIME_PLACEMENTS);

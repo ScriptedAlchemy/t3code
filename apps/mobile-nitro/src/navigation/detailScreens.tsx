@@ -66,6 +66,9 @@ import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import { WrappedScreen } from "../features/wrapped/WrappedScreen.tsx";
+import type { ReactElement } from "react";
+
+import type { PLUGIN_RUNTIME_PLACEMENTS } from "../features/plugins/runtimeRoutes.ts";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
@@ -77,31 +80,138 @@ function StandaloneWorkflowsScreen() {
 }
 const DetailStack = createStackNavigator<DetailRoutes>();
 
+type PluginRuntimeDetailRoute = Extract<
+  (typeof PLUGIN_RUNTIME_PLACEMENTS)[keyof typeof PLUGIN_RUNTIME_PLACEMENTS][number],
+  keyof DetailRoutes
+>;
+
+/**
+ * Registers every detail route a plugin runtime placement names. A placement whose route has no
+ * registration here fails type checking, and each entry registers the route it is keyed by.
+ */
+const PLUGIN_RUNTIME_SCREENS: {
+  readonly [R in PluginRuntimeDetailRoute]: (name: R, m: MessageResolver) => ReactElement;
+} = {
+  PullRequestCodeView: (name) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PullRequestCodeViewScreen}
+      options={({ route }) => ({ title: route.params.contributionTitle })}
+    />
+  ),
+  ThreadPullRequests: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={ThreadPullRequestsScreen}
+      options={{ title: m(msg("Linked pull requests")) }}
+    />
+  ),
+  ThreadFile: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={ThreadFileScreen}
+      options={({ route }) => ({
+        title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
+      })}
+    />
+  ),
+  FilePreviewActions: (name) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={FilePreviewActionsScreen}
+      options={({ route }) => ({ title: route.params.contributionTitle })}
+    />
+  ),
+  PluginSettingsPage: (name) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PluginSettingsPageScreen}
+      options={({ route }) => ({ title: route.params.title })}
+    />
+  ),
+  PluginPage: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PluginPageScreen}
+      getId={({ params }) => JSON.stringify(params)}
+      options={{ title: m(msg("Plugin")) }}
+    />
+  ),
+  Thread: (name) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={ThreadScreen}
+      getId={({ params }) => `${params.environmentId}:${params.threadId}`}
+      options={({ route }) => ({ title: route.params.title })}
+    />
+  ),
+  NewChat: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={NewChatScreen}
+      getId={() => "new-chat"}
+      options={{ title: m(msg("New thread")) }}
+    />
+  ),
+  PluginWorkspacePanels: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={WorkspacePanelsScreen}
+      options={{ title: m(msg("Workspace panels")) }}
+    />
+  ),
+  PluginSearch: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PluginSearchScreen}
+      options={{ title: m(msg("Search plugins")) }}
+    />
+  ),
+  ThreadBrowserPreview: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={BrowserPreviewScreen}
+      options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
+    />
+  ),
+};
+
+function pluginRuntimeScreens(m: MessageResolver) {
+  return (Object.keys(PLUGIN_RUNTIME_SCREENS) as PluginRuntimeDetailRoute[]).map((name) =>
+    (
+      PLUGIN_RUNTIME_SCREENS[name] as (
+        name: PluginRuntimeDetailRoute,
+        m: MessageResolver,
+      ) => ReactElement
+    )(name, m),
+  );
+}
+
 /** Shared detail screens pushed onto any tab stack (Chats, PRs, Issues, and Settings overflow). */
 export function detailScreens(m: MessageResolver) {
   return (
     <>
+      {pluginRuntimeScreens(m)}
+      <DetailStack.Screen
+        name="PluginWorkspaceRevision"
+        component={WorkspaceRevisionScreen}
+        options={{ title: m(msg("Revision")) }}
+      />
       <DetailStack.Screen
         name="PluginView"
         component={PluginViewScreen}
         options={{ title: m(msg("Plugin")) }}
-      />
-      <DetailStack.Screen
-        name="PluginSettingsPage"
-        component={PluginSettingsPageScreen}
-        options={({ route }) => ({ title: route.params.title })}
-      />
-      <DetailStack.Screen
-        name="PluginPage"
-        component={PluginPageScreen}
-        getId={({ params }) => JSON.stringify(params)}
-        options={{ title: m(msg("Plugin")) }}
-      />
-      <DetailStack.Screen
-        name="NewChat"
-        component={NewChatScreen}
-        getId={() => "new-chat"}
-        options={{ title: m(msg("New thread")) }}
       />
       <DetailStack.Screen
         name="NewChatBranch"
@@ -131,12 +241,6 @@ export function detailScreens(m: MessageResolver) {
       />
       {addProjectScreens(m)}
       <DetailStack.Screen
-        name="Thread"
-        component={ThreadScreen}
-        getId={({ params }) => `${params.environmentId}:${params.threadId}`}
-        options={({ route }) => ({ title: route.params.title })}
-      />
-      <DetailStack.Screen
         name="PullRequest"
         component={PullRequestScreen}
         getId={({ params }) =>
@@ -145,26 +249,6 @@ export function detailScreens(m: MessageResolver) {
             : `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
         }
         options={({ route }) => ({ title: route.params.title })}
-      />
-      <DetailStack.Screen
-        name="PluginSearch"
-        component={PluginSearchScreen}
-        options={{ title: m(msg("Search plugins")) }}
-      />
-      <DetailStack.Screen
-        name="PluginWorkspacePanels"
-        component={WorkspacePanelsScreen}
-        options={{ title: m(msg("Workspace panels")) }}
-      />
-      <DetailStack.Screen
-        name="PluginWorkspaceRevision"
-        component={WorkspaceRevisionScreen}
-        options={{ title: m(msg("Revision")) }}
-      />
-      <DetailStack.Screen
-        name="PullRequestCodeView"
-        component={PullRequestCodeViewScreen}
-        options={({ route }) => ({ title: route.params.contributionTitle })}
       />
       <DetailStack.Screen
         name="PullRequestFiles"
@@ -252,11 +336,6 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
-        name="ThreadBrowserPreview"
-        component={BrowserPreviewScreen}
-        options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
-      />
-      <DetailStack.Screen
         name="ThreadPluginPreview"
         component={PluginPreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Preview sessions`) }}
@@ -285,18 +364,6 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadFiles"
         component={ThreadFilesScreen}
         options={{ title: m(msg("Files")) }}
-      />
-      <DetailStack.Screen
-        name="ThreadFile"
-        component={ThreadFileScreen}
-        options={({ route }) => ({
-          title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
-        })}
-      />
-      <DetailStack.Screen
-        name="FilePreviewActions"
-        component={FilePreviewActionsScreen}
-        options={({ route }) => ({ title: route.params.contributionTitle })}
       />
       <DetailStack.Screen
         name="ThreadAttachment"
@@ -360,11 +427,6 @@ export function detailScreens(m: MessageResolver) {
         name="WorkflowStep"
         component={WorkflowStepScreen}
         options={({ route }) => ({ title: route.params.title })}
-      />
-      <DetailStack.Screen
-        name="ThreadPullRequests"
-        component={ThreadPullRequestsScreen}
-        options={{ title: m(msg("Linked pull requests")) }}
       />
       <DetailStack.Screen
         name="ThreadGuestShare"

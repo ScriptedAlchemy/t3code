@@ -31,6 +31,7 @@ import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
+import { PLUGIN_RUNTIME_ROUTES } from "../features/plugins/runtimeRoutes.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
@@ -604,9 +605,11 @@ export function openAppLink(link: AppLink): void {
       const key = JSON.stringify(link.page);
       showDetailInTab(
         hasTab("Chats") ? "Chats" : "SettingsTab",
-        { name: "PluginPage", params: link.page },
+        { name: PLUGIN_RUNTIME_ROUTES["navigation.page"], params: link.page },
         [],
-        (route) => route.name === "PluginPage" && JSON.stringify(routeParams(route)) === key,
+        (route) =>
+          route.name === PLUGIN_RUNTIME_ROUTES["navigation.page"] &&
+          JSON.stringify(routeParams(route)) === key,
       );
       return;
     }

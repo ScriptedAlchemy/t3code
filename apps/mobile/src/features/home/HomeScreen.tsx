@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 
+import { PLUGIN_RUNTIME_ROUTES } from "../plugins/runtimeRoutes";
 import { SidebarCollectionPages } from "../threads/SidebarCollectionPages";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
@@ -1032,7 +1033,10 @@ export function HomeScreen(props: HomeScreenProps) {
     const showFilters = Platform.OS === "ios" && workspace && props.projectMenu.length > 1;
     return (
       <View className={containerClassName}>
-        <SidebarCollectionPages environmentIds={collectionPages} />
+        <SidebarCollectionPages
+          environmentIds={collectionPages}
+          placement={PLUGIN_RUNTIME_ROUTES["sidebar.collection"]}
+        />
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           <View className="flex-1">
             {showFilters ? (
@@ -1139,7 +1143,10 @@ export function HomeScreen(props: HomeScreenProps) {
   if (Platform.OS === "android" && threadListItems.length === 0) {
     return (
       <View className={containerClassName}>
-        <SidebarCollectionPages environmentIds={collectionPages} />
+        <SidebarCollectionPages
+          environmentIds={collectionPages}
+          placement={PLUGIN_RUNTIME_ROUTES["sidebar.collection"]}
+        />
         <ScreenContent surface="screen">
           <View className="flex-1">
             <View
@@ -1158,7 +1165,10 @@ export function HomeScreen(props: HomeScreenProps) {
 
   return (
     <View className={containerClassName}>
-      <SidebarCollectionPages environmentIds={collectionPages} />
+      <SidebarCollectionPages
+        environmentIds={collectionPages}
+        placement={PLUGIN_RUNTIME_ROUTES["sidebar.collection"]}
+      />
       <ScreenContent surface="screen">
         <View
           ref={bindContainer}

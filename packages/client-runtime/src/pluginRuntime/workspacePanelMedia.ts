@@ -11,7 +11,7 @@ export const WORKSPACE_FRAME_TTL_MS = 60_000;
 export const WORKSPACE_FRAMES_PER_RESOURCE = 4;
 /** How long a transfer may wait between parts, and how many a panel runs at once. */
 export const WORKSPACE_TRANSFER_IDLE_MS = 30_000;
-export const WORKSPACE_TRANSFERS_AT_ONCE = 2;
+const WORKSPACE_TRANSFERS_AT_ONCE = 2;
 /** The largest image a panel attaches: what desktop's draft and a provider take. */
 export const WORKSPACE_IMAGE_MAX_BYTES = PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
 

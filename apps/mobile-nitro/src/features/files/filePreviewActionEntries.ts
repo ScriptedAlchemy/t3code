@@ -1,0 +1,83 @@
+import {
+  isPluginRuntimeKind,
+  type PluginRuntimeContribution,
+} from "@t3tools/client-runtime/pluginRuntime/contributions";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+
+import type { DetailRoutes } from "../../routes.ts";
+import { PLUGIN_RUNTIME_ROUTES } from "../plugins/runtimeRoutes.ts";
+
+type Routes = typeof PLUGIN_RUNTIME_ROUTES;
+type FileKind = "view.contribution:file.preview.actions" | "view.contribution:file.preview";
+
+/** One file contribution and the route its hosted kind opens, with that route's own params. */
+export type FilePreviewActionEntry = {
+  readonly [K in FileKind]: {
+    readonly id: string;
+    readonly title: string;
+    readonly kind: K;
+    readonly route: Routes[K];
+    readonly params: DetailRoutes[Routes[K]];
+  };
+}[FileKind];
+
+/**
+ * The file contributions a saved workspace file offers, each opening the route that places its
+ * hosted kind. Only contributions the runtime hosts as file contributions are offered.
+ */
+export function filePreviewActionEntries(input: {
+  readonly contributions: ReadonlyArray<PluginRuntimeContribution>;
+  readonly threadRef: ScopedThreadRef;
+  readonly path: string;
+  readonly line: number | undefined;
+  readonly titleOf: (pluginId: string) => string | undefined;
+}): ReadonlyArray<FilePreviewActionEntry> {
+  const { environmentId, threadId } = input.threadRef;
+  const line = input.line === undefined ? {} : { line: input.line };
+  return input.contributions.flatMap((action): FilePreviewActionEntry[] => {
+    const title = input.titleOf(action.pluginId) ?? action.pluginId;
+    const id = `file-action:${action.id}`;
+    const { pluginId, releaseId } = action;
+    if (isPluginRuntimeKind(action, "view.contribution:file.preview.actions"))
+      return [
+        {
+          id,
+          title,
+          kind: "view.contribution:file.preview.actions",
+          route: PLUGIN_RUNTIME_ROUTES["view.contribution:file.preview.actions"],
+          params: {
+            environmentId,
+            threadId,
+            path: input.path,
+            ...line,
+            view: "file.preview.actions",
+            contributionId: action.id,
+            pluginId,
+            releaseId,
+            contributionTitle: title,
+          },
+        },
+      ];
+    if (isPluginRuntimeKind(action, "view.contribution:file.preview"))
+      return [
+        {
+          id,
+          title,
+          kind: "view.contribution:file.preview",
+          route: PLUGIN_RUNTIME_ROUTES["view.contribution:file.preview"],
+          params: {
+            environmentId,
+            threadId,
+            path: input.path,
+            ...line,
+            view: "file.preview",
+            contributionId: action.id,
+            pluginId,
+            releaseId,
+            contributionTitle: title,
+          },
+        },
+      ];
+    return [];
+  });
+}

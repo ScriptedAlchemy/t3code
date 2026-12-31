@@ -5,6 +5,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Console from "effect/Console";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -18,6 +19,18 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/**
+ * Workspaces whose `src` must be reachable from production entries, not only from tests. Nitro
+ * screens cannot load under Node, so a helper only its tests still import would otherwise pass.
+ */
+const PRODUCTION_WORKSPACES = ["apps/mobile-nitro"];
+const ProductionReport = Schema.Struct({
+  issues: Schema.Array(
+    Schema.Struct({ file: Schema.String, files: Schema.optionalKey(Schema.Array(Schema.Unknown)) }),
+  ),
+});
+const decodeProductionReport = Schema.decodeUnknownEffect(Schema.fromJsonString(ProductionReport));
 
 const EXPORT_WORKSPACES = [
   "apps/server",
@@ -169,7 +182,45 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
       return yield* handle.exitCode;
     }),
   );
-  yield* Effect.sync(() => (process.exitCode = exitCode));
+  const productionOutput = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const handle = yield* spawner.spawn(
+        ChildProcess.make(
+          "node",
+          [
+            cli,
+            "--production",
+            ...PRODUCTION_WORKSPACES.flatMap((workspace) => ["--workspace", workspace]),
+            "--include",
+            "files",
+            "--no-config-hints",
+            "--reporter",
+            "json",
+            "--preprocessor",
+            preprocessor,
+            "--preprocessor-options",
+            preprocessorOptions,
+          ],
+          { cwd, stderr: "inherit" },
+        ),
+      );
+      return yield* Stream.mkString(Stream.decodeText(handle.stdout));
+    }),
+  );
+  const { issues } = yield* decodeProductionReport(productionOutput);
+  const unreachable = issues
+    .filter(
+      ({ file, files }) =>
+        (files?.length ?? 0) > 0 &&
+        PRODUCTION_WORKSPACES.some((workspace) => file.startsWith(`${workspace}/src/`)),
+    )
+    .map(({ file }) => file);
+  if (unreachable.length > 0)
+    yield* Console.error(
+      `Unreachable from production entries (${unreachable.length})\n${unreachable.join("\n")}`,
+    );
+  const productionExitCode = unreachable.length > 0 ? 1 : 0;
+  yield* Effect.sync(() => (process.exitCode = exitCode || productionExitCode));
 });
 
 const command = Command.make(

@@ -106,7 +106,7 @@ const refused = <R extends Extract<WorkspaceOpenResult, { status: "refused" }>["
 ) => ({ status: "refused", reason }) as const;
 
 /** A path inside the checkout, relative and without `.` or `..` parts, as web's source check takes. */
-export function isWorkspaceCheckoutPath(path: string): boolean {
+function isWorkspaceCheckoutPath(path: string): boolean {
   return (
     !path.startsWith("/") &&
     !path.includes("\0") &&
@@ -121,7 +121,7 @@ const isWebUrl = (value: string) => {
 };
 
 /** Whether a resource belongs to the panel's scope: its environment and one of its source threads. */
-export function workspacePanelOwnsResource(
+function workspacePanelOwnsResource(
   mount: WorkspacePanelMount,
   access: WorkspacePanelAccess,
   resource: WorkspaceResource,
@@ -251,7 +251,7 @@ export function workspaceAttachAdmission(
 export type WorkspaceImageMimeType = (typeof WORKSPACE_IMAGE_MIME_TYPES)[number];
 
 /** The image file an attached screen capture becomes, as web names it. */
-export function workspaceImageAttachmentName(
+function workspaceImageAttachmentName(
   resource: Pick<WorkspaceResource, "kind">,
   mimeType: WorkspaceImageMimeType,
   id: string,
@@ -337,7 +337,7 @@ export interface VerifiedRevision {
 type SourceLocation = PluginRuntimeParams<"workspace.openSource">["location"];
 
 /** The exact fields the server reads a reviewed blob for, as web sends them; nothing rides along. */
-export function workspaceRevisionInput(
+function workspaceRevisionInput(
   mount: Pick<WorkspacePanelMount, "scope">,
   location: Extract<SourceLocation, { kind: "review" }>,
 ) {
@@ -364,7 +364,7 @@ const sha256Hex = (text: string) => bytesToHex(sha256(new TextEncoder().encode(t
  * workspace file the same checkout and bytes, for a reviewed revision the same side, commit, path
  * and bytes; and the line inside the file. `read` is what the host read, or "unread" before it reads.
  */
-export function workspaceSourceDestination(
+function workspaceSourceDestination(
   mount: Pick<WorkspacePanelMount, "scope">,
   access: Pick<WorkspacePanelAccess, "sourceThreadIds" | "canReadFiles">,
   location: SourceLocation,
