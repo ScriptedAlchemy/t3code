@@ -2,6 +2,7 @@ import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 
 import type { FeatureBridgeContext } from "./featureBridge.ts";
 import type { ThreadDetailsViewData, ViewMount } from "./protocol.ts";
+import type { ViewPreferenceSnapshot } from "./viewPreferences.ts";
 
 /** The parity kinds a thread's details screen places, as each app's runtime routes name them. */
 export const THREAD_DETAILS_KINDS = [
@@ -70,6 +71,8 @@ export function threadDetailsMount(input: {
   readonly data: ThreadDetailsViewData;
   readonly admitted: ReadonlyArray<{ readonly pluginId: string; readonly releaseId: string }>;
   readonly feature?: FeatureBridgeContext | null | undefined;
+  /** The admitted plugins' saved view choices, when the client keeps them. */
+  readonly preferences?: ViewPreferenceSnapshot | undefined;
 }): ViewMount {
   return {
     surface: "view",
@@ -78,5 +81,6 @@ export function threadDetailsMount(input: {
     data: input.data,
     admitted: input.admitted,
     ...(input.feature ? { feature: input.feature } : {}),
+    ...(input.preferences ? { preferences: input.preferences } : {}),
   };
 }

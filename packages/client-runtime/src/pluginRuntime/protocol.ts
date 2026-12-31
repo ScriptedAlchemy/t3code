@@ -121,6 +121,12 @@ export const ThreadDetailsViewData = Schema.Struct({
 });
 export type ThreadDetailsViewData = typeof ThreadDetailsViewData.Type;
 
+/** Each admitted plugin's saved view choices, by plugin id: its own keys and JSON values. */
+export const ViewPreferenceSnapshotSchema = Schema.Record(
+  Id,
+  Schema.Record(Schema.String.check(Schema.isMaxLength(128)), Schema.Unknown),
+);
+
 const hostViewMount = <V extends string, D extends Schema.Top>(view: V, data: D) =>
   Schema.Struct({
     surface: Schema.Literal("view"),
@@ -137,6 +143,8 @@ const hostViewMount = <V extends string, D extends Schema.Top>(view: V, data: D)
     ),
     /** Present when the host lets the views read their plugins' operations in this scope. */
     feature: Schema.optionalKey(FeatureBridgeContext),
+    /** Each admitted plugin's saved view choices, when the host keeps them. */
+    preferences: Schema.optionalKey(ViewPreferenceSnapshotSchema),
   });
 
 /** A host view and the plugin views around it. The host draws the built-in view natively. */
@@ -1039,6 +1047,15 @@ export const PluginRuntimeMethods = {
     surfaces: ["view"],
     params: Schema.Struct({ action: SettingsSectionAction }),
   },
+  /** Saves one of an admitted plugin's view choices; an absent value removes it. */
+  "view.setPreference": {
+    surfaces: ["view"],
+    params: Schema.Struct({
+      pluginId: Id,
+      key: Schema.String.check(Schema.isMaxLength(128)),
+      value: Schema.optionalKey(Schema.Unknown),
+    }),
+  },
   "settings.set": {
     surfaces: ["settings.page"],
     params: Schema.Struct({ fieldId: Id, value: ExtensionSettingValue }),
@@ -1279,6 +1296,8 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("settings", { values: Schema.Record(Id, PluginSettingState) }),
   /** What a mounted browser mount's tab now shows and allows. */
   Schema.TaggedStruct("browser", { data: BrowserViewData }),
+  /** A mounted host view's plugins' saved choices, after a save or once the host has read them. */
+  Schema.TaggedStruct("viewPreferences", { preferences: ViewPreferenceSnapshotSchema }),
   /** New threads for a mounted sidebar collection page. */
   Schema.TaggedStruct("collection", { input: SidebarCollectionRuntimeInput }),
   /** A workspace panel's activity, each time the work it shows changes. */

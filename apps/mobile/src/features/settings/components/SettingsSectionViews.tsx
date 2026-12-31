@@ -1,3 +1,4 @@
+import { NO_ENVIRONMENT_ID } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
 import type {
@@ -31,7 +32,7 @@ import { SettingsSelectRow } from "./SettingsSelectRow";
 
 /** The environments a section's plugin views admit for `environmentId`. */
 function useSectionAdmitted(environmentId: string | null) {
-  const id = EnvironmentId.make(environmentId ?? "");
+  const id = environmentId ? EnvironmentId.make(environmentId) : NO_ENVIRONMENT_ID;
   const config = useAtomValue(serverEnvironment.configValueAtom(id));
   const views = settingsSectionViews(usePluginRuntimeContributions(id, "view"));
   return environmentId === null
@@ -72,7 +73,9 @@ export function SettingsSectionViews(props: {
 }) {
   const gt = useGT();
   const projectId = props.projectId ?? null;
-  const environmentId = EnvironmentId.make(props.environmentId ?? "");
+  const environmentId = props.environmentId
+    ? EnvironmentId.make(props.environmentId)
+    : NO_ENVIRONMENT_ID;
   const admitted = useSectionAdmitted(props.environmentId);
   const owner =
     props.environmentId === null

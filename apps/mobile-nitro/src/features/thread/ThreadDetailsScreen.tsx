@@ -36,6 +36,7 @@ import { PluginRuntimeView } from "../plugins/PluginRuntimeView.tsx";
 import { useFeatureBridge } from "../plugins/useFeatureBridge.ts";
 import { measureOnNextFrame } from "./measureOnNextFrame.ts";
 import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
+import { useViewPreferences } from "../plugins/viewPreferences.ts";
 
 /** Whether this environment serves a plugin view for a thread's details. */
 export function useHasThreadDetailsPlugins(environmentId: EnvironmentId | null): boolean {
@@ -108,6 +109,7 @@ function ThreadDetailsContent(props: {
     views.some((view) => view.pluginId === pluginId),
   );
   const bridge = useFeatureBridge(owner, admitted);
+  const preferences = useViewPreferences(owner === null ? null : environmentId, admitted);
   const page =
     owner !== null && admitted.length > 0
       ? JSON.stringify([owner, admitted, bridge.context])
@@ -158,8 +160,15 @@ function ThreadDetailsContent(props: {
               // A new owner, admitted release or grant is a new page.
               key={page}
               environmentId={environmentId}
-              mount={threadDetailsMount({ owner, data, admitted, feature: bridge.context })}
-              handlers={bridge.handlers}
+              mount={threadDetailsMount({
+                owner,
+                data,
+                admitted,
+                feature: bridge.context,
+                preferences: preferences.snapshot,
+              })}
+              handlers={{ ...bridge.handlers, ...preferences.handlers }}
+              viewPreferences={preferences.snapshot}
               label={m(msg("Thread details"))}
               fitContent
               viewData={data}

@@ -48,6 +48,7 @@ import { acceptsSearchResults, ownPages, searchResultsOwner } from "./searchRule
 import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
 import { sectionOffers } from "./settingsSectionRules.ts";
 import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
+import type { ViewPreferenceSnapshot } from "./viewPreferences.ts";
 import {
   nextPageLoad,
   type PageLoad,
@@ -297,6 +298,15 @@ export function createPluginRuntimeHost(input: {
         latest.surface === "view" &&
         latest.view === "settings.section" &&
         sectionOffers(latest.body, action)
+      );
+    }
+    if (method === "view.setPreference") {
+      // A host view's page saves choices only for a plugin admitted in it, under that plugin's id.
+      const { pluginId } = params as PluginRuntimeParams<"view.setPreference">;
+      return (
+        mount.surface === "view" &&
+        (mount.view === "thread.linked-items" || mount.view === "thread.details") &&
+        mount.admitted.some((release) => release.pluginId === pluginId)
       );
     }
     if (method === "settings.set" || method === "settings.reset") {
@@ -594,6 +604,20 @@ export function createPluginRuntimeHost(input: {
       if (latest.data.sectionId !== body._tag) return;
       latest = { ...latest, body };
       if (ready) send({ _tag: "sectionBody", body });
+    },
+    /**
+     * The saved view choices of a host view's plugins, after a save or once the client has read them.
+     * A reloaded page mounts with the latest.
+     */
+    viewPreferences(preferences: ViewPreferenceSnapshot) {
+      if (
+        disposed ||
+        latest.surface !== "view" ||
+        (latest.view !== "thread.linked-items" && latest.view !== "thread.details")
+      )
+        return;
+      latest = { ...latest, preferences };
+      if (ready) send({ _tag: "viewPreferences", preferences });
     },
     /** Sends a mounted browser mount what its tab now shows and allows. */
     browser(data: BrowserViewData) {

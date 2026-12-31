@@ -37,6 +37,7 @@ import {
   type PullRequestRead,
   type PullRequestRevisionFile,
   type UiViewIdentity,
+  UiViewPreferencesProvider,
   UiViewSurface,
   useUiViewArrangement,
 } from "@t3tools/plugin-api/ui";
@@ -69,6 +70,7 @@ import { startRuntimeSearch } from "./runtimeSearch";
 import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
 import { WorkspacePanelRuntime } from "./WorkspacePanelRuntime";
 import { OriginalReporter } from "./OriginalReporter";
+import { createBridgedViewPreferences } from "./bridgedViewPreferences";
 
 type Bridge = Pick<
   PluginRuntimeClient,
@@ -81,6 +83,7 @@ type Bridge = Pick<
   | "onDraftsTick"
   | "onDraftsRewind"
   | "onBrowser"
+  | "onViewPreferences"
   | "onComposerUpdate"
   | "onActivity"
   | "onOriginalHeight"
@@ -774,6 +777,11 @@ function ViewRuntime(props: {
   const [data, setData] = useState<HostViewData>(mount.data);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sends new data as the thread's links or details change
   useEffect(() => bridge.onUpdate(setData), [bridge]);
+  const [preferences] = useState(() =>
+    createBridgedViewPreferences(bridge, mount.preferences ?? {}),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the host keeps each plugin's saved choices; the page reads what it kept last
+  useEffect(() => bridge.onViewPreferences(preferences.apply), [bridge, preferences]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sizes the page to its content
   useEffect(() => {
     const root = document.getElementById("t3-plugin-runtime");
@@ -796,23 +804,25 @@ function ViewRuntime(props: {
   };
   return (
     <FeatureClientProvider client={client}>
-      {mount.view === "thread.linked-items" ? (
-        <UiViewSurface
-          {...surface}
-          surface="thread.linked-items"
-          data={"items" in data ? data : mount.data}
-        >
-          <ArrangementReporter bridge={bridge} />
-        </UiViewSurface>
-      ) : (
-        <UiViewSurface
-          {...surface}
-          surface="thread.details"
-          data={"items" in data ? mount.data : data}
-        >
-          <OriginalReporter bridge={bridge} />
-        </UiViewSurface>
-      )}
+      <UiViewPreferencesProvider value={preferences.source}>
+        {mount.view === "thread.linked-items" ? (
+          <UiViewSurface
+            {...surface}
+            surface="thread.linked-items"
+            data={"items" in data ? data : mount.data}
+          >
+            <ArrangementReporter bridge={bridge} />
+          </UiViewSurface>
+        ) : (
+          <UiViewSurface
+            {...surface}
+            surface="thread.details"
+            data={"items" in data ? mount.data : data}
+          >
+            <OriginalReporter bridge={bridge} />
+          </UiViewSurface>
+        )}
+      </UiViewPreferencesProvider>
     </FeatureClientProvider>
   );
 }

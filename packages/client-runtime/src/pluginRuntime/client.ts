@@ -49,6 +49,8 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const browserListeners = new Set<
     (data: Extract<PluginRuntimeInbound, { _tag: "browser" }>["data"]) => void
   >();
+  type ViewPreferences = Extract<PluginRuntimeInbound, { _tag: "viewPreferences" }>["preferences"];
+  const viewPreferenceListeners = new Set<(preferences: ViewPreferences) => void>();
   const originalHeightListeners = new Set<(height: number) => void>();
   let latestOriginalHeight: number | null = null;
   type SectionBody = Extract<PluginRuntimeInbound, { _tag: "sectionBody" }>["body"];
@@ -123,6 +125,11 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     ) {
       browserListeners.add(listener);
       return () => void browserListeners.delete(listener);
+    },
+    /** A mounted host view's plugins' saved choices, after a save or once the host read them. */
+    onViewPreferences(listener: (preferences: ViewPreferences) => void) {
+      viewPreferenceListeners.add(listener);
+      return () => void viewPreferenceListeners.delete(listener);
     },
     /** The app's appearance whenever it changes after the page mounted. */
     onTheme(listener: (theme: "light" | "dark") => void) {
@@ -233,6 +240,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "browser") {
         for (const listener of browserListeners) listener(message.data);
+        return;
+      }
+      if (message._tag === "viewPreferences") {
+        for (const listener of viewPreferenceListeners) listener(message.preferences);
         return;
       }
       if (message._tag === "activity") {

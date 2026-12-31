@@ -115,9 +115,12 @@ export {
   type ComposerContextValue,
 } from "./uiComposerContext.ts";
 export {
+  UiViewPreferencesProvider,
   UiViewSurface,
   useUiViewArrangement,
   type UiViewArrangement,
+  type UiViewPreferences,
+  type UiViewPreferencesSource,
   type UiViewCompositionProps,
   type UiViewContribution,
   type UiViewData,

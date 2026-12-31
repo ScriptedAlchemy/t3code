@@ -34,6 +34,7 @@ import {
   type DraftsRewindResult,
   type DraftsTick,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import type { ViewPreferenceSnapshot } from "@t3tools/client-runtime/pluginRuntime/viewPreferences";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { useGT, useLocale } from "gt-react-native";
@@ -100,6 +101,8 @@ export function PluginRuntimeView(props: {
   readonly onQuote?: (range: FilePreviewQuoteRange) => void;
   /** What a browser mount's tab now shows and allows; sent whenever it changes. */
   readonly browserData?: BrowserViewData;
+  /** A host view's plugins' saved choices; a mounted page reads each save the app keeps. */
+  readonly viewPreferences?: ViewPreferenceSnapshot;
   /** What now applies to a mounted settings page's fields; sent whenever it changes. */
   readonly settingsValues?: SettingsPageMount["values"];
   /** Runs the page out of sight, for a surface that only answers the host. */
@@ -283,6 +286,12 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (sectionJson !== null) host.current?.sectionBody(JSON.parse(sectionJson));
   }, [sectionJson]);
+  const preferencesJson =
+    props.viewPreferences === undefined ? null : JSON.stringify(props.viewPreferences);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the app keeps each plugin's saved choices; the page reads what it kept last
+  useEffect(() => {
+    if (preferencesJson !== null) host.current?.viewPreferences(JSON.parse(preferencesJson));
+  }, [preferencesJson]);
   const browserJson = props.browserData === undefined ? null : JSON.stringify(props.browserData);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the runtime page what its tab now shows; the host checks every action again regardless
   useEffect(() => {

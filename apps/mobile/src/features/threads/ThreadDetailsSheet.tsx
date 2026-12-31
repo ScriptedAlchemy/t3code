@@ -38,6 +38,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { PluginRuntimeView } from "../plugins/PluginRuntimeView";
 import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions";
+import { useViewPreferences } from "../plugins/viewPreferences";
 import { useFeatureBridge } from "../plugins/useFeatureBridge";
 
 /** Whether this environment serves a plugin view for a thread's details. */
@@ -113,6 +114,7 @@ function ThreadDetailsContent(props: {
     views.some((view) => view.pluginId === pluginId),
   );
   const bridge = useFeatureBridge(owner, admitted);
+  const preferences = useViewPreferences(owner === null ? null : environmentId, admitted);
   const page =
     owner !== null && admitted.length > 0
       ? JSON.stringify([owner, admitted, bridge.context])
@@ -175,8 +177,15 @@ function ThreadDetailsContent(props: {
                 // A new owner, admitted release or grant is a new page.
                 key={page}
                 environmentId={environmentId}
-                mount={threadDetailsMount({ owner, data, admitted, feature: bridge.context })}
-                handlers={bridge.handlers}
+                mount={threadDetailsMount({
+                  owner,
+                  data,
+                  admitted,
+                  feature: bridge.context,
+                  preferences: preferences.snapshot,
+                })}
+                handlers={{ ...bridge.handlers, ...preferences.handlers }}
+                viewPreferences={preferences.snapshot}
                 label={gt`Thread details`}
                 fitContent
                 viewData={data}
