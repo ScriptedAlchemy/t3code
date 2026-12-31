@@ -32,7 +32,10 @@ import {
   type FeatureTaskClaim,
 } from "@t3tools/plugin-api/feature-domain";
 import { FeatureProjectStorageWriter } from "@t3tools/plugin-api/feature-project-storage";
-import { FeatureProjectWorker } from "@t3tools/plugin-api/feature-project-workers";
+import {
+  FeatureProjectWorker,
+  FeatureProjectWorkerError,
+} from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -806,6 +809,89 @@ describe("domain command transactions", () => {
         replayed: true,
       });
       expect(queries).toBe(2);
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect("a validator reads only a repository registered for its own thread", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const registry = yield* DomainRegistry.DomainRegistry;
+      const pluginScope = yield* Scope.fork(yield* Effect.scope);
+      const bound: unknown[] = [];
+      const asked: string[] = [];
+      const implementation = validatedDomain(({ command, queryProjectWorker }) =>
+        Effect.gen(function* () {
+          const held = yield* queryProjectWorker("index", "facts", "lookup", command.text);
+          if (held !== true) return yield* Effect.fail("conflict" as const);
+        }),
+      );
+      const register = (withRepositories: boolean) =>
+        registry
+          .register({
+            pluginId,
+            releaseId: "domain-v1",
+            generation,
+            domain: implementation,
+            getQueryWorker: () => () =>
+              Effect.die("A named repository never reaches the thread checkout"),
+            ...(withRepositories && {
+              bindThreadRepositoryQuery: ({ scope: threadScope, workspaceRoot, worktreePath }) => {
+                bound.push({ threadScope, workspaceRoot, worktreePath });
+                return (_worker, _resource, _value, repositoryId) => {
+                  asked.push(repositoryId);
+                  // T3 lists only the thread's own repositories. Any other ID selects none.
+                  return repositoryId === "repository-a"
+                    ? Effect.succeed(true)
+                    : Effect.fail(new FeatureProjectWorkerError({ reason: "unavailable" }));
+                };
+              },
+            }),
+          })
+          .pipe(Scope.provide(pluginScope));
+      yield* seedThreads;
+      yield* register(true);
+      expect(
+        yield* commits.execute(
+          command("named-repository", { text: "repository-a" }),
+          validationPrincipal,
+        ),
+      ).toMatchObject({ revision: 1, replayed: false });
+      expect(bound).toEqual([
+        { threadScope: scope, workspaceRoot: `/workspace/${projectId}`, worktreePath: null },
+      ]);
+      const foreign = yield* commits
+        .execute(command("foreign-repository", { text: "repository-b" }), validationPrincipal)
+        .pipe(Effect.flip);
+      expect(foreign.code).toBe("unavailable");
+      expect(asked).toEqual(["repository-a", "repository-b"]);
+      yield* Scope.close(pluginScope, Exit.void);
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect("a host that cannot list repositories refuses a named one", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const registry = yield* DomainRegistry.DomainRegistry;
+      const pluginScope = yield* Scope.fork(yield* Effect.scope);
+      const implementation = validatedDomain(({ command, queryProjectWorker }) =>
+        queryProjectWorker("index", "facts", "lookup", command.text).pipe(Effect.asVoid),
+      );
+      yield* registry
+        .register({
+          pluginId,
+          releaseId: "domain-v1",
+          generation,
+          domain: implementation,
+          getQueryWorker: () => () =>
+            Effect.die("A named repository never reaches the thread checkout"),
+        })
+        .pipe(Scope.provide(pluginScope));
+      yield* seedThreads;
+      const refused = yield* commits
+        .execute(command("unlisted-repository", { text: "repository-a" }), validationPrincipal)
+        .pipe(Effect.flip);
+      expect(refused.code).toBe("unavailable");
+      yield* Scope.close(pluginScope, Exit.void);
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 

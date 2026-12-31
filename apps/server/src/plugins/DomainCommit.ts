@@ -26,7 +26,10 @@ import {
   type FeatureProjectPlan,
   type ValidatedFeatureDomainCommandHandler,
 } from "@t3tools/plugin-api/feature-domain";
-import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+} from "@t3tools/plugin-api/feature-services";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -314,10 +317,38 @@ export const layer = Layer.effect(
       const queryProjectWorker: FeatureDomainValidationInput["queryProjectWorker"] = Effect.fn(
         "DomainCommit.queryProjectWorker",
       )(
-        function* (workerId: string, resourceId: string, input: typeof PluginOperationJson.Type) {
+        function* (
+          workerId: string,
+          resourceId: string,
+          input: typeof PluginOperationJson.Type,
+          repositoryId?: string,
+        ) {
           yield* verifyCallback;
           if (query === undefined) return yield* fail("validate", "unavailable");
           const value = yield* decodeJson(input);
+          if (repositoryId !== undefined) {
+            // Only a thread has registered repositories, and only its own can be named.
+            const bind = registration.bindThreadRepositoryQuery;
+            if (bind === undefined || scope.type === "project")
+              return yield* fail("validate", "unavailable");
+            const result = yield* bind({
+              scope: {
+                environmentId: scope.environmentId,
+                projectId: scope.projectId,
+                threadId: scope.threadId,
+              },
+              workspaceRoot: fence.projectRoot,
+              worktreePath: fence.worktreePath,
+              verifyScope: verifyCallback.pipe(
+                Effect.tapError((cause) =>
+                  Effect.logDebug("A repository read lost its command scope", { cause }),
+                ),
+                Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
+              ),
+            })(workerId, resourceId, value, repositoryId);
+            yield* verifyCallback;
+            return yield* decodeJson(result);
+          }
           const result = yield* query(
             scope.projectId,
             fence.worktreePath,

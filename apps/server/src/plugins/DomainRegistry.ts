@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
+import type { BindThreadRepositoryQuery } from "./FeatureWorkerInvocation.ts";
 
 export interface PinnedDomainRegistration {
   readonly pluginId: string;
@@ -19,6 +20,8 @@ export interface PinnedDomainRegistration {
   readonly projectStorage?: ProjectStorageBinding;
   readonly workspaceAccess?: WorkspaceAccess;
   readonly getQueryWorker?: () => QueryProjectWorker | undefined;
+  /** Reads one repository registered for a command's thread. Absent when the host cannot list them. */
+  readonly bindThreadRepositoryQuery?: BindThreadRepositoryQuery;
   readonly isCurrent: () => boolean;
 }
 
@@ -44,6 +47,7 @@ export class DomainRegistry extends Context.Service<
       readonly projectStorage?: ProjectStorageBinding;
       readonly workspaceAccess?: WorkspaceAccess;
       readonly getQueryWorker?: () => QueryProjectWorker | undefined;
+      readonly bindThreadRepositoryQuery?: BindThreadRepositoryQuery;
       readonly isAdmitted?: () => boolean;
     }) => Effect.Effect<PinnedDomainRegistration, DomainRegistryError, Scope.Scope>;
   }
@@ -85,6 +89,9 @@ const make = Effect.sync(() => {
         ...(input.projectStorage === undefined ? {} : { projectStorage: input.projectStorage }),
         ...(input.workspaceAccess && { workspaceAccess: input.workspaceAccess }),
         ...(input.getQueryWorker === undefined ? {} : { getQueryWorker: input.getQueryWorker }),
+        ...(input.bindThreadRepositoryQuery && {
+          bindThreadRepositoryQuery: input.bindThreadRepositoryQuery,
+        }),
         scope,
         isCurrent: () =>
           live &&

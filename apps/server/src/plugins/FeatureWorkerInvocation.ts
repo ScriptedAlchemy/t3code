@@ -49,6 +49,25 @@ const deliver = (input: WorkerDiagnostics, result: Result.Result<Json, ProjectWo
 };
 
 const unavailable = () => new FeatureProjectWorkerError({ reason: "unavailable" });
+
+/** The thread a domain command names, as its command fence records it. */
+export interface ThreadRepositoryQueryScope {
+  readonly scope: PluginOperationScope;
+  readonly workspaceRoot: string;
+  readonly worktreePath: string | null;
+  readonly verifyScope: ThreadWorkerQueryInput["verifyScope"];
+}
+
+/** Reads one repository registered for that thread, with the checks of a thread read. */
+export type BindThreadRepositoryQuery = (
+  input: ThreadRepositoryQueryScope,
+) => (
+  workerId: string,
+  resourceId: string,
+  value: Json,
+  repositoryId: string,
+) => Effect.Effect<Json, FeatureProjectWorkerError>;
+
 /** A folder of the caller's own that failed its check. Only the first read of it may say so. */
 const isUnproven = (error: { readonly reason: string }) => error.reason === "unproven-checkout";
 
