@@ -1,11 +1,11 @@
 import {
-  browserHandlers,
   browserMount,
   browserNavigationPolicy,
   mobileBrowserBinding,
   mobileBrowserViewData,
   type MobileBrowserState,
 } from "@t3tools/client-runtime/pluginRuntime/browser";
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import { createPluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import { createPluginRuntimeHost } from "@t3tools/client-runtime/pluginRuntime/host";
 import {
@@ -133,14 +133,16 @@ async function open() {
     theme: "light",
     locale: "en",
     handlers: () =>
-      browserHandlers({
-        binding,
-        read: () => ({ state: state(), binding: mobileBrowserBinding("env", "t", state()) }),
-        stream: () => stream,
-        denies: navigation.denies,
-        subscribe: (listener) => {
-          listeners.add(listener);
-          return () => void listeners.delete(listener);
+      capabilityHandlers(mount, {
+        browser: {
+          binding,
+          read: () => ({ state: state(), binding: mobileBrowserBinding("env", "t", state()) }),
+          stream: () => stream,
+          denies: navigation.denies,
+          subscribe: (listener) => {
+            listeners.add(listener);
+            return () => void listeners.delete(listener);
+          },
         },
       }),
     send: (message: PluginRuntimeInbound) => {

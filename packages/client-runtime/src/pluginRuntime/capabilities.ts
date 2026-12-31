@@ -1,3 +1,4 @@
+import { browserCapability, type BrowserServices } from "./browser.ts";
 import type { PluginRuntimeHandlers } from "./host.ts";
 import type { PluginRuntimeMethod, PluginRuntimeMount } from "./protocol.ts";
 import { workspacePanelCapability, type WorkspacePanelServices } from "./workspacePanel.ts";
@@ -29,6 +30,7 @@ export interface PluginCapability<Services> {
  */
 export interface PluginCapabilityServices {
   readonly workspace?: WorkspacePanelServices;
+  readonly browser?: BrowserServices;
 }
 
 type ServicesOf = { readonly [K in keyof PluginCapabilityServices]-?: PluginCapabilityServices[K] };
@@ -36,6 +38,7 @@ type ServicesOf = { readonly [K in keyof PluginCapabilityServices]-?: PluginCapa
 /** Every shared capability, keyed by the client service it is built from. */
 const CAPABILITIES: { readonly [K in keyof ServicesOf]: PluginCapability<ServicesOf[K]> } = {
   workspace: workspacePanelCapability,
+  browser: browserCapability,
 };
 
 const owner = (method: PluginRuntimeMethod) =>

@@ -7,7 +7,6 @@ import { msg } from "gt-i18n";
 import {
   blockedAddressDetail,
   browserAdmitted,
-  browserHandlers,
   browserMount,
   browserNavigationPolicy,
   mobileBrowserBinding,
@@ -18,6 +17,7 @@ import {
   tunnelNavigationRules,
   type MobileBrowserState,
 } from "./browser.ts";
+import { capabilityHandlers } from "./capabilities.ts";
 import { createPluginRuntimeClient } from "./client.ts";
 import { pluginRuntimeContributions, readPluginRuntimeSelection } from "./contributions.ts";
 import { createPluginRuntimeHost } from "./host.ts";
@@ -104,14 +104,16 @@ function connect(
     theme: "light",
     locale: "en",
     handlers: () =>
-      browserHandlers({
-        binding: binding!,
-        read: () => ({ state, binding: mobileBrowserBinding("env", "t", state) }),
-        stream: () => stream,
-        denies: policy.denies,
-        subscribe: (listener) => {
-          listeners.add(listener);
-          return () => void listeners.delete(listener);
+      capabilityHandlers(mount, {
+        browser: {
+          binding: binding!,
+          read: () => ({ state, binding: mobileBrowserBinding("env", "t", state) }),
+          stream: () => stream,
+          denies: policy.denies,
+          subscribe: (listener) => {
+            listeners.add(listener);
+            return () => void listeners.delete(listener);
+          },
         },
       }),
     send: (message) => client.receive(JSON.stringify(message)),

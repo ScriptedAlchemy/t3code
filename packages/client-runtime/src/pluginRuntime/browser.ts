@@ -19,7 +19,8 @@ import type { PreviewStreamControl } from "../preview/serverBrowserStream.ts";
 import { admittedRuntimeReleases } from "./admission.ts";
 import type { PluginRuntimeContribution } from "./contributions.ts";
 import type { PluginRuntimeHandlers } from "./host.ts";
-import type { BrowserMount, BrowserViewData } from "./protocol.ts";
+import type { PluginCapability } from "./capabilities.ts";
+import type { BrowserMount, BrowserViewData, PluginRuntimeMethod } from "./protocol.ts";
 
 const decodeSelection = Schema.decodeUnknownSync(BrowserFeatureSelection);
 
@@ -281,7 +282,8 @@ function streamRoute(stream: MobileBrowserStream) {
  * control are checked when the action runs. Mobile streams cannot take control for a plugin, so an
  * action while the user does not hold control is refused as `not-controlling`.
  */
-export function browserHandlers(input: {
+/** What a client supplies for its browser mount: the tab binding it mounted and its live state. */
+export interface BrowserServices {
   readonly binding: PreviewExtensionBinding;
   readonly read: () => {
     readonly state: MobileBrowserState;
@@ -291,7 +293,9 @@ export function browserHandlers(input: {
   readonly denies: (url: string) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly onNavigate?: (url: string) => void;
-}): PluginRuntimeHandlers {
+}
+
+function browserHandlers(input: BrowserServices): PluginRuntimeHandlers {
   // Web's gates treat a different stream handle as a different tab, so each stream keeps one.
   const routes = new WeakMap<MobileBrowserStream, ReturnType<typeof streamRoute>>();
   const actions = createPreviewExtensionActions(
@@ -322,3 +326,20 @@ export function browserHandlers(input: {
     "browser.reload": (_params, signal) => actions.reload(signal),
   };
 }
+
+const BROWSER_METHODS = [
+  "browser.navigate",
+  "browser.reload",
+] as const satisfies ReadonlyArray<PluginRuntimeMethod>;
+
+/**
+ * A browser mount's own navigation. Only a browser mount may ask; every gate that depends on the
+ * tab, the connection, permission, control and the deny rules runs in the handlers, per call.
+ */
+export const browserCapability: PluginCapability<BrowserServices> = {
+  id: "browser",
+  methods: BROWSER_METHODS,
+  admits: (mount) => mount.surface === "browser",
+  handlers: (mount, services) =>
+    mount.surface === "browser" && services !== undefined ? browserHandlers(services) : {},
+};

@@ -63,4 +63,30 @@ describe("plugin capabilities", () => {
       ),
     ).toEqual([]);
   });
+
+  it("admits browser calls from a browser mount only, and answers them from the client's services", () => {
+    const browser = { ...panel, surface: "browser" } as unknown as PluginRuntimeMount;
+    expect(capabilityAdmission(browser, "browser.navigate", { url: "https://docs.example/" })).toBe(
+      true,
+    );
+    expect(capabilityAdmission(browser, "browser.reload", {})).toBe(true);
+    expect(capabilityAdmission(panel, "browser.navigate", { url: "https://docs.example/" })).toBe(
+      false,
+    );
+    // Without the client's browser services there is no handler, so the call is unavailable.
+    expect(Object.keys(capabilityHandlers(browser, {}))).toEqual([]);
+    const services = {
+      binding: { key: "k", runtimeTabId: "tab", connection: {} },
+      read: () => ({ state: undefined as never, binding: null }),
+      stream: () => null,
+      denies: () => false,
+      subscribe: () => () => {},
+    };
+    expect(Object.keys(capabilityHandlers(browser, { browser: services })).sort()).toEqual([
+      "browser.navigate",
+      "browser.reload",
+    ]);
+    // Another surface gets no browser handlers even when the client has the services.
+    expect(Object.keys(capabilityHandlers(panel, { browser: services }))).toEqual([]);
+  });
 });

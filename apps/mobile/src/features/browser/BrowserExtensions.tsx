@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   browserAdmitted,
-  browserHandlers,
   browserMount,
   createBrowserHostLive,
   mobileBrowserBinding,
@@ -11,6 +10,7 @@ import {
   type MobileBrowserState,
   type MobileBrowserStream,
 } from "@t3tools/client-runtime/pluginRuntime/browser";
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -92,23 +92,26 @@ export function BrowserExtensionsPanel(props: {
   if (binding === null || props.releases.admitted.length === 0) return null;
   const data = mobileBrowserViewData(state, binding);
   const generation = String(current.generation);
+  const mount = browserMount({
+    scope: { environmentId, projectId: null, threadId },
+    tabId: props.tab.tabId,
+    generation,
+    data,
+    admitted: props.releases.admitted,
+  });
   return (
     <PluginRuntimeView
       key={generation}
       environmentId={environmentId}
-      mount={browserMount({
-        scope: { environmentId, projectId: null, threadId },
-        tabId: props.tab.tabId,
-        generation,
-        data,
-        admitted: props.releases.admitted,
-      })}
-      handlers={browserHandlers({
-        binding,
-        read: live.read,
-        stream: props.stream,
-        denies: (url) => live.read().navigation.denies(url),
-        subscribe: live.subscribe,
+      mount={mount}
+      handlers={capabilityHandlers(mount, {
+        browser: {
+          binding,
+          read: live.read,
+          stream: props.stream,
+          denies: (url) => live.read().navigation.denies(url),
+          subscribe: live.subscribe,
+        },
       })}
       browserData={data}
       boxed
