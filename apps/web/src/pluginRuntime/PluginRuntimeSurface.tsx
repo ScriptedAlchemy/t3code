@@ -5,6 +5,7 @@ import {
   type BrowserMount,
   type BrowserViewData,
   type FilePreviewActionsMount,
+  type FilePreviewMount,
   type CommandMount,
   type ComposerIntentMount,
   type LinkedItemsViewData,
@@ -52,6 +53,7 @@ import {
   browserResultMessage,
   ExtensionActionButton,
 } from "../components/preview/browserExtensionParts";
+import ReadOnlySourcePreview from "../components/files/ReadOnlySourcePreview";
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
 import { observeResize } from "../lib/observeResize";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
@@ -129,6 +131,37 @@ export function PluginRuntimeSurface(props: {
       return <CommandRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "composer.intent":
       return <IntentRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
+    case "file.preview": {
+      // Exactly the decorators and replacement the host listed, from the releases it listed them
+      // from. When none of them is registered here, the host keeps its native preview.
+      const listed = new Set(
+        mount.views.map((view) => `${view.contributionId}@${view.pluginId}@${view.releaseId}`),
+      );
+      const allowed = (view: { id: string; pluginId: string; releaseId: string }) =>
+        listed.has(`${view.id}@${view.pluginId}@${view.releaseId}`);
+      if (
+        !snapshot.views.some(
+          (view) =>
+            view.surface === "file.preview" &&
+            (view.kind === "view.decorator" || view.kind === "view.replacement") &&
+            allowed(view),
+        )
+      )
+        return <Unavailable bridge={props.bridge} />;
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <FilePreviewRuntime
+              bridge={props.bridge}
+              mount={mount}
+              registry={props.registry}
+              locale={props.locale}
+              allowView={allowed}
+            />
+          </Mounted>
+        </Boundary>
+      );
+    }
     case "view": {
       if (mount.view !== "thread.linked-items") {
         const { selection } = mount;
@@ -312,6 +345,40 @@ function BrowserRuntime(props: {
         ) : null}
       </div>
     </FeatureClientProvider>
+  );
+}
+
+/**
+ * A saved file inside the plugin views that decorate or replace its preview, around web's own
+ * source viewer. The page fills the native view and does not scroll; the viewer is the only
+ * scroller, as in the web file panel.
+ */
+function FilePreviewRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: FilePreviewMount;
+  readonly registry: ComposerUiRegistry;
+  readonly locale: string;
+  readonly allowView: (view: { id: string; pluginId: string; releaseId: string }) => boolean;
+}) {
+  const { bridge, mount } = props;
+  const [client] = useState(() =>
+    mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
+  );
+  return (
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background">
+      <FeatureClientProvider client={client}>
+        <UiViewSurface
+          registry={props.registry}
+          surface="file.preview"
+          scope={mount.scope}
+          data={mount.data}
+          locale={props.locale}
+          allowView={props.allowView}
+        >
+          <ReadOnlySourcePreview name={mount.data.path} text={mount.data.text} />
+        </UiViewSurface>
+      </FeatureClientProvider>
+    </div>
   );
 }
 

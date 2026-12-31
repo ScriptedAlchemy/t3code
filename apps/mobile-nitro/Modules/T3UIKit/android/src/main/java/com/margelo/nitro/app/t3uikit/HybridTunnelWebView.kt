@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -23,6 +24,7 @@ import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import java.io.ByteArrayInputStream
 import kotlin.math.abs
 
 class HybridTunnelWebView
@@ -49,6 +51,13 @@ private constructor(
       if (field == value) return
       field = value
       hostView.setTopInsetDp(value.toFloat())
+    }
+
+  override var navigationPolicy: TunnelNavigationPolicy =
+    TunnelNavigationPolicy(deniedOrigins = arrayOf(), blocksAll = true)
+    set(value) {
+      field = value
+      hostView.setNavigationPolicy(value.deniedOrigins.toList(), value.blocksAll)
     }
 
   override fun loadUrl(url: String) {
@@ -87,6 +96,10 @@ private constructor(
     hostView.onPageScroll = listener?.let { cb -> { y -> cb.callAndForget(y) } }
   }
 
+  override fun setOnNavigationBlocked(listener: Callback<(url: String) -> Unit>?) {
+    hostView.onNavigationBlocked = listener?.let { cb -> { url -> cb.callAndForget(url) } }
+  }
+
   init {
     nativeState.bind(this)
   }
@@ -105,6 +118,10 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
   var onNavigationChange: ((TunnelNavigation) -> Unit)? = null
   var onLoadError: ((TunnelLoadError) -> Unit)? = null
   var onPageScroll: ((Double) -> Unit)? = null
+  var onNavigationBlocked: ((String) -> Unit)? = null
+
+  /** Refuses every navigation until JavaScript sends the environment's rules. */
+  private val policy = TunnelNavigationPolicy()
 
   private val main = Handler(Looper.getMainLooper())
   private val broker = TunnelAccessBroker()
@@ -159,6 +176,28 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
       override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) =
         report(null)
 
+      // Links, forms, scripts and main-frame redirects ask here; a refused one never loads.
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+        !allows(request.url.toString())
+
+      // Frames load without asking above, so their requests to a denied origin are refused here.
+      override fun shouldInterceptRequest(
+        view: WebView,
+        request: WebResourceRequest,
+      ): WebResourceResponse? {
+        val target = request.url.toString()
+        if (request.isForMainFrame || !policy.refuses(target)) return null
+        main.post { onNavigationBlocked?.invoke(target) }
+        return WebResourceResponse(
+          "text/plain",
+          "utf-8",
+          403,
+          "Blocked",
+          emptyMap(),
+          ByteArrayInputStream(ByteArray(0)),
+        )
+      }
+
       override fun onReceivedError(
         view: WebView,
         request: WebResourceRequest,
@@ -192,8 +231,29 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
     loadUrl(nextUrl)
   }
 
+  fun setNavigationPolicy(deniedOrigins: List<String>, blocksAll: Boolean) {
+    policy.update(deniedOrigins, blocksAll)
+    pendingUrl?.let { loadUrl(it) }
+  }
+
+  /** Whether `url` may load; a refused one is reported instead. */
+  private fun allows(url: String): Boolean {
+    if (!policy.refuses(url)) return true
+    main.post { onNavigationBlocked?.invoke(url) }
+    return false
+  }
+
   fun loadUrl(url: String) {
     val wv = webView
+    // A programmatic load never asks shouldOverrideUrlLoading, so the rules are checked here.
+    if (!policy.known) {
+      pendingUrl = url
+      return
+    }
+    if (!allows(url)) {
+      pendingUrl = null
+      return
+    }
     if (!proxied || wv == null) {
       pendingUrl = url
       return
@@ -203,9 +263,17 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
     main.post { wv.loadUrl(url) }
   }
 
-  fun goBack() = main.post { webView?.goBack() }
+  fun goBack() = main.post { step(-1) }
 
-  fun goForward() = main.post { webView?.goForward() }
+  fun goForward() = main.post { step(1) }
+
+  // History steps load without asking shouldOverrideUrlLoading, and the rules may have changed.
+  private fun step(delta: Int) {
+    val wv = webView ?: return
+    val history = wv.copyBackForwardList()
+    val target = history.getItemAtIndex(history.currentIndex + delta)?.url ?: return
+    if (allows(target)) wv.goBackOrForward(delta)
+  }
 
   fun reload() = main.post {
     val failed = lastFailedUrl

@@ -67,7 +67,7 @@ const utf8Length = (text: string) => new TextEncoder().encode(text).length;
  * What a client may hand a file's actions. A file the server read only in part, or one too large
  * for a mount, is reported as too large rather than passed on shortened.
  */
-function filePreviewActionsInput(
+export function filePreviewActionsInput(
   file: FilePreviewActionsFile,
   initialLine: number | null,
 ): FilePreviewActionsInput {

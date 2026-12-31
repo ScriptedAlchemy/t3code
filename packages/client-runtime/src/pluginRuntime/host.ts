@@ -173,6 +173,14 @@ export function createPluginRuntimeHost(input: {
       const { identity } = params as PluginRuntimeParams<"feature.invoke">;
       return ownedBy(mount.contributionId, identity.pluginId);
     }
+    if (mount.surface === "file.preview") {
+      // A file preview reads only for the views the host listed, and only with a context.
+      if (method !== "feature.invoke" || mount.feature === undefined) return false;
+      const { identity } = params as PluginRuntimeParams<"feature.invoke">;
+      return mount.views.some(
+        (view) => view.pluginId === identity.pluginId && view.releaseId === identity.releaseId,
+      );
+    }
     if (mount.surface === "search.source") {
       // A search reads only the releases it was admitted to query.
       if (method !== "feature.invoke") return false;

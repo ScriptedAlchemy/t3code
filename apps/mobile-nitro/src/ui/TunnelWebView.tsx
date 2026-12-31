@@ -3,6 +3,7 @@ import {
   type TunnelLoadError,
   type TunnelNavigation,
 } from "app-t3uikit";
+import type { TunnelNavigationRules } from "@t3tools/client-runtime/pluginRuntime/browser";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
@@ -13,6 +14,7 @@ interface NativeProps extends SharedViewProps {
   environmentId?: string;
   url?: string;
   topInset?: number;
+  navigationPolicy?: TunnelNavigationRules;
 }
 
 declare module "nitro-ui-renderer" {
@@ -31,6 +33,13 @@ const NativeTunnelWebViewHost = registerView("TunnelWebView", () => new NativeTu
   },
   topInset: (view, value) => {
     view.topInset = value ?? 0;
+  },
+  // Without rules the view refuses everything, as it does before they first arrive.
+  navigationPolicy: (view, value) => {
+    view.navigationPolicy = {
+      deniedOrigins: [...(value?.deniedOrigins ?? [])],
+      blocksAll: value?.blocksAll ?? true,
+    };
   },
 });
 
@@ -77,6 +86,10 @@ export function TunnelWebView(
     readonly onAccess?: (available: boolean) => void;
     /** Reported every few dozen points the page scrolls; "up" also at the top. */
     readonly onScrollDirection?: (direction: "up" | "down") => void;
+    /** The environment's deny rules; the view loads nothing until it has them. */
+    readonly navigation: TunnelNavigationRules;
+    /** A load, link, redirect or frame those rules refused. */
+    readonly onNavigationBlocked: (url: string) => void;
   },
 ) {
   const { ref, ...callbacks } = props;
@@ -103,6 +116,7 @@ export function TunnelWebView(
       });
     });
     view.setOnNavigationChange((navigation) => handlers.current.onNavigationChange(navigation));
+    view.setOnNavigationBlocked((url) => handlers.current.onNavigationBlocked(url));
     view.setOnPageScroll((y) => {
       const down = y > 0 && y > scrollY;
       scrollY = y;
@@ -124,6 +138,7 @@ export function TunnelWebView(
       view.setOnNavigationChange(undefined);
       view.setOnPageScroll(undefined);
       view.setOnLoadError(undefined);
+      view.setOnNavigationBlocked(undefined);
     };
   });
   return (
@@ -131,6 +146,7 @@ export function TunnelWebView(
       layout={props.layout}
       environmentId={props.environmentId}
       url={props.url}
+      navigationPolicy={props.navigation}
       topInset={0}
       ref={attach}
     />

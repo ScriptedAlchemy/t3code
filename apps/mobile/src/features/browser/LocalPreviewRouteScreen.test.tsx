@@ -8,6 +8,7 @@ const { Children, loaded } = rs.hoisted(() => ({
   loaded: [] as string[],
 }));
 
+import { browserNavigationPolicy } from "@t3tools/client-runtime/pluginRuntime/browser";
 rs.mock("react-native", () => ({ View: Children }));
 rs.mock("react-native-safe-area-context", () => ({ SafeAreaView: Children }));
 rs.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: rs.fn() }) }));
@@ -20,6 +21,14 @@ rs.mock("../../state/environments", () => ({
 }));
 rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
+}));
+// The environment serves no browser deny rules here; the rules themselves are tested in client-runtime.
+rs.mock("../plugins/usePluginRuntimeContributions", () => ({
+  usePluginRuntimeSelection: () => ({
+    status: "read",
+    contributions: [],
+    navigation: browserNavigationPolicy({ format: 1, plugins: [] }),
+  }),
 }));
 rs.mock("./BrowserBar", () => ({
   BrowserChrome: (props: {

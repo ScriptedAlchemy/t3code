@@ -1,6 +1,9 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import {
+  previewAddress,
+  tunnelNavigationRules,
+} from "@t3tools/client-runtime/pluginRuntime/browser";
 import { useMessages, msg, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
@@ -15,6 +18,7 @@ import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { localPreviewUrlForDevice } from "./browserTabs";
+import { usePluginRuntimeSelection } from "../plugins/usePluginRuntimeContributions";
 import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./TunnelWebView";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
@@ -63,11 +67,22 @@ export function LocalPreviewScreen(props: {
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
   const current = (!failed && page?.url) || requested;
 
+  // The environment's deny rules apply before this device loads anything, as on desktop.
+  const selection = usePluginRuntimeSelection(environmentId);
+  const initialBlocked =
+    selection.status === "read" && initialUrl !== "" && selection.navigation.denies(initialUrl);
+  const firstUrl = selection.status === "read" && !initialBlocked ? initialUrl : "";
+  const lastBlocked = useRef<string | null>(null);
   const open = (value: string) => {
-    const normalized = normalizedOrNull(value);
-    const next = normalized === null ? null : forDevice(normalized);
-    if (next === null) {
-      Dialog.alert(m(msg("Could not open this address")), m(msg("Enter an http or https URL.")));
+    const address = previewAddress(value, selection.navigation);
+    const next = address.status === "open" ? forDevice(address.url) : null;
+    if (next === null || next === "") {
+      Dialog.alert(
+        m(msg("Could not open this address")),
+        address.status === "blocked"
+          ? m(msg("A browser extension blocked this address"))
+          : m(msg("Enter an http or https URL.")),
+      );
       return;
     }
     setFailed(false);
@@ -111,7 +126,17 @@ export function LocalPreviewScreen(props: {
               ref={webView}
               className="flex-1"
               environmentId={environmentId}
-              url={initialUrl}
+              url={firstUrl}
+              navigation={tunnelNavigationRules(selection.navigation)}
+              onNavigationBlocked={(blockedUrl) => {
+                // A page can hit the same blocked address from many frames; say so once.
+                if (lastBlocked.current === blockedUrl) return;
+                lastBlocked.current = blockedUrl;
+                Dialog.alert(
+                  m(msg("Could not open this address")),
+                  m(msg("A browser extension blocked this address")),
+                );
+              }}
               topInset={topInset}
               onNavigationChange={(next) => {
                 if (next.loading) setFailed(false);
@@ -130,7 +155,20 @@ export function LocalPreviewScreen(props: {
                 setFailed(true);
               }}
             />
-            {tunnelOff ? (
+            {initialBlocked ? (
+              <View
+                className="absolute inset-0 items-center justify-center"
+                style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}
+              >
+                <View className="w-full max-w-md">
+                  <EmptyState
+                    variant="plain"
+                    title={gt`Could not open this address`}
+                    detail={gt`A browser extension blocked this address`}
+                  />
+                </View>
+              </View>
+            ) : tunnelOff ? (
               <View
                 className="absolute inset-0 items-center justify-center"
                 style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}
@@ -220,12 +258,4 @@ function hostOf(value: string): string {
 // A route URL that is not a web address opens the preview empty, ready for one to be typed.
 function forDevice(url: string): string {
   return localPreviewUrlForDevice(url) ?? "";
-}
-
-function normalizedOrNull(value: string): string | null {
-  try {
-    return normalizePreviewUrl(value);
-  } catch {
-    return null;
-  }
 }

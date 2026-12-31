@@ -352,6 +352,7 @@
     "./pluginRuntime/intentRules": "./src/pluginRuntime/intentRules.ts",
     "./pluginRuntime/contributions": "./src/pluginRuntime/contributions.ts",
     "./pluginRuntime/featureBridge": "./src/pluginRuntime/featureBridge.ts",
+    "./pluginRuntime/filePreview": "./src/pluginRuntime/filePreview.ts",
     "./pluginRuntime/filePreviewActions": "./src/pluginRuntime/filePreviewActions.ts",
     "./pluginRuntime/linkedItems": "./src/pluginRuntime/linkedItems.ts",
     "./pluginRuntime/pullRequestCodeView": "./src/pluginRuntime/pullRequestCodeView.ts",

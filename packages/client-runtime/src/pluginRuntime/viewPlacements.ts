@@ -12,9 +12,10 @@ export const MOBILE_VIEW_PLACEMENTS = {
   "thread.linked-items": ["view.contribution", "view.decorator", "view.replacement"],
   // Listed under the file and opened one at a time over the text the client read.
   "file.preview.actions": ["view.contribution"],
-  // As web's workspace file view, which hosts contributions only. Decorators and replacements wrap
-  // the built-in view, and the native code view scrolls itself, so no runtime page can hold it.
-  "file.preview": ["view.contribution"],
+  // Contributions are listed under the file and opened one at a time, as file actions are. A file
+  // a decorator or replacement wraps opens in the runtime page over web's own source viewer, which
+  // is the composed preview's only scroller; otherwise the native preview stays.
+  "file.preview": ["view.contribution", "view.decorator", "view.replacement"],
   // One runtime page per timeline or sidebar row would cost a web view per row.
   "timeline.message": [],
   "timeline.actions": [],

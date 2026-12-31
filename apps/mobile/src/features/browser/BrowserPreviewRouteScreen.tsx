@@ -4,7 +4,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
+import { previewAddress } from "@t3tools/client-runtime/pluginRuntime/browser";
+import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -158,13 +159,15 @@ function BrowserPreviewScreen({
           onBack: () => command({ type: "history", delta: -1 }),
           onReload: () => command({ type: "reload" }),
           onSubmit: (value) => {
-            const url = normalizedOrNull(value);
-            if (url === null)
+            const address = previewAddress(value, extensions.navigation);
+            if (address.status === "open") command({ type: "navigate", url: address.url });
+            else
               Dialog.alert(
                 resolveMessage(msg("Could not open this address")),
-                resolveMessage(msg("Enter an http or https URL.")),
+                address.status === "blocked"
+                  ? resolveMessage(msg("A browser extension blocked this address"))
+                  : resolveMessage(msg("Enter an http or https URL.")),
               );
-            else command({ type: "navigate", url });
           },
           trailing: (
             <>
@@ -266,12 +269,4 @@ function BrowserPreviewScreen({
       </BrowserChrome>
     </SafeAreaView>
   );
-}
-
-function normalizedOrNull(value: string): string | null {
-  try {
-    return normalizePreviewUrl(value);
-  } catch {
-    return null;
-  }
 }

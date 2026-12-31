@@ -5,6 +5,7 @@ import {
   type BrowserOriginPolicy,
 } from "@t3tools/plugin-api/browser-host-policy";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import * as Schema from "effect/Schema";
 
 import {
@@ -31,6 +32,39 @@ export function browserNavigationPolicy(selection: unknown): BrowserOriginPolicy
   } catch {
     return unavailableBrowserOriginPolicy;
   }
+}
+
+/**
+ * What a typed or linked address does in a mobile browser: refused as unusable, refused by the
+ * environment's deny rules before anything is sent or loaded, or opened at its normalized form.
+ */
+export function previewAddress(
+  value: string,
+  navigation: Pick<BrowserOriginPolicy, "denies">,
+):
+  | { readonly status: "invalid" }
+  | { readonly status: "blocked"; readonly url: string }
+  | { readonly status: "open"; readonly url: string } {
+  let url: string;
+  try {
+    url = normalizePreviewUrl(value);
+  } catch {
+    return { status: "invalid" };
+  }
+  return navigation.denies(url) ? { status: "blocked", url } : { status: "open", url };
+}
+
+/** The rules a device's own webview enforces before every load, link, redirect and frame. */
+export interface TunnelNavigationRules {
+  readonly deniedOrigins: ReadonlyArray<string>;
+  /** The rules could not be read: everything but `about:` pages is refused. */
+  readonly blocksAll: boolean;
+}
+
+export function tunnelNavigationRules(
+  navigation: Pick<BrowserOriginPolicy, "origins" | "unavailable">,
+): TunnelNavigationRules {
+  return { deniedOrigins: [...navigation.origins], blocksAll: navigation.unavailable };
 }
 
 /** A thread browser tab as a mobile client streams it. */

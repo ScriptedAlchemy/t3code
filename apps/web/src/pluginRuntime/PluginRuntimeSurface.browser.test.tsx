@@ -10,11 +10,17 @@ import {
 } from "@t3tools/client-runtime/pluginRuntime/commands";
 import {
   pluginRuntimeDelivery,
+  type FilePreviewMount,
   type PluginRuntimeInbound,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { UiCommandInvocation } from "@t3tools/plugin-api/ui";
-import type { ComposerUiRegistry, RegisteredUiCommand } from "@t3tools/plugin-api/ui-registry";
+import type {
+  ComposerUiRegistry,
+  RegisteredUiCommand,
+  RegisteredUiView,
+} from "@t3tools/plugin-api/ui-registry";
 import { describe, expect, it } from "@rstest/core";
+import type { ComponentType } from "react";
 
 import { render } from "../../test/render";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
@@ -241,5 +247,89 @@ describe("plugin runtime composer intent", () => {
         },
       }),
     ).toEqual(["failed"]);
+  });
+});
+
+describe("plugin runtime file preview", () => {
+  const view = (localId: string, kind: RegisteredUiView["kind"], text: string) =>
+    ({
+      id: `acme/lens/${localId}`,
+      pluginId: "acme/lens",
+      releaseId: "1",
+      instanceId: 1,
+      surface: "file.preview",
+      kind,
+      selected: true,
+      Component: (props: {
+        readonly Original?: ComponentType;
+        readonly data: { path: string };
+      }) => {
+        const Original = props.Original;
+        return (
+          <section aria-label={text}>
+            {text} {props.data.path}
+            {Original ? <Original /> : null}
+          </section>
+        );
+      },
+    }) as unknown as RegisteredUiView;
+  // One snapshot object, as a registry hands out between changes.
+  const snapshot = {
+    views: [
+      view("frame", "view.decorator", "Lens frame"),
+      view("swap", "view.replacement", "Unlisted replacement"),
+      view("note", "view.contribution", "Contribution"),
+    ],
+  };
+  const registry = {
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    reportRenderFailure: () => {},
+  } as unknown as ComposerUiRegistry;
+
+  it("draws web's source viewer inside the listed decorator, and no contribution or unlisted view", async () => {
+    const mount: FilePreviewMount = {
+      surface: "file.preview",
+      view: "file.preview",
+      scope: { environmentId: "env", projectId: "p", threadId: "t" },
+      data: { path: "src/lib.ts", text: "export const answer = 42;\n", initialLine: null },
+      views: [{ contributionId: "acme/lens/frame", pluginId: "acme/lens", releaseId: "1" }],
+    };
+    const posted: string[] = [];
+    const client = createPluginRuntimeClient((message) => {
+      posted.push(message._tag);
+    });
+    await using screen = await render(
+      <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />,
+    );
+    const frame = screen.getByRole("region", { name: "Lens frame" });
+    await expect.element(frame).toContainText("Lens frame src/lib.ts");
+    await expect.element(screen.getByText("Unlisted replacement")).not.toBeAttached();
+    await expect.element(screen.getByText("Contribution")).not.toBeAttached();
+    // Web's viewer is the original inside the frame, and the page tells the host it mounted.
+    await expect
+      .poll(() =>
+        document.querySelector('section[aria-label="Lens frame"] .file-preview-virtualizer'),
+      )
+      .not.toBeNull();
+    expect(posted).toEqual(["mounted"]);
+  });
+
+  it("reports itself unavailable when none of the listed views is registered", async () => {
+    const posted: string[] = [];
+    const client = createPluginRuntimeClient((message) => {
+      posted.push(message._tag === "failed" ? `failed:${message.reason}` : message._tag);
+    });
+    const mount: FilePreviewMount = {
+      surface: "file.preview",
+      view: "file.preview",
+      scope: { environmentId: "env", projectId: "p", threadId: "t" },
+      data: { path: "src/lib.ts", text: "x", initialLine: null },
+      views: [{ contributionId: "acme/lens/frame", pluginId: "acme/lens", releaseId: "2" }],
+    };
+    await using _screen = await render(
+      <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />,
+    );
+    await expect.poll(() => posted).toEqual(["failed:unavailable"]);
   });
 });

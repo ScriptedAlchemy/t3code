@@ -76,6 +76,7 @@ import {
 } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
+import { useComposedFilePreview } from "./ComposedFilePreview.tsx";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { ZipArchiveView } from "./ZipArchiveView.tsx";
 import { isZipFile } from "./zipFile.ts";
@@ -134,7 +135,7 @@ export function ThreadFileScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const { cwd, projectName, projectId } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(params.environmentId);
   const theme = useTheme();
   const m = useMessages();
@@ -210,6 +211,7 @@ export function ThreadFileScreen() {
   const view = fileView(params.path);
   const fileProps = {
     threadRef,
+    projectId: projectId === null ? null : String(projectId),
     cwd,
     path: params.path,
     title,
@@ -235,6 +237,7 @@ export function ThreadFileScreen() {
 
 interface FileProps {
   readonly threadRef: ScopedThreadRef;
+  readonly projectId: string | null;
   readonly cwd: string;
   readonly path: string;
   readonly title: string;
@@ -519,6 +522,16 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         ]),
   ];
   const refresh = () => appAtomRegistry.refresh(fileAtom);
+  // A plugin that decorates or replaces the source view gets the server's own read of the file.
+  const composedPreview = useComposedFilePreview({
+    environmentId: threadRef.environmentId,
+    thread:
+      props.projectId === null
+        ? null
+        : { projectId: props.projectId, threadId: String(threadRef.threadId) },
+    file: showsSource ? file : null,
+    initialLine: props.line ?? null,
+  });
 
   const body = (() => {
     if (fileError !== null && file === null) {
@@ -554,6 +567,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         </ScrollView>
       );
     }
+    if (composedPreview !== null) return composedPreview;
     return (
       <View layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}>
         <SourceView

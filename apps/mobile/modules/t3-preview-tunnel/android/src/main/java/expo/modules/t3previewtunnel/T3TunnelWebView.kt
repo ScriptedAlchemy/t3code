@@ -8,6 +8,7 @@ import android.os.Looper
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
@@ -18,6 +19,7 @@ import androidx.webkit.WebViewFeature
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import java.io.ByteArrayInputStream
 import kotlin.math.abs
 
 /**
@@ -37,6 +39,10 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
   private val onNavigationChange by EventDispatcher()
   private val onLoadError by EventDispatcher()
   private val onPageScroll by EventDispatcher()
+  private val onNavigationBlocked by EventDispatcher()
+
+  /** Refuses every navigation until JavaScript sends the environment's rules. */
+  private val policy = TunnelNavigationPolicy()
   private val main = Handler(Looper.getMainLooper())
   private var webView: WebView? = null
   private var listener: SocksListener? = null
@@ -75,6 +81,28 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
 
       override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) =
         report(null)
+
+      // Links, forms, scripts and main-frame redirects ask here; a refused one never loads.
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+        !allows(request.url.toString())
+
+      // Frames load without asking above, so their requests to a denied origin are refused here.
+      override fun shouldInterceptRequest(
+        view: WebView,
+        request: WebResourceRequest
+      ): WebResourceResponse? {
+        val target = request.url.toString()
+        if (request.isForMainFrame || !policy.refuses(target)) return null
+        main.post { onNavigationBlocked(mapOf("url" to target)) }
+        return WebResourceResponse(
+          "text/plain",
+          "utf-8",
+          403,
+          "Blocked",
+          emptyMap(),
+          ByteArrayInputStream(ByteArray(0))
+        )
+      }
 
       override fun onReceivedError(
         view: WebView,
@@ -186,9 +214,30 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
     webView = null
   }
 
+  fun setNavigationPolicy(deniedOrigins: List<String>, blocksAll: Boolean) {
+    policy.update(deniedOrigins, blocksAll)
+    pendingUrl?.let { loadUrl(it) }
+  }
+
+  /** Whether `url` may load; a refused one is reported instead. */
+  private fun allows(url: String): Boolean {
+    if (!policy.refuses(url)) return true
+    main.post { onNavigationBlocked(mapOf("url" to url)) }
+    return false
+  }
+
   /** Opens `url`, even when it is the address already showing. */
   fun loadUrl(url: String) {
     val webView = webView
+    // A programmatic load never asks shouldOverrideUrlLoading, so the rules are checked here.
+    if (!policy.known) {
+      pendingUrl = url
+      return
+    }
+    if (!allows(url)) {
+      pendingUrl = null
+      return
+    }
     if (!proxied || webView == null) {
       pendingUrl = url
       return
@@ -197,9 +246,17 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
     webView.loadUrl(url)
   }
 
-  fun goBack() = main.post { webView?.goBack() }
+  fun goBack() = main.post { step(-1) }
 
-  fun goForward() = main.post { webView?.goForward() }
+  fun goForward() = main.post { step(1) }
+
+  // History steps load without asking shouldOverrideUrlLoading, and the rules may have changed.
+  private fun step(delta: Int) {
+    val webView = webView ?: return
+    val history = webView.copyBackForwardList()
+    val target = history.getItemAtIndex(history.currentIndex + delta)?.url ?: return
+    if (allows(target)) webView.goBackOrForward(delta)
+  }
 
   fun reload() = main.post { webView?.reload() }
 

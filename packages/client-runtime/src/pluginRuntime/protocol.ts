@@ -179,6 +179,31 @@ export const FilePreviewActionsMount = Schema.Struct({
 });
 export type FilePreviewActionsMount = typeof FilePreviewActionsMount.Type;
 
+export const FilePreviewViewData = Schema.Struct({
+  path: Path,
+  text: Schema.String.check(Schema.isMaxLength(FILE_PREVIEW_ACTIONS_MAX_BYTES)),
+  initialLine: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+});
+export type FilePreviewViewData = typeof FilePreviewViewData.Type;
+
+/**
+ * A saved workspace file the admitted plugins decorate or replace. The page draws web's source
+ * viewer as the original, inside exactly the listed views, and is the preview's only scroller.
+ * Contributions to the file preview are listed with the file's actions, never here.
+ */
+export const FilePreviewMount = Schema.Struct({
+  surface: Schema.Literal("file.preview"),
+  view: Schema.Literal("file.preview"),
+  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+  data: FilePreviewViewData,
+  views: Schema.Array(Schema.Struct({ contributionId: Id, pluginId: Id, releaseId: Id })).check(
+    Schema.isNonEmpty(),
+    Schema.isMaxLength(64),
+  ),
+  feature: Schema.optionalKey(FeatureBridgeContext),
+});
+export type FilePreviewMount = typeof FilePreviewMount.Type;
+
 const DraftText = Schema.String.check(Schema.isMaxLength(200_000));
 const InteractionMode = Schema.Literals(["default", "plan"]);
 const Label = Schema.String.check(Schema.isMaxLength(256));
@@ -399,6 +424,7 @@ export const PluginRuntimeMount = Schema.Union([
   SettingsPageMount,
   NavigationPageMount,
   FilePreviewActionsMount,
+  FilePreviewMount,
   CommandMount,
   ComposerIntentMount,
   SidebarCollectionMount,
@@ -422,6 +448,8 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "navigation.page",
   "view.contribution:file.preview.actions",
   "view.contribution:file.preview",
+  "view.decorator:file.preview",
+  "view.replacement:file.preview",
   "command",
   "composer.intent.prepare",
   "composer.intent.validate",
@@ -468,7 +496,7 @@ export const PluginRuntimeMethods = {
   },
   /** On a search, only an admitted release's reads; on a page, only its own plugin's. */
   "feature.invoke": {
-    surfaces: ["view", "settings.page", "search.source", "navigation.page"],
+    surfaces: ["view", "settings.page", "search.source", "navigation.page", "file.preview"],
     params: FeatureInvokeParams,
   },
   "settings.set": {

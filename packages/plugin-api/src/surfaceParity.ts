@@ -121,6 +121,9 @@ const EMBEDDED_VIEWS: ReadonlySet<string> = new Set([
   // file it read.
   "view.contribution:file.preview.actions",
   "view.contribution:file.preview",
+  // A file that a plugin decorates or replaces opens in the runtime, over web's source viewer.
+  "view.decorator:file.preview",
+  "view.replacement:file.preview",
 ]);
 
 /**

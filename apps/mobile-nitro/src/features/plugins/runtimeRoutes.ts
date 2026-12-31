@@ -16,6 +16,9 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "view.contribution:file.preview.actions": "FilePreviewActions",
   // File preview contributions open the same way, over the same read.
   "view.contribution:file.preview": "FilePreviewActions",
+  // A file a plugin decorates or replaces opens over web's source viewer on the file screen.
+  "view.decorator:file.preview": "ThreadFile",
+  "view.replacement:file.preview": "ThreadFile",
   "settings.page": "PluginSettingsPage",
   "navigation.page": "PluginPage",
   // Commands run headless from the thread composer's plugin menu, against its draft.

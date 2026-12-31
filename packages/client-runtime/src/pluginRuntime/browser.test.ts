@@ -10,6 +10,8 @@ import {
   mobileBrowserBinding,
   mobileBrowserTab,
   mobileBrowserViewData,
+  previewAddress,
+  tunnelNavigationRules,
   type MobileBrowserState,
 } from "./browser.ts";
 import { createPluginRuntimeClient } from "./client.ts";
@@ -218,5 +220,42 @@ describe("browser extensions on mobile", () => {
     const unread = browserNavigationPolicy(undefined);
     expect(unread.unavailable).toBe(true);
     expect(unread.denies("https://docs.example/")).toBe(true);
+  });
+
+  it("decides a typed address before anything is sent, following the current release's rules", () => {
+    const denying = browserNavigationPolicy(selection(["https://blocked.example"]));
+    expect(previewAddress("https://docs.example/a", denying)).toEqual({
+      status: "open",
+      url: "https://docs.example/a",
+    });
+    expect(previewAddress("https://blocked.example/a?b=1", denying)).toEqual({
+      status: "blocked",
+      url: "https://blocked.example/a?b=1",
+    });
+    expect(previewAddress("   ", denying)).toEqual({ status: "invalid" });
+    // The next release drops the rule: the same address opens.
+    const switched = browserNavigationPolicy(selection([]));
+    expect(previewAddress("https://blocked.example/a", switched).status).toBe("open");
+    // Until the current selection is read, nothing opens.
+    expect(
+      previewAddress("https://docs.example/a", browserNavigationPolicy(undefined)).status,
+    ).toBe("blocked");
+  });
+
+  it("hands a device webview the same rules, refusing everything when they cannot be read", () => {
+    expect(
+      tunnelNavigationRules(browserNavigationPolicy(selection(["https://blocked.example"]))),
+    ).toEqual({
+      deniedOrigins: ["https://blocked.example"],
+      blocksAll: false,
+    });
+    expect(tunnelNavigationRules(browserNavigationPolicy(selection([])))).toEqual({
+      deniedOrigins: [],
+      blocksAll: false,
+    });
+    expect(tunnelNavigationRules(browserNavigationPolicy(undefined))).toEqual({
+      deniedOrigins: [],
+      blocksAll: true,
+    });
   });
 });

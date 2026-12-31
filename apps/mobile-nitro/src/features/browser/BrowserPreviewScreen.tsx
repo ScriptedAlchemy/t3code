@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
+import { previewAddress } from "@t3tools/client-runtime/pluginRuntime/browser";
+import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -117,13 +118,15 @@ export function BrowserPreviewScreen(props?: {
         onBack: () => command({ type: "history", delta: -1 }),
         onReload: () => command({ type: "reload" }),
         onSubmit: (value) => {
-          const url = normalizedOrNull(value);
-          if (url === null)
+          const address = previewAddress(value, extensions.navigation);
+          if (address.status === "open") command({ type: "navigate", url: address.url });
+          else
             alert(
               resolveNow(msg("Could not open this address")),
-              resolveNow(msg("Enter an http or https URL.")),
+              address.status === "blocked"
+                ? resolveNow(msg("A browser extension blocked this address"))
+                : resolveNow(msg("Enter an http or https URL.")),
             );
-          else command({ type: "navigate", url });
         },
         trailing: (
           <>
@@ -237,12 +240,4 @@ export function useOpenBrowserPreview(environmentId: EnvironmentId, threadId: Th
       threadId,
       ...(tabId === undefined ? {} : { tabId }),
     });
-}
-
-function normalizedOrNull(value: string): string | null {
-  try {
-    return normalizePreviewUrl(value);
-  } catch {
-    return null;
-  }
 }

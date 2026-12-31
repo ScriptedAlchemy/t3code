@@ -9,6 +9,12 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
   let onNavigationChange = EventDispatcher()
   let onLoadError = EventDispatcher()
   let onPageScroll = EventDispatcher()
+  let onNavigationBlocked = EventDispatcher()
+
+  /// Refuses every navigation until JavaScript sends the environment's rules.
+  private let policy = T3NavigationPolicy()
+  /// A load asked for before the rules arrived, and whether it was forced (`navigate`).
+  private var heldLoad: (url: String, forced: Bool)?
 
   private var webView: WKWebView?
   private var proxyPort: UInt16?
@@ -82,7 +88,27 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
     }
   }
 
+  func setNavigationPolicy(deniedOrigins: [String], blocksAll: Bool) {
+    policy.update(deniedOrigins: deniedOrigins, blocksAll: blocksAll)
+    guard let held = heldLoad else { return }
+    heldLoad = nil
+    if held.forced { navigate(held.url) } else { load(held.url) }
+  }
+
+  /// Whether `url` may load; a refused one is reported instead.
+  private func allows(_ url: URL) -> Bool {
+    let shown = T3Loopback.shown(url)
+    guard policy.refuses(shown) else { return true }
+    onNavigationBlocked(["url": shown.absoluteString])
+    return false
+  }
+
   func load(_ url: String) {
+    guard policy.known else {
+      heldLoad = (url, false)
+      return
+    }
+    if let parsed = URL(string: url), !allows(parsed) { return }
     guard let webView else {
       pendingUrl = url
       return
@@ -97,6 +123,11 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
 
   /// Opens `url`, even when it is the address already showing.
   func navigate(_ url: String) {
+    guard policy.known else {
+      heldLoad = (url, true)
+      return
+    }
+    if let parsed = URL(string: url), !allows(parsed) { return }
     guard let webView else {
       pendingUrl = url
       return
@@ -205,6 +236,8 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
   ) {
     let url = navigationAction.request.url
+    // The environment's deny rules hold in every frame, for links, forms, scripts and history.
+    if let url, !allows(url) { return decisionHandler(.cancel) }
     guard let url, navigationAction.targetFrame?.isMainFrame ?? true,
       T3Loopback.standIn(url) != url
     else { return decisionHandler(.allow) }
@@ -219,6 +252,14 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     failedUrl = nil
+  }
+
+  /// A redirect is not a new navigation action, so its target is checked here.
+  func webView(
+    _ webView: WKWebView,
+    didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!
+  ) {
+    if let url = webView.url, !allows(url) { webView.stopLoading() }
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
