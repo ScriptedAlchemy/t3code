@@ -100,7 +100,7 @@ describe("pull request code view mounts", () => {
       readFeature: async () => ({ ok: false, code: "forbidden" }),
     });
     expect(
-      await handlers["pullRequest.readRevisionFile"](
+      await handlers["pullRequest.readRevisionFile"]!(
         { path: "src/a.ts" },
         new AbortController().signal,
       ),

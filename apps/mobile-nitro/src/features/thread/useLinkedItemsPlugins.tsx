@@ -18,12 +18,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { PluginRuntimeView } from "../plugins/PluginRuntimeView.tsx";
 import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
 
-const NO_HANDLERS = {
-  "pullRequest.readRevisionFile": async () => ({ ok: false, code: "forbidden" }),
-  "pullRequest.revealLocation": async () => ({ ok: false, code: "forbidden" }),
-  "projectCode.query": async () => ({ ok: false, code: "forbidden" }),
-  "feature.read": async () => ({ ok: false, code: "forbidden" }),
-};
+const NO_HANDLERS = {};
 
 /**
  * Plugin views around a thread's linked pull requests, such as Linked Items' search, sort and

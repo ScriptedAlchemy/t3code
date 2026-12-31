@@ -19,6 +19,7 @@ import { Component, useEffect, useLayoutEffect, useState, type ReactNode } from 
 
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
 import { observeResize } from "../lib/observeResize";
+import { createBridgedFeatureClient } from "./bridgedFeatureClient";
 
 type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onUpdate">;
 
@@ -112,8 +113,11 @@ function ViewRuntime(props: {
   const admitted = new Set(
     mount.admitted.map(({ pluginId, releaseId }) => `${pluginId}@${releaseId}`),
   );
+  const [client] = useState(() =>
+    mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
+  );
   return (
-    <FeatureClientProvider client={unavailableFeatureClient}>
+    <FeatureClientProvider client={client}>
       <UiViewSurface
         registry={props.registry}
         surface={mount.view}

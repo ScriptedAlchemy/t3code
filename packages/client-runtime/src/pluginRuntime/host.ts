@@ -14,7 +14,7 @@ import {
 
 /** What a client does for each method. The bridge has already checked surface and scope. */
 export type PluginRuntimeHandlers = {
-  readonly [M in PluginRuntimeMethod]: (
+  readonly [M in PluginRuntimeMethod]?: (
     params: PluginRuntimeParams<M>,
     signal: AbortSignal,
   ) => Promise<unknown>;
@@ -81,6 +81,7 @@ export function createPluginRuntimeHost(input: {
         mount.featureContext?.operations.some((entry) => sameOperation(entry, operation)) === true
       );
     }
+    if (method === "feature.invoke") return mount.surface === "view" && mount.feature !== undefined;
     if (method === "projectCode.query")
       return mount.surface === "pull-request.code-view" && mount.canQueryProjectCode;
     return true;
@@ -94,11 +95,11 @@ export function createPluginRuntimeHost(input: {
     } catch {
       return answer(id, { ok: false, code: "invalid-input" });
     }
-    if (!authorize(method, params)) return answer(id, { ok: false, code: "forbidden" });
+    const handle = handlers()[method];
+    if (!handle || !authorize(method, params)) return answer(id, { ok: false, code: "forbidden" });
     if (inFlight.size >= MAX_IN_FLIGHT) return answer(id, { ok: false, code: "busy" });
     const controller = new AbortController();
     inFlight.set(id, controller);
-    const handle = handlers()[method];
     handle(params, controller.signal).then(
       (result) => {
         inFlight.delete(id);

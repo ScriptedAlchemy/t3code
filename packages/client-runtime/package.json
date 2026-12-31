@@ -338,6 +338,7 @@
     "./pluginRuntime/host": "./src/pluginRuntime/host.ts",
     "./pluginRuntime/client": "./src/pluginRuntime/client.ts",
     "./pluginRuntime/contributions": "./src/pluginRuntime/contributions.ts",
+    "./pluginRuntime/featureBridge": "./src/pluginRuntime/featureBridge.ts",
     "./pluginRuntime/linkedItems": "./src/pluginRuntime/linkedItems.ts",
     "./pluginRuntime/pullRequestCodeView": "./src/pluginRuntime/pullRequestCodeView.ts",
     "./externalHistory": "./src/externalHistory/index.ts",

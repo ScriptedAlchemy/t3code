@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { FeatureBridgeContext, FeatureInvokeParams } from "./featureBridge.ts";
+
 /**
  * The embedded plugin runtime renders a plugin's browser remote in a page with no session. It
  * reaches the host only through these messages, and the host authorizes each one against the
@@ -90,6 +92,8 @@ export const ViewMount = Schema.Struct({
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
     Schema.isMaxLength(64),
   ),
+  /** Present when the host lets the views read their plugins' operations in this scope. */
+  feature: Schema.optionalKey(FeatureBridgeContext),
 });
 export type ViewMount = typeof ViewMount.Type;
 export type LinkedItemsViewData = typeof LinkedItemsViewData.Type;
@@ -139,6 +143,10 @@ export const PluginRuntimeMethods = {
   "feature.read": {
     surfaces: ["pull-request.code-view"],
     params: Schema.Struct({ operation: PluginRuntimeOperation, input: Schema.Unknown }),
+  },
+  "feature.invoke": {
+    surfaces: ["view"],
+    params: FeatureInvokeParams,
   },
 } as const satisfies Record<
   string,
