@@ -1,5 +1,10 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { CodexMcpToolApproval, ServerSettings } from "@t3tools/contracts/settings";
+import {
+  codexMcpToolApprovalKey,
+  type CodexMcpToolApproval,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import { approvedFeatureToolId } from "@t3tools/shared/agentTools";
 import { msg } from "gt-i18n";
 import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -97,6 +102,34 @@ export function projectToolApprovals(
           detail: [checkout ?? approval.projectId, provider, environment.label].join(" · "),
         };
       }),
+  );
+}
+
+/** A feature plugin's always-allowed tools on one environment, as its page lists them. */
+export function pluginToolApprovals(
+  settings: ServerSettings,
+  pluginId: string,
+  projectTitle: (projectId: string) => string | undefined,
+) {
+  return settings.codexMcpToolApprovals.flatMap((approval) => {
+    const toolId = approvedFeatureToolId(pluginId, approval.tool);
+    if (toolId === undefined) return [];
+    const provider =
+      settings.providerInstances[approval.instanceId]?.displayName ??
+      (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
+    const detail = [projectTitle(approval.projectId) ?? approval.projectId, provider].join(" · ");
+    return [{ approval, toolId, detail }];
+  });
+}
+
+/** Whether an environment still holds an approval, so a revoke takes back only what was shown. */
+export function holdsToolApproval(
+  settings: ServerSettings | undefined,
+  approval: CodexMcpToolApproval,
+): boolean {
+  const key = codexMcpToolApprovalKey(approval);
+  return (
+    settings?.codexMcpToolApprovals.some((entry) => codexMcpToolApprovalKey(entry) === key) === true
   );
 }
 

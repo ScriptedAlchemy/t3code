@@ -26,6 +26,7 @@ const { Children, mocks } = rs.hoisted(() => ({
 // Plugin views around a section run in a web view; these cases cover the section itself.
 rs.mock("./components/SettingsSectionViews", () => ({
   SettingsSectionViews: (props: { readonly children?: unknown }) => props.children,
+  useSettingsSectionEnvironment: () => ({ environmentId: null, projectId: null, chooser: null }),
 }));
 rs.mock("react-native", () => ({
   View: Children,

@@ -40,15 +40,16 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     string,
     Extract<PluginRuntimeInbound, { _tag: "collection" }>["input"]
   >();
-  const sectionListeners = new Set<(height: number) => void>();
-  // The page subscribes once it renders, after the host may already have said.
-  let sectionHeight: number | null = null;
   const mountListeners = new Set<
     (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void
   >();
   const browserListeners = new Set<
     (data: Extract<PluginRuntimeInbound, { _tag: "browser" }>["data"]) => void
   >();
+  const originalHeightListeners = new Set<(height: number) => void>();
+  let latestOriginalHeight: number | null = null;
+  type SectionBody = Extract<PluginRuntimeInbound, { _tag: "sectionBody" }>["body"];
+  const sectionBodyListeners = new Set<(body: SectionBody) => void>();
   const queryListeners = new Set<
     (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void
   >();
@@ -68,6 +69,17 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     onQuery(listener: (query: Extract<PluginRuntimeInbound, { _tag: "query" }>) => void) {
       queryListeners.add(listener);
       return () => void queryListeners.delete(listener);
+    },
+    /** The native rows' height, for the placeholder a thread-details page keeps for them. */
+    onOriginalHeight(listener: (height: number) => void) {
+      originalHeightListeners.add(listener);
+      if (latestOriginalHeight !== null) listener(latestOriginalHeight);
+      return () => void originalHeightListeners.delete(listener);
+    },
+    /** A page-drawn settings section's data, each time the host reads it again. */
+    onSectionBody(listener: (body: SectionBody) => void) {
+      sectionBodyListeners.add(listener);
+      return () => void sectionBodyListeners.delete(listener);
     },
     onMount(listener: (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void) {
       mountListeners.add(listener);
@@ -110,12 +122,6 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       // A page that subscribes after the host sent new threads still answers the latest ones.
       for (const input of latestCollections.values()) listener(input);
       return () => void collectionListeners.delete(listener);
-    },
-    /** The height of the native section a settings section's page keeps room for. */
-    onSection(listener: (height: number) => void) {
-      sectionListeners.add(listener);
-      if (sectionHeight !== null) listener(sectionHeight);
-      return () => void sectionListeners.delete(listener);
     },
     /**
      * Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. A watch
@@ -171,11 +177,6 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
         for (const listener of mountListeners) listener(message);
         return;
       }
-      if (message._tag === "section") {
-        sectionHeight = message.height;
-        for (const listener of sectionListeners) listener(message.height);
-        return;
-      }
       if (message._tag === "settings") {
         for (const listener of settingsListeners) listener(message.values);
         return;
@@ -199,6 +200,15 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "activity") {
         for (const listener of activityListeners) listener(message.snapshot);
+        return;
+      }
+      if (message._tag === "sectionBody") {
+        for (const listener of sectionBodyListeners) listener(message.body);
+        return;
+      }
+      if (message._tag === "originalHeight") {
+        latestOriginalHeight = message.height;
+        for (const listener of originalHeightListeners) listener(message.height);
         return;
       }
       if (message._tag === "update") {

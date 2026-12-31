@@ -117,6 +117,8 @@ const embedded: HostRow = { ...web, mobile: "web-runtime", "mobile-nitro": "web-
 /** Host views both mobile clients draw natively, with the plugin views around them in the runtime. */
 const EMBEDDED_VIEWS: ReadonlySet<string> = new Set([
   ...VIEW_KINDS.map((kind) => `${kind}:thread.linked-items`),
+  // Each mobile client draws a thread's details natively, with its plugin views in a strip below.
+  ...VIEW_KINDS.map((kind) => `${kind}:thread.details`),
   // Each mobile client opens a file's actions and preview contributions, one at a time, over the
   // file it read.
   "view.contribution:file.preview.actions",
@@ -124,9 +126,9 @@ const EMBEDDED_VIEWS: ReadonlySet<string> = new Set([
   // A file that a plugin decorates or replaces opens in the runtime, over web's source viewer.
   "view.decorator:file.preview",
   "view.replacement:file.preview",
-  // Each mobile client shows a section's contributions with it under web's section id. Decorators
-  // and replacements wait until both clients have every section web scopes as a native control.
-  "view.contribution:settings.section",
+  // Each mobile client hosts a section's views with it under web's section id. A section with no
+  // native control there takes contributions only, as settingsSection.ts gates it per section.
+  ...VIEW_KINDS.map((kind) => `${kind}:settings.section`),
 ]);
 
 /**

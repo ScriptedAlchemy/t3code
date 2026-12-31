@@ -60,6 +60,10 @@ import { PluginSettingsPageScreen } from "../features/settings/PluginSettingsPag
 import { PluginViewScreen } from "../features/settings/PluginViewScreen.tsx";
 import { PluginPageScreen } from "../features/plugins/PluginPageScreen.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
+import {
+  DraftThreadDetailsScreen,
+  ThreadDetailsScreen,
+} from "../features/thread/ThreadDetailsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
@@ -106,6 +110,22 @@ const PLUGIN_RUNTIME_SCREENS: {
       name={name}
       component={ThreadPullRequestsScreen}
       options={{ title: m(msg("Linked pull requests")) }}
+    />
+  ),
+  ThreadDetails: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={ThreadDetailsScreen}
+      options={{ title: m(msg("Thread details")) }}
+    />
+  ),
+  DraftThreadDetails: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={DraftThreadDetailsScreen}
+      options={{ title: m(msg("Thread details")) }}
     />
   ),
   ThreadFile: (name, m) => (

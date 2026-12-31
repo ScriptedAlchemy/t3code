@@ -27,12 +27,16 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
 import { EnvironmentEvaluationSettings } from "./ModelEvaluationSettings";
+import { PluginComposerParts } from "./PluginComposerParts";
 import { PluginModelUse } from "./PluginGenerationSettings";
 import { PluginModelRoles } from "./PluginModelRoles";
 import { PluginOptions } from "./PluginOptions";
+import { PluginToolApprovals } from "./PluginToolApprovals";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { usePlugins } from "./plugins";
 import { SettingsSectionViews } from "./components/SettingsSectionViews";
+import { usePluginPlacesBody } from "./usePluginPlacesBody";
+import { usePluginsStartupBody } from "./usePluginsStartupBody";
 
 /** One plugin on one environment. */
 export function SettingsPluginRouteScreen({
@@ -56,6 +60,8 @@ export function SettingsPluginRouteScreen({
   const target = environment && serverConfig ? { ...environment, serverConfig } : null;
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
+  const startup = usePluginsStartupBody(environmentId, catalog, route.params.pluginId);
+  const places = usePluginPlacesBody(environmentId, route.params.pluginId);
   const plugin = catalog && findCatalogPlugin(catalog, route.params.pluginId, route.params.source);
   const hostSetting = plugin && pluginHostSetting(serverConfig, plugin);
   // Keeps the title while the page slides away after Uninstall.
@@ -199,6 +205,11 @@ export function SettingsPluginRouteScreen({
                 ) : null}
               </SettingsSection>
             )}
+            <SettingsSectionViews
+              sectionId="plugins-startup"
+              environmentId={environmentId}
+              body={startup}
+            />
             {code ? (
               <SettingsSectionViews sectionId="plugin-intelligence" environmentId={environmentId}>
                 <SettingsSection
@@ -249,15 +260,19 @@ export function SettingsPluginRouteScreen({
                 {/* Sections web shows on a plugin's page that have no native control here. */}
                 <SettingsSectionViews sectionId="peekaboo-access" environmentId={environmentId} />
                 <SettingsSectionViews sectionId="plugin-accounts" environmentId={environmentId} />
-                <SettingsSectionViews
-                  sectionId="plugin-composer-editor"
+                <PluginComposerParts
                   environmentId={environmentId}
+                  plugin={plugin}
+                  plugins={plugins}
                 />
-                <SettingsSectionViews sectionId="plugin-places" environmentId={environmentId} />
                 <SettingsSectionViews
-                  sectionId="plugin-tool-approvals"
+                  sectionId="plugin-places"
                   environmentId={environmentId}
+                  body={plugin.installed.enabled ? places : null}
                 />
+                {plugin.kind === "feature" ? (
+                  <PluginToolApprovals environmentId={environmentId} pluginId={plugin.pluginId} />
+                ) : null}
               </>
             ) : null}
             {actions.includes("uninstall") ? (

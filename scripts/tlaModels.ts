@@ -19,6 +19,64 @@ export interface Guard {
 
 export const guards: ReadonlyArray<Guard> = [
   {
+    model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/threadDetailsRules.ts",
+        "  if (page !== current) return kept;\n",
+        "",
+      ],
+    ],
+    property: "staleReportsChangeNothing",
+    steps: [
+      "openPageKeepingOriginal",
+      "openPageKeepingOriginal",
+      "firstPageMounts",
+      "firstPageDelivers",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/threadDetailsRules.ts",
+        "return kept?.page === page ? null : kept;",
+        "return kept;",
+      ],
+    ],
+    property: "rowsOverlayOnlyAMountedPage",
+    steps: ["openPageKeepingOriginal", "firstPageMounts", "firstPageDelivers", "firstPageFails"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/threadDetailsRules.ts",
+        " || kept.page !== current) return",
+        ") return",
+      ],
+    ],
+    property: "rowsOverlayOnlyAMountedPage",
+    steps: [
+      "openPageKeepingOriginal",
+      "firstPageMounts",
+      "firstPageDelivers",
+      "openPageKeepingOriginal",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/threadDetailsRules.ts",
+        "report: load.mounted ? placement : null",
+        "report: placement",
+      ],
+    ],
+    property: "rowsOverlayOnlyAMountedPage",
+    steps: ["openPageKeepingOriginal", "firstPageLays", "firstPageDelivers"],
+  },
+  {
     model: "packages/client-runtime/src/pluginRuntime/pluginSearch.tla.ts",
     edits: [
       [
@@ -2344,6 +2402,30 @@ export const guards: ReadonlyArray<Guard> = [
     ],
     property: "neverEditsALockedDraft",
     steps: ["draftLocks", "pageEdits"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "  return sectionOffers(readNow(), action);",
+        "  return readNow() !== undefined;",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["clientSends", "accessRevoked", "pageAsksRetry", "clientHandles"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "return body.canRetry && plugin.startup?.status",
+        "return plugin.startup?.status",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["accessRevoked", "clientSends", "pageAsksRetry", "clientHandles"],
   },
 ];
 

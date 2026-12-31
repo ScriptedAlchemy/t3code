@@ -31,7 +31,7 @@ import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { useTools, useToolsEnvironment } from "./tools.ts";
-import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 export const TOOLS_TITLE = msg("Tools");
 
@@ -57,7 +57,11 @@ export function ToolsScreen() {
   // As web's Tools page: servers that need attention, each project's own, then the environment's.
   const attention = toolRowsNeedingAttention(rows);
   const { environmentRows, projects } = splitProjectToolRows(rows);
-  const soleEnvironment = online.length === 1 ? online[0]!.environmentId : null;
+  // With several environments online, the user chooses whose plugin views the sections show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    online.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
+  const soleEnvironment = sectionChoice.environmentId;
   const matrix = {
     environments: online,
     renderIcon: (row: (typeof rows)[number]) => (
@@ -78,6 +82,7 @@ export function ToolsScreen() {
         {unreadToolsEnvironments(environments).length > 0 ? (
           <UnreadToolsSection key="unread" environments={environments} />
         ) : null}
+        {sectionChoice.chooser}
         {online.length === 0 || attention.length === 0 ? null : (
           <SettingsSectionViews
             key="attention"

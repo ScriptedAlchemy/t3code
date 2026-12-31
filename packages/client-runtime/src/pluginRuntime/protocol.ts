@@ -113,24 +113,40 @@ export const LinkedItemsViewData = Schema.Struct({
   ).check(Schema.isMaxLength(1000)),
 });
 
-/** A host view and the plugin views around it. The host draws the built-in view natively. */
-export const ViewMount = Schema.Struct({
-  surface: Schema.Literal("view"),
-  view: Schema.Literal("thread.linked-items"),
-  scope: Schema.Struct({
-    environmentId: Id,
-    projectId: Schema.NullOr(Id),
-    threadId: Schema.NullOr(Id),
-  }),
-  data: LinkedItemsViewData,
-  /** Releases the host admits for this scope; the page renders no other plugin's view. */
-  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
-    Schema.isMaxLength(64),
-  ),
-  /** Present when the host lets the views read their plugins' operations in this scope. */
-  feature: Schema.optionalKey(FeatureBridgeContext),
+/** What the `thread.details` view receives: the thread's project and working directory. */
+export const ThreadDetailsViewData = Schema.Struct({
+  projectName: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1024))),
+  workingDirectory: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4096))),
 });
+export type ThreadDetailsViewData = typeof ThreadDetailsViewData.Type;
+
+const hostViewMount = <V extends string, D extends Schema.Top>(view: V, data: D) =>
+  Schema.Struct({
+    surface: Schema.Literal("view"),
+    view: Schema.Literal(view),
+    scope: Schema.Struct({
+      environmentId: Id,
+      projectId: Schema.NullOr(Id),
+      threadId: Schema.NullOr(Id),
+    }),
+    data,
+    /** Releases the host admits for this scope; the page renders no other plugin's view. */
+    admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+      Schema.isMaxLength(64),
+    ),
+    /** Present when the host lets the views read their plugins' operations in this scope. */
+    feature: Schema.optionalKey(FeatureBridgeContext),
+  });
+
+/** A host view and the plugin views around it. The host draws the built-in view natively. */
+export const ViewMount = Schema.Union([
+  hostViewMount("thread.linked-items", LinkedItemsViewData),
+  hostViewMount("thread.details", ThreadDetailsViewData),
+]);
 export type ViewMount = typeof ViewMount.Type;
+/** New data for a mounted host view, of the kind its mount carried. */
+export const HostViewData = Schema.Union([LinkedItemsViewData, ThreadDetailsViewData]);
+export type HostViewData = typeof HostViewData.Type;
 export type LinkedItemsViewData = typeof LinkedItemsViewData.Type;
 
 export const PluginSettingState = Schema.Struct({
@@ -235,6 +251,49 @@ export const FilePreviewMount = Schema.Struct({
 export type FilePreviewMount = typeof FilePreviewMount.Type;
 
 /**
+ * A section the client has no native control for, as data for web's own control on the page. The
+ * client builds it from what its connection may read and sends it again whenever that changes. It
+ * holds no credentials: anything the control does goes back to the client as a section action.
+ */
+export const SettingsSectionBody = Schema.Union([
+  Schema.TaggedStruct("plugins-startup", {
+    plugins: Schema.Array(
+      Schema.Struct({
+        pluginId: Id,
+        releaseId: Id,
+        title: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
+        available: Schema.Boolean,
+        startup: Schema.NullOr(
+          Schema.Struct({
+            status: Schema.Literals(["starting", "waiting", "failed", "changed"]),
+            canRetry: Schema.Boolean,
+          }),
+        ),
+        /** Whether the catalog names a website; the client opens it, never a page-given address. */
+        hasHomepage: Schema.Boolean,
+      }),
+    ).check(Schema.isMaxLength(500)),
+    /** Whether this connection may start plugins again, as the client read it when it sent this. */
+    canRetry: Schema.Boolean,
+  }),
+  /** Where a running plugin shows up in this client outside Settings. Nothing in it acts. */
+  Schema.TaggedStruct("plugin-places", {
+    panels: Schema.Array(
+      Schema.Struct({ id: Id, title: Schema.String.check(Schema.isMaxLength(256)) }),
+    ).check(Schema.isMaxLength(64)),
+    inComposer: Schema.Boolean,
+  }),
+]);
+export type SettingsSectionBody = typeof SettingsSectionBody.Type;
+
+/** What web's control on a section's page asks the client to do. The client checks again first. */
+export const SettingsSectionAction = Schema.Union([
+  Schema.TaggedStruct("retryPlugin", { pluginId: Id }),
+  Schema.TaggedStruct("openPluginWebsite", { pluginId: Id }),
+]);
+export type SettingsSectionAction = typeof SettingsSectionAction.Type;
+
+/**
  * The plugin views of one settings section, bound to the environment or project the screen edits.
  * The host draws the section itself; the page reports where its decorators and replacement put it.
  */
@@ -249,22 +308,11 @@ export const SettingsSectionMount = Schema.Struct({
   ),
   /** Renders contributions only, while mobile hosts no decorator or replacement of a section. */
   contributionsOnly: Schema.Boolean,
+  /** The section's data, when the page draws it with web's control instead of the client. */
+  body: Schema.optionalKey(SettingsSectionBody),
   feature: Schema.optionalKey(FeatureBridgeContext),
 });
 export type SettingsSectionMount = typeof SettingsSectionMount.Type;
-
-const Pixels = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 }));
-
-/**
- * Where a page's views put the host's own section: the offset of the slot kept for it, or null when
- * a replacement leaves it out, the height the slot reserves for it, and the page's height.
- */
-export const SettingsSectionSlot = Schema.Struct({
-  top: Schema.NullOr(Pixels),
-  reserved: Pixels,
-  height: Pixels,
-});
-export type SettingsSectionSlot = typeof SettingsSectionSlot.Type;
 
 const DraftText = Schema.String.check(Schema.isMaxLength(200_000));
 const InteractionMode = Schema.Literals(["default", "plan"]);
@@ -618,6 +666,9 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "view.contribution:thread.linked-items",
   "view.decorator:thread.linked-items",
   "view.replacement:thread.linked-items",
+  "view.contribution:thread.details",
+  "view.decorator:thread.details",
+  "view.replacement:thread.details",
   "settings.page",
   "navigation.page",
   "view.contribution:file.preview.actions",
@@ -625,6 +676,8 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "view.decorator:file.preview",
   "view.replacement:file.preview",
   "view.contribution:settings.section",
+  "view.decorator:settings.section",
+  "view.replacement:settings.section",
   "command",
   "composer.intent.prepare",
   "composer.intent.validate",
@@ -718,6 +771,11 @@ export const PluginRuntimeMethods = {
   "feature.watchProjectCollection": {
     surfaces: ["view", "settings.page", "navigation.page", "workspace.panel"],
     params: FeatureCollectionWatchParams,
+  },
+  /** A section drawn on the page asks the client to act; only what that section's data offers. */
+  "settingsSection.act": {
+    surfaces: ["view"],
+    params: Schema.Struct({ action: SettingsSectionAction }),
   },
   "settings.set": {
     surfaces: ["settings.page"],
@@ -863,6 +921,14 @@ export const PluginRuntimeOutbound = Schema.Union([
   Schema.TaggedStruct("feedAck", { id: RequestId, seq: FeedSeq }),
   /** What the plugins around a host view ask of its rows; null once none does. */
   Schema.TaggedStruct("arrangement", { arrangement: Schema.NullOr(Arrangement) }),
+  /** Whether the page currently places the host's built-in view; false once a replacement drops it. */
+  Schema.TaggedStruct("original", {
+    shown: Schema.Boolean,
+    /** Where the placeholder starts, in CSS pixels from the page's top, while it is shown. */
+    top: Schema.optionalKey(
+      Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
+    ),
+  }),
   /** The page's content height in CSS pixels, for a host that sizes the page to it. */
   /** How a command run ended, once. */
   /** How the admitted intent hooks answered a send, once. */
@@ -896,8 +962,6 @@ export const PluginRuntimeOutbound = Schema.Union([
     height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
   }),
   Schema.TaggedStruct("searchResults", SearchResults.fields),
-  /** Where a settings section's views put the host's section, whenever it changes. */
-  Schema.TaggedStruct("slot", SettingsSectionSlot.fields),
 ]);
 export type PluginRuntimeOutbound = typeof PluginRuntimeOutbound.Type;
 
@@ -914,15 +978,19 @@ export const PluginRuntimeInbound = Schema.Union([
   /** One frame of a running watch, in order. The page answers `feedAck` once it applied it. */
   Schema.TaggedStruct("feed", { id: RequestId, seq: FeedSeq, update: Schema.Unknown }),
   /** New data for a mounted host view. */
-  Schema.TaggedStruct("update", { data: LinkedItemsViewData }),
+  Schema.TaggedStruct("update", { data: HostViewData }),
   /** The native draft as it is now, for a mounted composer part. */
   Schema.TaggedStruct("composerUpdate", {
     composer: PluginRuntimeComposer,
     thread: Schema.NullOr(PluginRuntimeComposerThread),
     editor: Schema.NullOr(ComposerEditorState),
   }),
-  /** The height of the native section a settings section's page keeps a slot for. */
-  Schema.TaggedStruct("section", { height: Pixels }),
+  /** The native built-in rows' height, which a thread-details page keeps clear for them. */
+  Schema.TaggedStruct("originalHeight", {
+    height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
+  }),
+  /** A settings section's data as the client reads it now, for the control the page draws. */
+  Schema.TaggedStruct("sectionBody", { body: SettingsSectionBody }),
   /** What now applies to each field of a mounted settings page, after a save from anywhere. */
   Schema.TaggedStruct("settings", { values: Schema.Record(Id, PluginSettingState) }),
   /** What a mounted browser mount's tab now shows and allows. */

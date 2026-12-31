@@ -24,7 +24,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { SettingsSectionViews, useSoleSettingsEnvironmentId } from "./SettingsSectionViews.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -62,7 +62,14 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
 
 /** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
 export function LabsScreen() {
-  const soleEnvironment = useSoleSettingsEnvironmentId();
+  const sectionChoice = useSettingsSectionEnvironment(
+    [...useAtomValue(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, { entry }]) => ({
+        environmentId,
+        label: entry.target.label,
+      }),
+    ),
+  );
   const m = useMessages();
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
@@ -199,10 +206,11 @@ export function LabsScreen() {
       {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
+      {sectionChoice.chooser}
       <SettingsSectionViews
         key="legacy-features"
         sectionId="legacy-features"
-        environmentId={soleEnvironment}
+        environmentId={sectionChoice.environmentId}
       />
     </SettingsPage>
   );

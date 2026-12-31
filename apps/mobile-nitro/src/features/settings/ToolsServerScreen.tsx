@@ -59,7 +59,7 @@ import { MatrixListRow, type MatrixNote } from "./EnvironmentMatrix.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { runToolWrite, toolCommands, useTools } from "./tools.ts";
 import { UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";
-import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 /** apps/mobile's server page: how each environment runs it, and what can be done with it there. */
 export function ToolsServerScreen() {
@@ -110,6 +110,10 @@ function ServerPage(props: {
   readonly onAdded: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => void;
   readonly onOpenServer: (key: string) => void;
 }) {
+  // With several environments, the user chooses whose plugin views the agents' section shows.
+  const sectionChoice = useSettingsSectionEnvironment(
+    props.environments.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -365,13 +369,12 @@ function ServerPage(props: {
           ))}
         </GroupedSection>
       ) : null}
+      {sectionChoice.chooser}
       {agents.length > 0 ? (
         <SettingsSectionViews
           key="agents"
           sectionId="agent-mcp-servers"
-          environmentId={
-            props.environments.length === 1 ? props.environments[0]!.environmentId : null
-          }
+          environmentId={sectionChoice.environmentId}
         >
           <GroupedSection
             separated

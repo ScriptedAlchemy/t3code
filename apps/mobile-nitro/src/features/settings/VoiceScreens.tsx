@@ -102,7 +102,7 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
-import { SettingsSectionViews, useSoleSettingsEnvironmentId } from "./SettingsSectionViews.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -718,7 +718,14 @@ function useGrantEnvironment() {
 }
 
 export function VoiceScreen() {
-  const soleEnvironment = useSoleSettingsEnvironmentId();
+  const sectionChoice = useSettingsSectionEnvironment(
+    [...useAtomValue(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, { entry }]) => ({
+        environmentId,
+        label: entry.target.label,
+      }),
+    ),
+  );
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
@@ -884,11 +891,12 @@ export function VoiceScreen() {
           onPress={() => navigation.push("VoiceAdvanced")}
         />
       </GroupedSection>
+      {sectionChoice.chooser}
       {/* Nitro has no read aloud; the section's contributions still show. */}
       <SettingsSectionViews
         key="read-aloud"
         sectionId="read-aloud-section"
-        environmentId={soleEnvironment}
+        environmentId={sectionChoice.environmentId}
       />
     </SettingsPage>
   );

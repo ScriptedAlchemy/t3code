@@ -27,6 +27,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { usePlugins, useServerRestart } from "./plugins";
 import { pushSettingsPage } from "./settings-navigation";
 import type { SettingsTarget } from "./settings-environment-filter";
+import { usePluginsStartupBody } from "./usePluginsStartupBody";
 import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 /** Each selected environment's plugins. A plugin's page holds what can be done with it. */
@@ -121,6 +122,7 @@ function EnvironmentPlugins(props: {
   const navigation = useNavigation();
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
+  const startup = usePluginsStartupBody(environmentId, catalog);
   const [query, setQuery] = useState("");
   const searchRef = useRef<TextInputInstance | null>(null);
   const installedTitle = named ? gt`Installed on ${{ environment: label }}` : gt`Installed`;
@@ -268,7 +270,11 @@ function EnvironmentPlugins(props: {
           ))}
         </SettingsSection>
       )}
-      <SettingsSectionViews sectionId="plugins-startup" environmentId={environmentId} />
+      <SettingsSectionViews
+        sectionId="plugins-startup"
+        environmentId={environmentId}
+        body={startup}
+      />
       {searching ? null : (
         <SettingsSectionViews sectionId="plugin-sources" environmentId={environmentId}>
           <SettingsSection

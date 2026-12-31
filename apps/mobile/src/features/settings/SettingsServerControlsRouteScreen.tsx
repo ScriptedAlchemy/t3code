@@ -75,7 +75,10 @@ import {
 } from "@t3tools/client-runtime/state/shared-settings";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useEnvironments } from "../../state/environments";
-import { SettingsSectionViews } from "./components/SettingsSectionViews";
+import {
+  SettingsSectionViews,
+  useSettingsSectionEnvironment,
+} from "./components/SettingsSectionViews";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance" | "plugins";
 
@@ -249,11 +252,19 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
-  // Plugin views bind to one environment or project, as web's settings sections do.
-  const sectionScope =
-    targets.length === 1
-      ? { environmentId: targets[0]!.environment.environmentId, projectId: targets[0]!.projectId }
-      : { environmentId: null, projectId: null };
+  // Plugin views bind to one environment or project, as web's settings sections do; with several
+  // selected, the user chooses whose views show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    targets.map((target) => ({
+      environmentId: target.environment.environmentId,
+      label: target.environment.label,
+      projectId: target.projectId,
+    })),
+  );
+  const sectionScope = {
+    environmentId: sectionChoice.environmentId,
+    projectId: sectionChoice.projectId,
+  };
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -378,6 +389,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        {sectionChoice.chooser}
         {props.page === "plugins" ? <PluginCatalogSettings targets={selectedTargets} /> : null}
         {props.page === "plugins" ? (
           <SettingsSection title={gt`Thread list`}>

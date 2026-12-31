@@ -32,6 +32,7 @@ import type { ReactNode } from "react";
 import { ensureLocalApi } from "~/localApi";
 
 import { useUiCompositionValue } from "../../federation/uiComposition";
+import { hasPlaces, PluginPlaces } from "./PluginPlaces";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -610,7 +611,7 @@ function InstalledPluginOptions(
           </AlertAction>
         </Alert>
       ) : null}
-      {enabled ? <PluginPlaces {...places} /> : null}
+      {enabled ? <PluginPlaces {...places} openedFrom="desktop" /> : null}
       {hostSetting === "externalHistory" ? <ExternalHistorySettings /> : null}
       {hostSetting === "modelEvaluations" ? <ModelEvaluationSettings /> : null}
       {hostSetting === "skillsLibrary" ? <SkillsLibrarySettings /> : null}
@@ -793,33 +794,6 @@ function usePluginPlaces(pluginId: string) {
     [...snapshot.toolbar, ...snapshot.decorators].some((entry) => entry.pluginId === pluginId),
   );
   return { panels, inComposer };
-}
-
-type Places = ReturnType<typeof usePluginPlaces>;
-
-const hasPlaces = ({ panels, inComposer }: Places) => panels.length > 0 || inComposer;
-
-function PluginPlaces(places: Places) {
-  const gt = useGT();
-  const { panels, inComposer } = places;
-  if (!hasPlaces(places)) return null;
-  return (
-    <SettingsSection id="plugin-places" title={gt`Where to find it`}>
-      {panels.map((panel) => (
-        <SettingsRow
-          key={panel.id}
-          title={panel.title}
-          description={gt`A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.`}
-        />
-      ))}
-      {inComposer ? (
-        <SettingsRow
-          title={gt`Message editor`}
-          description={gt`Adds controls below the text you write in a thread.`}
-        />
-      ) : null}
-    </SettingsSection>
-  );
 }
 
 /** The settings pages a plugin declares, and the access T3 Code keeps for Peekaboo. */

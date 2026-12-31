@@ -12582,6 +12582,7 @@
   "394f80b18404035c": "Changes here start after a restart.",
   "ac1e976e69a027c2": "Where to find it",
   "aece6dffdce6baf7": "A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.",
+  "460ae897cdd8aca3": "A panel in threads you have started. Open it from Workspace panels in the thread's menu.",
   "9da2aa370f25707f": "Message editor",
   "1d004af8d64d4ef4": "Adds controls below the text you write in a thread.",
   "4984b069e93dc2f7": "The server did not answer, so it was not restarted.",

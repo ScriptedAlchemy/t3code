@@ -1,4 +1,10 @@
 import type { ActivitySnapshot } from "@t3tools/plugin-api/activity";
+import {
+  mountOriginal,
+  receiveOriginal,
+  startOriginalLoad,
+  type OriginalPlacement,
+} from "./threadDetailsRules.ts";
 import * as Schema from "effect/Schema";
 
 import { filePreviewQuoteRange, type FilePreviewQuoteRange } from "./filePreviewQuote.ts";
@@ -13,7 +19,7 @@ import {
   isPluginRuntimeFeatureMethod,
   isPluginRuntimeFeedMethod,
   type PluginRuntimeFeedMethod,
-  type LinkedItemsViewData,
+  type HostViewData,
   decodePluginRuntimeOutbound,
   type PluginRuntimeArrangement,
   type PluginRuntimeComposerMethod,
@@ -24,7 +30,7 @@ import {
   type PluginRuntimeOperation,
   type PluginRuntimeParams,
   type SettingsPageMount,
-  type SettingsSectionSlot,
+  type SettingsSectionBody,
   type ComposerSurfaceMount,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
@@ -32,6 +38,7 @@ import {
 } from "./protocol.ts";
 import { acceptsSearchResults, ownPages, searchResultsOwner } from "./searchRules.ts";
 import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
+import { sectionOffers } from "./settingsSectionRules.ts";
 import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
 import {
   nextPageLoad,
@@ -110,12 +117,15 @@ export function createPluginRuntimeHost(input: {
   readonly onState: (state: PluginRuntimeHostState) => void;
   /** A view mount's arrangement of the host's rows, or null when no plugin arranges them. */
   readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
+  /**
+   * Whether a thread-details page places the built-in view, reported when the page mounts and on
+   * each change. Until then the host shows its own view, as a page that never loads leaves it.
+   */
+  readonly onOriginal?: (placement: OriginalPlacement) => void;
   /** A sidebar collection page's answer; the host checks its revision before applying it. */
   readonly onCollection?: (result: SidebarCollectionRuntimeResult) => void;
   /** The page's content height, for a host that sizes the page to its content. */
   readonly onSize?: (height: number) => void;
-  /** Where a settings section's views put the host's own section. */
-  readonly onSlot?: (slot: SettingsSectionSlot) => void;
   /** A file preview's quoted lines, checked against the text the host sent. */
   readonly onQuote?: (range: FilePreviewQuoteRange) => void;
   /** A command mount's composer edits, read per request. Without it composer calls are refused. */
@@ -132,6 +142,18 @@ export function createPluginRuntimeHost(input: {
   const { mount, handlers, send } = input;
   // Only the linked-items view takes new rows and arranges the host's; file actions remount.
   const isLinkedItems = mount.surface === "view" && mount.view === "thread.linked-items";
+  // Views that keep a placeholder for a built-in view the host draws natively over it.
+  // A settings section whose data the page draws has no native view of the client's to place.
+  const isThreadDetails =
+    mount.surface === "view" &&
+    (mount.view === "thread.details" ||
+      (mount.view === "settings.section" && mount.body === undefined));
+  // What the current page load has said about the built-in view. Its layout effect posts this
+  // before the page reports itself mounted, so the host never hides its own view for a page that
+  // keeps it.
+  let original = startOriginalLoad();
+  /** The native rows' height, which the page's placeholder takes. */
+  let originalHeight: number | null = null;
   // Requests owed to the current page load. Each `ready`, detach and dispose starts a new load, so
   // an earlier load's handler, even one that ignores its abort, can never answer or clear a request
   // the next load sent under the same id.
@@ -160,7 +182,6 @@ export function createPluginRuntimeHost(input: {
   let ready = false;
   // The app's latest appearance: sent to a mounted page as it changes, and to every later load.
   let theme = input.theme;
-  let latestSection: number | null = null;
   /** The search query the host last sent. Results for any other are stale. */
   let currentSeq = -1;
   let currentQuery = "";
@@ -190,6 +211,7 @@ export function createPluginRuntimeHost(input: {
     controllers.clear();
     ledger = startPage(ledger);
     ready = false;
+    original = startOriginalLoad();
   };
   armDeadline();
 
@@ -248,6 +270,15 @@ export function createPluginRuntimeHost(input: {
     }
     if (method === "projectCode.query")
       return mount.surface === "pull-request.code-view" && mount.canQueryProjectCode;
+    // Only what the section data the host last sent offers; the client checks its own again.
+    if (method === "settingsSection.act") {
+      const { action } = params as PluginRuntimeParams<"settingsSection.act">;
+      return (
+        latest.surface === "view" &&
+        latest.view === "settings.section" &&
+        sectionOffers(latest.body, action)
+      );
+    }
     if (method === "settings.set" || method === "settings.reset") {
       const { fieldId } = params as PluginRuntimeParams<"settings.reset">;
       return mount.surface === "settings.page" && settingsPageMayWrite(mount, fieldId);
@@ -359,9 +390,15 @@ export function createPluginRuntimeHost(input: {
           startNextPage();
           ready = true;
           send({ _tag: "mount", mount: latest, theme, locale: input.locale });
-          if (latestSection !== null) send({ _tag: "section", height: latestSection });
+          if (isThreadDetails && originalHeight !== null)
+            send({ _tag: "originalHeight", height: originalHeight });
           return input.onState({ status: "loading" });
         case "mounted":
+          if (isThreadDetails) {
+            const mounted = mountOriginal(original);
+            original = mounted.load;
+            input.onOriginal?.(mounted.report);
+          }
           return input.onState({ status: "mounted" });
         case "failed":
           return input.onState({ status: "failed", reason: message.reason });
@@ -373,6 +410,17 @@ export function createPluginRuntimeHost(input: {
           return;
         case "arrangement":
           if (isLinkedItems) input.onArrangement?.(message.arrangement);
+          return;
+        case "original":
+          if (!isThreadDetails) return;
+          {
+            const received = receiveOriginal(
+              original,
+              message.shown ? { shown: true, top: message.top ?? 0 } : { shown: false },
+            );
+            original = received.load;
+            if (received.report) input.onOriginal?.(received.report);
+          }
           return;
         case "collection":
           if (mount.surface === "sidebar.collection") input.onCollection?.(message.result);
@@ -393,14 +441,6 @@ export function createPluginRuntimeHost(input: {
           if (mount.surface !== "composer.intent" || !takesIntentAnswer(intentSettled)) return;
           intentSettled = true;
           return input.onIntentResult?.(message.result);
-        case "slot":
-          if (mount.surface === "view" && mount.view === "settings.section")
-            input.onSlot?.({
-              top: message.top,
-              reserved: message.reserved,
-              height: message.height,
-            });
-          return;
         case "commandResult":
           if (mount.surface !== "command" || !takesCommandResult(commandSettled)) return;
           commandSettled = true;
@@ -428,10 +468,19 @@ export function createPluginRuntimeHost(input: {
       if (ready) send({ _tag: "composerUpdate", ...state });
     },
     /** Sends a mounted view its current data. */
-    update(data: LinkedItemsViewData) {
-      if (disposed || latest.surface !== "view" || latest.view !== "thread.linked-items") return;
-      latest = { ...latest, data };
+    update(data: HostViewData) {
+      if (disposed || latest.surface !== "view") return;
+      // Each view takes only its own kind of data.
+      if (latest.view === "thread.linked-items" && "items" in data) latest = { ...latest, data };
+      else if (latest.view === "thread.details" && !("items" in data)) latest = { ...latest, data };
+      else return;
       send({ _tag: "update", data });
+    },
+    /** The native rows' height, for the placeholder a thread-details page keeps for them. */
+    originalHeight(height: number) {
+      if (disposed || !isThreadDetails || height === originalHeight) return;
+      originalHeight = height;
+      if (ready) send({ _tag: "originalHeight", height });
     },
     /**
      * The connection that answered the page's calls changed: cancel what it was asked. The page stays
@@ -493,6 +542,13 @@ export function createPluginRuntimeHost(input: {
       latest = { ...latest, values };
       if (ready) send({ _tag: "settings", values });
     },
+    /** Sends a settings section's page its data as the client reads it now. */
+    sectionBody(body: SettingsSectionBody) {
+      if (disposed || latest.surface !== "view" || latest.view !== "settings.section") return;
+      if (latest.data.sectionId !== body._tag) return;
+      latest = { ...latest, body };
+      if (ready) send({ _tag: "sectionBody", body });
+    },
     /** Sends a mounted browser mount what its tab now shows and allows. */
     browser(data: BrowserViewData) {
       if (disposed || latest.surface !== "browser") return;
@@ -510,12 +566,6 @@ export function createPluginRuntimeHost(input: {
       currentSeq++;
       currentQuery = query.trim().slice(0, 256);
       send({ _tag: "query", seq: currentSeq, query: currentQuery });
-    },
-    /** Tells a settings section's page how tall the native section is, so it keeps that room. */
-    section(height: number) {
-      if (disposed || mount.surface !== "view" || mount.view !== "settings.section") return;
-      latestSection = height;
-      if (ready) send({ _tag: "section", height });
     },
     dispose() {
       if (disposed) return;

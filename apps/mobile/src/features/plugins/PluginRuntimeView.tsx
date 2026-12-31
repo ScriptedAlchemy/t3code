@@ -10,22 +10,23 @@ import {
   type PluginRuntimeHostState,
 } from "@t3tools/client-runtime/pluginRuntime/host";
 import type { IntentAnswer } from "@t3tools/client-runtime/pluginRuntime/intentRules";
+import type { OriginalPlacement } from "@t3tools/client-runtime/pluginRuntime/threadDetailsRules";
 import {
   type BrowserViewData,
   isPluginRuntimeUrl,
   pluginRuntimeDelivery,
   pluginRuntimeUrl,
   type ComposerSurfaceMount,
-  type LinkedItemsViewData,
+  type HostViewData,
   type PluginRuntimeArrangement,
   type PluginRuntimeMount,
   type SettingsPageMount,
-  type SettingsSectionSlot,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
   type SearchResults,
   type WorkspacePanelMount,
   type ComposerContextAnswer,
+  type SettingsSectionBody,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -58,12 +59,14 @@ export function PluginRuntimeView(props: {
   /** Sizes the page to its content, for a strip beside a native view. */
   readonly fitContent?: boolean;
   /** Current rows of a mounted host view; sent to the page whenever they change. */
-  readonly viewData?: LinkedItemsViewData;
+  readonly viewData?: HostViewData;
   readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
-  /** Where a settings section's views put the host's own section; null once the page fails. */
-  readonly onSlot?: (slot: SettingsSectionSlot | null) => void;
-  /** The measured height of the native section a settings section's page keeps room for. */
-  readonly sectionHeight?: number;
+  /** Where a thread-details page places the built-in view, once it mounts and on each change. */
+  readonly onOriginal?: (placement: OriginalPlacement) => void;
+  /** The native built-in rows' height, which a thread-details page keeps clear for them. */
+  readonly originalHeight?: number;
+  /** A page-drawn settings section's data as the client reads it now; sent again on each change. */
+  readonly sectionBody?: SettingsSectionBody;
   /** A command mount's composer edits. */
   readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A composer part's native draft as it is now; sent to the page whenever it changes. */
@@ -122,7 +125,7 @@ export function PluginRuntimeView(props: {
   const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
     props.onArrangement?.(arrangement),
   );
-  const placeSection = useEffectEvent((slot: SettingsSectionSlot | null) => props.onSlot?.(slot));
+  const original = useEffectEvent((placement: OriginalPlacement) => props.onOriginal?.(placement));
   const collect = useEffectEvent((result: SidebarCollectionRuntimeResult | null) =>
     props.onCollection?.(result),
   );
@@ -148,7 +151,7 @@ export function PluginRuntimeView(props: {
       send: (message) => webView.current?.injectJavaScript(pluginRuntimeDelivery(message)),
       onState: setState,
       onArrangement: (arrangement) => arrange(arrangement),
-      onSlot: (slot) => placeSection(slot),
+      onOriginal: (placement) => original(placement),
       onCollection: (result) => collect(result),
       onSize: setHeight,
       ...(props.composer ? { composer: () => props.composer!() } : {}),
@@ -177,10 +180,6 @@ export function PluginRuntimeView(props: {
     host.current?.setTheme(appearance);
   }, [appearance]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page keeps a slot as tall as the native section it measured
-  useEffect(() => {
-    if (props.sectionHeight !== undefined) host.current?.section(props.sectionHeight);
-  }, [props.sectionHeight]);
   const settingsJson =
     props.settingsValues === undefined ? null : JSON.stringify(props.settingsValues);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a mounted settings page shows saves from anywhere, as desktop does
@@ -215,6 +214,15 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
   }, [viewJson]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page keeps a placeholder as tall as the native rows it stands in for
+  useEffect(() => {
+    if (props.originalHeight !== undefined) host.current?.originalHeight(props.originalHeight);
+  }, [props.originalHeight]);
+  const sectionJson = props.sectionBody === undefined ? null : JSON.stringify(props.sectionBody);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page draws a settings section from the data the client reads now
+  useEffect(() => {
+    if (sectionJson !== null) host.current?.sectionBody(JSON.parse(sectionJson));
+  }, [sectionJson]);
   const browserJson = props.browserData === undefined ? null : JSON.stringify(props.browserData);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the runtime page what its tab now shows; the host checks every action again regardless
   useEffect(() => {
@@ -233,8 +241,6 @@ export function PluginRuntimeView(props: {
     if (state.status !== "failed") return;
     arrange(null);
     collect(null);
-    // A section whose views cannot load shows as it is, like a failed view on web.
-    placeSection(null);
   }, [state.status]);
   const unreachable = runtimeUrl === null || state.status === "failed";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page that leaves with its connection or fails takes its pending host work with it, and the command runner learns it will never answer

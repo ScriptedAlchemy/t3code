@@ -29,7 +29,10 @@ import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
 import { useTools, useToolsEnvironment } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
-import { SettingsSectionViews } from "./components/SettingsSectionViews";
+import {
+  SettingsSectionViews,
+  useSettingsSectionEnvironment,
+} from "./components/SettingsSectionViews";
 
 /**
  * Settings → Tools: every MCP server once, with its state on each environment. A server's page
@@ -57,7 +60,11 @@ export function SettingsToolsRouteScreen() {
   // As web's Tools page: servers that need attention, each project's own, then the environment's.
   const attention = toolRowsNeedingAttention(rows);
   const { environmentRows, projects } = splitProjectToolRows(rows);
-  const soleEnvironment = online.length === 1 ? online[0]!.environmentId : null;
+  // With several environments online, the user chooses whose plugin views the sections show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    online.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
+  const soleEnvironment = sectionChoice.environmentId;
   const matrix = {
     environments: online,
     renderIcon: (row: (typeof rows)[number]) => (
@@ -82,6 +89,7 @@ export function SettingsToolsRouteScreen() {
         ) : (
           <>
             <UnreadToolsSection environments={environments} />
+            {sectionChoice.chooser}
             {attention.length > 0 ? (
               <SettingsSectionViews sectionId="mcp-failures" environmentId={soleEnvironment}>
                 <EnvironmentMatrix title={gt`Needs attention`} rows={attention} {...matrix} />

@@ -202,6 +202,7 @@ import {
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
+import { useHasThreadDetailsPlugins } from "./ThreadDetailsScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import {
   showThreadHostPressureNote,
@@ -728,6 +729,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
+  const hasThreadDetails = useHasThreadDetailsPlugins(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
   const hasSubagents = useThreadHasSubagents(threadRef);
@@ -878,6 +880,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               msg`${plural({ count: linkedPullRequests }, { other: part`${{ count: linkedPullRequests }} linked` })}`,
             ),
             onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+    ...(hasThreadDetails
+      ? [
+          {
+            id: "thread-details",
+            title: m(msg("Thread details")),
+            icon: "info.circle",
+            onPress: () => navigation.push("ThreadDetails", threadRef),
           },
         ]
       : []),

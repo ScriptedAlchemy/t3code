@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
@@ -27,6 +28,7 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useCodeIndexAction } from "../files/useCodeIndexAction";
 import { useThreadPluginActions } from "./useThreadPluginActions";
+import { useHasThreadDetailsPlugins } from "./ThreadDetailsSheet";
 import { usePluginSearchAction } from "../plugins/usePluginSearchAction";
 import { useWorkspacePanelsAction } from "../plugins/useWorkspacePanelsAction";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -74,6 +76,8 @@ export function ThreadHeader(props: {
     environmentId,
     projectId: props.projectId,
   });
+  const navigation = useNavigation();
+  const hasThreadDetails = useHasThreadDetailsPlugins(environmentId);
   const pluginSearch = usePluginSearchAction(
     environmentId,
     props.projectId,
@@ -191,6 +195,24 @@ export function ThreadHeader(props: {
   }
   if (terminalMenu) menus.push(terminalMenu);
   if (indexAction) moreItems.push(indexAction);
+  if (hasThreadDetails && props.thread) {
+    const threadId = props.thread.id;
+    const { projectId, cwd } = props;
+    moreItems.push({
+      id: "thread-details",
+      title: gt`Thread details`,
+      icon: "info.circle",
+      // A draft's views belong to its project until the thread exists.
+      onPress: () =>
+        props.draft
+          ? navigation.navigate("DraftThreadDetails", {
+              environmentId,
+              projectId,
+              workingDirectory: cwd,
+            })
+          : navigation.navigate("ThreadDetails", { environmentId, threadId }),
+    });
+  }
   moreItems.push(...pluginActions);
   if (pluginSearch) moreItems.push(pluginSearch);
   if (workspacePanels) moreItems.push(workspacePanels);

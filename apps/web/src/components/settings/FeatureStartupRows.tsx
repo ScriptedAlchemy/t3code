@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { pluginsNeedingAttention } from "@t3tools/client-runtime/pluginCatalog/startup";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalog } from "@t3tools/contracts/pluginCatalog";
 import type { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
@@ -42,7 +43,15 @@ function StartupDescription({
   }
 }
 
-type StartupPlugin = ServerFeaturePlugin & { readonly homepage?: string | undefined };
+/** One plugin as its row shows it, from the server's list or a native client's section data. */
+export type StartupRowPlugin = Pick<ServerFeaturePlugin, "pluginId" | "releaseId" | "available"> & {
+  readonly title?: string | undefined;
+  readonly startup?:
+    | Pick<NonNullable<ServerFeaturePlugin["startup"]>, "status" | "canRetry">
+    | undefined;
+  /** Whether the catalog names its website, which `onOpenWebsite` opens. */
+  readonly hasHomepage?: boolean;
+};
 
 /** The plugins that need attention: not usable yet, or started after this page loaded. */
 export function FeatureStartupRows({
@@ -51,18 +60,20 @@ export function FeatureStartupRows({
   busy,
   onRetry,
   onReload,
+  onOpenWebsite,
 }: {
-  readonly plugins: ReadonlyArray<StartupPlugin>;
+  readonly plugins: ReadonlyArray<StartupRowPlugin>;
   /** Keys of the releases this page can only pick up by reloading. */
   readonly unloaded: ReadonlySet<string>;
   readonly busy: boolean;
   /** Absent when this connection may not start plugins. */
   readonly onRetry: ((pluginId: string) => void) | undefined;
   readonly onReload: () => void;
+  readonly onOpenWebsite?: (pluginId: string) => void;
 }) {
   const gt = useGT();
   return plugins.map((plugin) => {
-    const { pluginId, title, startup, available, homepage } = plugin;
+    const { pluginId, title, startup, available, hasHomepage } = plugin;
     if (!startup && available && !unloaded.has(featureKey(plugin))) return null;
     return (
       <SettingsRow
@@ -90,12 +101,8 @@ export function FeatureStartupRows({
             </Button>
           ) : !startup || startup.status === "failed" ? (
             <>
-              {homepage ? (
-                <Button
-                  size="xs"
-                  variant="ghost-muted"
-                  onClick={() => void ensureLocalApi().shell.openExternal(homepage)}
-                >
+              {hasHomepage && onOpenWebsite ? (
+                <Button size="xs" variant="ghost-muted" onClick={() => onOpenWebsite(pluginId)}>
                   <T context="link to a plugin's website">Website</T>
                   <ExternalLinkIcon aria-hidden />
                 </Button>
@@ -149,21 +156,12 @@ export function FeatureStartupSection({
     ),
     () => NONE_UNLOADED,
   );
-  const waiting = (plugins ?? []).flatMap((plugin) => {
-    if (pluginId !== undefined && plugin.pluginId !== pluginId) return [];
-    const entry = catalog.plugins.find(
-      (item) => item.pluginId === plugin.pluginId && item.installed !== undefined,
-    );
-    // Without a startup status, the server turned an enabled plugin down before starting it.
-    const refused =
-      !plugin.available &&
-      !catalog.restartRequired &&
-      entry?.installed?.enabled === true &&
-      entry.installed.unavailable === undefined;
-    if (!plugin.startup && !refused && !(plugin.available && unloaded.has(featureKey(plugin))))
-      return [];
-    return [entry ? { ...plugin, title: entry.title, homepage: entry.homepage } : plugin];
-  });
+  const waiting = pluginsNeedingAttention(
+    plugins,
+    catalog,
+    (plugin) => unloaded.has(featureKey(plugin)),
+    pluginId,
+  );
   if (waiting.length === 0) return null;
   const retry = async (id: string) => {
     setBusy(true);
@@ -176,11 +174,15 @@ export function FeatureStartupSection({
   return (
     <SettingsSection id="plugins-startup" title={gt`Needs attention`}>
       <FeatureStartupRows
-        plugins={waiting}
+        plugins={waiting.map((plugin) => ({ ...plugin, hasHomepage: !!plugin.homepage }))}
         unloaded={unloaded}
         busy={busy}
         onRetry={canRetry ? (id) => void retry(id) : undefined}
         onReload={() => window.location.reload()}
+        onOpenWebsite={(id) => {
+          const homepage = waiting.find((plugin) => plugin.pluginId === id)?.homepage;
+          if (homepage) void ensureLocalApi().shell.openExternal(homepage);
+        }}
       />
     </SettingsSection>
   );

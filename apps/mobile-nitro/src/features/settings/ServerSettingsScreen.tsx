@@ -67,7 +67,7 @@ import {
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
-import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -461,11 +461,19 @@ export function ServerSettingsScreen() {
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId ?? ""}`)
     .join(",");
-  // Plugin views bind to one environment or project, as web's settings sections do.
-  const sectionScope =
-    targets.length === 1
-      ? { environmentId: targets[0]!.environment.environmentId, projectId: targets[0]!.projectId }
-      : { environmentId: null, projectId: null };
+  // Plugin views bind to one environment or project, as web's settings sections do; with several
+  // selected, the user chooses whose views show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    targets.map((target) => ({
+      environmentId: target.environment.environmentId,
+      label: target.environment.label,
+      projectId: target.projectId,
+    })),
+  );
+  const sectionScope = {
+    environmentId: sectionChoice.environmentId,
+    projectId: sectionChoice.projectId,
+  };
 
   const [pendingWrites, setPendingWrites] = useState(0);
   const [pendingTargets, setPendingTargets] = useState<
@@ -741,6 +749,7 @@ export function ServerSettingsScreen() {
           </GroupedSection>
         ) : null}
 
+        {sectionChoice.chooser}
         {page === "threads" ? (
           <>
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
@@ -1019,6 +1028,7 @@ export function ServerSettingsScreen() {
 
         {page === "maintenance" ? (
           <MaintenanceSections
+            sectionScope={sectionScope}
             projectSelected={projectSelected}
             toggle={toggle}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
@@ -1035,6 +1045,8 @@ export function ServerSettingsScreen() {
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
 function MaintenanceSections(props: {
+  /** The environment whose plugin views the page's sections show, as the page chose it. */
+  readonly sectionScope: { readonly environmentId: string | null };
   readonly projectSelected: boolean;
   readonly targets: ReadonlyArray<SettingsTarget>;
   readonly toggle: (
@@ -1060,7 +1072,7 @@ function MaintenanceSections(props: {
         <>
           <SettingsSectionViews
             sectionId="storage-database"
-            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+            environmentId={props.sectionScope.environmentId}
           >
             <DatabaseStorageNotice
               targets={props.targets.filter(
@@ -1070,19 +1082,19 @@ function MaintenanceSections(props: {
           </SettingsSectionViews>
           <SettingsSectionViews
             sectionId="storage-artifacts"
-            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+            environmentId={props.sectionScope.environmentId}
           />
           <SettingsSectionViews
             sectionId="storage-cleanup"
-            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+            environmentId={props.sectionScope.environmentId}
           />
           <SettingsSectionViews
             sectionId="storage-cleanup-last-run"
-            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+            environmentId={props.sectionScope.environmentId}
           />
           <SettingsSectionViews
             sectionId="storage-worktrees"
-            environmentId={props.targets.length === 1 ? props.targets[0]!.environmentId : null}
+            environmentId={props.sectionScope.environmentId}
           />
         </>
       )}

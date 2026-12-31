@@ -19,6 +19,10 @@ export const PLUGIN_RUNTIME_PLACEMENTS = {
   "view.contribution:thread.linked-items": ["ThreadPullRequests"],
   "view.decorator:thread.linked-items": ["ThreadPullRequests"],
   "view.replacement:thread.linked-items": ["ThreadPullRequests"],
+  // A thread's details, and a new thread's, draw them natively with their plugin views below.
+  "view.contribution:thread.details": ["ThreadDetails", "DraftThreadDetails"],
+  "view.decorator:thread.details": ["ThreadDetails", "DraftThreadDetails"],
+  "view.replacement:thread.details": ["ThreadDetails", "DraftThreadDetails"],
   // A file's actions open one contribution at a time over the file it read.
   "view.contribution:file.preview.actions": ["FilePreviewActions"],
   // File preview contributions open the same way, over the same read.
@@ -26,8 +30,10 @@ export const PLUGIN_RUNTIME_PLACEMENTS = {
   // A file a plugin decorates or replaces opens over web's source viewer on the file screen.
   "view.decorator:file.preview": ["ThreadFile"],
   "view.replacement:file.preview": ["ThreadFile"],
-  // Each settings section's contributions sit with it, on the Settings screen that shows it.
+  // Each settings section's views sit with it, on the Settings screen that shows it.
   "view.contribution:settings.section": ["Settings"],
+  "view.decorator:settings.section": ["Settings"],
+  "view.replacement:settings.section": ["Settings"],
   "settings.page": ["SettingsPluginPage"],
   // The native page route: one deep link and back stack, whichever remote draws the page.
   "navigation.page": ["NativePluginPage"],

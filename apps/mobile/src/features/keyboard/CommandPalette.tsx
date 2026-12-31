@@ -76,6 +76,7 @@ import { useSavedRemoteConnections } from "../../state/use-remote-environment-re
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import { useStartTriage } from "../triage/useStartTriage";
+import { useHasThreadDetailsPlugins } from "../threads/ThreadDetailsSheet";
 import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
@@ -322,6 +323,7 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
+  const hasThreadDetails = useHasThreadDetailsPlugins(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
@@ -497,6 +499,15 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      if (hasThreadDetails) {
+        actions.push({
+          key: "threadDetails",
+          kind: "action",
+          title: gt`Thread details`,
+          searchTerms: ["details", "info", "project", "directory", "plugin"],
+          run: () => navigation.navigate("ThreadDetails", activeThreadRef),
+        });
+      }
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",
@@ -607,6 +618,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canShareWithGuest,
+    hasThreadDetails,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

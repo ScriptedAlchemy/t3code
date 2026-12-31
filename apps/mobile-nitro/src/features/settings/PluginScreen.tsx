@@ -21,13 +21,17 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { PluginComposerParts } from "./PluginComposerParts.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
 import { usePlugins } from "./plugins.ts";
 import { PluginModelUse } from "./PluginGenerationSettings.tsx";
 import { PluginModelRoles } from "./PluginModelRoles.tsx";
 import { PluginOptions } from "./PluginOptions.tsx";
+import { PluginToolApprovals } from "./PluginToolApprovals.tsx";
 import { RestartingSection, RestartSection } from "./PluginsScreen.tsx";
 import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
+import { usePluginPlacesBody } from "./usePluginPlacesBody.ts";
+import { usePluginsStartupBody } from "./usePluginsStartupBody.ts";
 
 /** apps/mobile's plugin page: one plugin on one environment. */
 export function PluginScreen() {
@@ -41,6 +45,8 @@ export function PluginScreen() {
     ) ?? m(msg("Environment"));
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
+  const startup = usePluginsStartupBody(environmentId, catalog, pluginId);
+  const places = usePluginPlacesBody(environmentId, pluginId);
   const theme = useTheme();
   const plugin = catalog && findCatalogPlugin(catalog, pluginId, source);
   // Keeps the title while the page slides away after Uninstall.
@@ -189,6 +195,12 @@ export function PluginScreen() {
                 ) : null}
               </GroupedSection>
             )}
+            <SettingsSectionViews
+              key="startup"
+              sectionId="plugins-startup"
+              environmentId={environmentId}
+              body={startup}
+            />
             {code ? (
               <SettingsSectionViews
                 key="intelligence"
@@ -245,21 +257,25 @@ export function PluginScreen() {
                   sectionId="plugin-accounts"
                   environmentId={environmentId}
                 />
-                <SettingsSectionViews
+                <PluginComposerParts
                   key="plugin-composer-editor"
-                  sectionId="plugin-composer-editor"
                   environmentId={environmentId}
+                  plugin={plugin}
+                  plugins={plugins}
                 />
                 <SettingsSectionViews
                   key="plugin-places"
                   sectionId="plugin-places"
                   environmentId={environmentId}
+                  body={plugin.installed.enabled ? places : null}
                 />
-                <SettingsSectionViews
-                  key="plugin-tool-approvals"
-                  sectionId="plugin-tool-approvals"
-                  environmentId={environmentId}
-                />
+                {plugin.kind === "feature" ? (
+                  <PluginToolApprovals
+                    key="plugin-tool-approvals"
+                    environmentId={environmentId}
+                    pluginId={plugin.pluginId}
+                  />
+                ) : null}
               </>
             ) : null}
             {actions.includes("uninstall") ? (

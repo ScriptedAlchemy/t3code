@@ -41,6 +41,7 @@ import { PluginGenerationSettings } from "./PluginGenerationSettings.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
 import { usePlugins, useServerRestart } from "./plugins.ts";
 import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
+import { usePluginsStartupBody } from "./usePluginsStartupBody.ts";
 
 export const PLUGINS_TITLE = msg("Plugins");
 
@@ -179,6 +180,7 @@ function EnvironmentPlugins(props: {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
+  const startup = usePluginsStartupBody(environmentId, catalog);
   const [query, setQuery] = useState("");
   const historyNeedsPlugin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -345,6 +347,7 @@ function EnvironmentPlugins(props: {
         key="startup"
         sectionId="plugins-startup"
         environmentId={environmentId}
+        body={startup}
       />
       {searching ? null : (
         <SettingsSectionViews

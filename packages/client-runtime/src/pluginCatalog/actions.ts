@@ -620,6 +620,27 @@ export function pluginController<E>(host: PluginControllerHost<E>) {
       if (question !== null && !(await ask(question))) return false;
       return (await send(pluginActionKey(action, plugin), input)) !== null;
     },
+    /**
+     * Makes one of the plugin's composer editors or footers the one the composer uses, or clears
+     * it. A disabled plugin's part can be cleared but not chosen, as on web.
+     */
+    setComposerPart: async (
+      plugin: PluginCatalogEntry,
+      part: "editor" | "footer",
+      id: string,
+      selected: boolean,
+    ) => {
+      const parts = part === "editor" ? plugin.composerEditors : plugin.composerFooters;
+      const entry = parts?.find((candidate) => candidate.id === id);
+      if (!plugin.installed || entry === undefined) return false;
+      if ((selected && !plugin.installed.enabled) || host.getPending() !== null) return false;
+      const value = selected ? entry.id : null;
+      const input: PluginChangeInput =
+        part === "editor"
+          ? { action: "setComposerEditor", id: value }
+          : { action: "setComposerFooter", id: value };
+      return (await send(`composer-${part}:${plugin.pluginId}`, input)) !== null;
+    },
     checkForUpdates: async () =>
       (await run("refresh", msg("Could not check for updates"), host.refresh)) !== null,
     rollback: async (catalog: PluginCatalog, kind: PluginKind) => {

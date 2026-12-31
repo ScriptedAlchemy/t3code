@@ -32,11 +32,13 @@ import {
 } from "./settings-scoped-server";
 import {
   SettingsSectionViews,
-  useSoleSettingsEnvironmentId,
+  useSettingsSectionEnvironment,
 } from "./components/SettingsSectionViews";
 
 export function SettingsLabsRouteScreen() {
-  const soleEnvironment = useSoleSettingsEnvironmentId();
+  const sectionChoice = useSettingsSectionEnvironment(
+    useEnvironments().environments.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
   const m = useMessages();
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -133,7 +135,11 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
-        <SettingsSectionViews sectionId="legacy-features" environmentId={soleEnvironment} />
+        {sectionChoice.chooser}
+        <SettingsSectionViews
+          sectionId="legacy-features"
+          environmentId={sectionChoice.environmentId}
+        />
       </ScrollView>
     </SettingsScreen>
   );

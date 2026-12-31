@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@rstest/core";
 
-import { PLUGIN_RUNTIME_HOSTED_KINDS } from "./protocol.ts";
+import { PLUGIN_RUNTIME_HOSTED_KINDS, type SettingsSectionBody } from "./protocol.ts";
 import {
   SETTINGS_SECTION_KINDS,
   SETTINGS_SECTIONS,
-  settingsSectionComposition,
+  settingsSectionComposes,
+  settingsSectionGates,
+  settingsSectionMount,
   settingsSectionSupport,
 } from "./settingsSection.ts";
 
@@ -103,6 +105,30 @@ async function appSectionIds(dir: string): Promise<ReadonlySet<string>> {
   return ids;
 }
 
+/** Each `<SettingsSectionViews …>` tag's attributes, read to the `>` that closes it. */
+function sectionViewTags(text: string): ReadonlyArray<string> {
+  const tags: string[] = [];
+  for (const match of text.matchAll(/<SettingsSectionViews\b/g)) {
+    let depth = 0;
+    for (let index = match.index + match[0].length; index < text.length; index++) {
+      const char = text[index];
+      if (char === "{") depth++;
+      else if (char === "}") depth--;
+      else if (char === ">" && depth === 0) {
+        tags.push(text.slice(match.index, index));
+        break;
+      }
+    }
+  }
+  return tags;
+}
+
+/** Data for each section an app has the page draw, as a screen sends it. */
+const SAMPLE_BODIES: Readonly<Record<string, SettingsSectionBody>> = {
+  "plugins-startup": { _tag: "plugins-startup", plugins: [], canRetry: false },
+  "plugin-places": { _tag: "plugin-places", panels: [], inComposer: false },
+};
+
 /** The web source files a route reaches through relative imports. */
 function reachable(start: string, files: ReadonlyMap<string, string>): ReadonlySet<string> {
   const seen = new Set<string>();
@@ -146,20 +172,90 @@ describe("settings section placement", () => {
     expect([...wrapped].sort()).toEqual(shown.sort());
   });
 
-  it("claims each section kind only as far as both apps support it", () => {
-    const support = settingsSectionSupport(SETTINGS_SECTIONS);
+  it("claims every section kind once both apps show every section web scopes", () => {
     const hosted = (kind: string) =>
       (PLUGIN_RUNTIME_HOSTED_KINDS as ReadonlyArray<string>).includes(kind);
+    const supported = settingsSectionSupport(SETTINGS_SECTIONS);
     expect({
       contribution: hosted("view.contribution:settings.section"),
       decorator: hosted("view.decorator:settings.section"),
       replacement: hosted("view.replacement:settings.section"),
-    }).toEqual({
-      contribution: support.contribution,
-      decorator: support.composition,
-      replacement: support.composition,
-    });
-    expect(SETTINGS_SECTION_KINDS.length).toBeGreaterThan(0);
+    }).toEqual({ contribution: supported, decorator: supported, replacement: supported });
+    expect(SETTINGS_SECTION_KINDS.length).toBe(supported ? 3 : 0);
+  });
+
+  it.each(["mobile", "nitro"] as const)(
+    "gates composition per section on %s: only native sections take decorators and replacements",
+    (app) => {
+      for (const [id, entry] of Object.entries(SETTINGS_SECTIONS)) {
+        if ("webless" in entry) continue;
+        // A family's members resolve to it, such as one plugin's list option.
+        const sectionId = id.endsWith("*") ? `${id.slice(0, -1)}example` : id;
+        const mount = settingsSectionMount({
+          app,
+          environmentId: "env",
+          projectId: null,
+          sectionId,
+          admitted: [],
+        });
+        expect({ id, contributionsOnly: mount.contributionsOnly }).toEqual({
+          id,
+          contributionsOnly: entry[app] !== "placed",
+        });
+        if (entry[app] !== "page") continue;
+        // The page draws web's control, and so composes, only once the screen sends the data.
+        const body = SAMPLE_BODIES[id];
+        expect(body, id).toBeDefined();
+        const drawn = settingsSectionMount({
+          app,
+          environmentId: "env",
+          projectId: null,
+          sectionId,
+          admitted: [],
+          body,
+        });
+        expect({ id, contributionsOnly: drawn.contributionsOnly, body: drawn.body }).toEqual({
+          id,
+          contributionsOnly: false,
+          body,
+        });
+      }
+      // Another section's data never rides along, nor data for a section the app draws itself.
+      for (const sectionId of ["plugin-options", "telemetry-export"]) {
+        const mount = settingsSectionMount({
+          app,
+          environmentId: "env",
+          projectId: null,
+          sectionId,
+          admitted: [],
+          body: SAMPLE_BODIES["plugins-startup"],
+        });
+        expect(mount.body).toBeUndefined();
+      }
+      expect(settingsSectionGates(app).every((id) => !settingsSectionComposes(app, id))).toBe(true);
+      // Real native sections compose, whatever the gates elsewhere.
+      expect(settingsSectionComposes(app, "plugin-options")).toBe(true);
+      expect(settingsSectionComposes(app, "telemetry-export")).toBe(false);
+      expect(settingsSectionComposes(app, "unknown-section")).toBe(false);
+    },
+  );
+
+  it.each([
+    ["mobile", "apps/mobile/src"],
+    ["nitro", "apps/mobile-nitro/src"],
+  ] as const)("sends the data of each section %s has the page draw", async (app, dir) => {
+    const drawn = Object.entries(SETTINGS_SECTIONS).flatMap(([id, entry]) =>
+      !("webless" in entry) && entry[app] === "page" ? [id] : [],
+    );
+    const tags = (await sources(dir)).flatMap(({ text }) => sectionViewTags(text));
+    for (const id of drawn) {
+      const wrapping = tags.filter((tag) => tag.includes(`sectionId="${id}"`));
+      expect({ id, wraps: wrapping.length > 0 }).toEqual({ id, wraps: true });
+      expect({ id, sendsData: wrapping.every((tag) => /\bbody=\{/.test(tag)) }).toEqual({
+        id,
+        sendsData: true,
+      });
+    }
   });
 
   it("leaves out only sections that web renders on a page bound to the device", async () => {
@@ -185,39 +281,5 @@ describe("settings section placement", () => {
         `${id} renders from ${route}`,
       ).toBe(true);
     }
-  });
-});
-
-describe("settings section composition", () => {
-  const page = (top: number | null, reserved: number, height = 200) => ({ top, reserved, height });
-
-  it("shows the section above the views until the page has made room for it", () => {
-    expect(settingsSectionComposition(null, 80)).toEqual({ mode: "flow" });
-    expect(settingsSectionComposition(page(0, 0), null)).toEqual({ mode: "flow" });
-    // Still sized for an older measurement.
-    expect(settingsSectionComposition(page(40, 60), 80)).toEqual({ mode: "flow" });
-  });
-
-  it("lays the section over its slot, before, after and between the views", () => {
-    expect(settingsSectionComposition(page(0, 80), 80)).toEqual({
-      mode: "overlay",
-      height: 200,
-      sectionTop: 0,
-    });
-    expect(settingsSectionComposition(page(120, 80), 80)).toEqual({
-      mode: "overlay",
-      height: 200,
-      sectionTop: 120,
-    });
-    // Views both before and after the section keep their order around it.
-    expect(settingsSectionComposition(page(48, 80, 176), 80)).toEqual({
-      mode: "overlay",
-      height: 176,
-      sectionTop: 48,
-    });
-  });
-
-  it("hides the section a replacement leaves out", () => {
-    expect(settingsSectionComposition(page(null, 80), 80)).toEqual({ mode: "hidden" });
   });
 });

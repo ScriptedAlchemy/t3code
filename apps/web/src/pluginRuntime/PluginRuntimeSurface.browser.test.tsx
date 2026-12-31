@@ -1,3 +1,4 @@
+import { within } from "@testing-library/dom";
 import { createPluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import {
   createPluginRuntimeHost,
@@ -12,6 +13,8 @@ import {
   pluginRuntimeDelivery,
   type FilePreviewMount,
   type PluginRuntimeInbound,
+  type SettingsSectionAction,
+  type SettingsSectionBody,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { extensionSettingKey } from "@t3tools/client-runtime/pluginCatalog/extensionSettings";
 import {
@@ -23,17 +26,28 @@ import {
   settingsPageMount,
   settingsPageRefresh,
 } from "@t3tools/client-runtime/pluginRuntime/settingsPage";
+import { settingsSectionMount } from "@t3tools/client-runtime/pluginRuntime/settingsSection";
 import {
-  settingsSectionComposition,
-  settingsSectionMount,
-} from "@t3tools/client-runtime/pluginRuntime/settingsSection";
-import type { SettingsSectionSlot } from "@t3tools/client-runtime/pluginRuntime/protocol";
+  threadDetailsMount,
+  threadDetailsViewData,
+  type ThreadDetailsOwner,
+} from "@t3tools/client-runtime/pluginRuntime/threadDetails";
+import {
+  applyOriginalReport,
+  builtInDetailsLayout,
+  type OriginalPlacement,
+} from "@t3tools/client-runtime/pluginRuntime/threadDetailsRules";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import type { ExtensionSettingValue, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { type FeatureClient, useFeatureClient } from "@t3tools/plugin-api/feature-client";
-import type { PluginPageProps, UiCommandInvocation } from "@t3tools/plugin-api/ui";
+import type {
+  PluginPageProps,
+  UiCommandInvocation,
+  UiViewCompositionProps,
+  UiViewProps,
+} from "@t3tools/plugin-api/ui";
 import type {
   ComposerUiRegistry,
   RegisteredUiCommand,
@@ -615,14 +629,22 @@ describe("plugin runtime settings pages", () => {
 /** A settings section's views in the runtime and a native host, joined as the WebView joins them. */
 async function openSettingsSection(
   views: ReadonlyArray<RegisteredUiView>,
-  options: { readonly sectionHeight?: number; readonly contributionsOnly?: boolean } = {},
+  options: {
+    readonly sectionId?: string;
+    readonly sectionHeight?: number;
+    readonly contributionsOnly?: boolean;
+    readonly body?: SettingsSectionBody;
+  } = {},
 ) {
-  const slots: Array<SettingsSectionSlot | null> = [];
+  const originals: OriginalPlacement[] = [];
+  const acts: SettingsSectionAction[] = [];
   const base = settingsSectionMount({
+    app: "mobile",
     environmentId: "env",
     projectId: null,
-    sectionId: "plugins",
+    sectionId: options.sectionId ?? "plugins",
     admitted: [{ pluginId: release.pluginId, releaseId: release.releaseId }],
+    body: options.body,
   });
   const mount =
     options.contributionsOnly === undefined
@@ -633,17 +655,22 @@ async function openSettingsSection(
     mount,
     theme: "light",
     locale: "en",
-    handlers: () => ({}),
+    handlers: () => ({
+      "settingsSection.act": async ({ action }) => {
+        acts.push(action);
+        return { ok: true };
+      },
+    }),
     send: (message: PluginRuntimeInbound) => {
       const script = pluginRuntimeDelivery(message);
       client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));
     },
     onState: () => {},
-    onSlot: (slot) => slots.push(slot),
+    onOriginal: (placement) => originals.push(placement),
   });
   client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
   // The native client measured its section before the page was ready.
-  host.section(options.sectionHeight ?? 80);
+  host.originalHeight(options.sectionHeight ?? 80);
   client.post({ _tag: "ready" });
   const snapshot = { views };
   const registry = {
@@ -655,7 +682,20 @@ async function openSettingsSection(
       <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />
     </div>,
   );
-  return { screen, slots };
+  return {
+    screen,
+    host,
+    acts,
+    originals,
+    /** How the native client draws its section after the page's latest report. */
+    drawn: () =>
+      builtInDetailsLayout(
+        "page",
+        originals.length === 0
+          ? null
+          : applyOriginalReport(null, "page", "page", originals.at(-1)!),
+      ),
+  };
 }
 
 const sectionView = (
@@ -677,71 +717,270 @@ const sectionView = (
 const line = (text: string) => <p style={{ height: 24, margin: 0 }}>{text}</p>;
 const Note = (props: { readonly data: { readonly sectionId: string } }) =>
   line(`Note for ${props.data.sectionId}`);
+const Around = (props: { readonly Original: ComponentType }) => (
+  <>
+    {line("Before")}
+    <props.Original />
+    {line("After")}
+  </>
+);
 
 describe("plugin runtime settings sections", () => {
-  it("keeps room for the measured section before a contribution", async () => {
+  it("keeps the native section's place before a contribution", async () => {
     const page = await openSettingsSection([sectionView("view.contribution", Note as never)]);
     await using _screen = page.screen;
     await expect.element(page.screen.getByText("Note for plugins")).toBeVisible();
-    await expect.poll(() => page.slots.at(-1)).toEqual({ top: 0, reserved: 80, height: 104 });
-    expect(settingsSectionComposition(page.slots.at(-1)!, 80)).toEqual({
-      mode: "overlay",
-      height: 104,
-      sectionTop: 0,
-    });
+    await expect.poll(page.drawn).toEqual({ mode: "over", top: 0 });
   });
 
-  it("keeps views before and after the section in order around it", async () => {
-    const Around = (props: { readonly Original: ComponentType }) => (
-      <>
-        {line("Before")}
-        <props.Original />
-        {line("After")}
-      </>
-    );
-    const page = await openSettingsSection([sectionView("view.decorator", Around as never)], {
-      contributionsOnly: false,
-    });
+  it("keeps views before and after the native section in order around it", async () => {
+    const page = await openSettingsSection([sectionView("view.decorator", Around as never)]);
     await using _screen = page.screen;
     await expect.element(page.screen.getByText("After")).toBeVisible();
-    await expect.poll(() => page.slots.at(-1)).toEqual({ top: 24, reserved: 80, height: 128 });
-    // The native section lies over the slot between the two, not after both.
-    expect(settingsSectionComposition(page.slots.at(-1)!, 80)).toEqual({
-      mode: "overlay",
-      height: 128,
-      sectionTop: 24,
-    });
+    // The section is drawn over its placeholder between the two, not after both.
+    await expect.poll(page.drawn).toEqual({ mode: "over", top: 24 });
   });
 
-  it("reports a replacement that leaves the section out, and renders no unadmitted release", async () => {
+  it("hides a native section a replacement leaves out, and renders no unadmitted release", async () => {
     const Instead = () => line("Instead");
-    const page = await openSettingsSection(
-      [
-        sectionView("view.replacement", Instead as never),
-        sectionView("view.contribution", Note as never, "r0"),
-      ],
-      { contributionsOnly: false },
-    );
+    const page = await openSettingsSection([
+      sectionView("view.replacement", Instead as never),
+      sectionView("view.contribution", Note as never, "r0"),
+    ]);
     await using _screen = page.screen;
     await expect.element(page.screen.getByText("Instead")).toBeVisible();
-    await expect.poll(() => page.slots.at(-1)?.top).toBeNull();
+    await expect.poll(page.drawn).toEqual({ mode: "hidden" });
     await expect.element(page.screen.getByText("Note for plugins")).not.toBeAttached();
   });
 
-  it("renders no decorator while mobile hosts only a section's contributions", async () => {
-    const Banner = (props: { readonly Original: ComponentType }) => (
-      <>
-        {line("Banner")}
-        <props.Original />
-      </>
-    );
-    const page = await openSettingsSection([
-      sectionView("view.decorator", Banner as never),
+  it("composes only sections the client draws natively, each gated on its own", async () => {
+    const views = [
+      sectionView("view.decorator", Around as never),
       sectionView("view.contribution", Note as never),
-    ]);
+    ];
+    const native = await openSettingsSection(views, { sectionId: "plugins" });
+    await using _native = native.screen;
+    await expect.element(native.screen.getByText("Before")).toBeVisible();
+    // No native control for this one here: its contributions show, and nothing wraps it.
+    const gated = await openSettingsSection(views, { sectionId: "telemetry-export" });
+    await using _gated = gated.screen;
+    await expect.element(gated.screen.getByText("Note for telemetry-export")).toBeVisible();
+    await expect.element(gated.screen.getByText("Before")).not.toBeAttached();
+  });
+
+  it("draws a section the client sends data for with web's control, which acts only through it", async () => {
+    const failed = {
+      pluginId: "example/flaky",
+      releaseId: "one",
+      title: "Flaky page",
+      available: false,
+      startup: { status: "failed", canRetry: true },
+      hasHomepage: true,
+    } as const;
+    const body: SettingsSectionBody = {
+      _tag: "plugins-startup",
+      plugins: [failed],
+      canRetry: true,
+    };
+    const page = await openSettingsSection([sectionView("view.decorator", Around as never)], {
+      sectionId: "plugins-startup",
+      body,
+    });
     await using _screen = page.screen;
-    await expect.element(page.screen.getByText("Note for plugins")).toBeVisible();
-    await expect.element(page.screen.getByText("Banner")).not.toBeAttached();
-    await expect.poll(() => page.slots.at(-1)?.top).toBe(0);
+    // The decorator wraps web's own section, drawn on the page from the client's data.
+    await expect.element(page.screen.getByText("Before")).toBeVisible();
+    await expect.element(page.screen.getByText("Needs attention")).toBeVisible();
+    await expect.element(page.screen.getByText("Flaky page")).toBeVisible();
+    await expect.element(page.screen.getByText("After")).toBeVisible();
+    await page.screen.getByRole("button", { name: "Try again: Flaky page", exact: true }).click();
+    await page.screen.getByRole("button", { name: "Website" }).click();
+    await expect
+      .poll(() => page.acts)
+      .toEqual([
+        { _tag: "retryPlugin", pluginId: "example/flaky" },
+        { _tag: "openPluginWebsite", pluginId: "example/flaky" },
+      ]);
+    // Nothing native sits over the page, so it reports no placement for one.
+    expect(page.originals).toEqual([]);
+    // The connection lost the right to start plugins: the client's new data takes the button away.
+    page.host.sectionBody({ ...body, canRetry: false });
+    await expect
+      .element(page.screen.getByRole("button", { name: "Try again: Flaky page", exact: true }))
+      .not.toBeAttached();
+    await expect.element(page.screen.getByRole("button", { name: "Website" })).toBeVisible();
+  });
+
+  it("tells a native client's user where to open a plugin's panels there", async () => {
+    const page = await openSettingsSection([sectionView("view.contribution", Note as never)], {
+      sectionId: "plugin-places",
+      body: {
+        _tag: "plugin-places",
+        panels: [{ id: "example/board", title: "Board" }],
+        inComposer: true,
+      },
+    });
+    await using _screen = page.screen;
+    await expect.element(page.screen.getByText("Where to find it")).toBeVisible();
+    await expect.element(page.screen.getByText("Board")).toBeVisible();
+    await expect
+      .element(
+        page.screen.getByText(
+          "A panel in threads you have started. Open it from Workspace panels in the thread's menu.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(page.screen.getByText("Message editor")).toBeVisible();
+    await expect.element(page.screen.getByText("Note for plugin-places")).toBeVisible();
+    // Nothing in it acts, and the desktop's way to open panels is not offered here.
+    expect(within(document.body).queryAllByRole("button")).toHaveLength(0);
+    await expect.element(page.screen.getByText(/right panel/)).not.toBeAttached();
+  });
+});
+
+/** A thread-details page and its native host, joined as the WebView joins them. */
+async function details(
+  views: ReadonlyArray<RegisteredUiView>,
+  owner: ThreadDetailsOwner = { environmentId: "env", projectId: "p", threadId: "t" },
+) {
+  const originals: OriginalPlacement[] = [];
+  const data = threadDetailsViewData({
+    project: { title: "Widgets", workspaceRoot: "/repo/widgets" },
+    worktreePath: null,
+  });
+  const mount = threadDetailsMount({
+    owner,
+    data,
+    admitted: [{ pluginId: "example/plugin", releaseId: "1" }],
+  });
+  let client: ReturnType<typeof createPluginRuntimeClient>;
+  let mounted!: () => void;
+  const ready = new Promise<void>((resolve) => (mounted = resolve));
+  const host = createPluginRuntimeHost({
+    mount,
+    theme: "light",
+    locale: "en",
+    handlers: () => ({}),
+    onOriginal: (placement) => originals.push(placement),
+    send: (message: PluginRuntimeInbound) => {
+      const script = pluginRuntimeDelivery(message);
+      client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));
+    },
+    onState: (state) => {
+      if (state.status !== "loading") mounted();
+    },
+  });
+  client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+  // The native rows measure 48 points; the page keeps a placeholder that tall for them.
+  host.originalHeight(48);
+  client.post({ _tag: "ready" });
+  const snapshot = { views };
+  const registry = {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    reportRenderFailure: () => {},
+  } as unknown as ComposerUiRegistry;
+  await using _screen = await render(
+    <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />,
+  );
+  // The page posts `mounted` from its first layout pass, after the views report Original.
+  await ready;
+  const placeholder = document.querySelector<HTMLElement>("[data-t3-original]");
+  // Each marker's text, in document order, with the placeholder as `[original]`.
+  const order = [...document.querySelectorAll("[data-marker], [data-t3-original]")].map((node) =>
+    node.hasAttribute("data-t3-original") ? "[original]" : (node.textContent ?? ""),
+  );
+  // Read before this scope unmounts the page, which reports false to a host the app would have
+  // disposed by then.
+  return {
+    originals: [...originals],
+    text: document.body.textContent ?? "",
+    order,
+    placeholder: placeholder && {
+      height: placeholder.getBoundingClientRect().height,
+      top: Math.round(placeholder.getBoundingClientRect().top),
+    },
+  };
+}
+
+const detailsView = (
+  kind: RegisteredUiView["kind"],
+  Component: RegisteredUiView["Component"],
+  releaseId = "1",
+): RegisteredUiView =>
+  ({
+    id: `example/plugin/${kind}`,
+    pluginId: "example/plugin",
+    releaseId,
+    instanceId: 1,
+    selected: true,
+    kind,
+    surface: "thread.details",
+    Component,
+  }) as RegisteredUiView;
+
+describe("plugin runtime thread details", () => {
+  it("wraps the native rows in a decorator's chrome, before and after, then the contributions", async () => {
+    const { originals, order, placeholder } = await details([
+      detailsView("view.decorator", (props: UiViewCompositionProps<"thread.details">) => (
+        <section>
+          <header data-marker style={{ height: 30 }}>
+            Lens on {props.data.projectName}
+          </header>
+          <props.Original />
+          <footer data-marker>After the details</footer>
+        </section>
+      )),
+      detailsView("view.contribution", (props: UiViewProps<"thread.details">) => (
+        <p data-marker>Extra in {props.data.workingDirectory}</p>
+      )),
+    ]);
+    expect(order).toEqual([
+      "Lens on Widgets",
+      "[original]",
+      "After the details",
+      "Extra in /repo/widgets",
+    ]);
+    // The placeholder is as tall as the native rows, and the host learns where it sits.
+    expect(placeholder?.height).toBe(48);
+    expect(originals).toEqual([{ shown: true, top: placeholder!.top }]);
+    expect(placeholder!.top).toBeGreaterThanOrEqual(30);
+  });
+
+  it("hides the native details under a replacement that leaves them out", async () => {
+    const { originals, text, placeholder } = await details([
+      detailsView("view.replacement", (props: UiViewCompositionProps<"thread.details">) => (
+        <span>Only {props.data.workingDirectory}</span>
+      )),
+    ]);
+    expect(text).toContain("Only /repo/widgets");
+    expect(placeholder).toBeNull();
+    expect(originals).toEqual([{ shown: false }]);
+  });
+
+  it("gives a draft's views its project scope and no thread", async () => {
+    const { text } = await details(
+      [
+        detailsView("view.contribution", (props: UiViewProps<"thread.details">) => (
+          <span>
+            Scope {props.scope.projectId}/{props.scope.threadId ?? "no thread"}
+          </span>
+        )),
+      ],
+      { environmentId: "env", projectId: "p", threadId: null },
+    );
+    expect(text).toContain("Scope p/no thread");
+  });
+
+  it("renders no view from a release the host did not admit", async () => {
+    const { originals, text } = await details([
+      detailsView(
+        "view.contribution",
+        (props: UiViewProps<"thread.details">) => <span>Extra {props.data.projectName}</span>,
+        "2",
+      ),
+    ]);
+    expect(text).not.toContain("Extra");
+    // No admitted view, so the built-in view stands alone and stays placed.
+    expect(originals.map(({ shown }) => shown)).toEqual([true]);
   });
 });

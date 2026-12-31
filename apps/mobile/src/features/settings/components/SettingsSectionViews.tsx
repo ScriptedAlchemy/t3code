@@ -1,26 +1,60 @@
 import { useAtomValue } from "@effect/atom-react";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
-import type { SettingsSectionSlot } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import type {
+  SettingsSectionAction,
+  SettingsSectionBody,
+} from "@t3tools/client-runtime/pluginRuntime/protocol";
 import {
-  settingsSectionComposition,
+  settingsSectionActHandler,
+  settingsSectionBodyShows,
   settingsSectionMount,
   settingsSectionViews,
 } from "@t3tools/client-runtime/pluginRuntime/settingsSection";
+import {
+  applyOriginalReport,
+  builtInDetailsLayout,
+  forgetOriginalReport,
+  type OriginalReport,
+} from "@t3tools/client-runtime/pluginRuntime/threadDetailsRules";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { serverEnvironment } from "../../../state/server";
 import { PluginRuntimeView } from "../../plugins/PluginRuntimeView";
 import { useFeatureBridge } from "../../plugins/useFeatureBridge";
 import { usePluginRuntimeContributions } from "../../plugins/usePluginRuntimeContributions";
-import { useEnvironments } from "../../../state/environments";
+import { SettingsSection } from "./SettingsSection";
+import { SettingsSelectRow } from "./SettingsSelectRow";
+
+/** The environments a section's plugin views admit for `environmentId`. */
+function useSectionAdmitted(environmentId: string | null) {
+  const id = EnvironmentId.make(environmentId ?? "");
+  const config = useAtomValue(serverEnvironment.configValueAtom(id));
+  const views = settingsSectionViews(usePluginRuntimeContributions(id, "view"));
+  return environmentId === null
+    ? []
+    : admittedRuntimeReleases(config, id).filter(({ pluginId }) =>
+        views.some((view) => view.pluginId === pluginId),
+      );
+}
+
+/**
+ * A section this app has no control for, which the runtime page draws with web's control: its data
+ * as read now, the same read again when an action arrives, and the action itself.
+ */
+export interface SettingsSectionPageBody {
+  readonly data: SettingsSectionBody;
+  readonly readNow: () => SettingsSectionBody | null;
+  readonly perform: (action: SettingsSectionAction) => Promise<boolean>;
+}
 
 /**
  * A settings section and its plugin views under web's `sectionId`, bound to the environment or
- * project the screen edits. The section lies over the slot its page keeps, so views keep their order
- * around it. Without children, its contributions show alone. Without an admitted view, nothing loads.
+ * project the screen edits. The section is drawn over the placeholder its page keeps, by the
+ * built-in view rules thread details use; with `body`, the page draws it with web's control; with
+ * neither, its contributions show alone.
  */
 export function SettingsSectionViews(props: {
   readonly sectionId: string;
@@ -28,72 +62,166 @@ export function SettingsSectionViews(props: {
   readonly projectId?: string | null;
   /** The section is a whole screen: the views follow it and nothing composes into it. */
   readonly fill?: boolean;
+  readonly body?: SettingsSectionPageBody | null;
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
   const projectId = props.projectId ?? null;
   const environmentId = EnvironmentId.make(props.environmentId ?? "");
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const views = settingsSectionViews(usePluginRuntimeContributions(environmentId, "view"));
-  const admitted = admittedRuntimeReleases(config, environmentId).filter(({ pluginId }) =>
-    views.some((view) => view.pluginId === pluginId),
-  );
-  const bridge = useFeatureBridge(
+  const admitted = useSectionAdmitted(props.environmentId);
+  const owner =
     props.environmentId === null
       ? null
-      : { environmentId: props.environmentId, projectId, threadId: null },
+      : { environmentId: props.environmentId, projectId, threadId: null };
+  const bridge = useFeatureBridge(owner, admitted);
+  const body = props.body && settingsSectionBodyShows(props.body.data) ? props.body : null;
+  const page =
+    owner !== null && (admitted.length > 0 || body !== null)
+      ? JSON.stringify([props.sectionId, owner, admitted, bridge.context, body !== null])
+      : null;
+  // A report applies only to the page shown when it lands, not the one it was sent for.
+  const currentPage = useRef(page);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports land after renders, so they read the page shown then
+  useLayoutEffect(() => {
+    currentPage.current = page;
+  });
+  const [kept, setKept] = useState<OriginalReport | null>(null);
+  const [sectionHeight, setSectionHeight] = useState<number>();
+  if (page === null) return props.children ?? null;
+  const mount = settingsSectionMount({
+    app: "mobile",
+    environmentId: props.environmentId!,
+    projectId,
+    sectionId: props.sectionId,
     admitted,
-  );
-  const [page, setPage] = useState<SettingsSectionSlot | null>(null);
-  const [measured, setMeasured] = useState<number | null>(null);
-  const hasSection = props.children !== undefined && props.children !== null;
-  if (props.environmentId === null || admitted.length === 0) return props.children ?? null;
-  const sectionHeight = hasSection && !props.fill ? measured : 0;
-  const composition = props.fill
-    ? ({ mode: "flow" } as const)
-    : settingsSectionComposition(page, sectionHeight);
-  return (
-    // Strip, then section, reversed: in flow the section shows first; laid over its slot it is
-    // the later sibling, so it draws above the page and takes its own touches.
-    <View className={props.fill ? "flex-1 flex-col-reverse" : "flex-col-reverse"}>
+    body: body?.data,
+    feature: bridge.context,
+  });
+  if (body !== null)
+    return (
       <PluginRuntimeView
-        // A new scope, admitted release or grant is a new page.
-        key={JSON.stringify([props.environmentId, projectId, admitted, bridge.context])}
+        key={page}
         environmentId={environmentId}
-        mount={settingsSectionMount({
-          environmentId: props.environmentId,
-          projectId,
-          sectionId: props.sectionId,
-          admitted,
-          feature: bridge.context,
-        })}
-        handlers={bridge.handlers}
+        mount={mount}
+        handlers={{
+          ...bridge.handlers,
+          "settingsSection.act": settingsSectionActHandler(body.readNow, body.perform),
+        }}
+        sectionBody={body.data}
         label={gt`Plugins`}
         fitContent
-        onSlot={setPage}
-        sectionHeight={sectionHeight ?? 0}
       />
-      {hasSection ? (
-        <View
-          className={props.fill ? "flex-1" : undefined}
-          onLayout={(event) => setMeasured(Math.ceil(event.nativeEvent.layout.height))}
-          style={
-            composition.mode === "overlay"
-              ? { position: "absolute", top: composition.sectionTop, left: 0, right: 0 }
-              : composition.mode === "hidden"
-                ? { display: "none" }
-                : undefined
+    );
+  const composes = props.children !== undefined && props.children !== null && !props.fill;
+  const drawn = composes ? builtInDetailsLayout(page, kept) : ({ mode: "inline" } as const);
+  const section =
+    props.children === undefined || props.children === null ? null : (
+      <View
+        className={props.fill ? "flex-1" : undefined}
+        onLayout={(event) => setSectionHeight(Math.ceil(event.nativeEvent.layout.height))}
+      >
+        {props.children}
+      </View>
+    );
+  return (
+    <View className={props.fill ? "flex-1" : undefined}>
+      {drawn.mode === "inline" ? section : null}
+      <View>
+        <PluginRuntimeView
+          // A new section, scope, admitted release or grant is a new page.
+          key={page}
+          environmentId={environmentId}
+          mount={mount}
+          handlers={bridge.handlers}
+          label={gt`Plugins`}
+          fitContent
+          {...(composes && sectionHeight !== undefined ? { originalHeight: sectionHeight } : {})}
+          onOriginal={(placement) =>
+            setKept((last) => applyOriginalReport(last, currentPage.current, page, placement))
           }
-        >
-          {props.children}
-        </View>
-      ) : null}
+          onFailed={() => setKept((last) => forgetOriginalReport(last, page))}
+        />
+        {drawn.mode === "over" ? (
+          <View style={{ position: "absolute", top: drawn.top, left: 0, right: 0 }}>{section}</View>
+        ) : null}
+      </View>
     </View>
   );
 }
 
-/** The one environment there is, which binds a page without its own environment as web's target. */
-export function useSoleSettingsEnvironmentId(): string | null {
-  const { environments } = useEnvironments();
-  return environments.length === 1 ? environments[0]!.environmentId : null;
+/** Whether `environmentId` admits any settings section view, reported to the chooser. */
+function SectionViewsProbe(props: {
+  readonly environmentId: string;
+  readonly onChange: (environmentId: string, admits: boolean) => void;
+}) {
+  const admits = useSectionAdmitted(props.environmentId).length > 0;
+  const { environmentId, onChange } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the screen which environments have plugin views to choose between
+  useEffect(() => onChange(environmentId, admits), [environmentId, admits, onChange]);
+  return null;
+}
+
+/**
+ * Which one environment's plugin views a screen that edits several environments shows, as web binds
+ * a section only to one target. The row to choose appears once more than one of them has views.
+ */
+export function useSettingsSectionEnvironment(
+  candidates: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly label: string;
+    readonly projectId?: string | null;
+  }>,
+): {
+  readonly environmentId: string | null;
+  readonly projectId: string | null;
+  readonly chooser: ReactNode;
+} {
+  const gt = useGT();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [admitting, setAdmitting] = useState<ReadonlySet<string>>(new Set());
+  const [report] = useState(
+    () => (environmentId: string, admits: boolean) =>
+      setAdmitting((current) => {
+        if (current.has(environmentId) === admits) return current;
+        const next = new Set(current);
+        if (admits) next.add(environmentId);
+        else next.delete(environmentId);
+        return next;
+      }),
+  );
+  const withViews = candidates.filter(({ environmentId }) => admitting.has(environmentId));
+  const picked =
+    candidates.find(({ environmentId }) => environmentId === chosen) ??
+    withViews[0] ??
+    (candidates.length === 1 ? candidates[0] : undefined);
+  return {
+    environmentId: picked?.environmentId ?? null,
+    projectId: picked?.projectId ?? null,
+    chooser:
+      candidates.length > 1 ? (
+        <>
+          {candidates.map(({ environmentId }) => (
+            <SectionViewsProbe
+              key={environmentId}
+              environmentId={environmentId}
+              onChange={report}
+            />
+          ))}
+          {withViews.length > 1 && picked ? (
+            <SettingsSection>
+              <SettingsSelectRow
+                wrap
+                label={gt`Plugins`}
+                value={picked.label}
+                actions={withViews.map(({ environmentId, label }) => ({
+                  id: environmentId,
+                  title: label,
+                }))}
+                onSelect={setChosen}
+              />
+            </SettingsSection>
+          ) : null}
+        </>
+      ) : null,
+  };
 }

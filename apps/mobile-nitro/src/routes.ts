@@ -293,6 +293,10 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** A thread's details and the plugin views placed on them. */
+  ThreadDetails: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** A new chat's details; its project owns the plugin views until the thread exists. */
+  DraftThreadDetails: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadWorkspace: {

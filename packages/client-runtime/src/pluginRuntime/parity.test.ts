@@ -64,15 +64,24 @@ const traceDecay = {
 };
 
 /** What each mount the runtime page accepts places: its surface, or a host view by name. */
-const MOUNT_PLACEMENTS = PluginRuntimeMount.members.flatMap((member) => {
-  const { surface, view } = member.fields as {
+type MountMember = {
+  readonly members?: ReadonlyArray<MountMember>;
+  readonly fields?: {
     readonly surface: { readonly literal: string };
     readonly view?: { readonly literal?: string; readonly literals?: ReadonlyArray<string> };
   };
+};
+// A mount that is itself a union of host views places each of its members.
+const placementsOf = (member: MountMember): ReadonlyArray<string> => {
+  if (member.members) return member.members.flatMap(placementsOf);
+  const { surface, view } = member.fields!;
   if (!view) return [surface.literal];
   // One mount may place several host views, such as a file's actions and its preview.
   return (view.literals ?? [view.literal ?? ""]).map((name) => `view:${name}`);
-});
+};
+const MOUNT_PLACEMENTS = (PluginRuntimeMount.members as ReadonlyArray<MountMember>).flatMap(
+  placementsOf,
+);
 const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");
   // Both intent hooks run under one headless mount per send.
@@ -91,6 +100,7 @@ const probe = (contribution: Record<string, unknown>) => ({
   ...contribution,
 });
 const linkedItems = (kind: string) => probe({ kind, surface: "thread.linked-items" });
+const threadDetails = (kind: string) => probe({ kind, surface: "thread.details" });
 
 /**
  * One schema-valid declaration per hosted kind. Typed over the hosted kinds, so a kind the runtime
@@ -101,6 +111,9 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   "view.contribution:thread.linked-items": linkedItems("view.contribution"),
   "view.decorator:thread.linked-items": linkedItems("view.decorator"),
   "view.replacement:thread.linked-items": linkedItems("view.replacement"),
+  "view.contribution:thread.details": threadDetails("view.contribution"),
+  "view.decorator:thread.details": threadDetails("view.decorator"),
+  "view.replacement:thread.details": threadDetails("view.replacement"),
   "view.contribution:file.preview.actions": probe({
     kind: "view.contribution",
     surface: "file.preview.actions",
@@ -110,6 +123,11 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   "view.replacement:file.preview": probe({ kind: "view.replacement", surface: "file.preview" }),
   "view.contribution:settings.section": probe({
     kind: "view.contribution",
+    surface: "settings.section",
+  }),
+  "view.decorator:settings.section": probe({ kind: "view.decorator", surface: "settings.section" }),
+  "view.replacement:settings.section": probe({
+    kind: "view.replacement",
     surface: "settings.section",
   }),
   "settings.page": probe({ kind: "settings.page", title: "Probe" }),

@@ -1,11 +1,14 @@
+import { admittedRuntimeReleases } from "./admission.ts";
 import { isPluginRuntimeKind, type PluginRuntimeContribution } from "./contributions.ts";
 import type { FeatureBridgeContext } from "./featureBridge.ts";
 import {
   PLUGIN_RUNTIME_HOSTED_KINDS,
   type PluginRuntimeHostedKind,
+  type SettingsSectionAction,
+  type SettingsSectionBody,
   type SettingsSectionMount,
-  type SettingsSectionSlot,
 } from "./protocol.ts";
+import { admitSectionAction, type SectionActionResult } from "./settingsSectionRules.ts";
 
 /** Every view kind of web's settings sections, hosted on mobile or not. */
 const SECTION_KINDS = [
@@ -34,12 +37,11 @@ export function settingsSectionViews(
 }
 
 /**
- * How one app shows a web settings section. `placed`: the native section is wrapped in
- * `SettingsSectionViews` under web's id. `contributions`: the app has no native control for it, so
- * a screen that covers the same ground shows the section's contributions alone, and nothing can
- * decorate or replace a control that is not there. `pending`: not shown yet.
+ * How one app shows a web section. `placed`: natively, composing with every view kind. `page`: the
+ * page draws it with web's control from the app's data, composing the same way, and the app checks
+ * and does what it asks. `contributions`: no control, so contributions show alone. `pending`: unshown.
  */
-export type SettingsSectionAppPlacement = "placed" | "contributions" | "pending";
+export type SettingsSectionAppPlacement = "placed" | "page" | "contributions" | "pending";
 
 /**
  * Each web settings section, by id. A `webless` section sits on a web page bound to the device
@@ -52,6 +54,7 @@ export type SettingsSectionEntry =
 
 const placed = { mobile: "placed", nitro: "placed" } as const;
 const contributions = { mobile: "contributions", nitro: "contributions" } as const;
+const page = { mobile: "page", nitro: "page" } as const;
 
 export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionEntry } = {
   "access-settings": { webless: "/settings/access" },
@@ -77,19 +80,19 @@ export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionE
   "opening-threads": { webless: "/settings/chat" },
   "peekaboo-access": contributions,
   "plugin-accounts": contributions,
-  "plugin-composer-editor": contributions,
+  "plugin-composer-editor": placed,
   "plugin-intelligence": placed,
   "plugin-model-roles": placed,
   "plugin-models": placed,
   "plugin-option-*": placed,
   "plugin-options": placed,
-  "plugin-places": contributions,
+  "plugin-places": page,
   "plugin-screens": placed,
   "plugin-sources": placed,
-  "plugin-tool-approvals": contributions,
+  "plugin-tool-approvals": placed,
   plugins: placed,
   "plugins-available": placed,
-  "plugins-startup": contributions,
+  "plugins-startup": page,
   privacy: { webless: "/settings/general" },
   "project-actions": contributions,
   "project-mcp-servers-*": placed,
@@ -115,62 +118,137 @@ export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionE
   "worktree-creation": placed,
 };
 
-/**
- * Which section kinds the catalog supports on both mobile clients. Contributions need every section
- * web scopes to be shown; decorators and replacements need its native section in both apps.
- */
-export function settingsSectionSupport(sections: typeof SETTINGS_SECTIONS): {
-  readonly contribution: boolean;
-  readonly composition: boolean;
-} {
-  const apps = Object.values(sections).flatMap((entry) =>
-    "webless" in entry ? [] : [entry.mobile, entry.nitro],
+/** The two mobile clients, by the names the catalog keys them. */
+export type SettingsSectionApp = "mobile" | "nitro";
+
+/** The catalog entry for a section id, a family such as `plugin-option-*` matching by prefix. */
+function settingsSectionEntry(sectionId: string): SettingsSectionEntry | undefined {
+  if (Object.hasOwn(SETTINGS_SECTIONS, sectionId)) return SETTINGS_SECTIONS[sectionId];
+  const family = Object.keys(SETTINGS_SECTIONS).find(
+    (id) => id.endsWith("*") && sectionId.startsWith(id.slice(0, -1)),
   );
-  return {
-    contribution: apps.every((placement) => placement !== "pending"),
-    composition: apps.every((placement) => placement === "placed"),
-  };
+  return family === undefined ? undefined : SETTINGS_SECTIONS[family];
+}
+
+/** How an app shows a section; a webless or unknown section has no placement. */
+function placementOf(app: SettingsSectionApp, sectionId: string) {
+  const entry = settingsSectionEntry(sectionId);
+  return entry === undefined || "webless" in entry ? undefined : entry[app];
+}
+
+/**
+ * Whether an app lets decorators and replacements wrap a section: where it draws the section
+ * natively, or sends the page the data to draw it with web's control. A section shown as
+ * contributions alone has nothing to wrap, so the page renders its contributions and no other view.
+ */
+export function settingsSectionComposes(
+  app: SettingsSectionApp,
+  sectionId: string,
+  body?: SettingsSectionBody,
+): boolean {
+  const placement = placementOf(app, sectionId);
+  return placement === "placed" || (placement === "page" && body?._tag === sectionId);
+}
+
+/** The sections an app shows as contributions alone, each an explicit gate on composition. */
+export function settingsSectionGates(app: SettingsSectionApp): ReadonlyArray<string> {
+  return Object.entries(SETTINGS_SECTIONS)
+    .filter(([, entry]) => !("webless" in entry) && entry[app] === "contributions")
+    .map(([id]) => id);
+}
+
+/**
+ * Whether both apps show every section web scopes, which the parity table's claim on each section
+ * kind needs. Composition is then gated per section by `settingsSectionComposes`.
+ */
+export function settingsSectionSupport(sections: typeof SETTINGS_SECTIONS): boolean {
+  return Object.values(sections).every(
+    (entry) => "webless" in entry || (entry.mobile !== "pending" && entry.nitro !== "pending"),
+  );
 }
 
 /** What a client mounts for the plugin views of one settings section, as web's section binds them. */
 export function settingsSectionMount(input: {
+  readonly app: SettingsSectionApp;
   readonly environmentId: string;
   readonly projectId: string | null;
   readonly sectionId: string;
   readonly admitted: ReadonlyArray<{ readonly pluginId: string; readonly releaseId: string }>;
+  /** The section's data, for a section the app has the page draw with web's control. */
+  readonly body?: SettingsSectionBody | undefined;
   readonly feature?: FeatureBridgeContext | undefined;
 }): SettingsSectionMount {
+  // Only a section the catalog says the page draws, and only its own data.
+  const body =
+    placementOf(input.app, input.sectionId) === "page" && input.body?._tag === input.sectionId
+      ? input.body
+      : undefined;
   return {
     surface: "view",
     view: "settings.section",
     scope: { environmentId: input.environmentId, projectId: input.projectId },
     data: { sectionId: input.sectionId },
     admitted: input.admitted,
-    // The page renders no decorator or replacement the parity table does not claim.
-    contributionsOnly: !hosted("view.decorator:settings.section"),
+    contributionsOnly: !settingsSectionComposes(input.app, input.sectionId, body),
+    ...(body ? { body } : {}),
     ...(input.feature ? { feature: input.feature } : {}),
   };
 }
 
 /**
- * How a native client composes its section with the page of the section's views. The page keeps a
- * slot where the section goes, as tall as the section it was told, and reports the slot's offset,
- * or null when a replacement leaves the section out. Until the page has reserved the section's
- * measured height, the section shows above a page that holds only the views' own content.
+ * A client's `settingsSection.act` handler. The host has checked the ask against the data it sent;
+ * `readNow` reads the section's data again, access included, so an ask that data no longer offers
+ * does nothing. `perform` does it and says whether it worked.
  */
-export function settingsSectionComposition(
-  page: SettingsSectionSlot | null,
-  sectionHeight: number | null,
-):
-  | { readonly mode: "flow" }
-  | { readonly mode: "hidden" }
-  | { readonly mode: "overlay"; readonly height: number; readonly sectionTop: number } {
-  if (page === null) return { mode: "flow" };
-  if (page.top === null) return { mode: "hidden" };
-  if (sectionHeight === null || page.reserved !== sectionHeight) return { mode: "flow" };
+export function settingsSectionActHandler(
+  readNow: () => SettingsSectionBody | null,
+  perform: (action: SettingsSectionAction) => Promise<boolean>,
+) {
+  return async ({
+    action,
+  }: {
+    readonly action: SettingsSectionAction;
+  }): Promise<SectionActionResult> => {
+    if (!admitSectionAction(readNow, action)) return { ok: false, code: "forbidden" };
+    return (await perform(action)) ? { ok: true } : { ok: false, code: "failed" };
+  };
+}
+
+/** Whether a page-drawn section has anything to draw, as web's control would draw it. */
+export function settingsSectionBodyShows(body: SettingsSectionBody | null | undefined): boolean {
+  if (!body) return false;
+  switch (body._tag) {
+    case "plugins-startup":
+      return body.plugins.length > 0;
+    case "plugin-places":
+      return body.panels.length > 0 || body.inComposer;
+  }
+}
+
+/**
+ * Where a running plugin shows up in this client outside Settings, for the plugin-places section:
+ * the plugin's workspace panels and composer toolbar, only as far as this client hosts those kinds.
+ */
+export function pluginPlacesBody(input: {
+  readonly config: Parameters<typeof admittedRuntimeReleases>[0];
+  readonly environmentId: string;
+  readonly contributions: ReadonlyArray<PluginRuntimeContribution>;
+  readonly pluginId: string;
+}): Extract<SettingsSectionBody, { readonly _tag: "plugin-places" }> {
+  const admitted = admittedRuntimeReleases(input.config, input.environmentId);
+  const own = input.contributions.filter(
+    (entry) =>
+      entry.pluginId === input.pluginId &&
+      admitted.some(
+        (release) => release.pluginId === entry.pluginId && release.releaseId === entry.releaseId,
+      ),
+  );
   return {
-    mode: "overlay",
-    height: Math.max(page.height, page.top + sectionHeight),
-    sectionTop: page.top,
+    _tag: "plugin-places",
+    panels: own
+      .filter((entry) => isPluginRuntimeKind(entry, "workspace.panel"))
+      .slice(0, 64)
+      .map(({ id, title }) => ({ id, title: title.slice(0, 256) })),
+    inComposer: own.some((entry) => isPluginRuntimeKind(entry, "toolbar")),
   };
 }

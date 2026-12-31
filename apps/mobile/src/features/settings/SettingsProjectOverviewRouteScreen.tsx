@@ -52,7 +52,10 @@ import { leaveSettingsPage } from "./settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
-import { SettingsSectionViews } from "./components/SettingsSectionViews";
+import {
+  SettingsSectionViews,
+  useSettingsSectionEnvironment,
+} from "./components/SettingsSectionViews";
 
 export function SettingsProjectOverviewRouteScreen() {
   const gt = useGT();
@@ -149,6 +152,16 @@ function ProjectOverviewContent(props: {
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
 }) {
+  // With checkouts on several environments, the user chooses whose plugin views show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    props.members.map((member) => ({
+      environmentId: member.environmentId,
+      label:
+        props.environments.find((entry) => entry.environmentId === member.environmentId)?.label ??
+        member.environmentId,
+      projectId: member.id,
+    })),
+  );
   const m = useMessages();
   const gt = useGT();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
@@ -378,10 +391,11 @@ function ProjectOverviewContent(props: {
         </View>
       </View>
 
+      {sectionChoice.chooser}
       <SettingsSectionViews
         sectionId="project-overview"
-        environmentId={props.members.length === 1 ? props.members[0]!.environmentId : null}
-        projectId={props.members.length === 1 ? props.members[0]!.id : null}
+        environmentId={sectionChoice.environmentId}
+        projectId={sectionChoice.projectId}
       >
         <SettingsSection title={gt`Project`}>
           <View className="gap-3 p-4">
@@ -502,13 +516,13 @@ function ProjectOverviewContent(props: {
       {/* Sections web shows for a project that have no native control here. */}
       <SettingsSectionViews
         sectionId="project-actions"
-        environmentId={props.members.length === 1 ? props.members[0]!.environmentId : null}
-        projectId={props.members.length === 1 ? props.members[0]!.id : null}
+        environmentId={sectionChoice.environmentId}
+        projectId={sectionChoice.projectId}
       />
       <SettingsSectionViews
         sectionId="project-worktree-layout"
-        environmentId={props.members.length === 1 ? props.members[0]!.environmentId : null}
-        projectId={props.members.length === 1 ? props.members[0]!.id : null}
+        environmentId={sectionChoice.environmentId}
+        projectId={sectionChoice.projectId}
       />
       <SettingsSection title={gt({ context: "section heading for destructive actions" })`Danger`}>
         <SettingsActionRow

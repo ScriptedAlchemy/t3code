@@ -20,11 +20,12 @@ export const MOBILE_VIEW_PLACEMENTS = {
   "timeline.message": [],
   "timeline.actions": [],
   "sidebar.thread": [],
-  // Neither mobile client has a thread details panel to place views in.
-  "thread.details": [],
-  // Contributions with each section under web's section id, alone where an app has no native
-  // control for it, so no decorator or replacement has a section to wrap. See settingsSection.ts.
-  "settings.section": ["view.contribution"],
+  // A details screen draws the thread's details natively, over the placeholder the page keeps
+  // where the views put the built-in view; a replacement that leaves it out hides the rows.
+  "thread.details": ["view.contribution", "view.decorator", "view.replacement"],
+  // Each settings section's views with it under web's section id: composed over native sections,
+  // contributions alone where an app has no native control, gated per section in settingsSection.ts.
+  "settings.section": ["view.contribution", "view.decorator", "view.replacement"],
 } as const satisfies { readonly [Surface in UiViewName]: ReadonlyArray<ViewKind> };
 
 export const MOBILE_VIEW_HOSTED_KINDS: ReadonlyArray<PluginSurfaceKind> = Object.entries(

@@ -216,6 +216,44 @@ describe("plugin changes", () => {
     }
   });
 
+  it("chooses or clears only the plugin's own composer parts, and chooses none while it is off", async () => {
+    const parts = {
+      ...plugin,
+      composerEditors: [{ id: `${plugin.pluginId}/editor`, selected: false }],
+      composerFooters: [{ id: `${plugin.pluginId}/footer`, selected: true }],
+    } as PluginCatalogEntry;
+    const on = client();
+    expect(
+      await on.controller.setComposerPart(parts, "editor", `${plugin.pluginId}/editor`, true),
+    ).toBe(true);
+    expect(
+      await on.controller.setComposerPart(parts, "footer", `${plugin.pluginId}/footer`, false),
+    ).toBe(true);
+    // Another plugin's part, or a part named as the wrong kind, is never sent.
+    expect(await on.controller.setComposerPart(parts, "editor", "other/editor", true)).toBe(false);
+    expect(
+      await on.controller.setComposerPart(parts, "footer", `${plugin.pluginId}/editor`, true),
+    ).toBe(false);
+    expect(on.sent).toEqual([
+      { action: "setComposerEditor", id: `${plugin.pluginId}/editor` },
+      { action: "setComposerFooter", id: null },
+    ]);
+    const off = client();
+    const disabled = { ...parts, installed: { ...parts.installed!, enabled: false } };
+    expect(
+      await off.controller.setComposerPart(disabled, "editor", `${plugin.pluginId}/editor`, true),
+    ).toBe(false);
+    expect(
+      await off.controller.setComposerPart(disabled, "footer", `${plugin.pluginId}/footer`, false),
+    ).toBe(true);
+    const busy = client();
+    busy.hold("other");
+    expect(
+      await busy.controller.setComposerPart(parts, "editor", `${plugin.pluginId}/editor`, true),
+    ).toBe(false);
+    expect([...off.sent, ...busy.sent]).toEqual([{ action: "setComposerFooter", id: null }]);
+  });
+
   it("explains replaced files before fetching them again", async () => {
     const { controller, asked } = client([true]);
     await controller.perform("replaceFiles", catalog, { ...plugin, update: "digest-changed" });

@@ -57,7 +57,10 @@ import { pushSettingsPage } from "./settings-navigation";
 import { useAddedServerSignIn } from "./SettingsToolsRouteScreen";
 import { runToolWrite, toolCommands, useTools } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
-import { SettingsSectionViews } from "./components/SettingsSectionViews";
+import {
+  SettingsSectionViews,
+  useSettingsSectionEnvironment,
+} from "./components/SettingsSectionViews";
 
 /** One MCP server: how each environment runs it, and what can be done with it there. */
 export function SettingsToolsServerRouteScreen({
@@ -136,6 +139,10 @@ function ServerSections(props: {
   readonly onOpenServer: (key: string) => void;
   readonly onRemoved: () => void;
 }) {
+  // With several environments, the user chooses whose plugin views the agents' section shows.
+  const sectionChoice = useSettingsSectionEnvironment(
+    props.environments.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
   const gt = useGT();
   const m = useMessages();
   const openDetail = useOpenWorkspaceDetail();
@@ -379,12 +386,11 @@ function ServerSections(props: {
           ))}
         </SettingsSection>
       ) : null}
+      {sectionChoice.chooser}
       {agents.length > 0 ? (
         <SettingsSectionViews
           sectionId="agent-mcp-servers"
-          environmentId={
-            props.environments.length === 1 ? props.environments[0]!.environmentId : null
-          }
+          environmentId={sectionChoice.environmentId}
         >
           <SettingsSection
             separated

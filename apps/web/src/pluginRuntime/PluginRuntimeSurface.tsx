@@ -9,7 +9,7 @@ import {
   type CommandMount,
   type ComposerContextMount,
   type ComposerIntentMount,
-  type LinkedItemsViewData,
+  type HostViewData,
   PluginSettingState,
   type PluginRuntimeMount,
   type PullRequestCodeViewMount,
@@ -34,6 +34,7 @@ import {
   type PullRequestCodeViewProps,
   type PullRequestRead,
   type PullRequestRevisionFile,
+  type UiViewIdentity,
   UiViewSurface,
   useUiViewArrangement,
 } from "@t3tools/plugin-api/ui";
@@ -63,6 +64,7 @@ import { admittedComposerParts, ComposerSurfaceRuntime } from "./ComposerSurface
 import { startRuntimeSearch } from "./runtimeSearch";
 import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
 import { WorkspacePanelRuntime } from "./WorkspacePanelRuntime";
+import { OriginalReporter } from "./OriginalReporter";
 
 type Bridge = Pick<
   PluginRuntimeClient,
@@ -74,8 +76,9 @@ type Bridge = Pick<
   | "onQuery"
   | "onBrowser"
   | "onComposerUpdate"
-  | "onSection"
   | "onActivity"
+  | "onOriginalHeight"
+  | "onSectionBody"
 >;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
@@ -212,23 +215,12 @@ export function PluginRuntimeSurface(props: {
             </Mounted>
           </Boundary>
         );
-      if (mount.view !== "thread.linked-items") {
-        const { selection } = mount;
-        // The page renders exactly the contribution the user chose, from the release it was
-        // listed from. A reloaded or replaced release reports itself unavailable instead.
-        const view = snapshot.views.find(
-          (entry) =>
-            entry.id === selection.contributionId &&
-            entry.pluginId === selection.pluginId &&
-            entry.releaseId === selection.releaseId &&
-            entry.kind === "view.contribution" &&
-            entry.surface === mount.view,
-        );
-        if (!view) return <Unavailable bridge={props.bridge} />;
+      // Host views the native client draws itself, with the plugin views around them here.
+      if (mount.view === "thread.linked-items" || mount.view === "thread.details")
         return (
           <Boundary bridge={props.bridge}>
             <Mounted bridge={props.bridge}>
-              <FilePreviewActions
+              <ViewRuntime
                 bridge={props.bridge}
                 mount={mount}
                 registry={props.registry}
@@ -237,11 +229,22 @@ export function PluginRuntimeSurface(props: {
             </Mounted>
           </Boundary>
         );
-      }
+      const { selection } = mount;
+      // The page renders exactly the contribution the user chose, from the release it was
+      // listed from. A reloaded or replaced release reports itself unavailable instead.
+      const view = snapshot.views.find(
+        (entry) =>
+          entry.id === selection.contributionId &&
+          entry.pluginId === selection.pluginId &&
+          entry.releaseId === selection.releaseId &&
+          entry.kind === "view.contribution" &&
+          entry.surface === mount.view,
+      );
+      if (!view) return <Unavailable bridge={props.bridge} />;
       return (
         <Boundary bridge={props.bridge}>
           <Mounted bridge={props.bridge}>
-            <ViewRuntime
+            <FilePreviewActions
               bridge={props.bridge}
               mount={mount}
               registry={props.registry}
@@ -657,8 +660,8 @@ function ViewRuntime(props: {
   readonly locale: string;
 }) {
   const { bridge, mount } = props;
-  const [data, setData] = useState<LinkedItemsViewData>(mount.data);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sends new rows as the thread's links change
+  const [data, setData] = useState<HostViewData>(mount.data);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sends new data as the thread's links or details change
   useEffect(() => bridge.onUpdate(setData), [bridge]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native host sizes the page to its content
   useEffect(() => {
@@ -674,18 +677,31 @@ function ViewRuntime(props: {
   const [client] = useState(() =>
     mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
   );
+  const surface = {
+    registry: props.registry,
+    scope: mount.scope,
+    locale: props.locale,
+    allowView: (view: UiViewIdentity) => admitted.has(`${view.pluginId}@${view.releaseId}`),
+  };
   return (
     <FeatureClientProvider client={client}>
-      <UiViewSurface
-        registry={props.registry}
-        surface={mount.view}
-        scope={mount.scope}
-        data={data}
-        locale={props.locale}
-        allowView={(view) => admitted.has(`${view.pluginId}@${view.releaseId}`)}
-      >
-        <ArrangementReporter bridge={bridge} />
-      </UiViewSurface>
+      {mount.view === "thread.linked-items" ? (
+        <UiViewSurface
+          {...surface}
+          surface="thread.linked-items"
+          data={"items" in data ? data : mount.data}
+        >
+          <ArrangementReporter bridge={bridge} />
+        </UiViewSurface>
+      ) : (
+        <UiViewSurface
+          {...surface}
+          surface="thread.details"
+          data={"items" in data ? mount.data : data}
+        >
+          <OriginalReporter bridge={bridge} />
+        </UiViewSurface>
+      )}
     </FeatureClientProvider>
   );
 }

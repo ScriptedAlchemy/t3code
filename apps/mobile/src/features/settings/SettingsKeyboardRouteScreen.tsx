@@ -18,8 +18,9 @@ import { SettingsSection } from "./components/SettingsSection";
 import { KEYBINDING_GROUP_IDS } from "@t3tools/client-runtime/keybinding-groups";
 import {
   SettingsSectionViews,
-  useSoleSettingsEnvironmentId,
+  useSettingsSectionEnvironment,
 } from "./components/SettingsSectionViews";
+import { useEnvironments } from "../../state/environments";
 
 const SEND_MODIFIER = Platform.OS === "android" ? "Ctrl" : "Command";
 
@@ -41,7 +42,9 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
 ];
 
 export function SettingsKeyboardRouteScreen() {
-  const soleEnvironment = useSoleSettingsEnvironmentId();
+  const sectionChoice = useSettingsSectionEnvironment(
+    useEnvironments().environments.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
@@ -79,11 +82,12 @@ export function SettingsKeyboardRouteScreen() {
         <Text className="px-2 text-sm text-foreground-muted">
           <T>Applies to the composer when a hardware keyboard is connected.</T>
         </Text>
+        {sectionChoice.chooser}
         {KEYBINDING_GROUP_IDS.map((group) => (
           <SettingsSectionViews
             key={group}
             sectionId={`keybindings-${group}`}
-            environmentId={soleEnvironment}
+            environmentId={sectionChoice.environmentId}
           />
         ))}
       </ScrollView>

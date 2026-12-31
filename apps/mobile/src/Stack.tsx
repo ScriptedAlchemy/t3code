@@ -78,6 +78,7 @@ import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
+import { DraftThreadDetailsSheet, ThreadDetailsSheet } from "./features/threads/ThreadDetailsSheet";
 import { ExternalHistoryRouteScreen } from "./features/external-history/ExternalHistoryRouteScreen";
 import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
@@ -1030,6 +1031,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadPullRequests: createNativeStackScreen({
       screen: ThreadPullRequestsSheet,
       linking: `${THREAD_LINKING_PREFIX}/pull-requests`,
+      options: sheetRoute({ detent: 0.55 }),
+    }),
+    ThreadDetails: createNativeStackScreen({
+      screen: ThreadDetailsSheet,
+      linking: `${THREAD_LINKING_PREFIX}/details`,
+      options: sheetRoute({ detent: 0.55 }),
+    }),
+    // A draft has no server thread to link to.
+    DraftThreadDetails: createNativeStackScreen({
+      screen: DraftThreadDetailsSheet,
       options: sheetRoute({ detent: 0.55 }),
     }),
     GitCommit: createNativeStackScreen({

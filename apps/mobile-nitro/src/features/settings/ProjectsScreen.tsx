@@ -46,7 +46,7 @@ import {
   ToggleRow,
 } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
-import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
@@ -294,6 +294,14 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const [error, setError] = useState<string | null>(null);
   const labelOf = (project: EnvironmentProject) =>
     presentations.get(project.environmentId)?.entry.target.label ?? null;
+  // With checkouts on several environments, the user chooses whose plugin views show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    members.map((member) => ({
+      environmentId: member.environmentId,
+      label: labelOf(member) ?? member.environmentId,
+      projectId: member.id,
+    })),
+  );
   const connected = (project: EnvironmentProject) => isConnected(presentations, project);
   const canOrganize = members.every(
     (member) =>
@@ -359,10 +367,11 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
 
   return (
     <SettingsPage lazy>
+      {sectionChoice.chooser}
       <SettingsSectionViews
         sectionId="project-overview"
-        environmentId={members.length === 1 ? members[0]!.environmentId : null}
-        projectId={members.length === 1 ? members[0]!.id : null}
+        environmentId={sectionChoice.environmentId}
+        projectId={sectionChoice.projectId}
       >
         <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
           <FieldRow
@@ -442,13 +451,13 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       ))}
       <SettingsSectionViews
         sectionId="project-actions"
-        environmentId={members.length === 1 ? members[0]!.environmentId : null}
-        projectId={members.length === 1 ? members[0]!.id : null}
+        environmentId={sectionChoice.environmentId}
+        projectId={sectionChoice.projectId}
       />
       <SettingsSectionViews
         sectionId="project-worktree-layout"
-        environmentId={members.length === 1 ? members[0]!.environmentId : null}
-        projectId={members.length === 1 ? members[0]!.id : null}
+        environmentId={sectionChoice.environmentId}
+        projectId={sectionChoice.projectId}
       />
       <GroupedSection>
         <ConfirmRow

@@ -88,6 +88,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
+import { useHasThreadDetailsPlugins } from "../thread/ThreadDetailsScreen.tsx";
 import {
   type CommandPaletteItem,
   type CommandPaletteResult,
@@ -388,6 +389,7 @@ function OpenCommandPaletteContent() {
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const hasThreadDetails = useHasThreadDetailsPlugins(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
     () =>
@@ -582,6 +584,15 @@ function OpenCommandPaletteContent() {
           run: () => runCommand(command),
         })),
       );
+      if (hasThreadDetails) {
+        actions.push({
+          key: "threadDetails",
+          kind: "action",
+          title: m(msg("Thread details")),
+          searchTerms: ["details", "info", "project", "directory", "plugin"],
+          run: () => openTabDetail("Chats", "ThreadDetails", activeThreadRef),
+        });
+      }
       if (shareWithGuestAllowed) {
         actions.push({
           key: "shareWithGuest",
@@ -672,6 +683,7 @@ function OpenCommandPaletteContent() {
     boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
+    hasThreadDetails,
     canTriage,
     labelByEnvironmentId,
     m,
