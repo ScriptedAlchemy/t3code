@@ -34,7 +34,8 @@ import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from 
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
 import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./licenses.ts";
-import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
+import { useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
+import { TelemetryExport } from "./TelemetryExport.tsx";
 
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -535,14 +536,11 @@ function CrashRow(props: { readonly record: StartupCrashRecord }) {
 
 /** Diagnostics: connection traces toggle, 7-day startup crash log, and frame hitch recording. */
 export function DiagnosticsScreen() {
-  const sectionChoice = useSettingsSectionEnvironment(
-    [...useAtomValue(environmentPresentations.presentationsAtom)].map(
-      ([environmentId, { entry }]) => ({
-        environmentId,
-        label: entry.target.label,
-      }),
-    ),
+  const candidates = [...useAtomValue(environmentPresentations.presentationsAtom)].map(
+    ([environmentId, { entry }]) => ({ environmentId, label: entry.target.label }),
   );
+  // Telemetry export is drawn natively, so every environment is one to choose.
+  const sectionChoice = useSettingsSectionEnvironment(candidates, { drawsNatively: true });
   const theme = useTheme();
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
@@ -722,10 +720,13 @@ export function DiagnosticsScreen() {
         <TextBlock lines={report.split("\n").slice(0, 40)} />
       </GroupedSection>
       {sectionChoice.chooser}
-      <SettingsSectionViews
+      <TelemetryExport
         key="telemetry-export"
-        sectionId="telemetry-export"
         environmentId={sectionChoice.environmentId}
+        label={
+          candidates.find(({ environmentId }) => environmentId === sectionChoice.environmentId)
+            ?.label ?? ""
+        }
       />
     </SettingsPage>
   );

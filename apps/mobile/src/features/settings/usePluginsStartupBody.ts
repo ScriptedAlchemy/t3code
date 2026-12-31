@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
-import { pluginsStartupBody, pluginWebsite } from "@t3tools/client-runtime/pluginCatalog/startup";
+import {
+  pluginStartupQuestion,
+  pluginsStartupBody,
+  pluginWebsite,
+} from "@t3tools/client-runtime/pluginCatalog/startup";
 import type { SettingsSectionAction } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -65,11 +69,36 @@ export function usePluginsStartupBody(
         await Linking.openURL(website);
         return true;
       }
+      default:
+        return false;
     }
+  };
+  const confirm = (action: SettingsSectionAction) => {
+    const entry = latestCatalog.current?.plugins.find((plugin) =>
+      "pluginId" in action ? plugin.pluginId === action.pluginId : false,
+    );
+    const question = pluginStartupQuestion(
+      action,
+      entry?.title ?? ("pluginId" in action ? action.pluginId : ""),
+      pluginWebsite(entry?.homepage),
+    );
+    if (question === null) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) =>
+      Alert.alert(
+        m(question.title),
+        question.url ?? (question.message === null ? "" : m(question.message)),
+        [
+          { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve(false) },
+          { text: m(question.confirm), onPress: () => resolve(true) },
+        ],
+        { cancelable: true, onDismiss: () => resolve(false) },
+      ),
+    );
   };
   return {
     data: pluginsStartupBody({ featurePlugins, catalog, canRetry, pluginId }),
     readNow,
     perform,
+    confirm,
   };
 }

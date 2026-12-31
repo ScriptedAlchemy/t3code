@@ -57,6 +57,7 @@ rs.mock("../../state/preferences", () => ({
 }));
 rs.mock("./ModelEvaluationSettings", () => ({ ModelEvaluationSettings: () => null }));
 rs.mock("./PluginCatalogSettings", () => ({ PluginCatalogSettings: () => null }));
+rs.mock("./StorageCleanup", () => ({ StorageCleanup: () => null }));
 rs.mock("./PluginGenerationSettings", () => ({ PluginGenerationSettings: () => null }));
 rs.mock("./SkillsLibrarySettings", () => ({ SkillsLibrarySettings: () => null }));
 rs.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));

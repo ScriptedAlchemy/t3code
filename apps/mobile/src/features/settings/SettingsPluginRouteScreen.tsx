@@ -1,5 +1,9 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
+import {
+  findCatalogPlugin,
+  PEEKABOO_PLUGIN_ID,
+  pluginFacts,
+} from "@t3tools/client-runtime/pluginCatalog";
 import {
   accountRequestDisclosure,
   type PluginAction,
@@ -27,6 +31,8 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
 import { EnvironmentEvaluationSettings } from "./ModelEvaluationSettings";
+import { PeekabooAccess } from "./PeekabooAccess";
+import { PluginAccounts } from "./PluginAccounts";
 import { PluginComposerParts } from "./PluginComposerParts";
 import { PluginModelUse } from "./PluginGenerationSettings";
 import { PluginModelRoles } from "./PluginModelRoles";
@@ -258,8 +264,20 @@ export function SettingsPluginRouteScreen({
                 ) : null}
                 <PluginOptions environmentId={environmentId} plugin={plugin} />
                 {/* Sections web shows on a plugin's page that have no native control here. */}
-                <SettingsSectionViews sectionId="peekaboo-access" environmentId={environmentId} />
-                <SettingsSectionViews sectionId="plugin-accounts" environmentId={environmentId} />
+                {plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+                  <PeekabooAccess
+                    environmentId={environmentId}
+                    label={label}
+                    plugin={plugin.installed.enabled ? "enabled" : "disabled"}
+                  />
+                ) : null}
+                {plugin.kind === "provider" ? (
+                  <PluginAccounts
+                    environmentId={environmentId}
+                    plugin={plugin}
+                    restartRequired={catalog.restartRequired}
+                  />
+                ) : null}
                 <PluginComposerParts
                   environmentId={environmentId}
                   plugin={plugin}

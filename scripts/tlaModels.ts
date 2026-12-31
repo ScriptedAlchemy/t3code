@@ -2413,7 +2413,7 @@ export const guards: ReadonlyArray<Guard> = [
       ],
     ],
     property: "retriesOnlyWithAccessAndAfterAFailure",
-    steps: ["clientSends", "accessRevoked", "pageAsksRetry", "clientHandles"],
+    steps: ["clientSends", "accessRevoked", "pageAsksRetry", "clientHandles", "userAgrees"],
   },
   {
     model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
@@ -2425,7 +2425,88 @@ export const guards: ReadonlyArray<Guard> = [
       ],
     ],
     property: "retriesOnlyWithAccessAndAfterAFailure",
-    steps: ["accessRevoked", "clientSends", "pageAsksRetry", "clientHandles"],
+    steps: ["accessRevoked", "clientSends", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "  if (gate.asking || gate.declined.has(promptKey(action))) return false;",
+        "  if (gate.declined.has(promptKey(action))) return false;",
+      ],
+    ],
+    property: "asksOneQuestionAtATime",
+    steps: ["clientSends", "pageAsksRetry", "clientHandles", "pageAsksRetry", "clientHandles"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "  if (gate.asking || gate.declined.has(promptKey(action))) return false;",
+        "  if (gate.asking) return false;",
+      ],
+    ],
+    property: "neverAsksAgainAfterDecline",
+    steps: [
+      "clientSends",
+      "pageAsksRetry",
+      "clientHandles",
+      "pageAsksRetry",
+      "userDeclines",
+      "clientHandles",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginCatalog/pluginAccounts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "(body.active && !body.needsSetup && body.connectable.some(named))",
+        "body.connectable.some(named)",
+      ],
+    ],
+    property: "opensOnlyAccountsItMayConnect",
+    steps: ["clientSends", "pageAsksToConnect", "clientHandles"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginCatalog/pluginAccounts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginCatalog/accountsRules.ts",
+        "  const connectable = canChange\n",
+        "  const connectable = true\n",
+      ],
+    ],
+    property: "opensOnlyAccountsItMayConnect",
+    steps: [
+      "accessRevoked",
+      "optionsFinished",
+      "clientSends",
+      "pageAsksToConnect",
+      "clientHandles",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginCatalog/peekabooAccess.tla.ts",
+    edits: [
+      ["packages/client-runtime/src/pluginCatalog/peekabooAccessRules.ts", "    canGrant &&\n", ""],
+    ],
+    property: "widensOnlyWithGrantAndPlugin",
+    steps: ["grantRevoked", "screenReads", "userEnables"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginCatalog/peekabooAccess.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginCatalog/peekabooAccessRules.ts",
+        '    plugin !== "disabled"\n',
+        "    true\n",
+      ],
+    ],
+    property: "widensOnlyWithGrantAndPlugin",
+    steps: ["pluginDisabled", "screenReads", "userEnables"],
   },
   {
     model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
@@ -2518,6 +2599,30 @@ export const guards: ReadonlyArray<Guard> = [
     ],
     property: "opensOnceForAnOpenComposer",
     steps: ["pageDrawsComposer", "asksForSheet", "frame"],
+  },
+  {
+    model: "packages/client-runtime/src/storageCleanup.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/storageCleanupRules.ts",
+        "  state.canRun && state.hasRules && !state.running;",
+        "  state.hasRules && !state.running;",
+      ],
+    ],
+    property: "runsOnlyWhenAllowedAndAlone",
+    steps: ["accessRevoked", "userPresses", "userConfirms"],
+  },
+  {
+    model: "packages/client-runtime/src/storageCleanup.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/storageCleanupRules.ts",
+        "  state.canRun && state.hasRules && !state.running;",
+        "  state.canRun && state.hasRules;",
+      ],
+    ],
+    property: "runsOnlyWhenAllowedAndAlone",
+    steps: ["userPresses", "userConfirms", "userPresses", "userConfirms"],
   },
 ];
 

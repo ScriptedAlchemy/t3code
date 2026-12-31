@@ -127,6 +127,16 @@ function sectionViewTags(text: string): ReadonlyArray<string> {
 const SAMPLE_BODIES: Readonly<Record<string, SettingsSectionBody>> = {
   "plugins-startup": { _tag: "plugins-startup", plugins: [], canRetry: false },
   "plugin-places": { _tag: "plugin-places", panels: [], inComposer: false },
+  "plugin-accounts": {
+    _tag: "plugin-accounts",
+    addsProvider: false,
+    active: false,
+    canChange: false,
+    needsSetup: false,
+    restartRequired: false,
+    accounts: [],
+    connectable: [],
+  },
 };
 
 /** The web source files a route reaches through relative imports. */
@@ -221,7 +231,7 @@ describe("settings section placement", () => {
         });
       }
       // Another section's data never rides along, nor data for a section the app draws itself.
-      for (const sectionId of ["plugin-options", "telemetry-export"]) {
+      for (const sectionId of ["plugin-options", "snooze"]) {
         const mount = settingsSectionMount({
           app,
           environmentId: "env",
@@ -235,7 +245,7 @@ describe("settings section placement", () => {
       expect(settingsSectionGates(app).every((id) => !settingsSectionComposes(app, id))).toBe(true);
       // Real native sections compose, whatever the gates elsewhere.
       expect(settingsSectionComposes(app, "plugin-options")).toBe(true);
-      expect(settingsSectionComposes(app, "telemetry-export")).toBe(false);
+      expect(settingsSectionComposes(app, "snooze")).toBe(false);
       expect(settingsSectionComposes(app, "unknown-section")).toBe(false);
     },
   );

@@ -8,7 +8,14 @@ import {
   type SettingsSectionBody,
   type SettingsSectionMount,
 } from "./protocol.ts";
-import { admitSectionAction, type SectionActionResult } from "./settingsSectionRules.ts";
+import {
+  admitSectionAction,
+  closeSectionPrompt,
+  openSectionPrompt,
+  sectionActionAsks,
+  type SectionActionResult,
+  type SectionPromptGate,
+} from "./settingsSectionRules.ts";
 
 /** Every view kind of web's settings sections, hosted on mobile or not. */
 const SECTION_KINDS = [
@@ -78,8 +85,8 @@ export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionE
   "mcp-servers": placed,
   "model-evaluations": placed,
   "opening-threads": { webless: "/settings/chat" },
-  "peekaboo-access": contributions,
-  "plugin-accounts": contributions,
+  "peekaboo-access": placed,
+  "plugin-accounts": page,
   "plugin-composer-editor": placed,
   "plugin-intelligence": placed,
   "plugin-model-roles": placed,
@@ -108,12 +115,12 @@ export const SETTINGS_SECTIONS: { readonly [sectionId: string]: SettingsSectionE
   "snap-shot": { webless: "/settings/snap-shot" },
   snooze: contributions,
   "source-control": placed,
-  "storage-artifacts": contributions,
-  "storage-cleanup": contributions,
-  "storage-cleanup-last-run": contributions,
+  "storage-artifacts": placed,
+  "storage-cleanup": placed,
+  "storage-cleanup-last-run": placed,
   "storage-database": placed,
-  "storage-worktrees": contributions,
-  "telemetry-export": contributions,
+  "storage-worktrees": placed,
+  "telemetry-export": placed,
   "worktree-branches": placed,
   "worktree-creation": placed,
 };
@@ -198,11 +205,14 @@ export function settingsSectionMount(input: {
 /**
  * A client's `settingsSection.act` handler. The host has checked the ask against the data it sent;
  * `readNow` reads the section's data again, access included, so an ask that data no longer offers
- * does nothing. `perform` does it and says whether it worked.
+ * does nothing. A sensitive ask first waits for the user in the client's own dialog, one at a time,
+ * and is checked again after the answer, which can come long after.
  */
 export function settingsSectionActHandler(
   readNow: () => SettingsSectionBody | null,
   perform: (action: SettingsSectionAction) => Promise<boolean>,
+  confirm: (action: SettingsSectionAction) => Promise<boolean>,
+  gate: SectionPromptGate,
 ) {
   return async ({
     action,
@@ -210,6 +220,17 @@ export function settingsSectionActHandler(
     readonly action: SettingsSectionAction;
   }): Promise<SectionActionResult> => {
     if (!admitSectionAction(readNow, action)) return { ok: false, code: "forbidden" };
+    if (sectionActionAsks(action)) {
+      if (!openSectionPrompt(gate, action)) return { ok: false, code: "busy" };
+      let accepted = false;
+      try {
+        accepted = await confirm(action);
+      } finally {
+        closeSectionPrompt(gate, action, accepted);
+      }
+      if (!accepted) return { ok: false, code: "declined" };
+      if (!admitSectionAction(readNow, action)) return { ok: false, code: "forbidden" };
+    }
     return (await perform(action)) ? { ok: true } : { ok: false, code: "failed" };
   };
 }
@@ -222,6 +243,8 @@ export function settingsSectionBodyShows(body: SettingsSectionBody | null | unde
       return body.plugins.length > 0;
     case "plugin-places":
       return body.panels.length > 0 || body.inComposer;
+    case "plugin-accounts":
+      return true;
   }
 }
 

@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
-import { pluginsStartupBody, pluginWebsite } from "@t3tools/client-runtime/pluginCatalog/startup";
+import {
+  pluginStartupQuestion,
+  pluginsStartupBody,
+  pluginWebsite,
+} from "@t3tools/client-runtime/pluginCatalog/startup";
 import type { SettingsSectionAction } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -12,7 +16,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { alert } from "../../ui/uikit.ts";
+import { alert, confirmAlert } from "../../ui/uikit.ts";
 import type { SettingsSectionPageBody } from "./SettingsSectionViews.tsx";
 
 /**
@@ -66,11 +70,30 @@ export function usePluginsStartupBody(
         openUrl(website);
         return true;
       }
+      default:
+        return false;
     }
+  };
+  const confirm = async (action: SettingsSectionAction) => {
+    const entry = latestCatalog.current?.plugins.find((plugin) =>
+      "pluginId" in action ? plugin.pluginId === action.pluginId : false,
+    );
+    const question = pluginStartupQuestion(
+      action,
+      entry?.title ?? ("pluginId" in action ? action.pluginId : ""),
+      pluginWebsite(entry?.homepage),
+    );
+    if (question === null) return false;
+    return confirmAlert({
+      title: m(question.title),
+      message: question.url ?? (question.message === null ? "" : m(question.message)),
+      confirmTitle: m(question.confirm),
+    });
   };
   return {
     data: pluginsStartupBody({ featurePlugins, catalog, canRetry, pluginId }),
     readNow,
     perform,
+    confirm,
   };
 }

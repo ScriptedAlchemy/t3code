@@ -67,6 +67,7 @@ import {
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+import { StorageCleanup } from "./StorageCleanup.tsx";
 import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -469,6 +470,8 @@ export function ServerSettingsScreen() {
       label: target.environment.label,
       projectId: target.projectId,
     })),
+    // Storage cleanup is drawn natively there, so every selected environment is one to choose.
+    { drawsNatively: page === "maintenance" },
   );
   const sectionScope = {
     environmentId: sectionChoice.environmentId,
@@ -1080,21 +1083,14 @@ function MaintenanceSections(props: {
               )}
             />
           </SettingsSectionViews>
-          <SettingsSectionViews
-            sectionId="storage-artifacts"
+          <StorageCleanup
+            key="storage-cleanup"
             environmentId={props.sectionScope.environmentId}
-          />
-          <SettingsSectionViews
-            sectionId="storage-cleanup"
-            environmentId={props.sectionScope.environmentId}
-          />
-          <SettingsSectionViews
-            sectionId="storage-cleanup-last-run"
-            environmentId={props.sectionScope.environmentId}
-          />
-          <SettingsSectionViews
-            sectionId="storage-worktrees"
-            environmentId={props.sectionScope.environmentId}
+            label={
+              props.targets.find(
+                (target) => target.environmentId === props.sectionScope.environmentId,
+              )?.label ?? ""
+            }
           />
         </>
       )}

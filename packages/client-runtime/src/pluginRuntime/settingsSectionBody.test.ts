@@ -2,6 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 
+import { pluginAccountsBody } from "../pluginCatalog/accounts.ts";
 import { createPluginRuntimeClient } from "./client.ts";
 import type { PluginRuntimeContribution } from "./contributions.ts";
 import { createPluginRuntimeHost } from "./host.ts";
@@ -17,13 +18,14 @@ import {
   settingsSectionBodyShows,
   settingsSectionMount,
 } from "./settingsSection.ts";
-import { sectionOffers } from "./settingsSectionRules.ts";
+import { newSectionPromptGate, sectionOffers } from "./settingsSectionRules.ts";
 
 const dispatchSectionAction = (
   readNow: () => SettingsSectionBody | null,
   action: SettingsSectionAction,
   perform: (action: SettingsSectionAction) => Promise<boolean>,
-) => settingsSectionActHandler(readNow, perform)({ action });
+) =>
+  settingsSectionActHandler(readNow, perform, async () => true, newSectionPromptGate())({ action });
 
 type StartupBody = Extract<SettingsSectionBody, { _tag: "plugins-startup" }>;
 type StartupPlugin = StartupBody["plugins"][number];
@@ -234,5 +236,119 @@ describe("page-drawn settings sections", () => {
     ).toBe(false);
     // Nothing in the section acts.
     expect(sectionOffers(body, website("a"))).toBe(false);
+  });
+
+  it("offers an account to connect only with access, a running plugin and its setup done", () => {
+    const config = {
+      providers: [
+        { instanceId: "work", driver: "codex", displayName: "Work" },
+        { instanceId: "home", driver: "codex", displayName: "Home" },
+        { instanceId: "other", driver: "claudeAgent", displayName: "Other" },
+      ],
+      providerPlugins: [
+        {
+          pluginId: "p",
+          available: true,
+          driverKinds: [],
+          preparationPresets: [{ driverKinds: ["codex"], choices: [{ id: "v", label: "V" }] }],
+        },
+      ],
+      settings: { providerInstances: {} },
+      managedPolicy: { lockedSettings: ["providerInstances.home"] },
+    } as unknown as Parameters<typeof pluginAccountsBody>[0]["config"];
+    const entry = {
+      pluginId: "p",
+      kind: "provider",
+      installed: { releaseId: "1", digest: "d", enabled: true },
+      usedBy: [{ instanceId: "used", name: "Used" }],
+      hasSettings: true,
+    } as unknown as Parameters<typeof pluginAccountsBody>[0]["plugin"];
+    const options = (rows: number) =>
+      ({
+        fields: [{ type: "list", key: "vaults" }],
+        lists: { vaults: Array.from({ length: rows }, () => ({})) },
+      }) as unknown as Parameters<typeof pluginAccountsBody>[0]["settings"];
+    const body = (canChange: boolean, rows: number) =>
+      pluginAccountsBody({
+        plugin: entry,
+        config,
+        canChange,
+        settings: options(rows),
+        restartRequired: false,
+      });
+    // A locked account and one whose driver the plugin does not prepare are never offered.
+    expect(body(true, 1)).toMatchObject({
+      accounts: [{ instanceId: "used", name: "Used" }],
+      connectable: [{ instanceId: "work", name: "Work" }],
+      needsSetup: false,
+      active: true,
+      addsProvider: false,
+    });
+    const open = (instanceId: string): SettingsSectionAction => ({
+      _tag: "openAccount",
+      instanceId,
+    });
+    expect(sectionOffers(body(true, 1), open("work"))).toBe(true);
+    expect(sectionOffers(body(true, 1), open("used"))).toBe(true);
+    expect(sectionOffers(body(true, 1), open("home"))).toBe(false);
+    expect(sectionOffers(body(true, 0), open("work"))).toBe(false);
+    expect(sectionOffers(body(false, 1), open("work"))).toBe(false);
+    // An account that uses the plugin still opens without access to change it.
+    expect(sectionOffers(body(false, 1), open("used"))).toBe(true);
+    expect(sectionOffers(body(true, 1), { _tag: "openProviders" })).toBe(false);
+    // Another section's data offers no account.
+    expect(sectionOffers(startup(true, [plugin("p")]), open("work"))).toBe(false);
+  });
+
+  it("asks its user once at a time, never again after a no, and checks again after a yes", async () => {
+    let now: SettingsSectionBody | null = startup(true, [plugin("a")]);
+    const performed: SettingsSectionAction[] = [];
+    const answers: Array<(yes: boolean) => void> = [];
+    const gate = newSectionPromptGate();
+    const handle = settingsSectionActHandler(
+      () => now,
+      async (action) => {
+        performed.push(action);
+        return true;
+      },
+      () => new Promise<boolean>((resolve) => answers.push(resolve)),
+      gate,
+    );
+    const first = handle({ action: retry("a") });
+    // A second ask while the question is open is refused without another question.
+    expect(await handle({ action: website("a") })).toEqual({ ok: false, code: "busy" });
+    expect(answers).toHaveLength(1);
+    // Access goes while the user reads the question: the yes does nothing.
+    now = startup(false, [plugin("a")]);
+    answers[0]!(true);
+    expect(await first).toEqual({ ok: false, code: "forbidden" });
+    now = startup(true, [plugin("a")]);
+    const second = handle({ action: retry("a") });
+    answers[1]!(false);
+    expect(await second).toEqual({ ok: false, code: "declined" });
+    // Turned down: the page cannot bring the question back.
+    expect(await handle({ action: retry("a") })).toEqual({ ok: false, code: "busy" });
+    expect(answers).toHaveLength(2);
+    const third = handle({ action: website("a") });
+    answers[2]!(true);
+    expect(await third).toEqual({ ok: true });
+    expect(performed).toEqual([website("a")]);
+    // Navigation asks no question.
+    const accounts = settingsSectionActHandler(
+      () => ({
+        _tag: "plugin-accounts",
+        addsProvider: true,
+        active: true,
+        canChange: true,
+        needsSetup: false,
+        restartRequired: false,
+        accounts: [],
+        connectable: [],
+      }),
+      async () => true,
+      async () => false,
+      newSectionPromptGate(),
+    );
+    expect(await accounts({ action: { _tag: "openProviders" } })).toEqual({ ok: true });
   });
 });

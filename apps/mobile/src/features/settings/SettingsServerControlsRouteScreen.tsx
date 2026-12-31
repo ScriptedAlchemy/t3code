@@ -79,6 +79,7 @@ import {
   SettingsSectionViews,
   useSettingsSectionEnvironment,
 } from "./components/SettingsSectionViews";
+import { StorageCleanup } from "./StorageCleanup";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance" | "plugins";
 
@@ -260,6 +261,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       label: target.environment.label,
       projectId: target.projectId,
     })),
+    // Storage cleanup is drawn natively there, so every selected environment is one to choose.
+    { drawsNatively: props.page === "maintenance" },
   );
   const sectionScope = {
     environmentId: sectionChoice.environmentId,
@@ -873,10 +876,15 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         )}
                       />
                     </SettingsSectionViews>
-                    <SettingsSectionViews sectionId="storage-artifacts" {...sectionScope} />
-                    <SettingsSectionViews sectionId="storage-cleanup" {...sectionScope} />
-                    <SettingsSectionViews sectionId="storage-cleanup-last-run" {...sectionScope} />
-                    <SettingsSectionViews sectionId="storage-worktrees" {...sectionScope} />
+                    <StorageCleanup
+                      environmentId={sectionChoice.environmentId}
+                      label={
+                        targets.find(
+                          (target) =>
+                            target.environment.environmentId === sectionChoice.environmentId,
+                        )?.environment.label ?? ""
+                      }
+                    />
                   </>
                 ) : null}
                 {!projectSelected ? (

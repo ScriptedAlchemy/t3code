@@ -58,6 +58,8 @@ import { describe, expect, it } from "@rstest/core";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, type ComponentType } from "react";
 
+import { page as browserPage } from "@rstest/browser";
+
 import { act, render } from "../../test/render";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
 
@@ -766,9 +768,9 @@ describe("plugin runtime settings sections", () => {
     await using _native = native.screen;
     await expect.element(native.screen.getByText("Before")).toBeVisible();
     // No native control for this one here: its contributions show, and nothing wraps it.
-    const gated = await openSettingsSection(views, { sectionId: "telemetry-export" });
+    const gated = await openSettingsSection(views, { sectionId: "snooze" });
     await using _gated = gated.screen;
-    await expect.element(gated.screen.getByText("Note for telemetry-export")).toBeVisible();
+    await expect.element(gated.screen.getByText("Note for snooze")).toBeVisible();
     await expect.element(gated.screen.getByText("Before")).not.toBeAttached();
   });
 
@@ -827,6 +829,37 @@ describe("plugin runtime settings sections", () => {
       .element(page.screen.getByRole("button", { name: "Try again: Flaky page", exact: true }))
       .not.toBeAttached();
     await expect.element(page.screen.getByRole("button", { name: "Website" })).toBeVisible();
+  });
+
+  it("opens an account in the client's Providers, and connects none on the page", async () => {
+    const body: SettingsSectionBody = {
+      _tag: "plugin-accounts",
+      addsProvider: false,
+      active: true,
+      canChange: true,
+      needsSetup: false,
+      restartRequired: false,
+      accounts: [{ instanceId: "used", name: "Used account" }],
+      connectable: [{ instanceId: "work", name: "Work account" }],
+    };
+    const page = await openSettingsSection([], { sectionId: "plugin-accounts", body });
+    await using _screen = page.screen;
+    await expect.element(page.screen.getByText("Accounts")).toBeVisible();
+    await page.screen.getByRole("button", { name: "Used account" }).click();
+    await page.screen.getByRole("button", { name: "Connect an account" }).click();
+    // The menu opens in a portal outside the section.
+    await browserPage.getByRole("menuitem", { name: "Work account" }).click();
+    await expect
+      .poll(() => page.acts)
+      .toEqual([
+        { _tag: "openAccount", instanceId: "used" },
+        { _tag: "openAccount", instanceId: "work" },
+      ]);
+    // Until its options are done the plugin offers no account to connect.
+    page.host.sectionBody({ ...body, needsSetup: true });
+    await expect
+      .element(page.screen.getByRole("button", { name: "Connect an account" }))
+      .not.toBeAttached();
   });
 
   it("tells a native client's user where to open a plugin's panels there", async () => {

@@ -10,6 +10,7 @@ import {
   settingsSectionMount,
   settingsSectionViews,
 } from "@t3tools/client-runtime/pluginRuntime/settingsSection";
+import { newSectionPromptGate } from "@t3tools/client-runtime/pluginRuntime/settingsSectionRules";
 import {
   applyOriginalReport,
   builtInDetailsLayout,
@@ -43,10 +44,14 @@ function useSectionAdmitted(environmentId: string | null) {
 }
 
 /** apps/mobile's SettingsSectionPageBody: a section the runtime page draws with web's control. */
+const refuse = async () => false;
+
 export interface SettingsSectionPageBody {
   readonly data: SettingsSectionBody;
   readonly readNow: () => SettingsSectionBody | null;
   readonly perform: (action: SettingsSectionAction) => Promise<boolean>;
+  /** Asks the user in this app's own dialog before a sensitive action; absent refuses those. */
+  readonly confirm?: (action: SettingsSectionAction) => Promise<boolean>;
 }
 
 /**
@@ -72,6 +77,8 @@ export function SettingsSectionViews(props: {
       ? null
       : { environmentId: props.environmentId, projectId, threadId: null };
   const bridge = useFeatureBridge(owner, admitted);
+  // The page's asks wait on one native question at a time; a turned-down ask is not asked again.
+  const [gate] = useState(newSectionPromptGate);
   const body = props.body && settingsSectionBodyShows(props.body.data) ? props.body : null;
   const page =
     owner !== null && (admitted.length > 0 || body !== null)
@@ -107,7 +114,12 @@ export function SettingsSectionViews(props: {
         mount={mount}
         handlers={{
           ...bridge.handlers,
-          "settingsSection.act": settingsSectionActHandler(body.readNow, body.perform),
+          "settingsSection.act": settingsSectionActHandler(
+            body.readNow,
+            body.perform,
+            body.confirm ?? refuse,
+            gate,
+          ),
         }}
         sectionBody={body.data}
         label={m(msg("Plugins"))}
@@ -176,6 +188,8 @@ export function useSettingsSectionEnvironment(
     readonly label: string;
     readonly projectId?: string | null;
   }>,
+  /** The screen draws a section natively, so every candidate is one to choose, views or not. */
+  options?: { readonly drawsNatively?: boolean },
 ): {
   readonly environmentId: string | null;
   readonly projectId: string | null;
@@ -194,7 +208,9 @@ export function useSettingsSectionEnvironment(
         return next;
       }),
   );
-  const withViews = candidates.filter(({ environmentId }) => admitting.has(environmentId));
+  const withViews = options?.drawsNatively
+    ? candidates
+    : candidates.filter(({ environmentId }) => admitting.has(environmentId));
   const picked =
     candidates.find(({ environmentId }) => environmentId === chosen) ??
     withViews[0] ??

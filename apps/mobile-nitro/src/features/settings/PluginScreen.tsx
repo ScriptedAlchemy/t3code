@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
+import {
+  findCatalogPlugin,
+  PEEKABOO_PLUGIN_ID,
+  pluginFacts,
+} from "@t3tools/client-runtime/pluginCatalog";
 import {
   accountRequestDisclosure,
   type PluginAction,
@@ -21,6 +25,8 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { PeekabooAccess } from "./PeekabooAccess.tsx";
+import { PluginAccounts } from "./PluginAccounts.tsx";
 import { PluginComposerParts } from "./PluginComposerParts.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
 import { usePlugins } from "./plugins.ts";
@@ -247,16 +253,22 @@ export function PluginScreen() {
             {plugin.installed ? (
               <>
                 <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
-                <SettingsSectionViews
-                  key="peekaboo-access"
-                  sectionId="peekaboo-access"
-                  environmentId={environmentId}
-                />
-                <SettingsSectionViews
-                  key="plugin-accounts"
-                  sectionId="plugin-accounts"
-                  environmentId={environmentId}
-                />
+                {plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+                  <PeekabooAccess
+                    key="peekaboo-access"
+                    environmentId={environmentId}
+                    label={label}
+                    plugin={plugin.installed.enabled ? "enabled" : "disabled"}
+                  />
+                ) : null}
+                {plugin.kind === "provider" ? (
+                  <PluginAccounts
+                    key="plugin-accounts"
+                    environmentId={environmentId}
+                    plugin={plugin}
+                    restartRequired={catalog.restartRequired}
+                  />
+                ) : null}
                 <PluginComposerParts
                   key="plugin-composer-editor"
                   environmentId={environmentId}

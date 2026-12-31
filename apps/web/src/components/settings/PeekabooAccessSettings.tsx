@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  peekabooCanWiden,
+  type PeekabooPluginState,
+} from "@t3tools/client-runtime/pluginCatalog/peekabooAccessRules";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthNativeInputScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -28,8 +32,7 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-/** The saved plugin, which a running server follows only after a restart. */
-export type PeekabooPluginState = "enabled" | "disabled" | "absent";
+export type { PeekabooPluginState };
 
 const isAccessError = Schema.is(PeekabooAccessError);
 
@@ -188,13 +191,7 @@ export function PeekabooAccessDetails({
   const host = status.executionHost;
   const access = status.access;
   const running = status.companion === "installed" || status.companion === "unavailable";
-  // Installing the plugin forgets earlier access, so access given without it would not last.
-  const canWiden =
-    canGrant &&
-    !status.pendingRestriction &&
-    status.companion !== "disabled" &&
-    plugin !== "absent" &&
-    plugin !== "disabled";
+  const canWiden = peekabooCanWiden(canGrant, status, plugin);
   return (
     <>
       {status.pendingRestriction && (

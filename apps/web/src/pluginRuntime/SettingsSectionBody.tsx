@@ -2,13 +2,21 @@ import type {
   SettingsSectionAction,
   SettingsSectionBody as Body,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
+import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
+import {
+  ACCOUNT_LINK_CLASSNAME,
+  AccountChevron,
+  PluginAccountsSection,
+} from "../components/settings/PluginAccounts";
 import { FeatureStartupRows } from "../components/settings/FeatureStartupRows";
 import { PluginPlaces } from "../components/settings/PluginPlaces";
 import { SessionlessSettings } from "../components/settings/SessionlessSettings";
 import { SettingsSection } from "../components/settings/settingsLayout";
+import { Button } from "../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 
 type Act = (action: SettingsSectionAction) => Promise<unknown>;
 
@@ -25,6 +33,8 @@ export function SettingsSectionBody(props: { readonly body: Body; readonly act: 
     <SessionlessSettings>
       {props.body._tag === "plugin-places" ? (
         <PluginPlaces {...props.body} openedFrom="mobile" />
+      ) : props.body._tag === "plugin-accounts" ? (
+        <PluginAccounts body={props.body} act={props.act} />
       ) : (
         <PluginsStartup body={props.body} act={props.act} />
       )}
@@ -73,5 +83,48 @@ function PluginsStartup({ body, act }: { readonly body: StartupBody; readonly ac
         </p>
       ) : null}
     </SettingsSection>
+  );
+}
+
+type AccountsBody = Extract<Body, { readonly _tag: "plugin-accounts" }>;
+
+/** A provider plugin's accounts; each opens in the client's Providers, which connects it natively. */
+function PluginAccounts({ body, act }: { readonly body: AccountsBody; readonly act: Act }) {
+  const open = (instanceId: string) => void act({ _tag: "openAccount", instanceId });
+  return (
+    <PluginAccountsSection
+      state={{ ...body, hasConnectable: body.connectable.length > 0 }}
+      headerAction={
+        body.connectable.length > 0 && !body.needsSetup && body.active ? (
+          <Menu>
+            <MenuTrigger render={<Button size="xs" variant="ghost-muted" />}>
+              <PlusIcon />
+              <T>Connect an account</T>
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {body.connectable.map((entry) => (
+                <MenuItem key={entry.instanceId} onClick={() => open(entry.instanceId)}>
+                  {entry.name}
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : body.addsProvider && body.active ? (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            onClick={() => void act({ _tag: "openProviders" })}
+          >
+            <T>Open Providers</T>
+          </Button>
+        ) : null
+      }
+      renderAccount={({ instanceId, name }) => (
+        <button type="button" className={ACCOUNT_LINK_CLASSNAME} onClick={() => open(instanceId)}>
+          {name}
+          <AccountChevron />
+        </button>
+      )}
+    />
   );
 }

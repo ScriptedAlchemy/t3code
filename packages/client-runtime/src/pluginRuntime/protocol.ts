@@ -251,6 +251,11 @@ export const FilePreviewMount = Schema.Struct({
 });
 export type FilePreviewMount = typeof FilePreviewMount.Type;
 
+const SectionAccount = Schema.Struct({
+  instanceId: Id,
+  name: Schema.String.check(Schema.isMaxLength(256)),
+});
+
 /**
  * A section the client has no native control for, as data for web's own control on the page. The
  * client builds it from what its connection may read and sends it again whenever that changes. It
@@ -277,6 +282,16 @@ export const SettingsSectionBody = Schema.Union([
     /** Whether this connection may start plugins again, as the client read it when it sent this. */
     canRetry: Schema.Boolean,
   }),
+  /** The accounts that use a provider plugin, and those this connection may connect to it. */
+  Schema.TaggedStruct("plugin-accounts", {
+    addsProvider: Schema.Boolean,
+    active: Schema.Boolean,
+    canChange: Schema.Boolean,
+    needsSetup: Schema.Boolean,
+    restartRequired: Schema.Boolean,
+    accounts: Schema.Array(SectionAccount).check(Schema.isMaxLength(200)),
+    connectable: Schema.Array(SectionAccount).check(Schema.isMaxLength(200)),
+  }),
   /** Where a running plugin shows up in this client outside Settings. Nothing in it acts. */
   Schema.TaggedStruct("plugin-places", {
     panels: Schema.Array(
@@ -291,6 +306,9 @@ export type SettingsSectionBody = typeof SettingsSectionBody.Type;
 export const SettingsSectionAction = Schema.Union([
   Schema.TaggedStruct("retryPlugin", { pluginId: Id }),
   Schema.TaggedStruct("openPluginWebsite", { pluginId: Id }),
+  /** Opens one account in the client's Providers, where any connecting is done natively. */
+  Schema.TaggedStruct("openAccount", { instanceId: Id }),
+  Schema.TaggedStruct("openProviders", {}),
 ]);
 export type SettingsSectionAction = typeof SettingsSectionAction.Type;
 

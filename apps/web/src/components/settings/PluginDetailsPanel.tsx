@@ -20,18 +20,13 @@ import type {
 import { readProviderPreparationSelection } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useGT, useMessages, Var } from "gt-react";
-import {
-  ChevronRightIcon,
-  ExternalLinkIcon,
-  PlusIcon,
-  RotateCwIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+import { ExternalLinkIcon, PlusIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { ensureLocalApi } from "~/localApi";
 
 import { useUiCompositionValue } from "../../federation/uiComposition";
+import { ACCOUNT_LINK_CLASSNAME, AccountChevron, PluginAccountsSection } from "./PluginAccounts";
 import { hasPlaces, PluginPlaces } from "./PluginPlaces";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
@@ -869,7 +864,6 @@ function ProviderPluginOptions({
   readonly restartRequired: boolean;
   readonly actions: PluginActions;
 }) {
-  const gt = useGT();
   const navigate = useNavigate();
   const { pluginId } = plugin;
   // Its options come from the running plugin, and one that waits does not run.
@@ -952,14 +946,16 @@ function ProviderPluginOptions({
           active={plugin.installed.enabled}
         />
       )}
-      <SettingsSection
-        id="plugin-accounts"
-        title={gt`Accounts`}
-        description={
-          addsProvider
-            ? gt`You add and change these accounts in Providers.`
-            : gt`Each account chooses its own connection in Providers.`
-        }
+      <PluginAccountsSection
+        state={{
+          addsProvider,
+          active,
+          canChange: settingsApi.canChange,
+          needsSetup,
+          restartRequired,
+          hasConnectable: connectable.length > 0,
+          accounts: plugin.usedBy,
+        }}
         headerAction={
           connectable.length > 0 && !needsSetup && active ? (
             <Menu>
@@ -1000,43 +996,19 @@ function ProviderPluginOptions({
             </Button>
           ) : null
         }
-      >
-        {plugin.usedBy.length === 0 ? (
-          <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-            {!active || !settingsApi.canChange ? (
-              <T>No accounts use this plugin.</T>
-            ) : needsSetup ? (
-              <T>Finish the options above first, then connect an account.</T>
-            ) : restartRequired && connectable.length === 0 ? (
-              <T>You can connect accounts after the restart.</T>
-            ) : (
-              <T>No accounts use this plugin yet.</T>
-            )}
-          </p>
-        ) : (
-          plugin.usedBy.map(({ instanceId, name }) => (
-            <SettingsRow
-              key={instanceId}
-              className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
-              title={
-                <Link
-                  to="/settings/providers"
-                  search={accountSearch(instanceId)}
-                  hash={selectionOf(instanceId) === undefined ? "" : "provider-preparation"}
-                  hashScrollIntoView={false}
-                  className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
-                >
-                  {name}
-                  <ChevronRightIcon
-                    aria-hidden
-                    className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
-                  />
-                </Link>
-              }
-            />
-          ))
+        renderAccount={({ instanceId, name }) => (
+          <Link
+            to="/settings/providers"
+            search={accountSearch(instanceId)}
+            hash={selectionOf(instanceId) === undefined ? "" : "provider-preparation"}
+            hashScrollIntoView={false}
+            className={ACCOUNT_LINK_CLASSNAME}
+          >
+            {name}
+            <AccountChevron />
+          </Link>
         )}
-      </SettingsSection>
+      />
     </>
   );
 }
