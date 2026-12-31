@@ -423,6 +423,8 @@ export function createComposerUiRegistry(
           sidebarCollections.push(
             Object.freeze({
               id: entry.id,
+              pluginId: owner.pluginId,
+              releaseId: owner.releaseId,
               fields: entry.declaration.fields,
               select: contribution.select,
             }),

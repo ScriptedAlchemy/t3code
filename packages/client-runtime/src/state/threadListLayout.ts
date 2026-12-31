@@ -37,6 +37,7 @@ import {
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
   partitionThreadList,
+  type ThreadListPartition,
   resolveThreadListSection,
   searchThreadList,
   type ThreadListMessageMatches,
@@ -1260,6 +1261,58 @@ let sortSettledThreadsReusingLast:
 
 const NO_CONTENT_ONLY_KEYS: ReadonlySet<string> = new Set();
 
+export interface ThreadListCollection {
+  readonly hiddenKeys: ReadonlySet<string>;
+  /** A partial order of loaded rows. Unmentioned rows keep their relative order after them. */
+  readonly orderedKeys: ReadonlyArray<string>;
+}
+
+const NO_COLLECTION_KEYS: ReadonlySet<string> = new Set();
+const threadKeyOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
+  `${thread.environmentId}:${thread.id}`;
+
+function collectionShownThreads(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  hiddenKeys: ReadonlySet<string>,
+  selectedThreadKey: string | null | undefined,
+): ReadonlyArray<EnvironmentThreadShell> {
+  const selected =
+    selectedThreadKey == null
+      ? undefined
+      : threads.find((thread) => threadKeyOf(thread) === selectedThreadKey);
+  const parentKey =
+    selected?.lineage.parentThreadId == null
+      ? null
+      : `${selected.environmentId}:${selected.lineage.parentThreadId}`;
+  return threads.filter((thread) => {
+    const key = threadKeyOf(thread);
+    return key === selectedThreadKey || key === parentKey || !hiddenKeys.has(key);
+  });
+}
+
+/** Applies a policy's order within each section before shelves page it, as the web sidebar does. */
+function orderCollectionSections(
+  partition: ThreadListPartition<EnvironmentThreadShell>,
+  orderedKeys: ReadonlyArray<string>,
+): ThreadListPartition<EnvironmentThreadShell> {
+  if (orderedKeys.length === 0) return partition;
+  const rank = new Map(orderedKeys.map((key, index) => [key, index]));
+  const order = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+    [...threads].sort(
+      (left, right) =>
+        (rank.get(threadKeyOf(left)) ?? orderedKeys.length) -
+        (rank.get(threadKeyOf(right)) ?? orderedKeys.length),
+    );
+  return {
+    ...partition,
+    pinnedThreads: order(partition.pinnedThreads),
+    activeThreads: order(partition.activeThreads),
+    workingThreads: order(partition.workingThreads),
+    snoozedThreads: order(partition.snoozedThreads),
+    settledThreads: order(partition.settledThreads),
+  };
+}
+
 export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
@@ -1291,7 +1344,28 @@ export function buildThreadListItems(input: {
   readonly unloadedSettledCount?: number;
   /** Groups toggled away from how their section starts (see threadGroupCollapseKey). */
   readonly toggledGroupKeys?: ReadonlySet<string>;
+  /**
+   * What plugin sidebar collection policies ask of these rows, keyed `environmentId:threadId`.
+   * The selected thread and the row it sits under always stay listed.
+   */
+  readonly collection?: ThreadListCollection | null;
 }): ThreadListLayout {
+  const collection = input.collection;
+  if (collection && collection.hiddenKeys.size > 0) {
+    const shown = collectionShownThreads(
+      input.threads,
+      collection.hiddenKeys,
+      input.selectedThreadKey,
+    );
+    return buildThreadListItems({
+      ...input,
+      threads: shown,
+      collection:
+        collection.orderedKeys.length === 0
+          ? null
+          : { hiddenKeys: NO_COLLECTION_KEYS, orderedKeys: collection.orderedKeys },
+    });
+  }
   const now = input.now;
   const pending =
     input.pendingOrder == null
@@ -1311,20 +1385,23 @@ export function buildThreadListItems(input: {
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
-  const partition = partitionThreadList({
-    threads: input.threads,
-    now,
-    environmentId: input.environmentId,
-    scopedProjectKeys,
-    delegatedUnderParent: input.delegatedUnderParent,
-    queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
-    workingShelfEnabled,
-    sortActiveBySend: projectFolders !== null,
-    isWorking: input.isWorking,
-    inboxReturnAt: input.inboxReturnAt,
-    sortSettled: sortSettledThreadsReusingLast,
-    sortSections: sortSectionsReusingLast,
-  });
+  const partition = orderCollectionSections(
+    partitionThreadList({
+      threads: input.threads,
+      now,
+      environmentId: input.environmentId,
+      scopedProjectKeys,
+      delegatedUnderParent: input.delegatedUnderParent,
+      queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
+      workingShelfEnabled,
+      sortActiveBySend: projectFolders !== null,
+      isWorking: input.isWorking,
+      inboxReturnAt: input.inboxReturnAt,
+      sortSettled: sortSettledThreadsReusingLast,
+      sortSections: sortSectionsReusingLast,
+    }),
+    collection?.orderedKeys ?? [],
+  );
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match across shelves, in the order the palette and

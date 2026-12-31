@@ -84,6 +84,50 @@ it("swaps Snooze into full swipe without promoting the second button when snooze
 });
 
 describe("buildThreadListItems", () => {
+  it("hides and orders rows as sidebar collection policies ask, keeping the open thread's row", () => {
+    const at = (minute: number) => `2026-06-01T00:0${minute}:00.000Z`;
+    const row = (id: string, minute: number, settled = false) => ({
+      ...active!,
+      id: ThreadId.make(id),
+      createdAt: at(0),
+      latestUserAuthoredMessageAt: at(minute),
+      settledOverride: settled ? ("settled" as const) : null,
+    });
+    const key = (id: string) => `${active!.environmentId}:${id}`;
+    const threads = [row("a", 1), row("b", 2), row("c", 3), row("d", 4)];
+    const base = { threads, environmentId: null, searchQuery: "", now: NOW };
+    const ids = (layout: ReturnType<typeof buildThreadListItems>) =>
+      layout.items.map((item) => String(item.thread.id));
+    const hostOrder = ids(buildThreadListItems(base));
+    const collection = { hiddenKeys: new Set([key("b"), key("d")]), orderedKeys: [key("a")] };
+
+    // Hidden rows leave; the ordered row leads and the rest keep the host's order after it.
+    expect(ids(buildThreadListItems({ ...base, collection }))).toEqual([
+      "a",
+      ...hostOrder.filter((id) => id === "c"),
+    ]);
+    // The open thread stays listed even when a late answer hides it.
+    expect(ids(buildThreadListItems({ ...base, collection, selectedThreadKey: key("d") }))).toEqual(
+      ["a", ...hostOrder.filter((id) => id === "c" || id === "d")],
+    );
+    // No answer leaves the host's list as it is.
+    expect(ids(buildThreadListItems({ ...base, collection: null }))).toEqual(hostOrder);
+
+    // A policy orders settled rows before the shelf pages them, as the web sidebar does.
+    const settled = [row("s1", 1, true), row("s2", 2, true), row("s3", 3, true)];
+    const slim = (layout: ReturnType<typeof buildThreadListItems>) =>
+      layout.items.filter((item) => item.variant === "slim").map((item) => String(item.thread.id));
+    const [hostFirst] = slim(buildThreadListItems({ ...base, threads: settled, settledLimit: 1 }));
+    const promoted = ["s1", "s2", "s3"].find((id) => id !== hostFirst)!;
+    const paged = buildThreadListItems({
+      ...base,
+      threads: settled,
+      settledLimit: 1,
+      collection: { hiddenKeys: new Set(), orderedKeys: [key(promoted)] },
+    });
+    expect(slim(paged)).toEqual([promoted]);
+  });
+
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {
     const threads = [
       { ...settledOther!, settledOverride: "settled" as const },

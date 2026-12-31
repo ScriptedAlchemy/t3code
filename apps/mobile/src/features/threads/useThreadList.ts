@@ -38,6 +38,7 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/ol
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
+import { useSidebarCollection } from "./useSidebarCollection";
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave
@@ -348,6 +349,30 @@ export function useThreadList(input: {
     visibleCount: input.searchQuery.trim().length === 0 ? input.settledLimit : 0,
   });
   const { isListed, unloadedCount } = olderSettledShelf;
+  const unloadedSettledCount = useMemo(
+    () =>
+      unloadedCount(
+        threads.filter(
+          (thread) =>
+            thread.archivedAt === null &&
+            scopes.some(
+              (scope) =>
+                scope.environmentId === thread.environmentId &&
+                (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
+            ),
+        ),
+      ),
+    [unloadedCount, threads, scopes],
+  );
+  const { collection, pages: collectionPages } = useSidebarCollection({
+    threads: threads.filter((thread) => thread.archivedAt === null),
+    environmentIds:
+      input.environmentId === null
+        ? [...new Set(threads.map((thread) => thread.environmentId))].sort()
+        : [input.environmentId],
+    protectedKeys: [input.selectedThreadKey, selectedThreadKey].filter((key) => key !== null),
+    hasUnloadedSettledThreads: unloadedSettledCount > 0,
+  });
   const layout = useMemo(
     () =>
       buildThreadListItems({
@@ -376,17 +401,8 @@ export function useThreadList(input: {
         selectedThreadKey,
         toggledGroupKeys: input.toggledGroupKeys,
         isListedSettled: isListed,
-        unloadedSettledCount: unloadedCount(
-          threads.filter(
-            (thread) =>
-              thread.archivedAt === null &&
-              scopes.some(
-                (scope) =>
-                  scope.environmentId === thread.environmentId &&
-                  (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
-              ),
-          ),
-        ),
+        unloadedSettledCount,
+        collection,
       }),
     [
       input.pendingOrder,
@@ -410,8 +426,8 @@ export function useThreadList(input: {
       selectedThreadKey,
       input.toggledGroupKeys,
       isListed,
-      unloadedCount,
-      scopes,
+      unloadedSettledCount,
+      collection,
     ],
   );
   const olderSettledFailed = useOlderSettledShelfGrowth(
@@ -499,6 +515,8 @@ export function useThreadList(input: {
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
+    /** Sidebar collection pages for `SidebarCollectionPages`; they draw nothing. */
+    collectionPages,
   };
 }
 

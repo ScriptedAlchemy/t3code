@@ -10,4 +10,6 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "navigation.page": "NativePluginPage",
   // Commands run headless from the thread composer's plugin menu, against its draft.
   command: "Thread",
+  // Sidebar collections run out of sight beside the thread list they arrange.
+  "sidebar.collection": "Home",
 } as const satisfies Record<PluginRuntimeSurface, keyof ReactNavigation.RootParamList>;

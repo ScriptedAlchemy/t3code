@@ -145,6 +145,29 @@ describe("plugin runtime parity", () => {
     ]);
   });
 
+  it("hosts a sidebar collection policy on every client and lists it for its page", () => {
+    const rows = {
+      ...prLens,
+      pluginId: "example/rows",
+      contributions: [
+        { localId: "rows", kind: "sidebar.collection", fields: ["visibility"], order: 0 },
+      ],
+    };
+    expect(() => assertPluginSurfaceParity(rows)).not.toThrow();
+    expect(
+      pluginRuntimeContributions({ format: 1, plugins: [{ enabled: true, release: rows }] }),
+    ).toEqual([
+      {
+        id: "example/rows/rows",
+        pluginId: "example/rows",
+        releaseId: "1",
+        surface: "sidebar.collection",
+        title: "rows",
+        order: 0,
+      },
+    ]);
+  });
+
   it("reports TraceDecay's surfaces that a mobile client cannot host yet", () => {
     const missing = pluginParityGaps(traceDecay)
       .map(({ kind }) => kind)

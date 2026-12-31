@@ -276,6 +276,11 @@ describe("composer UI composition registry", () => {
         ownerFails ? ["worker"] : ["archived", "worker"],
       );
       expect(result.failedPolicies).toEqual(ownerFails ? ["example/z-owner/rows"] : []);
+      // A host admits policies by release, so each names the release that registered it.
+      for (const policy of registry.getSnapshot().sidebarCollections) {
+        expect(policy.id.startsWith(`${policy.pluginId}/`)).toBe(true);
+        expect(policy.releaseId).toEqual(expect.any(String));
+      }
     },
   );
 

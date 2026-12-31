@@ -345,6 +345,7 @@
     "./pluginRuntime/pullRequestCodeView": "./src/pluginRuntime/pullRequestCodeView.ts",
     "./pluginRuntime/settingsPage": "./src/pluginRuntime/settingsPage.ts",
     "./pluginRuntime/navigationPage": "./src/pluginRuntime/navigationPage.ts",
+    "./pluginRuntime/sidebarCollection": "./src/pluginRuntime/sidebarCollection.ts",
     "./externalHistory": "./src/externalHistory/index.ts",
     "./projectCode": "./src/projectCode/index.ts",
     "./provider-plugins": "./src/providerPlugins.ts",

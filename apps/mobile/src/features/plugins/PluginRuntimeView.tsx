@@ -15,6 +15,8 @@ import {
   type PluginRuntimeArrangement,
   type PluginRuntimeMount,
   type SettingsPageMount,
+  type SidebarCollectionRuntimeInput,
+  type SidebarCollectionRuntimeResult,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -30,6 +32,9 @@ import { AppText } from "../../components/ui/AppText";
 import { useBarOverlap, useContentBottomInset } from "../../components/ui/useBarInset";
 import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+
+/** A page that answers the host draws nothing, but a web view still needs a frame to run. */
+const HEADLESS = { position: "absolute", width: 1, height: 1, opacity: 0 } as const;
 
 /**
  * A plugin's browser contribution, rendered by the server's plugin runtime page. The page holds no
@@ -53,6 +58,12 @@ export function PluginRuntimeView(props: {
   readonly onFailed?: () => void;
   /** What now applies to a mounted settings page's fields; sent whenever it changes. */
   readonly settingsValues?: SettingsPageMount["values"];
+  /** Runs the page out of sight, for a surface that only answers the host. */
+  readonly headless?: boolean;
+  /** Current threads of a mounted sidebar collection; sent to the page whenever they change. */
+  readonly collectionInput?: SidebarCollectionRuntimeInput;
+  /** The page's answer, or null once it fails and arranges nothing. */
+  readonly onCollection?: (result: SidebarCollectionRuntimeResult | null) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -82,6 +93,9 @@ export function PluginRuntimeView(props: {
   const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
     props.onArrangement?.(arrangement),
   );
+  const collect = useEffectEvent((result: SidebarCollectionRuntimeResult | null) =>
+    props.onCollection?.(result),
+  );
   const host = useRef<PluginRuntimeHost | null>(null);
   const commandResult = useEffectEvent((result: PluginRuntimeCommandResult) =>
     props.onCommandResult?.(result),
@@ -96,6 +110,7 @@ export function PluginRuntimeView(props: {
       send: (message) => webView.current?.injectJavaScript(pluginRuntimeDelivery(message)),
       onState: setState,
       onArrangement: (arrangement) => arrange(arrangement),
+      onCollection: (result) => collect(result),
       onSize: setHeight,
       ...(props.composer ? { composer: () => props.composer!() } : {}),
       onCommandResult: (result) => commandResult(result),
@@ -122,9 +137,18 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
   }, [viewJson]);
+  const collectionJson =
+    props.collectionInput === undefined ? null : JSON.stringify(props.collectionInput);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page answers the host's latest threads, including any sent before it loaded
+  useEffect(() => {
+    if (collectionJson !== null && state.status === "mounted")
+      host.current?.updateCollection(JSON.parse(collectionJson));
+  }, [collectionJson, state.status]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a failed strip arranges nothing, so the host view shows every row
   useEffect(() => {
-    if (state.status === "failed") arrange(null);
+    if (state.status !== "failed") return;
+    arrange(null);
+    collect(null);
   }, [state.status]);
   const unreachable = runtimeUrl === null || state.status === "failed";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the command runner its page will never answer
@@ -133,7 +157,8 @@ export function PluginRuntimeView(props: {
   }, [unreachable]);
 
   // A strip that cannot load leaves the native view as it is, like a failed view on the web.
-  if (props.fitContent && (runtimeUrl === null || state.status === "failed")) return null;
+  if ((props.fitContent || props.headless) && (runtimeUrl === null || state.status === "failed"))
+    return null;
   if (runtimeUrl === null || state.status === "failed")
     return (
       <View className="flex-1 items-center justify-center p-6" style={frame}>
@@ -149,9 +174,12 @@ export function PluginRuntimeView(props: {
   const origin = new URL(runtimeUrl).origin;
   return (
     <View
-      className={props.fitContent ? undefined : "flex-1"}
+      className={props.fitContent || props.headless ? undefined : "flex-1"}
       // A strip sits inside the host's list; a full page clears the bar, home indicator and keyboard.
-      style={props.fitContent ? { height } : frame}
+      style={props.headless ? HEADLESS : props.fitContent ? { height } : frame}
+      pointerEvents={props.headless ? "none" : "auto"}
+      accessibilityElementsHidden={props.headless}
+      importantForAccessibility={props.headless ? "no-hide-descendants" : "auto"}
     >
       <WebView<object>
         ref={webView}
@@ -186,7 +214,7 @@ export function PluginRuntimeView(props: {
         onContentProcessDidTerminate={() => webView.current?.reload()}
         onRenderProcessGone={() => setState({ status: "failed", reason: "crashed" })}
       />
-      {state.status === "mounted" || props.fitContent ? null : (
+      {state.status === "mounted" || props.fitContent || props.headless ? null : (
         <View
           accessible
           accessibilityRole="progressbar"

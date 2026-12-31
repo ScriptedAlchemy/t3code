@@ -1,4 +1,5 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
+import { serveSidebarCollection } from "@t3tools/client-runtime/pluginRuntime/sidebarCollection";
 import {
   type FilePreviewActionsMount,
   type CommandMount,
@@ -7,6 +8,7 @@ import {
   type PluginRuntimeMount,
   type PullRequestCodeViewMount,
   type SettingsPageMount,
+  type SidebarCollectionMount,
   type ViewMount,
   type NavigationPageMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
@@ -41,7 +43,10 @@ import { unavailableFeatureClient } from "../federation/unavailableFeatureClient
 import { observeResize } from "../lib/observeResize";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
 
-type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onUpdate" | "onSettings">;
+type Bridge = Pick<
+  PluginRuntimeClient,
+  "post" | "request" | "onUpdate" | "onSettings" | "onCollection"
+>;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
 class Boundary extends Component<{ readonly bridge: Bridge; readonly children: ReactNode }> {
@@ -94,6 +99,18 @@ export function PluginRuntimeSurface(props: {
         </Boundary>
       );
     }
+    case "sidebar.collection":
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <SidebarCollectionRuntime
+              bridge={props.bridge}
+              mount={mount}
+              registry={props.registry}
+            />
+          </Mounted>
+        </Boundary>
+      );
     case "command":
       return <CommandRuntime bridge={props.bridge} mount={mount} registry={props.registry} />;
     case "view": {
@@ -293,6 +310,22 @@ function commandComposer(
       startTurn: async () => false,
     },
   };
+}
+
+/** Draws nothing: answers each revision of the native host's threads with what its admitted
+ * sidebar collection policies ask of them. */
+function SidebarCollectionRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: SidebarCollectionMount;
+  readonly registry: ComposerUiRegistry;
+}) {
+  const { bridge, mount, registry } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers the native host's threads as it sends them
+  useEffect(
+    () => serveSidebarCollection(bridge, mount, () => registry.getSnapshot().sidebarCollections),
+    [bridge, mount, registry],
+  );
+  return null;
 }
 
 /** The plugin views around a host view. The host draws the built-in view; this reports what the

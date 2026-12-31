@@ -14,6 +14,8 @@ import {
   type PluginRuntimeArrangement,
   type PluginRuntimeMount,
   type SettingsPageMount,
+  type SidebarCollectionRuntimeInput,
+  type SidebarCollectionRuntimeResult,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -50,6 +52,12 @@ export function PluginRuntimeView(props: {
   readonly onFailed?: () => void;
   /** What now applies to a mounted settings page's fields; sent whenever it changes. */
   readonly settingsValues?: SettingsPageMount["values"];
+  /** Runs the page out of sight, for a surface that only answers the host. */
+  readonly headless?: boolean;
+  /** Current threads of a mounted sidebar collection; sent to the page whenever they change. */
+  readonly collectionInput?: SidebarCollectionRuntimeInput;
+  /** The page's answer, or null once it fails and arranges nothing. */
+  readonly onCollection?: (result: SidebarCollectionRuntimeResult | null) => void;
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -77,6 +85,9 @@ export function PluginRuntimeView(props: {
     props.onCommandResult?.(result),
   );
   const failed = useEffectEvent(() => props.onFailed?.());
+  const collect = useEffectEvent((result: SidebarCollectionRuntimeResult | null) =>
+    props.onCollection?.(result),
+  );
   const start = useEffectEvent(() =>
     createPluginRuntimeHost({
       mount: props.mount,
@@ -86,6 +97,7 @@ export function PluginRuntimeView(props: {
       send: (message) => run.current?.(pluginRuntimeDelivery(message)),
       onState: setState,
       onArrangement: (arrangement) => arrange(arrangement),
+      onCollection: (result) => collect(result),
       onSize: setHeight,
       ...(props.composer ? { composer: () => props.composer!() } : {}),
       onCommandResult: (result) => commandResult(result),
@@ -112,9 +124,18 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
   }, [viewJson]);
-  // A failed strip arranges nothing, so the host view shows every row.
+  const collectionJson =
+    props.collectionInput === undefined ? null : JSON.stringify(props.collectionInput);
+  // The page answers the host's latest threads, including any sent before it loaded.
   useEffect(() => {
-    if (state.status === "failed") arrange(null);
+    if (collectionJson !== null && state.status === "mounted")
+      host.current?.updateCollection(JSON.parse(collectionJson));
+  }, [collectionJson, state.status]);
+  // A failed page arranges nothing, so the host shows every row.
+  useEffect(() => {
+    if (state.status !== "failed") return;
+    arrange(null);
+    collect(null);
   }, [state.status]);
   const unreachable = runtimeUrl === null || state.status === "failed";
   useEffect(() => {
@@ -122,7 +143,8 @@ export function PluginRuntimeView(props: {
   }, [unreachable]);
 
   // A strip that cannot load leaves the native view as it is, like a failed view on the web.
-  if (props.fitContent && (runtimeUrl === null || state.status === "failed")) return null;
+  if ((props.fitContent || props.headless) && (runtimeUrl === null || state.status === "failed"))
+    return null;
   if (runtimeUrl === null || state.status === "failed")
     return (
       <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
@@ -138,12 +160,21 @@ export function PluginRuntimeView(props: {
       </View>
     );
   return (
-    <View layout={props.fitContent ? { height } : { flex: 1, paddingBottom: bottomInset }}>
+    <View
+      layout={
+        props.headless
+          ? { position: "absolute", width: 1, height: 1 }
+          : props.fitContent
+            ? { height }
+            : { flex: 1, paddingBottom: bottomInset }
+      }
+      style={props.headless ? { opacity: 0 } : undefined}
+    >
       <WebView
         source={{ url: runtimeUrl }}
         ephemeral
-        nested={props.fitContent === true}
-        scrollEnabled={!props.fitContent}
+        nested={props.fitContent === true || props.headless === true}
+        scrollEnabled={!props.fitContent && !props.headless}
         onAttach={(_post, runScript) => {
           run.current = runScript;
           return () => {
@@ -155,7 +186,7 @@ export function PluginRuntimeView(props: {
         onTerminate={() => setState({ status: "failed", reason: "crashed" })}
         layout={{ flex: 1 }}
       />
-      {state.status === "mounted" || props.fitContent ? null : (
+      {state.status === "mounted" || props.fitContent || props.headless ? null : (
         <View
           layout={{
             position: "absolute",

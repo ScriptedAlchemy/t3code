@@ -11,6 +11,9 @@ import { FeatureBridgeContext, FeatureInvokeParams } from "./featureBridge.ts";
  */
 const PLUGIN_RUNTIME_PATH = "/plugin-runtime.html";
 const PLUGIN_RUNTIME_MESSAGE_LIMIT = 2 * 1024 * 1024;
+/** Bounds one collection message well inside the message limit. */
+export const SIDEBAR_COLLECTION_MAX_THREADS = 2000;
+export const SIDEBAR_COLLECTION_MAX_TITLE = 256;
 
 const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
 const Path = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
@@ -206,6 +209,56 @@ export const CommandMount = Schema.Struct({
 });
 export type CommandMount = typeof CommandMount.Type;
 
+const Key = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024));
+const Keys = Schema.Array(Key).check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_THREADS));
+const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** The loaded threads a sidebar collection policy sees, tagged so a late answer can be dropped. */
+export const SidebarCollectionRuntimeInput = Schema.Struct({
+  revision: Revision,
+  threads: Schema.Array(
+    Schema.Struct({
+      key: Key,
+      environmentId: Id,
+      projectId: Id,
+      threadId: Id,
+      title: Schema.String.check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_TITLE)),
+      parentThreadId: Schema.NullOr(Id),
+      policy: Schema.NullOr(Schema.Struct({ pluginId: Id, localId: Id })),
+    }),
+  ).check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_THREADS)),
+  protectedKeys: Schema.Array(Key).check(Schema.isMaxLength(16)),
+  hasUnloadedSettledThreads: Schema.Boolean,
+});
+export type SidebarCollectionRuntimeInput = typeof SidebarCollectionRuntimeInput.Type;
+
+/** What the admitted policies ask of the threads of one input revision. */
+export const SidebarCollectionRuntimeResult = Schema.Struct({
+  revision: Revision,
+  filtersVisibility: Schema.Boolean,
+  /** Whether an admitted policy declares `order`; only the first one orders rows. */
+  ordersRows: Schema.Boolean,
+  hiddenKeys: Keys,
+  orderedKeys: Keys,
+  failedPolicies: Schema.Array(Id).check(Schema.isMaxLength(64)),
+});
+export type SidebarCollectionRuntimeResult = typeof SidebarCollectionRuntimeResult.Type;
+
+/**
+ * Runs one environment's sidebar collection policies over that environment's loaded threads. The
+ * page draws nothing; the host applies the answer to its own list.
+ */
+export const SidebarCollectionMount = Schema.Struct({
+  surface: Schema.Literal("sidebar.collection"),
+  environmentId: Id,
+  /** Releases the host admits for this environment; the page runs no other plugin's policy. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+  input: SidebarCollectionRuntimeInput,
+});
+export type SidebarCollectionMount = typeof SidebarCollectionMount.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
@@ -213,6 +266,7 @@ export const PluginRuntimeMount = Schema.Union([
   NavigationPageMount,
   FilePreviewActionsMount,
   CommandMount,
+  SidebarCollectionMount,
 ]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
@@ -230,6 +284,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "navigation.page",
   "view.contribution:file.preview.actions",
   "command",
+  "sidebar.collection",
 ] as const;
 
 const Arrangement = Schema.Struct({
@@ -331,6 +386,8 @@ export const PluginRuntimeOutbound = Schema.Union([
   Schema.TaggedStruct("commandResult", {
     result: Schema.Literals(["completed", "unavailable", "changed", "failed"]),
   }),
+  /** A sidebar collection page's answer for one input revision. */
+  Schema.TaggedStruct("collection", { result: SidebarCollectionRuntimeResult }),
   Schema.TaggedStruct("size", {
     height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
   }),
@@ -349,6 +406,8 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("update", { data: LinkedItemsViewData }),
   /** What now applies to each field of a mounted settings page, after a save from anywhere. */
   Schema.TaggedStruct("settings", { values: Schema.Record(Id, PluginSettingState) }),
+  /** New threads for a mounted sidebar collection page. */
+  Schema.TaggedStruct("collection", { input: SidebarCollectionRuntimeInput }),
 ]);
 export type PluginRuntimeInbound = typeof PluginRuntimeInbound.Type;
 

@@ -16,6 +16,11 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const settingsListeners = new Set<
     (values: Extract<PluginRuntimeInbound, { _tag: "settings" }>["values"]) => void
   >();
+  const collectionListeners = new Set<
+    (input: Extract<PluginRuntimeInbound, { _tag: "collection" }>["input"]) => void
+  >();
+  let latestCollection: Extract<PluginRuntimeInbound, { _tag: "collection" }>["input"] | null =
+    null;
   const mountListeners = new Set<
     (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void
   >();
@@ -35,6 +40,14 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     ) {
       settingsListeners.add(listener);
       return () => void settingsListeners.delete(listener);
+    },
+    onCollection(
+      listener: (input: Extract<PluginRuntimeInbound, { _tag: "collection" }>["input"]) => void,
+    ) {
+      collectionListeners.add(listener);
+      // A page that subscribes after the host sent new threads still answers the latest ones.
+      if (latestCollection !== null) listener(latestCollection);
+      return () => void collectionListeners.delete(listener);
     },
     /** Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. */
     request<M extends PluginRuntimeMethod>(
@@ -68,6 +81,11 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "settings") {
         for (const listener of settingsListeners) listener(message.values);
+        return;
+      }
+      if (message._tag === "collection") {
+        latestCollection = message.input;
+        for (const listener of collectionListeners) listener(message.input);
         return;
       }
       if (message._tag === "update") {

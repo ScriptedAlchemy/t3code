@@ -166,6 +166,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
+import { useSidebarCollection } from "./useSidebarCollection.tsx";
 import { useProjectPluginActions } from "./projectPluginActions.ts";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -1011,6 +1012,15 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
+  const { collection, pages: collectionPages } = useSidebarCollection({
+    threads: threads.filter((thread) => thread.archivedAt === null),
+    environmentIds:
+      environmentFilter === "all"
+        ? [...new Set(threads.map((thread) => thread.environmentId))].sort()
+        : [environmentFilter],
+    protectedKeys: [openSplitThreadKey, selectedThreadKey].filter((key) => key !== null),
+    hasUnloadedSettledThreads: unloadedSettledCount > 0,
+  });
   const layout = useMemo(
     () =>
       buildThreadListItems({
@@ -1037,6 +1047,7 @@ function ChatsContent() {
         toggledGroupKeys,
         isListedSettled,
         unloadedSettledCount,
+        collection,
       }),
     [
       pendingOrder,
@@ -1059,6 +1070,7 @@ function ChatsContent() {
       toggledGroupKeys,
       isListedSettled,
       unloadedSettledCount,
+      collection,
     ],
   );
   const olderSettledFailed = useOlderSettledShelfGrowth(
@@ -1882,6 +1894,7 @@ function ChatsContent() {
   return (
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
       {focused ? null : <HiddenInboxObserver searching={searching} />}
+      {collectionPages}
       <NavigationBar
         title={{
           text: "T3 Code",

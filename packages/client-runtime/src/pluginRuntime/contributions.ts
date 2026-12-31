@@ -91,6 +91,14 @@ export function pluginRuntimeContributions(
                 title: contribution.title,
               },
             ];
+          case "sidebar.collection":
+            return [
+              {
+                ...base(contribution.localId, contribution.order),
+                surface: contribution.kind,
+                title: contribution.localId,
+              },
+            ];
           default:
             return [];
         }

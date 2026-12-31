@@ -13,6 +13,8 @@ import {
   type PluginRuntimeOperation,
   type PluginRuntimeParams,
   type SettingsPageMount,
+  type SidebarCollectionRuntimeInput,
+  type SidebarCollectionRuntimeResult,
 } from "./protocol.ts";
 import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
 
@@ -74,6 +76,8 @@ export function createPluginRuntimeHost(input: {
   readonly onState: (state: PluginRuntimeHostState) => void;
   /** A view mount's arrangement of the host's rows, or null when no plugin arranges them. */
   readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
+  /** A sidebar collection page's answer; the host checks its revision before applying it. */
+  readonly onCollection?: (result: SidebarCollectionRuntimeResult) => void;
   /** The page's content height, for a host that sizes the page to its content. */
   readonly onSize?: (height: number) => void;
   /** A command mount's composer edits, read per request. Without it composer calls are refused. */
@@ -193,6 +197,9 @@ export function createPluginRuntimeHost(input: {
         case "arrangement":
           if (isLinkedItems) input.onArrangement?.(message.arrangement);
           return;
+        case "collection":
+          if (mount.surface === "sidebar.collection") input.onCollection?.(message.result);
+          return;
         case "size":
           return input.onSize?.(message.height);
         case "commandResult":
@@ -212,6 +219,11 @@ export function createPluginRuntimeHost(input: {
       if (disposed || latest.surface !== "settings.page") return;
       latest = { ...latest, values };
       if (ready) send({ _tag: "settings", values });
+    },
+    /** Sends a mounted sidebar collection page the threads of a new revision. */
+    updateCollection(collection: SidebarCollectionRuntimeInput) {
+      if (!disposed && mount.surface === "sidebar.collection")
+        send({ _tag: "collection", input: collection });
     },
     dispose() {
       if (disposed) return;

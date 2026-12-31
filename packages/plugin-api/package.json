@@ -102,6 +102,10 @@
       "types": "./src/uiRelease.ts",
       "import": "./src/uiRelease.ts"
     },
+    "./ui-collections": {
+      "types": "./src/uiCollections.ts",
+      "import": "./src/uiCollections.ts"
+    },
     "./ui-registry": {
       "types": "./src/uiRegistry.ts",
       "import": "./src/uiRegistry.ts"

@@ -40,6 +40,9 @@ export interface SidebarCollectionContribution {
 
 export interface SidebarCollectionPolicy {
   readonly id: string;
+  /** The release that registered it, so a host can run only releases it admits. */
+  readonly pluginId?: string;
+  readonly releaseId?: string;
   readonly fields: ReadonlyArray<SidebarCollectionField>;
   readonly select: SidebarCollectionContribution["select"];
 }
