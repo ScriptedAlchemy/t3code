@@ -65,6 +65,9 @@ export type PullRequestCodeViewMount = typeof PullRequestCodeViewMount.Type;
 export const PluginRuntimeMount = Schema.Union([PullRequestCodeViewMount]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
+/** Every surface the runtime can mount. The parity table's `web-runtime` rows must match it. */
+export const PLUGIN_RUNTIME_SURFACES: ReadonlyArray<PluginRuntimeSurface> =
+  PluginRuntimeMount.members.map((member) => member.fields.surface.literal);
 
 const Position = Schema.Struct({ side: Schema.Literals(["left", "right"]), line: Schema.Int });
 
@@ -151,6 +154,18 @@ export function pluginRuntimeUrl(httpBaseUrl: string): string | null {
   if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
   if (url.username || url.password) return null;
   return url.href;
+}
+
+/** Whether a top-level load is the runtime page itself, wherever its server sends it. */
+export function isPluginRuntimeUrl(value: string): boolean {
+  const url = URL.parse(value);
+  return (
+    url !== null &&
+    (url.protocol === "https:" || url.protocol === "http:") &&
+    !url.username &&
+    !url.password &&
+    url.pathname === PLUGIN_RUNTIME_PATH
+  );
 }
 
 const encodeInbound = Schema.encodeSync(Schema.fromJsonString(PluginRuntimeInbound));

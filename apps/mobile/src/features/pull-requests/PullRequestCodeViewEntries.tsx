@@ -4,6 +4,7 @@ import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { PLUGIN_RUNTIME_ROUTES } from "../plugins/runtimeRoutes";
 import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions";
 import { pullRequestParams, type PullRequestParams } from "./usePullRequestDiff";
 
@@ -24,7 +25,7 @@ export function PullRequestCodeViewEntries(props: { readonly params: PullRequest
           label={view.title}
           description={gt`Review these changes in ${view.title}`}
           onPress={() =>
-            navigation.navigate("PullRequestCodeView", {
+            navigation.navigate(PLUGIN_RUNTIME_ROUTES["pull-request.code-view"], {
               ...pullRequestParams(props.params),
               contributionId: view.id,
               title: view.title,

@@ -3,9 +3,11 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   pullRequestCodeViewHandlers,
+  pullRequestCodeViewMount,
+  pullRequestFileContentsInput,
+  pullRequestRevealTarget,
   readProjectCodeForCodeView,
 } from "@t3tools/client-runtime/pluginRuntime/pullRequestCodeView";
-import type { PullRequestCodeViewMount } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -54,28 +56,16 @@ export function PullRequestCodeViewRouteScreen({ route }: StaticScreenProps<Para
   const commitOid = params.commit ?? null;
   const headOid = detail?.headSha ?? null;
 
-  const mount: PullRequestCodeViewMount = {
-    surface: "pull-request.code-view",
+  const mount = pullRequestCodeViewMount({
     contributionId: params.contributionId,
-    props: {
-      environmentId: params.environmentId,
-      url: detail?.url ?? "",
-      headOid,
-      commitOid,
-      files: files.map((file) => ({
-        path: file.path,
-        ...(file.changeType === "deleted" ? { pathSide: "left" as const } : {}),
-        additions: file.additions,
-        deletions: file.deletions,
-        unresolvedThreads: 0,
-      })),
-      hasMoreFiles: diff.nextCursor !== null,
-      reviewThreadsTruncated: false,
-    },
-    // A review here names no linked thread, so no thread-scoped plugin read has an owner.
-    featureContext: null,
+    environmentId: params.environmentId,
+    url: detail?.url,
+    headOid,
+    commitOid,
+    files,
+    hasMoreFiles: diff.nextCursor !== null,
     canQueryProjectCode: canQuery,
-  };
+  });
 
   const handlers = pullRequestCodeViewHandlers({
     commitOid,
@@ -84,38 +74,20 @@ export function PullRequestCodeViewRouteScreen({ route }: StaticScreenProps<Para
       const file = files.find((entry) => entry.changeType !== "deleted" && entry.path === path);
       if (!file) return null;
       const result = await fetchContents(
-        {
-          ...target,
-          input: {
-            ...target.input,
-            ...(params.commit ? { commit: params.commit } : {}),
-            changeType: file.changeType,
-            oldPath: file.previousPath ?? file.path,
-            newPath: file.path,
-          },
-        },
+        { ...target, input: pullRequestFileContentsInput(target.input, commitOid, file) },
         { signal },
       );
       if (result._tag !== "Success") throw squashAtomCommandFailure(result);
       return { text: result.value.newContents, newObjectId: undefined };
     },
     reveal: async (path, position) => {
-      if (!files.some((file) => file.path === path)) return "unavailable";
-      if (position && (!Number.isInteger(position.line) || position.line < 1))
-        return "invalid-line";
+      const reveal = pullRequestRevealTarget(files, path, position);
+      if (reveal.status !== "accepted") return reveal.status;
       navigation.dispatch(
         StackActions.push("PullRequestFile", {
           ...params,
-          path,
-          ...(position
-            ? {
-                focus: {
-                  side: position.side === "left" ? "old" : "new",
-                  start: position.line,
-                  end: position.line,
-                },
-              }
-            : {}),
+          path: reveal.path,
+          ...(reveal.focus ? { focus: reveal.focus } : {}),
         }),
       );
       return "accepted";

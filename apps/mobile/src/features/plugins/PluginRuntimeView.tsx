@@ -5,6 +5,7 @@ import {
   type PluginRuntimeHostState,
 } from "@t3tools/client-runtime/pluginRuntime/host";
 import {
+  isPluginRuntimeUrl,
   pluginRuntimeDelivery,
   pluginRuntimeUrl,
   type PluginRuntimeMount,
@@ -87,10 +88,11 @@ export function PluginRuntimeView(props: {
         source={{ uri: runtimeUrl }}
         accessibilityLabel={props.label}
         style={{ flex: 1, backgroundColor: "transparent" }}
-        originWhitelist={[origin]}
-        // The runtime page loads code only from its own server and never navigates.
+        originWhitelist={["http://*", "https://*"]}
+        // The page never navigates. Its server may answer with a redirect to the same page, as a
+        // development server does; the bridge, not the page's origin, decides what it may reach.
         onShouldStartLoadWithRequest={({ url, isTopFrame }) =>
-          isTopFrame === false ? url.startsWith(`${origin}/`) : url === runtimeUrl
+          isTopFrame === false ? url.startsWith(`${origin}/`) : isPluginRuntimeUrl(url)
         }
         setSupportMultipleWindows={false}
         javaScriptCanOpenWindowsAutomatically={false}

@@ -111,13 +111,15 @@ const everywhere = (path: PluginHostPath): HostRow => ({
 });
 /** A surface no mobile client hosts yet. A release that declares one fails the parity check. */
 const webOnly: HostRow = { ...web, mobile: null, "mobile-nitro": null };
+/** Mounted by both mobile clients' plugin runtime; client-runtime's tests hold this to its mounts. */
+const embedded: HostRow = { ...web, mobile: "web-runtime", "mobile-nitro": "web-runtime" };
 
 /**
  * How each client hosts each surface. `null` means the client cannot host it, so no plugin may
  * declare that surface until it can. Adding a surface kind without a row fails type checking.
  */
 export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow } = {
-  "pull-request.code-view": webOnly,
+  "pull-request.code-view": embedded,
   toolbar: webOnly,
   decorator: webOnly,
   replacement: webOnly,

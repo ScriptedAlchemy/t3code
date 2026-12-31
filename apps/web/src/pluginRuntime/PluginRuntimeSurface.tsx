@@ -53,7 +53,8 @@ export function PluginRuntimeSurface(props: {
   readonly registry: ComposerUiRegistry;
 }) {
   const snapshot = props.registry.getSnapshot();
-  switch (props.mount.surface) {
+  const surface: PluginRuntimeMount["surface"] = props.mount.surface;
+  switch (surface) {
     case "pull-request.code-view": {
       const mount = props.mount;
       const view = snapshot.pullRequestCodeViews.find(({ id }) => id === mount.contributionId);

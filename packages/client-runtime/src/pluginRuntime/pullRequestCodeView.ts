@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import { awaitAtomResult } from "../state/runtime.ts";
 
 import type { PluginRuntimeHandlers } from "./host.ts";
-import type { PluginRuntimeOperation } from "./protocol.ts";
+import type { PluginRuntimeOperation, PullRequestCodeViewMount } from "./protocol.ts";
 
 const MAX_REVISION_BYTES = 1024 * 1024;
 const decodeQuery = Schema.decodeUnknownOption(ProjectCodeQuery, { onExcessProperty: "error" });
@@ -189,4 +189,85 @@ export async function readProjectCodeForCodeView<A, E>(input: {
       message: input.describe(error) ?? error.message,
     };
   return { ok: false, code: "unavailable" };
+}
+
+export interface CodeViewChangedFile {
+  readonly path: string;
+  readonly previousPath: string | null;
+  readonly changeType: "change" | "rename-pure" | "rename-changed" | "new" | "deleted";
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+/** What a client mounts for a code view over the review it has loaded. */
+export function pullRequestCodeViewMount(input: {
+  readonly contributionId: string;
+  readonly environmentId: string;
+  readonly url: string | undefined;
+  readonly headOid: string | null;
+  readonly commitOid: string | null;
+  readonly files: ReadonlyArray<CodeViewChangedFile>;
+  readonly hasMoreFiles: boolean;
+  readonly canQueryProjectCode: boolean;
+}): PullRequestCodeViewMount {
+  return {
+    surface: "pull-request.code-view",
+    contributionId: input.contributionId,
+    props: {
+      environmentId: input.environmentId,
+      url: input.url ?? "",
+      headOid: input.headOid,
+      commitOid: input.commitOid,
+      files: input.files.map((file) => ({
+        path: file.path,
+        ...(file.changeType === "deleted" ? { pathSide: "left" as const } : {}),
+        additions: file.additions,
+        deletions: file.deletions,
+        unresolvedThreads: 0,
+      })),
+      hasMoreFiles: input.hasMoreFiles,
+      reviewThreadsTruncated: false,
+    },
+    // A mobile review names no linked thread, so no thread-scoped plugin read has an owner.
+    featureContext: null,
+    canQueryProjectCode: input.canQueryProjectCode,
+  };
+}
+
+/** Where a reveal opens the client's own diff, or why it cannot. */
+export function pullRequestRevealTarget(
+  files: ReadonlyArray<Pick<CodeViewChangedFile, "path">>,
+  path: string,
+  position: { readonly side: "left" | "right"; readonly line: number } | undefined,
+):
+  | { readonly status: "unavailable" | "invalid-line" }
+  | {
+      readonly status: "accepted";
+      readonly path: string;
+      readonly focus?: {
+        readonly side: "old" | "new";
+        readonly start: number;
+        readonly end: number;
+      };
+    } {
+  if (!files.some((file) => file.path === path)) return { status: "unavailable" };
+  if (position === undefined) return { status: "accepted", path };
+  if (!Number.isInteger(position.line) || position.line < 1) return { status: "invalid-line" };
+  const side = position.side === "left" ? "old" : "new";
+  return { status: "accepted", path, focus: { side, start: position.line, end: position.line } };
+}
+
+/** The request for a changed file's contents, as the forge diff RPC takes it. */
+export function pullRequestFileContentsInput<Ref extends object>(
+  reference: Ref,
+  commit: string | null,
+  file: CodeViewChangedFile,
+) {
+  return {
+    ...reference,
+    ...(commit ? { commit } : {}),
+    changeType: file.changeType,
+    oldPath: file.previousPath ?? file.path,
+    newPath: file.path,
+  };
 }

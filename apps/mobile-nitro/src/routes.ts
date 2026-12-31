@@ -90,6 +90,11 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly title: string;
     readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
   };
+  /** A plugin's code view, such as PR Lens, over the pull request's changes. */
+  PullRequestCodeView: DetailRoutes["PullRequest"] & {
+    readonly contributionId: string;
+    readonly contributionTitle: string;
+  };
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
   PullRequestFiles: DetailRoutes["PullRequest"];
   PullRequestDiff: DetailRoutes["PullRequest"] & {

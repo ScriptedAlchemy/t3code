@@ -24,6 +24,7 @@ import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositori
 import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
 import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
+import { PullRequestCodeViewScreen } from "../features/pull-requests/PullRequestCodeViewScreen.tsx";
 import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
 import { PullRequestDiscussionScreen } from "../features/pull-requests/PullRequestDiscussionScreen.tsx";
 import { PullRequestEditScreen } from "../features/pull-requests/PullRequestEditScreen.tsx";
@@ -127,6 +128,11 @@ export function detailScreens(m: MessageResolver) {
             : `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
         }
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="PullRequestCodeView"
+        component={PullRequestCodeViewScreen}
+        options={({ route }) => ({ title: route.params.contributionTitle })}
       />
       <DetailStack.Screen
         name="PullRequestFiles"

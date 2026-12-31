@@ -159,6 +159,8 @@ import {
   useReviewGuidesEnabled,
 } from "./guide/useReviewGuide.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { PLUGIN_RUNTIME_ROUTES } from "../plugins/runtimeRoutes.ts";
+import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
 
 type Rows = {
   loading: { readonly summary: PullRequestListEntry | PullRequestSummary | null };
@@ -846,6 +848,7 @@ export function PullRequestScreen() {
       : null);
   const activity = AsyncResult.getOrElse(activityResult, () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
+  const codeViews = usePluginRuntimeContributions(params.environmentId, "pull-request.code-view");
   const connected = permissions.connected;
   const action = usePullRequestAction(params, pr, permissions);
   const maintainerEdits = useMaintainerEdits(params, pr, permissions.canEditMaintainerEdits);
@@ -1202,6 +1205,17 @@ export function PullRequestScreen() {
   const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
   const definition = sourceControlClients.get(link?.provider);
   const menuItems: MenuItem[] = [
+    ...codeViews.map((view) => ({
+      id: `code-view:${view.id}`,
+      title: view.title,
+      icon: "point.3.connected.trianglepath.dotted",
+      onPress: () =>
+        navigation.push(PLUGIN_RUNTIME_ROUTES["pull-request.code-view"], {
+          ...params,
+          contributionId: view.id,
+          contributionTitle: view.title,
+        }),
+    })),
     ...(permissions.verdicts.length > 0
       ? [
           {
