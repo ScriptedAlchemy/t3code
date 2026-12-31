@@ -11,7 +11,7 @@ import {
   type ServerFeaturePlugin,
 } from "@t3tools/plugin-api/feature-server";
 import type { FeatureServices } from "@t3tools/plugin-api/feature-services";
-import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
+import { FeatureProjectRepositories, type WorkspaceAccess } from "./FeatureProjectRepositories.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -23,6 +23,10 @@ import { FeatureCheckoutIdentity } from "./FeatureCheckoutIdentity.ts";
 import type { BoundTaskResources } from "./FeatureTaskResources.ts";
 import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
+import {
+  makeThreadWorkerQuery,
+  type BindThreadRepositoryQuery,
+} from "./FeatureWorkerInvocation.ts";
 import { FinalizationContributions } from "./FinalizationContributions.ts";
 import { TaskRegistry } from "./TaskRegistry.ts";
 import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
@@ -118,6 +122,21 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
       const commits = yield* Effect.serviceOption(DomainCommit);
       if (Option.isNone(registry) || Option.isNone(tasks) || Option.isNone(commits))
         return yield* new MissingHostService({ service: "domains" });
+      const repositories = yield* Effect.serviceOption(FeatureProjectRepositories);
+      const checkouts = yield* Effect.serviceOption(FeatureCheckoutIdentity);
+      const { queryWorker } = input;
+      // A command can name only a repository that T3 registers for its own thread.
+      const bindThreadRepositoryQuery: BindThreadRepositoryQuery | undefined =
+        queryWorker && Option.isSome(repositories) && Option.isSome(checkouts)
+          ? (bound) =>
+              makeThreadWorkerQuery({
+                ...bound,
+                query: queryWorker,
+                projectFolder: release.evidence?.projectFolder === true,
+                checkouts: checkouts.value,
+                repositories: repositories.value,
+              })
+          : undefined;
       for (const domain of plugin.domains) {
         const registration = yield* registry.value.register({
           pluginId,
@@ -128,6 +147,7 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
           projectStorage,
           ...(input.workspaceAccess && { workspaceAccess: input.workspaceAccess }),
           getQueryWorker: () => input.queryWorker,
+          ...(bindThreadRepositoryQuery && { bindThreadRepositoryQuery }),
           isAdmitted: isCurrent,
         });
         const { isPublished } = input;

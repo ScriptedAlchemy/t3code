@@ -370,10 +370,15 @@ export interface FeatureDomainCommandHandler
 
 export interface FeatureDomainValidationInput<Input = unknown> {
   readonly command: Input;
+  /**
+   * `repositoryId` names a repository that T3 registers for the command's thread, as its thread reads list
+   * them. Any other ID, and a project command, is unavailable. Without it the thread's checkout answers.
+   */
   readonly queryProjectWorker: (
     workerId: string,
     resourceId: string,
     input: typeof PluginOperationJson.Type,
+    repositoryId?: string,
   ) => Effect.Effect<typeof PluginOperationJson.Type, "unavailable">;
   readonly readProjectRecord?: (
     collectionId: string,
