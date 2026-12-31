@@ -42,7 +42,7 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
   private val onNavigationBlocked by EventDispatcher()
 
   /** Refuses every navigation until JavaScript sends the environment's rules. */
-  private val policy = TunnelNavigationPolicy()
+  private val policy = T3NavigationPolicy()
   private val main = Handler(Looper.getMainLooper())
   private var webView: WebView? = null
   private var listener: SocksListener? = null

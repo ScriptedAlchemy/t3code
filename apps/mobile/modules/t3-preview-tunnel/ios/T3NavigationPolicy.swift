@@ -1,4 +1,4 @@
-internal import Foundation
+import Foundation
 
 /// The environment's browser deny rules, as plugin-api's `compileBrowserOriginPolicy` reads them:
 /// canonical http(s) origins. Until a host sets them every navigation is refused, so a view that

@@ -121,7 +121,7 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
   var onNavigationBlocked: ((String) -> Unit)? = null
 
   /** Refuses every navigation until JavaScript sends the environment's rules. */
-  private val policy = TunnelNavigationPolicy()
+  private val policy = T3NavigationPolicy()
 
   private val main = Handler(Looper.getMainLooper())
   private val broker = TunnelAccessBroker()

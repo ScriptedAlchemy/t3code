@@ -47,7 +47,7 @@ class T3PreviewTunnelModule : Module() {
   }
 }
 
-/** The environment's browser deny rules, as `TunnelNavigationPolicy` applies them. */
+/** The environment's browser deny rules, as `T3NavigationPolicy` applies them. */
 class NavigationPolicyRecord : Record {
   @Field val deniedOrigins: List<String> = emptyList()
 

@@ -9,7 +9,7 @@ import java.net.URI
  * uses when it cannot read the rules, which refuses everything but `about:` pages. Read from the
  * WebView's request thread as well as the main thread.
  */
-internal class TunnelNavigationPolicy {
+internal class T3NavigationPolicy {
   private class Rules(val blocksAll: Boolean, val origins: Set<String>)
 
   @Volatile private var rules: Rules? = null
