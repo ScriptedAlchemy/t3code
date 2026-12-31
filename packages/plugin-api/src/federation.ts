@@ -66,6 +66,11 @@ export const appModules = {
   "ui-release": { module: "@t3tools/plugin-api/ui-release", node: "published" },
   "ui-sharing": { module: "@t3tools/plugin-api/ui-sharing", node: "published" },
   artifacts: { module: "@t3tools/plugin-api/artifacts", node: "published" },
+  "surface-parity": {
+    module: "@t3tools/plugin-api/surface-parity",
+    node: "published",
+    web: "published",
+  },
 } as const satisfies Record<string, AppModule>;
 
 const isAppModule = (name: string): name is keyof typeof appModules =>

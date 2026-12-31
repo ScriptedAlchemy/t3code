@@ -1,0 +1,347 @@
+/**
+ * Every plugin surface must work on every T3 client. This table records how each client hosts
+ * each surface. A plugin release that declares a surface some client cannot host fails
+ * `assertPluginSurfaceParity`, so a plugin can never ship a feature to only some clients.
+ */
+
+export const PLUGIN_PLATFORMS = ["web", "desktop", "ios", "android"] as const;
+export type PluginPlatform = (typeof PLUGIN_PLATFORMS)[number];
+
+/** Compact covers phones and a folded Fold. Expanded covers an unfolded Fold, tablets and desktop. */
+export const PLUGIN_LAYOUTS = ["compact", "expanded"] as const;
+export type PluginLayout = (typeof PLUGIN_LAYOUTS)[number];
+
+/** Host applications. Both mobile clients run on iOS and Android. */
+export const PLUGIN_CLIENTS = ["web", "desktop", "mobile", "mobile-nitro"] as const;
+export type PluginClient = (typeof PLUGIN_CLIENTS)[number];
+
+export type PluginHostPath =
+  /** The client renders the plugin's browser remote in its own page. */
+  | "web-remote"
+  /** The same browser remote in the embedded runtime, which has no session and reaches the host
+   * only through the typed plugin bridge. */
+  | "web-runtime"
+  /** The client renders the plugin's React Native remote. */
+  | "native-remote"
+  /** The client draws the surface from declared data; no plugin code runs there. */
+  | "host-drawn"
+  /** Runs on the server and reaches every client and agent the same way. */
+  | "server";
+
+const VIEW_SURFACES = [
+  "timeline.message",
+  "timeline.actions",
+  "sidebar.thread",
+  "thread.details",
+  "file.preview",
+  "file.preview.actions",
+  "thread.linked-items",
+  "settings.section",
+] as const;
+const VIEW_KINDS = ["view.contribution", "view.decorator", "view.replacement"] as const;
+type ViewSurfaceKind = `${(typeof VIEW_KINDS)[number]}:${(typeof VIEW_SURFACES)[number]}`;
+
+export const PLUGIN_CONTRIBUTION_KINDS = [
+  "pull-request.code-view",
+  "toolbar",
+  "decorator",
+  "replacement",
+  "composer.editor",
+  "composer.drafts",
+  "composer.layout",
+  "composer.intent.prepare",
+  "composer.intent.validate",
+  "composer.context.codec",
+  "navigation.page",
+  "settings.page",
+  "workspace.panel",
+  "search.source",
+  "command",
+  "sidebar.collection",
+  "browser.toolbar",
+  "browser.menu",
+  "browser.panel",
+  "browser.navigation.deny",
+  ...VIEW_KINDS,
+] as const;
+export type PluginContributionKind = (typeof PLUGIN_CONTRIBUTION_KINDS)[number];
+
+const SCREEN_PLACEMENTS = ["sidebar", "thread-actions", "composer-actions"] as const;
+
+/** Surfaces a release declares outside `contributions`. */
+export const PLUGIN_RELEASE_SURFACE_KINDS = [
+  "installation",
+  "screen",
+  ...SCREEN_PLACEMENTS.map((placement) => `screen.placement:${placement}` as const),
+  "settings.model-role",
+  "provider",
+  "provider.preparation",
+  "preview",
+  "native.page",
+  "tool",
+  "server",
+] as const;
+export type PluginReleaseSurfaceKind = (typeof PLUGIN_RELEASE_SURFACE_KINDS)[number];
+
+/** View kinds are hosted per surface, so their key names both. */
+export type PluginSurfaceKind =
+  | Exclude<PluginContributionKind, (typeof VIEW_KINDS)[number]>
+  | ViewSurfaceKind
+  | PluginReleaseSurfaceKind;
+
+export const PLUGIN_SURFACE_KINDS: ReadonlyArray<PluginSurfaceKind> = [
+  ...PLUGIN_CONTRIBUTION_KINDS.filter(
+    (kind): kind is Exclude<PluginContributionKind, (typeof VIEW_KINDS)[number]> =>
+      !(VIEW_KINDS as ReadonlyArray<string>).includes(kind),
+  ),
+  ...VIEW_KINDS.flatMap((kind) =>
+    VIEW_SURFACES.map((surface) => `${kind}:${surface}` as ViewSurfaceKind),
+  ),
+  ...PLUGIN_RELEASE_SURFACE_KINDS,
+];
+
+type HostRow = { readonly [C in PluginClient]: PluginHostPath | null };
+
+const web = { web: "web-remote", desktop: "web-remote" } as const;
+const everywhere = (path: PluginHostPath): HostRow => ({
+  web: path,
+  desktop: path,
+  mobile: path,
+  "mobile-nitro": path,
+});
+/** A surface no mobile client hosts yet. A release that declares one fails the parity check. */
+const webOnly: HostRow = { ...web, mobile: null, "mobile-nitro": null };
+
+/**
+ * How each client hosts each surface. `null` means the client cannot host it, so no plugin may
+ * declare that surface until it can. Adding a surface kind without a row fails type checking.
+ */
+export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow } = {
+  "pull-request.code-view": webOnly,
+  toolbar: webOnly,
+  decorator: webOnly,
+  replacement: webOnly,
+  "composer.editor": webOnly,
+  "composer.drafts": webOnly,
+  "composer.layout": webOnly,
+  "composer.intent.prepare": webOnly,
+  "composer.intent.validate": webOnly,
+  "composer.context.codec": webOnly,
+  "navigation.page": webOnly,
+  "settings.page": webOnly,
+  "workspace.panel": webOnly,
+  "search.source": webOnly,
+  command: webOnly,
+  "sidebar.collection": webOnly,
+  "browser.toolbar": webOnly,
+  "browser.menu": webOnly,
+  "browser.panel": webOnly,
+  "browser.navigation.deny": webOnly,
+  ...(Object.fromEntries(
+    VIEW_KINDS.flatMap((kind) =>
+      VIEW_SURFACES.map((surface) => {
+        const key = `${kind}:${surface}` as const;
+        return [key, webOnly];
+      }),
+    ),
+  ) as { readonly [K in ViewSurfaceKind]: HostRow }),
+  installation: everywhere("host-drawn"),
+  screen: everywhere("host-drawn"),
+  "screen.placement:sidebar": everywhere("host-drawn"),
+  "screen.placement:thread-actions": everywhere("host-drawn"),
+  "screen.placement:composer-actions": everywhere("host-drawn"),
+  "settings.model-role": everywhere("host-drawn"),
+  provider: everywhere("host-drawn"),
+  "provider.preparation": everywhere("host-drawn"),
+  preview: everywhere("host-drawn"),
+  // A native page reaches web and desktop through the same-named web page it must pair with.
+  "native.page": {
+    web: "web-remote",
+    desktop: "web-remote",
+    mobile: "native-remote",
+    "mobile-nitro": null,
+  },
+  tool: everywhere("server"),
+  server: everywhere("server"),
+};
+
+export interface PluginSurface {
+  /** `<pluginId>/<localId>` for a declared item, or `<pluginId>` for a release-wide surface. */
+  readonly id: string;
+  readonly kind: PluginSurfaceKind;
+  readonly hosts: HostRow;
+}
+
+/** Release fields that carry identity, versions or build data rather than a surface. */
+const IDENTITY_FIELDS = new Set([
+  "format",
+  "pluginId",
+  "releaseId",
+  "hostApiVersion",
+  "effectVersion",
+  "reactVersion",
+  "reactNativeVersion",
+  "runtimeVersion",
+  "title",
+  "description",
+  "artifacts",
+  "artifact",
+  "platforms",
+  "requiredCapabilities",
+  "state",
+  "icon",
+  "homepage",
+]);
+/** Release fields whose behaviour runs on the server and reaches every client through it. */
+const SERVER_FIELDS = new Set([
+  "operations",
+  "historySearch",
+  "evidence",
+  "contexts",
+  "providedServices",
+  "requiredServices",
+  "optionalServices",
+  "threadKinds",
+  "projectStorage",
+  "projectStorageWatch",
+  "projectWorkers",
+  "domains",
+  "modelEvaluation",
+  "agentCommands",
+  "skillPack",
+  "finalizations",
+  "subscriptions",
+  "resources",
+  "usageLimitSources",
+]);
+
+type JsonObject = { readonly [key: string]: unknown };
+const isObject = (value: unknown): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const entries = (value: unknown): ReadonlyArray<JsonObject> =>
+  Array.isArray(value) ? value.filter(isObject) : [];
+const text = (value: unknown, fallback: string) => (typeof value === "string" ? value : fallback);
+
+function contributionKind(contribution: JsonObject): PluginSurfaceKind | string {
+  const kind = text(contribution.kind, "<missing kind>");
+  if ((VIEW_KINDS as ReadonlyArray<string>).includes(kind))
+    return `${kind}:${text(contribution.surface, "<missing surface>")}`;
+  return kind;
+}
+
+const isSurfaceKind = (kind: string): kind is PluginSurfaceKind =>
+  Object.hasOwn(PLUGIN_SURFACE_HOSTS, kind);
+
+function releasesOf(input: unknown): ReadonlyArray<JsonObject> {
+  // One plugin's releases together, such as its feature release and its native release.
+  if (Array.isArray(input)) return input.flatMap(releasesOf);
+  if (!isObject(input)) throw new Error("A plugin release must be a JSON object.");
+  // A companion manifest carries one release per platform variant.
+  if (Array.isArray(input.variants))
+    return entries(input.variants).map((variant) => {
+      if (!isObject(variant.release)) throw new Error("A release variant has no release.");
+      return variant.release;
+    });
+  return [input];
+}
+
+/**
+ * Lists every surface a published release declares and how each client hosts it. Accepts feature,
+ * UI, provider, native and companion-manifest releases. Unknown kinds and unknown release fields
+ * are reported with no host, so a new surface cannot pass until every client hosts it.
+ */
+export function pluginSurfaceParity(input: unknown): ReadonlyArray<PluginSurface> {
+  const surfaces: PluginSurface[] = [];
+  const unknownHost = { web: null, desktop: null, mobile: null, "mobile-nitro": null };
+  const releases = releasesOf(input);
+  for (const release of releases) {
+    const pluginId = text(release.pluginId, "<missing pluginId>");
+    const add = (kind: string, localId?: unknown) =>
+      surfaces.push({
+        id: localId === undefined ? pluginId : `${pluginId}/${text(localId, "<missing localId>")}`,
+        kind: kind as PluginSurfaceKind,
+        hosts: isSurfaceKind(kind) ? PLUGIN_SURFACE_HOSTS[kind] : unknownHost,
+      });
+    add("installation");
+    const isNative = typeof release.reactNativeVersion === "string";
+    const webPages = new Set(
+      releases
+        .filter((other) => other.pluginId === release.pluginId)
+        .flatMap((other) => entries(other.contributions))
+        .filter(({ kind }) => kind === "navigation.page" || kind === "settings.page")
+        .map(({ localId }) => localId),
+    );
+    for (const [field, value] of Object.entries(release)) {
+      if (IDENTITY_FIELDS.has(field)) continue;
+      if (SERVER_FIELDS.has(field)) {
+        add("server", field);
+        continue;
+      }
+      switch (field) {
+        case "contributions":
+          for (const contribution of entries(value))
+            add(contributionKind(contribution), contribution.localId);
+          break;
+        case "screens":
+          for (const screen of entries(value)) {
+            add("screen", screen.localId);
+            for (const placement of Array.isArray(screen.placements) ? screen.placements : [])
+              add(`screen.placement:${text(placement, "<invalid>")}`, screen.localId);
+          }
+          break;
+        case "tools":
+          for (const tool of entries(value)) add("tool", tool.localId);
+          break;
+        case "modelRoles":
+          for (const role of entries(value)) add("settings.model-role", role.localId);
+          break;
+        case "providers":
+          for (const provider of entries(value)) add("provider", provider.localId);
+          break;
+        case "preparations":
+          for (const preparation of entries(value))
+            add("provider.preparation", preparation.localId);
+          break;
+        case "previews":
+          for (const preview of entries(value)) add("preview", preview.localId);
+          break;
+        case "pages":
+          if (!isNative) {
+            add(`<unknown field> pages`);
+            break;
+          }
+          // A native page must pair with a same-named web page, or web and desktop lack it.
+          for (const page of entries(value))
+            add(webPages.has(page.localId) ? "native.page" : "native.page:unpaired", page.localId);
+          break;
+        default:
+          add(`<unknown field> ${field}`);
+      }
+    }
+  }
+  return surfaces;
+}
+
+export interface PluginParityGap {
+  readonly id: string;
+  readonly kind: string;
+  readonly clients: ReadonlyArray<PluginClient>;
+}
+
+export function pluginParityGaps(input: unknown): ReadonlyArray<PluginParityGap> {
+  return pluginSurfaceParity(input).flatMap(({ id, kind, hosts }) => {
+    const clients = PLUGIN_CLIENTS.filter((client) => hosts[client] === null);
+    return clients.length === 0 ? [] : [{ id, kind, clients }];
+  });
+}
+
+/** Throws when any declared surface lacks a host on any client, naming each gap. */
+export function assertPluginSurfaceParity(input: unknown): void {
+  const gaps = pluginParityGaps(input);
+  if (gaps.length === 0) return;
+  throw new Error(
+    `Plugin surfaces lack a host on some clients: ${gaps
+      .map(({ id, kind, clients }) => `${id} (${kind}) on ${clients.join(", ")}`)
+      .join("; ")}.`,
+  );
+}

@@ -194,6 +194,11 @@
     "./feature-preview": {
       "types": "./src/featurePreview.ts",
       "import": "./src/featurePreview.ts"
+    },
+    "./surface-parity": {
+      "types": "./src/surfaceParity.ts",
+      "import": "./src/surfaceParity.ts",
+      "default": "./src/surfaceParity.ts"
     }
   },
   "scripts": {
