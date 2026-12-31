@@ -115,6 +115,36 @@ describe("plugin runtime parity", () => {
     ]);
   });
 
+  it("hosts TraceDecay's file relationships on every client and lists them as a file action", () => {
+    const release = {
+      ...prLens,
+      pluginId: "tracedecay/workspace",
+      contributions: [
+        {
+          localId: "file-relationships",
+          kind: "view.contribution",
+          surface: "file.preview.actions",
+          order: 30,
+        },
+      ],
+    };
+    expect(() => assertPluginSurfaceParity(release)).not.toThrow();
+    expect(
+      pluginRuntimeContributions({ format: 1, plugins: [{ enabled: true, release }] }),
+    ).toEqual([
+      {
+        id: "tracedecay/workspace/file-relationships",
+        pluginId: "tracedecay/workspace",
+        releaseId: "1",
+        surface: "view",
+        view: "file.preview.actions",
+        viewKind: "view.contribution",
+        title: "file-relationships",
+        order: 30,
+      },
+    ]);
+  });
+
   it("reports TraceDecay's surfaces that a mobile client cannot host yet", () => {
     const missing = pluginParityGaps(traceDecay)
       .map(({ kind }) => kind)

@@ -1,5 +1,6 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import {
+  type FilePreviewActionsMount,
   type LinkedItemsViewData,
   PluginSettingState,
   type PluginRuntimeMount,
@@ -90,7 +91,33 @@ export function PluginRuntimeSurface(props: {
         </Boundary>
       );
     }
-    case "view":
+    case "view": {
+      if (mount.view === "file.preview.actions") {
+        const { selection } = mount;
+        // The page renders exactly the contribution the user chose, from the release it was
+        // listed from. A reloaded or replaced release reports itself unavailable instead.
+        const view = snapshot.views.find(
+          (entry) =>
+            entry.id === selection.contributionId &&
+            entry.pluginId === selection.pluginId &&
+            entry.releaseId === selection.releaseId &&
+            entry.kind === "view.contribution" &&
+            entry.surface === "file.preview.actions",
+        );
+        if (!view) return <Unavailable bridge={props.bridge} />;
+        return (
+          <Boundary bridge={props.bridge}>
+            <Mounted bridge={props.bridge}>
+              <FilePreviewActions
+                bridge={props.bridge}
+                mount={mount}
+                registry={props.registry}
+                locale={props.locale}
+              />
+            </Mounted>
+          </Boundary>
+        );
+      }
       return (
         <Boundary bridge={props.bridge}>
           <Mounted bridge={props.bridge}>
@@ -103,6 +130,7 @@ export function PluginRuntimeSurface(props: {
           </Mounted>
         </Boundary>
       );
+    }
     case "settings.page": {
       const page = snapshot.settingsPages.find(({ id }) => id === mount.contributionId);
       if (!page) return <Unavailable bridge={props.bridge} />;
@@ -132,6 +160,38 @@ export function PluginRuntimeSurface(props: {
       );
     }
   }
+}
+
+/** One plugin's actions for a saved file, over the text the host read. A changed file remounts. */
+function FilePreviewActions(props: {
+  readonly bridge: Bridge;
+  readonly mount: FilePreviewActionsMount;
+  readonly registry: ComposerUiRegistry;
+  readonly locale: string;
+}) {
+  const { bridge, mount } = props;
+  const [client] = useState(() =>
+    mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
+  );
+  return (
+    <div className="p-3">
+      <FeatureClientProvider client={client}>
+        <UiViewSurface
+          registry={props.registry}
+          surface="file.preview.actions"
+          scope={mount.scope}
+          data={mount.data}
+          locale={props.locale}
+          contributionsOnly
+          allowView={(view) =>
+            view.id === mount.selection.contributionId &&
+            view.pluginId === mount.selection.pluginId &&
+            view.releaseId === mount.selection.releaseId
+          }
+        />
+      </FeatureClientProvider>
+    </div>
+  );
 }
 
 /** The plugin views around a host view. The host draws the built-in view; this reports what the

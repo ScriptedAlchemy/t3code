@@ -67,6 +67,8 @@ export function createPluginRuntimeHost(input: {
   readonly onSize?: (height: number) => void;
 }) {
   const { mount, handlers, send } = input;
+  // Only the linked-items view takes new rows and arranges the host's; file actions remount.
+  const isLinkedItems = mount.surface === "view" && mount.view === "thread.linked-items";
   const inFlight = new Map<number, AbortController>();
   let disposed = false;
 
@@ -148,7 +150,7 @@ export function createPluginRuntimeHost(input: {
           inFlight.get(message.id)?.abort();
           return;
         case "arrangement":
-          if (mount.surface === "view") input.onArrangement?.(message.arrangement);
+          if (isLinkedItems) input.onArrangement?.(message.arrangement);
           return;
         case "size":
           return input.onSize?.(message.height);
@@ -158,7 +160,7 @@ export function createPluginRuntimeHost(input: {
     },
     /** Sends a mounted view its current data. */
     update(data: LinkedItemsViewData) {
-      if (!disposed && mount.surface === "view") send({ _tag: "update", data });
+      if (!disposed && isLinkedItems) send({ _tag: "update", data });
     },
     dispose() {
       if (disposed) return;

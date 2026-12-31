@@ -55,6 +55,7 @@ import {
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { CodeIndexScreen } from "./features/files/CodeIndexScreen";
+import { FilePreviewActionsRouteScreen } from "./features/files/FilePreviewActionsRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
@@ -936,6 +937,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadFile: createNativeStackScreen({
       screen: ThreadFileScreen,
       linking: `${THREAD_LINKING_PREFIX}/files/${FILE_PATH_LINK_PARAM}`,
+      options: pageRoute(),
+    }),
+    FilePreviewActions: createNativeStackScreen({
+      screen: FilePreviewActionsRouteScreen,
       options: pageRoute(),
     }),
     ThreadMcpApp: createNativeStackScreen({

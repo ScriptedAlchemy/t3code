@@ -65,6 +65,7 @@ import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { FileCodeRelationships } from "./FileCodeRelationships";
+import { FilePreviewActionsEntries } from "./FilePreviewActionsEntries";
 import { useFileTreeEntries } from "./useFileTreeEntries";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { buildNativeSourceCommentData } from "./nativeSourceFileAdapter";
@@ -1269,6 +1270,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           />
         ) : null}
       </ScreenContent>
+      {threadId !== null && selectedThread !== null && cwd !== null && fileContents !== null ? (
+        <FilePreviewActionsEntries
+          environmentId={environmentId}
+          projectId={selectedThread.projectId}
+          threadId={threadId}
+          cwd={cwd}
+          relativePath={relativePath}
+          line={targetLine}
+        />
+      ) : null}
       {threadId !== null && selectedThread !== null ? (
         <FileCodeRelationships
           environmentId={environmentId}

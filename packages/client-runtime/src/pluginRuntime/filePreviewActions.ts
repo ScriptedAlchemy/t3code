@@ -1,0 +1,214 @@
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
+  sessionGrantsScope,
+  type SessionGrantInput,
+} from "@t3tools/contracts/auth";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { isHostPath } from "@t3tools/shared/path";
+
+import { featureContributionGeneration } from "./admission.ts";
+import type { PluginRuntimeContribution } from "./contributions.ts";
+import {
+  answerFeatureInvoke,
+  type FeatureBridgeContext,
+  type FeatureInvokeParams,
+} from "./featureBridge.ts";
+import type { PluginRuntimeHandlers } from "./host.ts";
+import {
+  FILE_PREVIEW_ACTIONS_MAX_BYTES,
+  type FilePreviewActionsMount,
+  type FilePreviewActionsViewData,
+} from "./protocol.ts";
+
+type Config = Pick<ServerConfig, "environment" | "featurePlugins"> | null | undefined;
+type Scope = FilePreviewActionsMount["scope"];
+type Selection = FilePreviewActionsMount["selection"];
+
+/** The fields of a workspace file read that decide whether its actions may open. */
+export interface FilePreviewActionsFile {
+  readonly relativePath: string;
+  readonly contents: string;
+  readonly byteLength: number;
+  readonly truncated: boolean;
+  readonly exists?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly sourceIdentity?:
+    | { readonly checkoutDigest: string; readonly sha256: string }
+    | undefined;
+}
+
+type FilePreviewActionsInput =
+  | {
+      readonly status: "ready";
+      readonly data: FilePreviewActionsViewData;
+      /** Changes whenever the file's contents do, so a client can remount over the new text. */
+      readonly key: string;
+    }
+  /** Larger than one mount carries. The file is refused whole, never cut short. */
+  | { readonly status: "too-large"; readonly byteLength: number; readonly limit: number }
+  /** Missing, outside the checkout, or behind a link the workspace cannot write. */
+  | { readonly status: "unavailable" };
+
+/** Whether a path names a file inside the checkout, as the web host requires before mounting. */
+function isCheckoutRelativePath(path: string): boolean {
+  return (
+    !isHostPath(path) &&
+    !/[\\:]/.test(path) &&
+    !path.includes("\0") &&
+    path.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+  );
+}
+
+const utf8Length = (text: string) => new TextEncoder().encode(text).length;
+
+/**
+ * What a client may hand a file's actions. A file the server read only in part, or one too large
+ * for a mount, is reported as too large rather than passed on shortened.
+ */
+function filePreviewActionsInput(
+  file: FilePreviewActionsFile,
+  initialLine: number | null,
+): FilePreviewActionsInput {
+  if (file.exists === false || file.readOnly === true || !isCheckoutRelativePath(file.relativePath))
+    return { status: "unavailable" };
+  const limit = FILE_PREVIEW_ACTIONS_MAX_BYTES;
+  const byteLength = Math.max(file.byteLength, utf8Length(file.contents));
+  if (file.truncated || byteLength > limit) return { status: "too-large", byteLength, limit };
+  return {
+    status: "ready",
+    data: {
+      path: file.relativePath,
+      text: file.contents,
+      initialLine:
+        initialLine !== null && Number.isInteger(initialLine) && initialLine >= 1
+          ? initialLine
+          : null,
+      // The checkout's digest changes when files elsewhere in the workspace do.
+      workspaceRevision: file.sourceIdentity?.checkoutDigest ?? null,
+    },
+    key: JSON.stringify([file.relativePath, file.sourceIdentity?.sha256 ?? file.contents]),
+  };
+}
+
+/**
+ * The listed contribution as a selection, while this environment still runs exactly the release
+ * it was listed from. Null otherwise, so a client never opens one release's view under another.
+ */
+function filePreviewActionsSelection(
+  config: Config,
+  environmentId: string,
+  contribution: Pick<PluginRuntimeContribution, "id" | "pluginId" | "releaseId">,
+): Selection | null {
+  return featureContributionGeneration(config, environmentId, contribution) === null
+    ? null
+    : {
+        contributionId: contribution.id,
+        pluginId: contribution.pluginId,
+        releaseId: contribution.releaseId,
+      };
+}
+
+/**
+ * The feature bridge context for a file's actions: owned by the file's thread, carrying only the
+ * selected plugin's declarations and this session's grants. The host reads it again per request.
+ */
+function filePreviewActionsFeature(
+  config: Config,
+  scope: Scope,
+  pluginId: string,
+  session: SessionGrantInput | null,
+): FeatureBridgeContext | null {
+  if (config?.environment.environmentId !== scope.environmentId) return null;
+  return {
+    owner: scope,
+    config: {
+      environment: { environmentId: config.environment.environmentId },
+      featurePlugins: (config.featurePlugins ?? []).filter(
+        (plugin) => plugin.pluginId === pluginId,
+      ),
+    },
+    canRead: session !== null && sessionGrantsScope(session, AuthOrchestrationReadScope),
+    canReadFiles: session !== null && sessionGrantsScope(session, AuthFilesystemReadScope),
+    // File actions only read; a command needs a mount that asks before it runs.
+    canOperate: false,
+  };
+}
+
+function filePreviewActionsMount(input: {
+  readonly scope: Scope;
+  readonly selection: Selection;
+  readonly data: FilePreviewActionsViewData;
+  readonly feature: FeatureBridgeContext | null;
+}): FilePreviewActionsMount {
+  return {
+    surface: "view",
+    view: "file.preview.actions",
+    scope: input.scope,
+    data: input.data,
+    selection: input.selection,
+    ...(input.feature === null ? {} : { feature: input.feature }),
+  };
+}
+
+/**
+ * The bridge handlers of mounted file actions. Each read is checked against the context the
+ * client holds when it arrives, so a revoked grant or a reloaded release refuses it.
+ */
+export function filePreviewActionsHandlers(input: {
+  readonly feature: () => FeatureBridgeContext | null;
+  readonly invoke: (
+    params: FeatureInvokeParams,
+    generation: string,
+    signal: AbortSignal,
+  ) => ReturnType<Parameters<typeof answerFeatureInvoke>[3]>;
+}): PluginRuntimeHandlers {
+  return {
+    "feature.invoke": (params, signal) =>
+      answerFeatureInvoke(input.feature(), params, signal, input.invoke),
+  };
+}
+
+/** Where a screen's own read of the file stands. Only a settled read of its own is `read`. */
+export type FilePreviewActionsRead =
+  | { readonly status: "reading" }
+  | { readonly status: "failed"; readonly message: string }
+  | { readonly status: "read"; readonly file: FilePreviewActionsFile };
+
+export type FilePreviewActionsScreenState =
+  | { readonly status: "loading" }
+  | { readonly status: "not-running" }
+  | { readonly status: "failed"; readonly message: string }
+  | { readonly status: "too-large"; readonly byteLength: number; readonly limit: number }
+  | { readonly status: "unavailable" }
+  | { readonly status: "mounted"; readonly mount: FilePreviewActionsMount; readonly key: string };
+
+/**
+ * What a client's file actions screen shows. A listed contribution whose release no longer runs is
+ * not mounted under another; nothing mounts until the screen's own read settles; and a file too
+ * large for one mount is reported, never mounted shortened.
+ */
+export function filePreviewActionsScreen(input: {
+  readonly config: Config;
+  readonly scope: Scope | null;
+  readonly contribution: Pick<PluginRuntimeContribution, "id" | "pluginId" | "releaseId">;
+  readonly read: FilePreviewActionsRead;
+  readonly initialLine: number | null;
+  readonly session: SessionGrantInput | null;
+}): FilePreviewActionsScreenState {
+  const { config, scope, contribution } = input;
+  const environmentId = scope?.environmentId ?? config?.environment.environmentId ?? "";
+  const selection = filePreviewActionsSelection(config, environmentId, contribution);
+  if (selection === null) return { status: "not-running" };
+  if (input.read.status === "failed") return { status: "failed", message: input.read.message };
+  if (input.read.status === "reading" || scope === null) return { status: "loading" };
+  const file = filePreviewActionsInput(input.read.file, input.initialLine);
+  if (file.status !== "ready") return file;
+  const feature = filePreviewActionsFeature(config, scope, selection.pluginId, input.session);
+  return {
+    status: "mounted",
+    mount: filePreviewActionsMount({ scope, selection, data: file.data, feature }),
+    // A changed file or release is a new page.
+    key: JSON.stringify([selection, file.key]),
+  };
+}

@@ -15,7 +15,8 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 
-const invoke = createFeatureBridgeInvoker({
+/** The client's one bridged-read runner, shared by every runtime page it hosts. */
+export const invokeFeature = createFeatureBridgeInvoker({
   connectionAtomRuntime,
   registry: appAtomRegistry,
   requestId: uuidv4,
@@ -44,7 +45,7 @@ export function useFeatureBridge(
     // Each read is checked against the context of the render that answers it.
     handlers: {
       "feature.invoke": (params, signal) =>
-        answerFeatureInvoke(context ?? null, params, signal, invoke),
+        answerFeatureInvoke(context ?? null, params, signal, invokeFeature),
     },
   };
 }

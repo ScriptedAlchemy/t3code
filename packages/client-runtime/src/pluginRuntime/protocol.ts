@@ -141,11 +141,40 @@ export const NavigationPageMount = Schema.Struct({
 });
 export type NavigationPageMount = typeof NavigationPageMount.Type;
 
+/**
+ * The longest file, in UTF-8 bytes, whose actions a mobile client opens. A larger file is refused
+ * whole rather than cut short: JSON may escape every character and the mount must fit one message.
+ */
+export const FILE_PREVIEW_ACTIONS_MAX_BYTES = 256 * 1024;
+
+export const FilePreviewActionsViewData = Schema.Struct({
+  path: Path,
+  text: Schema.String.check(Schema.isMaxLength(FILE_PREVIEW_ACTIONS_MAX_BYTES)),
+  initialLine: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  workspaceRevision: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
+});
+export type FilePreviewActionsViewData = typeof FilePreviewActionsViewData.Type;
+
+/**
+ * One plugin's actions under a saved workspace file. Unlike a host view's strip, the user chose one
+ * contribution, so the page renders only that one, from exactly the release it was listed from.
+ */
+export const FilePreviewActionsMount = Schema.Struct({
+  surface: Schema.Literal("view"),
+  view: Schema.Literal("file.preview.actions"),
+  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+  data: FilePreviewActionsViewData,
+  selection: Schema.Struct({ contributionId: Id, pluginId: Id, releaseId: Id }),
+  feature: Schema.optionalKey(FeatureBridgeContext),
+});
+export type FilePreviewActionsMount = typeof FilePreviewActionsMount.Type;
+
 export const PluginRuntimeMount = Schema.Union([
   PullRequestCodeViewMount,
   ViewMount,
   SettingsPageMount,
   NavigationPageMount,
+  FilePreviewActionsMount,
 ]);
 export type PluginRuntimeMount = typeof PluginRuntimeMount.Type;
 export type PluginRuntimeSurface = PluginRuntimeMount["surface"];
@@ -161,6 +190,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "view.replacement:thread.linked-items",
   "settings.page",
   "navigation.page",
+  "view.contribution:file.preview.actions",
 ] as const;
 
 const Arrangement = Schema.Struct({

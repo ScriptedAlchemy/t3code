@@ -339,6 +339,7 @@
     "./pluginRuntime/client": "./src/pluginRuntime/client.ts",
     "./pluginRuntime/contributions": "./src/pluginRuntime/contributions.ts",
     "./pluginRuntime/featureBridge": "./src/pluginRuntime/featureBridge.ts",
+    "./pluginRuntime/filePreviewActions": "./src/pluginRuntime/filePreviewActions.ts",
     "./pluginRuntime/linkedItems": "./src/pluginRuntime/linkedItems.ts",
     "./pluginRuntime/pullRequestCodeView": "./src/pluginRuntime/pullRequestCodeView.ts",
     "./pluginRuntime/settingsPage": "./src/pluginRuntime/settingsPage.ts",

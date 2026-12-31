@@ -14,7 +14,8 @@ import { randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 
-const invoke = createFeatureBridgeInvoker({
+/** The client's one bridged-read runner, shared by every runtime page it hosts. */
+export const invokeFeature = createFeatureBridgeInvoker({
   connectionAtomRuntime,
   registry: appAtomRegistry,
   requestId: randomUUID,
@@ -41,7 +42,7 @@ export function useFeatureBridge(
     // Each read is checked against the context of the render that answers it.
     handlers: {
       "feature.invoke": (params, signal) =>
-        answerFeatureInvoke(context ?? null, params, signal, invoke),
+        answerFeatureInvoke(context ?? null, params, signal, invokeFeature),
     },
   };
 }

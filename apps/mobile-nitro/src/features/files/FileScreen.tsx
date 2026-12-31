@@ -49,6 +49,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -57,6 +58,7 @@ import {
   isSameReviewCommentSelectionScope,
   reviewCommentSelectionAtom,
 } from "../review/reviewCommentSelection.ts";
+import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -313,6 +315,10 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     environmentId: threadRef.environmentId,
     input: { cwd, relativePath: path },
   });
+  const config = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
+  const fileActions = usePluginRuntimeContributions(threadRef.environmentId, "view").filter(
+    (view) => view.view === "file.preview.actions" && view.viewKind === "view.contribution",
+  );
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(
     threadRef.environmentId,
@@ -470,6 +476,30 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       onPress: () => copyText(path),
     },
     ...(previewsHtml ? urlMenuItems(htmlUrl, m) : []),
+    // Offered for every loaded file; the actions screen explains a file too large to open.
+    ...(file === null
+      ? []
+      : fileActions.map((action) => {
+          const title =
+            config?.featurePlugins?.find(({ pluginId }) => pluginId === action.pluginId)?.title ??
+            action.pluginId;
+          return {
+            id: `file-action:${action.id}`,
+            title,
+            icon: "point.3.connected.trianglepath.dotted",
+            onPress: () =>
+              navigation.push("FilePreviewActions", {
+                environmentId: threadRef.environmentId,
+                threadId: threadRef.threadId,
+                path,
+                ...(props.line === undefined ? {} : { line: props.line }),
+                contributionId: action.id,
+                pluginId: action.pluginId,
+                releaseId: action.releaseId,
+                contributionTitle: title,
+              }),
+          };
+        })),
     ...(file === null
       ? []
       : [

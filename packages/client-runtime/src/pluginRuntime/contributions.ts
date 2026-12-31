@@ -17,6 +17,8 @@ export interface PluginRuntimeContribution {
   readonly surface: PluginRuntimeSurface;
   /** The host view a view contribution attaches to. */
   readonly view?: string;
+  /** Whether a view adds itself, wraps the host's view or replaces it. */
+  readonly viewKind?: "view.contribution" | "view.decorator" | "view.replacement";
   readonly title: string;
   readonly order: number;
   /** The fields a settings page declares, whose saved values the host resolves for it. */
@@ -55,6 +57,7 @@ export function pluginRuntimeContributions(
                 ...base(contribution.localId, contribution.order),
                 surface: "view",
                 view: contribution.surface,
+                viewKind: contribution.kind,
                 title: contribution.localId,
               },
             ];

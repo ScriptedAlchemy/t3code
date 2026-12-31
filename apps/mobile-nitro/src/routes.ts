@@ -225,6 +225,13 @@ export type DetailRoutes = AddProjectRoutes & {
     /** A 1-based line the source opens at, selected, as a markdown file link names it. */
     readonly line?: number;
   };
+  /** A plugin's actions for a saved workspace file, such as TraceDecay's callers and tests. */
+  FilePreviewActions: DetailRoutes["ThreadFile"] & {
+    readonly contributionId: string;
+    readonly pluginId: string;
+    readonly releaseId: string;
+    readonly contributionTitle: string;
+  };
   /** A file attached to one of the thread's messages. */
   ThreadAttachment: {
     readonly environmentId: EnvironmentId;

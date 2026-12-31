@@ -115,9 +115,11 @@ const webOnly: HostRow = { ...web, mobile: null, "mobile-nitro": null };
 const embedded: HostRow = { ...web, mobile: "web-runtime", "mobile-nitro": "web-runtime" };
 
 /** Host views both mobile clients draw natively, with the plugin views around them in the runtime. */
-const EMBEDDED_VIEWS: ReadonlySet<string> = new Set(
-  VIEW_KINDS.map((kind) => `${kind}:thread.linked-items`),
-);
+const EMBEDDED_VIEWS: ReadonlySet<string> = new Set([
+  ...VIEW_KINDS.map((kind) => `${kind}:thread.linked-items`),
+  // Each mobile client opens a file's actions, one contribution at a time, over the file it read.
+  "view.contribution:file.preview.actions",
+]);
 
 /**
  * How each client hosts each surface. `null` means the client cannot host it, so no plugin may

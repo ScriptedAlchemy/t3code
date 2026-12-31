@@ -8,6 +8,7 @@ import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx
 import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
+import { FilePreviewActionsScreen } from "../features/files/FilePreviewActionsScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { CodeIndexScreen } from "../features/files/CodeIndexScreen.tsx";
@@ -273,6 +274,11 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({
           title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
         })}
+      />
+      <DetailStack.Screen
+        name="FilePreviewActions"
+        component={FilePreviewActionsScreen}
+        options={({ route }) => ({ title: route.params.contributionTitle })}
       />
       <DetailStack.Screen
         name="ThreadAttachment"
