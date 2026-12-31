@@ -15,7 +15,7 @@ export function isInlineSvgDataUrl(url: string): boolean {
 }
 
 /** Pure JS base64 decoder that works identically on Hermes (iOS/Android) and Node. */
-function decodeBase64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
+export function decodeBase64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
   const cleaned = encoded.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
   let validLen = cleaned.length;
   while (validLen > 0 && cleaned[validLen - 1] === "=") validLen -= 1;

@@ -72,6 +72,7 @@ import {
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
+import { composerDraftVersions, startComposerDraftVersions } from "./composer-draft-versions";
 import {
   assistantCitationDraftWithinLimit,
   createComposerContextHistory,
@@ -121,6 +122,7 @@ import {
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
+import { eraseEnvironmentRewindCopies } from "./rewind-copies";
 import {
   composerAttachmentUploadKey,
   composerDraftEnvironmentId,
@@ -1191,6 +1193,11 @@ function savedAttachmentOwners(): ReadonlyArray<{
 }> {
   const signedOut = Object.values(appAtomRegistry.get(composerCloudDraftsAtom).signedOut);
   return [
+    // A version no composer shows still has its files.
+    {
+      attachments: (composerDraftVersions()?.hiddenAttachments() ??
+        []) as ReadonlyArray<ComposerAttachmentOwnership>,
+    },
     ...unreadableDrafts.map(({ draft }) => unreadableOwnership(draft)),
     ...signedOut.flatMap((saved) => [
       ...Object.values(saved.drafts),
@@ -1400,6 +1407,7 @@ export function schedulePersistComposerState(): void {
   }
   persistTimer = setTimeout(() => {
     persistTimer = null;
+    composerDraftVersions()?.sync();
     // Enqueue before awaiting hydration so flushComposerDrafts cannot drain ahead of this write.
     void persistenceQueue.run(async () => {
       try {
@@ -1422,7 +1430,7 @@ export function ensureComposerDraftsLoaded(): void {
   if (loadPromise !== null) {
     return;
   }
-  const loading = loadPersistedComposerState().then((persisted) => {
+  const loading = loadPersistedComposerState().then(async (persisted) => {
     appAtomRegistry.set(composerCloudDraftsAtom, persisted.cloudDrafts);
     unreadableDrafts = persisted.unreadableDrafts;
     if (unreadableDrafts.length > 0) {
@@ -1453,6 +1461,13 @@ export function ensureComposerDraftsLoaded(): void {
         ),
       });
     }
+    // Every draft is also kept as versions, through the active composer.drafts history.
+    await startComposerDraftVersions<ComposerDraft>({
+      readDrafts: () => appAtomRegistry.get(composerDraftsAtom),
+      contentOf: draftVersionContent,
+      applyVersion: applyDraftVersion,
+      partitionOf: draftEnvironment,
+    });
     appAtomRegistry.set(composerDraftsLoadedAtom, true);
   });
   loadPromise = loading;
@@ -1681,6 +1696,50 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   await flushComposerDrafts();
 }
 
+/** A draft as a version: what the user wrote and chose, without share-import bookkeeping. */
+function draftVersionContent(draft: ComposerDraft) {
+  if (isEmptyDraft(draft)) return undefined;
+  const { importedShareIds: _importedShareIds, ...content } = draft;
+  return content;
+}
+
+/** Puts a version in its composer, read as a saved draft is; or empties the composer. */
+function applyDraftVersion(draftKey: string, content: unknown): boolean {
+  if (content === undefined) {
+    updateComposerDrafts((current) => {
+      const draft = current[draftKey];
+      if (!draft) return current;
+      const { context: _context, ...settings } = draft;
+      return { ...current, [draftKey]: { ...settings, text: "", attachments: [] } };
+    });
+    return true;
+  }
+  const decoded = decodeComposerDraft(content);
+  if (Option.isNone(decoded)) return false;
+  updateComposerDrafts((current) => {
+    const imported = current[draftKey]?.importedShareIds;
+    return {
+      ...current,
+      [draftKey]: { ...decoded.value, ...(imported ? { importedShareIds: imported } : {}) },
+    };
+  });
+  return true;
+}
+
+/**
+ * The environment whose composer.drafts history versions a draft, as an environment's removal
+ * decides it: a new task's project or legacy key, else the thread key's environment. A new task
+ * without a project has none yet.
+ */
+function draftEnvironment(draftKey: string, draft: ComposerDraft): string {
+  if (isNewTaskDraftKey(draftKey))
+    return (
+      draft.project?.environmentId ?? parseLegacyNewTaskDraftKey(draftKey)?.environmentId ?? ""
+    );
+  const separator = draftKey.indexOf(":");
+  return separator > 0 ? draftKey.slice(0, separator) : "";
+}
+
 function updateComposerDrafts(
   update: (current: Record<string, ComposerDraft>) => Record<string, ComposerDraft>,
 ): void {
@@ -1699,6 +1758,7 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
 }
 
 export function setComposerDraftText(draftKey: string, value: string): void {
+  composerDraftVersions()?.edited();
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
@@ -2583,6 +2643,10 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
   }
   appAtomRegistry.set(composerDraftsAtom, next);
   forgetUnsent(sendingSideQuestions, (draftKey) => draftKey.startsWith(environmentPrefix));
+  // Its drafts' versions go with it, so none comes back as an alternative.
+  composerDraftVersions()?.erasePartition(environmentId);
+  // And the messages its rewinds took out, which no draft holds.
+  void eraseEnvironmentRewindCopies(environmentId).catch(() => undefined);
   await persistenceQueue.run(() =>
     writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
   );

@@ -1,4 +1,12 @@
 {
+  "41dfc352984d2f82": "Descartar esta mensagem?",
+  "7a05b8a49d77be87": "Esta pode ser a única cópia, e a reversão ainda pode ser concluída.",
+  "32aba0488bdea164": "Mensagem de uma reversão",
+  "50a885c8bf11a137": "Esta mensagem não voltou para o editor. A reversão ainda pode ser concluída, então esta cópia fica até você devolvê-la ou descartá-la.",
+  "99b751d04ba8a7a8": "Não foi possível descartar a mensagem. Tente novamente.",
+  "89405e0733d6dd00": "Outra versão deste rascunho",
+  "3cb6de300c377dc3": "Usar esta versão",
+  "8da2cb2319c96a81": "Descartar",
   "50b334d6f70f8d11": "Áudio original",
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",

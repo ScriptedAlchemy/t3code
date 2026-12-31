@@ -3,7 +3,13 @@ import type { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/base
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect } from "react";
 import { create } from "zustand";
-import { draftHistory } from "./composerDraftHistory";
+import {
+  createRewindCopies,
+  RewindCopyExistsError,
+  type RewindCopiesState,
+} from "@t3tools/client-runtime/state/rewind-copies";
+import type { ComposerDraftHistory, RewindCopyStore } from "@t3tools/plugin-api/ui";
+import { draftHistory, hostDraftHistory } from "./composerDraftHistory";
 
 /**
  * A complete copy of the message a rewind takes out of a thread, saved before the server is asked.
@@ -24,64 +30,13 @@ const DATABASE_NAME = "t3code:rewind-copies";
 const changes =
   typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(DATABASE_NAME);
 
-export const useRewindCopyStore = create<{
-  readonly copies: ReadonlyArray<RewindCopy>;
-  /** Copies whose message this page is still rewinding, or has in a draft that is not saved yet. */
-  readonly inHand: ReadonlySet<CommandId>;
-}>(() => ({ copies: [], inHand: new Set() }));
-
-let latestRead = 0;
-export async function refreshRewindCopies(): Promise<void> {
-  const read = (latestRead += 1);
-  try {
-    const copies = await draftHistory().inStore<RewindCopy[]>("readonly", (store) =>
-      store.getAll(),
-    );
-    if (read === latestRead) useRewindCopyStore.setState({ copies: copies ?? [] });
-  } catch {
-    // Storage that cannot be read has nothing to show; the next change or focus tries again.
-  }
-}
-
 type Scope = Pick<RewindCopy, "environmentId" | "threadId">;
-const erasures: Array<(scope: Scope) => boolean> = [];
-/** Taken before a message is prepared, so data erased meanwhile does not come back with it. */
-export const rewindCopyErasures = () => erasures.length;
 
-/** Rejects when no complete copy was saved. `since` is `rewindCopyErasures` from before. */
-export async function saveRewindCopy(copy: RewindCopy, since: number): Promise<void> {
-  try {
-    await draftHistory().inStore("readwrite", (store) => store.add(copy));
-  } catch (error) {
-    // A late save must not leave a copy of a message that was never rewound.
-    void removeRewindCopy(copy.commandId).catch(() => undefined);
-    throw error;
-  }
-  if (erasures.slice(since).some((isErased) => isErased(copy))) {
-    await removeRewindCopy(copy.commandId);
-    throw new Error("The data of this thread was removed while its message was being saved.");
-  }
-  changed();
-}
-
-/** Whether the copy still exists. Storage that cannot be read counts as yes: a spare beats a loss. */
-export async function hasRewindCopy(commandId: CommandId): Promise<boolean> {
-  try {
-    return (await draftHistory().inStore("readonly", (store) => store.count(commandId))) !== 0;
-  } catch {
-    return true;
-  }
-}
-
-export async function removeRewindCopy(commandId: CommandId): Promise<void> {
-  await draftHistory().inStore("readwrite", (store) => store.delete(commandId));
-  changed();
-}
-
-/** Removes the copies of a thread or an environment whose data the user erased. */
-export async function eraseRewindCopies(isErased: (scope: Scope) => boolean): Promise<void> {
-  erasures.push(isErased);
-  await draftHistory().inStore("readwrite", (store) => {
+type Stored = Pick<ComposerDraftHistory, "inStore">;
+const getAll = async (history: Stored) =>
+  (await history.inStore<RewindCopy[]>("readonly", (store) => store.getAll())) ?? [];
+const eraseIn = (history: Stored, isErased: (copy: RewindCopy) => boolean) =>
+  history.inStore("readwrite", (store) => {
     const cursor = store.openCursor();
     cursor.addEventListener("success", () => {
       if (!cursor.result) return;
@@ -89,7 +44,88 @@ export async function eraseRewindCopies(isErased: (scope: Scope) => boolean): Pr
       cursor.result.continue();
     });
   });
-  changed();
+/** A selected plugin's history, where an earlier version of the app may have saved copies. */
+const earlier = (): Stored | null => {
+  const selected = draftHistory();
+  return selected === hostDraftHistory() ? null : selected;
+};
+
+/**
+ * Web's host store: the host's own database, as on the native clients, whichever draft history is
+ * selected. Copies saved before through a plugin's history are still read, used and removed there.
+ */
+const webStore: RewindCopyStore<RewindCopy> = {
+  add: async (copy) => {
+    try {
+      await hostDraftHistory().inStore("readwrite", (store) => store.add(copy));
+    } catch (error) {
+      if ((error as { readonly name?: unknown } | null)?.name === "ConstraintError")
+        throw new RewindCopyExistsError();
+      throw error;
+    }
+  },
+  has: async (commandId) => {
+    const count = (history: Stored) =>
+      history.inStore("readonly", (store) => store.count(commandId));
+    if ((await count(hostDraftHistory())) !== 0) return true;
+    const plugin = earlier();
+    return plugin !== null && (await count(plugin)) !== 0;
+  },
+  remove: async (commandId) => {
+    await hostDraftHistory().inStore("readwrite", (store) => store.delete(commandId));
+    await earlier()?.inStore("readwrite", (store) => store.delete(commandId));
+  },
+  list: async () => {
+    const own = await getAll(hostDraftHistory());
+    const plugin = earlier();
+    // A plugin's storage that cannot be read hides only its own copies.
+    const theirs = plugin === null ? [] : await getAll(plugin).catch(() => []);
+    return [
+      ...own,
+      ...theirs.filter((copy) => !own.some((each) => each.commandId === copy.commandId)),
+    ];
+  },
+  erase: async (isErased) => {
+    await eraseIn(hostDraftHistory(), isErased);
+    const plugin = earlier();
+    if (plugin !== null) await eraseIn(plugin, isErased);
+  },
+};
+
+const rewindCopies = createRewindCopies(webStore);
+
+export const useRewindCopyStore = create<RewindCopiesState<RewindCopy>>(() => ({
+  copies: [],
+  inHand: new Set(),
+}));
+rewindCopies.subscribe(() =>
+  useRewindCopyStore.setState({ copies: rewindCopies.snapshot().copies }),
+);
+
+export const refreshRewindCopies = (): Promise<void> => rewindCopies.refresh();
+
+/** Taken before a message is prepared, so data erased meanwhile does not come back with it. */
+export const rewindCopyErasures = (): number => rewindCopies.erasures();
+
+/** Rejects when no complete copy was saved. `since` is `rewindCopyErasures` from before. */
+export async function saveRewindCopy(copy: RewindCopy, since: number): Promise<void> {
+  await rewindCopies.save(copy, since);
+  hint();
+}
+
+/** Whether the copy still exists. Storage that cannot be read counts as yes: a spare beats a loss. */
+export const hasRewindCopy = (commandId: CommandId): Promise<boolean> =>
+  rewindCopies.has(commandId);
+
+export async function removeRewindCopy(commandId: CommandId): Promise<void> {
+  await rewindCopies.remove(commandId);
+  hint();
+}
+
+/** Removes the copies of a thread or an environment whose data the user erased. */
+export async function eraseRewindCopies(isErased: (scope: Scope) => boolean): Promise<void> {
+  await rewindCopies.erase(isErased);
+  hint();
 }
 
 export const eraseThreadRewindCopies = (threadRef: ScopedThreadRef) =>
@@ -98,11 +134,10 @@ export const eraseThreadRewindCopies = (threadRef: ScopedThreadRef) =>
       copy.environmentId === threadRef.environmentId && copy.threadId === threadRef.threadId,
   );
 
-function changed(): void {
+function hint(): void {
   // A hint only, without content. A tab that misses it reads again when it gets the focus.
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
   changes?.postMessage(null);
-  void refreshRewindCopies();
 }
 
 export function holdRewindCopy(commandId: CommandId, held: boolean): void {

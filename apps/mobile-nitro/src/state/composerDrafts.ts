@@ -37,7 +37,9 @@ import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { eraseEnvironmentRewindCopies } from "./rewindCopies.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
+import { composerDraftVersions, startComposerDraftVersions } from "./composerDraftVersions.ts";
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
@@ -196,7 +198,17 @@ function load() {
         if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, ready: true });
-    });
+    })
+    // Every draft is also kept as versions, through the active composer.drafts history.
+    .then(() =>
+      startComposerDraftVersions<ComposerDraft>({
+        readDrafts: () => appAtomRegistry.get(state).drafts,
+        contentOf: draftVersionContent,
+        applyVersion: applyDraftVersion,
+        // Every Nitro draft key starts with its environment.
+        partitionOf: (key) => key.slice(0, Math.max(0, key.indexOf(":"))),
+      }),
+    );
   return loading;
 }
 
@@ -238,23 +250,48 @@ function save() {
               ],
         ),
       );
-      return t3Platform().writeDocumentFile(
-        DRAFTS_FILE,
-        encodeDocument({
-          version: 1,
-          drafts,
-          ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
-        }),
-      );
+      return t3Platform()
+        .writeDocumentFile(
+          DRAFTS_FILE,
+          encodeDocument({
+            version: 1,
+            drafts,
+            ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+          }),
+        )
+        .then(() => {
+          savedDrafts = drafts;
+          for (const listener of saveListeners) listener();
+        });
     })
     // A failed write leaves the draft in memory; the next edit writes again.
     .catch(() => undefined);
+}
+
+/** What the drafts file held after the last write that succeeded. */
+let savedDrafts: Readonly<Record<string, { readonly restoredMessages?: unknown }>> = {};
+const saveListeners = new Set<() => void>();
+
+/** Whether the drafts file holds the record of the message `approvalId` restored into `key`. */
+export function restoredMessageIsSaved(key: string, approvalId: string): boolean {
+  const restored = savedDrafts[key]?.restoredMessages;
+  return (
+    Array.isArray(restored) &&
+    restored.some((entry) => (entry as { readonly approvalId?: unknown }).approvalId === approvalId)
+  );
+}
+
+/** Runs after each successful save of the drafts. */
+export function onComposerDraftsSaved(listener: () => void): () => void {
+  saveListeners.add(listener);
+  return () => saveListeners.delete(listener);
 }
 
 function scheduleSave() {
   clearTimeout(timer);
   timer = setTimeout(() => {
     timer = undefined;
+    composerDraftVersions()?.sync();
     save();
   }, SAVE_DELAY_MS);
 }
@@ -267,6 +304,41 @@ export function flushComposerDrafts(): Promise<void> {
     save();
   }
   return writes;
+}
+
+/** A draft as a version: what its file holds of it. A draft the file would not keep has none. */
+function draftVersionContent(draft: ComposerDraft) {
+  if (isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length) return undefined;
+  return {
+    text: draft.text,
+    ...(draft.records.length > 0
+      ? {
+          context: {
+            version: 1 as const,
+            records: draft.records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
+          },
+        }
+      : {}),
+    ...(draft.restoredMessages && { restoredMessages: draft.restoredMessages }),
+    ...(draft.newChat ? { newChat: draft.newChat } : {}),
+    ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+    // A thread's files stay in its attachment cache; a new chat's picks are its version's files,
+    // so a discard keeps them while another version names them.
+    attachments: draft.newChatPicks?.attachments ?? [],
+  };
+}
+
+/** Puts a version in its composer, read as the drafts file is; or empties the composer. */
+function applyDraftVersion(key: string, content: unknown): boolean {
+  if (content === undefined) {
+    update(key, (draft) => ({ ...draft, text: "", records: [] }));
+    return true;
+  }
+  const decoded = decodeDraft(content);
+  if (decoded._tag === "None") return false;
+  const { context, ...saved } = decoded.value;
+  update(key, (draft) => ({ ...draft, ...saved, records: context?.records ?? [] }));
+  return true;
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
@@ -313,6 +385,7 @@ export function forgetNewChatTarget(key: string): void {
 
 export function setComposerDraftText(key: string, text: string): void {
   if (readComposerDraft(key).text === text) return;
+  composerDraftVersions()?.edited();
   update(key, (draft) => ({ ...draft, text }));
 }
 
@@ -378,6 +451,10 @@ export function moveComposerDraft(from: string, to: string): void {
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
   forgetUnsent(unsentMessages, (draftKey) => draftKey.startsWith(`${environmentId}:`));
+  // Its drafts' versions go first, so the files below are no longer kept for them.
+  composerDraftVersions()?.erasePartition(environmentId);
+  // And the messages its rewinds took out, which no draft holds.
+  void eraseEnvironmentRewindCopies(environmentId).catch(() => undefined);
   const current = appAtomRegistry.get(state);
   const drafts = { ...current.drafts };
   for (const [key, draft] of Object.entries(drafts)) {

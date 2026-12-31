@@ -1,4 +1,5 @@
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   ProviderThreadId,
@@ -20,11 +21,12 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 import { fakeTimers, render } from "../../../test/render";
 import { COMPOSER_DRAFT_STORAGE_KEY, useComposerDraftStore } from "../../composerDraftStore";
-import { draftHistory } from "../../composerDraftHistory";
+import { draftHistory, hostDraftHistory } from "../../composerDraftHistory";
 import { isSentMessage } from "../../composerDraftVersions";
 import {
   eraseRewindCopies,
   eraseThreadRewindCopies,
+  hasRewindCopy,
   refreshRewindCopies,
   removeRewindCopy,
   type RewindCopy,
@@ -40,6 +42,11 @@ import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { putBackRewindCopy, rewindToMessage } from "./chatViewSend";
 import { RewindCopyCards } from "./RewindCopyCard";
 import { within } from "@testing-library/dom";
+import type { ComposerDraftHistory } from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import { installUiComposition } from "../../federation/uiComposition";
 
 // Everything here is the browser's own storage. Only the server is stubbed.
 const threadRef = {
@@ -692,4 +699,83 @@ it("asks before it discards the message", async () => {
     .click();
   await rs.waitFor(async () => expect(await copies()).toEqual([]));
   await expect.element(screen.getByText(TEXT)).not.toBeAttached();
+});
+
+describe("with a plugin's draft history selected", () => {
+  /** A plugin history that keeps copies in a database of its own, as one may have before. */
+  const pluginHistory = (): ComposerDraftHistory => {
+    let database: Promise<IDBDatabase> | undefined;
+    const open = () =>
+      new Promise<IDBDatabase>((resolve, reject) => {
+        const opening = indexedDB.open("plugin-rewind-copies", 1);
+        opening.addEventListener("upgradeneeded", () =>
+          opening.result.createObjectStore("copies", { keyPath: "commandId" }),
+        );
+        opening.addEventListener("success", () => resolve(opening.result));
+        opening.addEventListener("error", () => reject(opening.error));
+      });
+    return {
+      ...hostDraftHistory(),
+      async inStore(mode, use) {
+        const tx = (await (database ??= open())).transaction("copies", mode);
+        const request = use(tx.objectStore("copies"));
+        await new Promise<void>((resolve, reject) => {
+          tx.addEventListener("complete", () => resolve());
+          tx.addEventListener("abort", () => reject(tx.error));
+        });
+        return request?.result;
+      },
+    };
+  };
+  const select = (history: ComposerDraftHistory) => {
+    const release: UiPluginRelease = {
+      format: 1,
+      pluginId: "example/drafts",
+      releaseId: "v1",
+      ...uiHostCompatibility,
+      contributions: [{ kind: "composer.drafts", localId: "history", order: 0 }],
+      artifacts: { web: { entry: "/plugins/drafts/mf-manifest.json", expose: "./ui" } },
+    };
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    registry.register(release, {
+      uiPlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "web",
+        contributions: [{ kind: "composer.drafts", localId: "history", history }],
+      },
+    });
+    return installUiComposition(registry);
+  };
+  const copyOf = (commandId: string): RewindCopy => ({
+    commandId: CommandId.make(commandId),
+    ...threadRef,
+    message: { approvalId: `rewind:${commandId}`, text: TEXT, attachments: [] },
+    files: [],
+  });
+
+  it("saves in the host's database, and still finds, uses and removes a copy the plugin kept", async () => {
+    await using _storage = await emptyStorage();
+    const plugin = pluginHistory();
+    await plugin.inStore("readwrite", (store) => store.clear());
+    await plugin.inStore("readwrite", (store) => store.add(copyOf("earlier")));
+    using _selected = { [Symbol.dispose]: select(plugin) };
+    expect(draftHistory()).not.toBe(hostDraftHistory());
+
+    expect((await copies()).map(({ commandId }) => commandId)).toEqual(["earlier"]);
+    await saveRewindCopy(copyOf("later"), rewindCopyErasures());
+    const kept = async (history: ComposerDraftHistory) =>
+      ((await history.inStore<RewindCopy[]>("readonly", (store) => store.getAll())) ?? []).map(
+        ({ commandId }) => commandId,
+      );
+    expect(await kept(hostDraftHistory())).toEqual(["later"]);
+    expect(await kept(plugin)).toEqual(["earlier"]);
+    expect(await hasRewindCopy(CommandId.make("earlier"))).toBe(true);
+
+    await removeRewindCopy(CommandId.make("earlier"));
+    expect(await kept(plugin)).toEqual([]);
+    await eraseThreadRewindCopies(threadRef);
+    expect(await copies()).toEqual([]);
+  });
 });

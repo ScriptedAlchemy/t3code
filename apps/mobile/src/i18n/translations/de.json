@@ -1,4 +1,12 @@
 {
+  "41dfc352984d2f82": "Diese Nachricht verwerfen?",
+  "7a05b8a49d77be87": "Das ist möglicherweise die einzige Kopie, und das Zurückspulen kann noch abgeschlossen werden.",
+  "32aba0488bdea164": "Nachricht aus einem Zurückspulen",
+  "50a885c8bf11a137": "Diese Nachricht ist nicht in den Editor zurückgekehrt. Das Zurückspulen kann noch abgeschlossen werden, daher bleibt diese Kopie, bis du sie zurücklegst oder verwirfst.",
+  "99b751d04ba8a7a8": "Die Nachricht konnte nicht verworfen werden. Versuch es noch einmal.",
+  "89405e0733d6dd00": "Eine andere Version dieses Entwurfs",
+  "3cb6de300c377dc3": "Diese Version verwenden",
+  "8da2cb2319c96a81": "Verwerfen",
   "50b334d6f70f8d11": "Originalaudio",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",

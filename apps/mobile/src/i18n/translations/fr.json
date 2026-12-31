@@ -1,4 +1,12 @@
 {
+  "41dfc352984d2f82": "Supprimer ce message ?",
+  "7a05b8a49d77be87": "C’est peut-être la seule copie, et le retour en arrière peut encore aboutir.",
+  "32aba0488bdea164": "Message issu d’un retour en arrière",
+  "50a885c8bf11a137": "Ce message n’est pas revenu dans l’éditeur. Le retour en arrière peut encore aboutir, donc cette copie reste jusqu’à ce que vous la remettiez ou la supprimiez.",
+  "99b751d04ba8a7a8": "Le message n’a pas pu être supprimé. Réessayez.",
+  "89405e0733d6dd00": "Une autre version de ce brouillon",
+  "3cb6de300c377dc3": "Utiliser cette version",
+  "8da2cb2319c96a81": "Supprimer",
   "50b334d6f70f8d11": "Audio brut",
   "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",

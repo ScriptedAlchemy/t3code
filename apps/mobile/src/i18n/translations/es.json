@@ -1,4 +1,12 @@
 {
+  "41dfc352984d2f82": "¿Descartar este mensaje?",
+  "7a05b8a49d77be87": "Puede que sea la única copia, y el retroceso todavía puede completarse.",
+  "32aba0488bdea164": "Mensaje de un retroceso",
+  "50a885c8bf11a137": "Este mensaje no volvió al editor. El retroceso todavía puede completarse, así que esta copia se conserva hasta que la devuelvas o la descartes.",
+  "99b751d04ba8a7a8": "No se pudo descartar el mensaje. Inténtalo de nuevo.",
+  "89405e0733d6dd00": "Otra versión de este borrador",
+  "3cb6de300c377dc3": "Usar esta versión",
+  "8da2cb2319c96a81": "Descartar",
   "50b334d6f70f8d11": "Audio original",
   "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",

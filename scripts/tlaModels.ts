@@ -19,6 +19,30 @@ export interface Guard {
 
 export const guards: ReadonlyArray<Guard> = [
   {
+    model: "packages/client-runtime/src/state/rewindCopies.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/rewindCopyRules.ts",
+        'return (error as { readonly _tag?: unknown } | null)?._tag !== "RewindCopyExists";',
+        "return true;",
+      ],
+    ],
+    property: "neverLosesARewoundMessage",
+    steps: ["prepare", "saveLands", "serverRewinds", "duplicateSaveFails"],
+  },
+  {
+    model: "packages/client-runtime/src/state/rewindCopies.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/rewindCopyRules.ts",
+        "return erasures.slice(since).some((isErased) => isErased(copy));",
+        "return false;",
+      ],
+    ],
+    property: "neverKeepsErasedData",
+    steps: ["prepare", "userErasesThread", "saveLands"],
+  },
+  {
     model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
     edits: [
       [
@@ -75,6 +99,30 @@ export const guards: ReadonlyArray<Guard> = [
     ],
     property: "rowsOverlayOnlyAMountedPage",
     steps: ["openPageKeepingOriginal", "firstPageLays", "firstPageDelivers"],
+  },
+  {
+    model: "packages/client-runtime/src/state/draftVersionRetention.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/draftVersionRules.ts",
+        "return Array.isArray(attachments) ? (attachments as ReadonlyArray<Attachment>) : [];",
+        "return [];",
+      ],
+    ],
+    property: "neverShowsAMissingFile",
+    steps: ["cleanupRuns", "userShowsOther"],
+  },
+  {
+    model: "packages/client-runtime/src/state/draftVersionRetention.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/draftVersionRules.ts",
+        "return attachments.filter((attachment) => !hidden.some((kept) => sameFile(kept, attachment)));",
+        "return attachments;",
+      ],
+    ],
+    property: "neverShowsAMissingFile",
+    steps: ["cleanupRuns", "userShowsOther"],
   },
   {
     model: "packages/client-runtime/src/pluginRuntime/pluginSearch.tla.ts",

@@ -199,7 +199,7 @@ export async function importComposerContextClipboard(
   }
 }
 
-interface ImportableAttachment {
+export interface ImportableAttachment {
   readonly kind: "image" | "file";
   readonly attachmentId: string;
   readonly name: string;
@@ -272,6 +272,27 @@ export async function importAttachment(
     return await persistImportedAttachment(record, temporary.uri, signal);
   } finally {
     temporary.dispose();
+  }
+}
+
+/** Copies an attachment's saved contents, e.g. a rewind copy's, into a file a draft can own. */
+export async function importAttachmentContents(
+  record: ImportableAttachment,
+  base64: string,
+  signal: AbortSignal,
+): Promise<DraftComposerAttachment> {
+  const { File, Paths } = await import("expo-file-system");
+  const temporary = new File(Paths.cache, `restore-${uuidv4()}`);
+  try {
+    temporary.create({ overwrite: true });
+    temporary.write(base64, { encoding: "base64" });
+    return await persistImportedAttachment(record, temporary.uri, signal);
+  } finally {
+    try {
+      if (temporary.exists) temporary.delete();
+    } catch {
+      // A leftover in the cache directory is the OS's to purge.
+    }
   }
 }
 

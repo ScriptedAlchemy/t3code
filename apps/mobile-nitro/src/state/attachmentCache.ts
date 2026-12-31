@@ -1,3 +1,4 @@
+import { releasableAttachments } from "@t3tools/client-runtime/state/draft-version-rules";
 import { PastedTextAttachmentSource } from "@t3tools/contracts/chatAttachment";
 import type { PickedAttachment } from "app-t3uikit";
 import * as Schema from "effect/Schema";
@@ -17,9 +18,22 @@ export const SavedDraftAttachment = Schema.Struct({
   source: Schema.optionalKey(PastedTextAttachmentSource),
 });
 
-/** Deletes the attachments' cached copies. */
+/** The files hidden draft versions still name; a version shown later finds them. */
+let keptByVersions: () => ReadonlyArray<Pick<PickedAttachment, "path">> = () => [];
+export function keepAttachmentFilesOfVersions(
+  read: () => ReadonlyArray<Pick<PickedAttachment, "path">>,
+): void {
+  keptByVersions = read;
+}
+
+/** Deletes the attachments' cached copies, except those a hidden draft version still names. */
 export function discardAttachmentFiles(attachments: ReadonlyArray<PickedAttachment>): void {
-  for (const attachment of attachments) {
+  const kept = keptByVersions();
+  for (const attachment of releasableAttachments<Pick<PickedAttachment, "path">>(
+    attachments,
+    kept,
+    (a, b) => a.path === b.path,
+  ) as ReadonlyArray<PickedAttachment>) {
     void t3Platform()
       .removeCacheFiles(attachment.path)
       .catch(() => undefined);

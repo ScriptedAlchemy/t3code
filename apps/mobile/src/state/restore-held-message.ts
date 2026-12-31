@@ -6,7 +6,11 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { getMessages, msg } from "gt-react-native";
 
-import { importAttachment } from "../lib/composerContextClipboard";
+import {
+  importAttachment,
+  importAttachmentContents,
+  type ImportableAttachment,
+} from "../lib/composerContextClipboard";
 import {
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
@@ -27,11 +31,16 @@ const removeCopies = (copies: ReadonlyArray<DraftComposerAttachment>) =>
     ),
   );
 
-/** Appends what a draft lacks of the message an ended approval held, with its own file copies. */
+/**
+ * Appends what a draft lacks of the message an ended approval or a rewind held, with its own file
+ * copies. Those come from `contents`, the attachments' saved contents in order, when given, and
+ * otherwise from the environment. Resolves once the draft with the message is saved.
+ */
 export async function restoreHeldMessage(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly message: RestorableHeldMessage;
+  readonly message: Pick<RestorableHeldMessage, "approvalId" | "text" | "context" | "attachments">;
+  readonly contents?: ReadonlyArray<string>;
 }): Promise<void> {
   const { environmentId, message } = input;
   const m = await getMessages();
@@ -40,20 +49,22 @@ export async function restoreHeldMessage(input: {
   if (heldMessageMissingFromDraft(message, getComposerDraftSnapshot(draftKey)).complete) return;
   const attachments: DraftComposerAttachment[] = [];
   try {
-    for (const attachment of message.attachments) {
+    for (const [index, attachment] of message.attachments.entries()) {
       if (attachment.type !== "image" && attachment.type !== "file")
         throw new Error(m(msg("This message has an attachment that cannot be restored.")));
+      const record: ImportableAttachment = {
+        kind: attachment.type,
+        attachmentId: attachment.id,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+      };
+      const saved = input.contents?.[index];
+      if (input.contents && saved === undefined)
+        throw new Error(m(msg("This message has an attachment that cannot be restored.")));
       attachments.push(
-        await importAttachment(
-          {
-            kind: attachment.type,
-            attachmentId: attachment.id,
-            name: attachment.name,
-            mimeType: attachment.mimeType,
-          },
-          environmentId,
-          new AbortController().signal,
-        ),
+        saved === undefined
+          ? await importAttachment(record, environmentId, new AbortController().signal)
+          : await importAttachmentContents(record, saved, new AbortController().signal),
       );
     }
     // Read after the files load, so a restore that finished meanwhile counts.

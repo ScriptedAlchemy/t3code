@@ -37,6 +37,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { eraseThreadRewindCopies } from "../../state/rewindCopies.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -164,6 +165,8 @@ async function runThreadAction(
   });
   if (result._tag === "Success") {
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
+    if (action === "delete")
+      eraseThreadRewindCopies({ environmentId: thread.environmentId, threadId: thread.id });
     return true;
   }
   const failure = squashAtomCommandFailure(result);

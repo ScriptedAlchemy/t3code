@@ -1,4 +1,12 @@
 {
+  "41dfc352984d2f82": "Discard this message?",
+  "7a05b8a49d77be87": "This may be the only copy, and the rewind may still finish.",
+  "32aba0488bdea164": "Message from a rewind",
+  "50a885c8bf11a137": "This message did not return to the composer. The rewind may still finish, so this copy stays until you put it back or discard it.",
+  "99b751d04ba8a7a8": "The message could not be discarded. Try again.",
+  "89405e0733d6dd00": "Another version of this draft",
+  "3cb6de300c377dc3": "Use this version",
+  "8da2cb2319c96a81": "Discard",
   "50b334d6f70f8d11": "Raw audio",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",

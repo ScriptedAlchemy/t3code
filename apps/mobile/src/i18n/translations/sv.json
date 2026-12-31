@@ -1,4 +1,12 @@
 {
+  "41dfc352984d2f82": "Kasta det här meddelandet?",
+  "7a05b8a49d77be87": "Det här kan vara den enda kopian, och tillbakaspolningen kan fortfarande slutföras.",
+  "32aba0488bdea164": "Meddelande från en tillbakaspolning",
+  "50a885c8bf11a137": "Det här meddelandet kom inte tillbaka till redigeraren. Tillbakaspolningen kan fortfarande slutföras, så kopian finns kvar tills du lägger tillbaka eller kastar den.",
+  "99b751d04ba8a7a8": "Meddelandet kunde inte kastas. Försök igen.",
+  "89405e0733d6dd00": "En annan version av det här utkastet",
+  "3cb6de300c377dc3": "Använd den här versionen",
+  "8da2cb2319c96a81": "Kasta",
   "50b334d6f70f8d11": "Originalljud",
   "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",

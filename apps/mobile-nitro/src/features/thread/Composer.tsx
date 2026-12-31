@@ -233,6 +233,8 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
 import { usePluginCommands } from "../plugins/usePluginCommands.tsx";
+import { DraftVersionNotice } from "./DraftVersionNotice.tsx";
+import { RewindCopyCards } from "./RewindCopyCards.tsx";
 import { usePluginContextCodecs } from "../plugins/usePluginContextCodecs.tsx";
 import { useDraftThumbnails } from "../plugins/useDraftThumbnails.ts";
 import { hostDraftAttachments } from "@t3tools/client-runtime/pluginRuntime/hostThumbnails";
@@ -2395,6 +2397,8 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
+      <RewindCopyCards threadRef={props.threadRef} />
+      <DraftVersionNotice draftKey={draftKey} />
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}

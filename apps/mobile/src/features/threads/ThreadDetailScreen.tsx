@@ -229,6 +229,8 @@ import {
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
+import { DraftVersionNotice } from "./DraftVersionNotice";
+import { RewindCopyCards } from "./RewindCopyCards";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
@@ -2217,6 +2219,13 @@ function ThreadDetailBody(
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
+                    <DraftVersionNotice draftKey={selectedThreadKey} />
+                    <RewindCopyCards
+                      threadRef={{
+                        environmentId: props.selectedThread.environmentId,
+                        threadId: props.selectedThread.id,
+                      }}
+                    />
                     {props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
                         threadKey={selectedThreadKey}
