@@ -815,6 +815,11 @@ export interface ThreadListLayout {
   readonly snoozedCount: number;
   readonly snoozedShelfHeaderIndex: number | null;
   readonly settledCount: number;
+  /**
+   * False when a plugin filter hides rows and older settled threads are not loaded: the filter has
+   * not seen them, so a total would count rows it may hide. The web sidebar drops the count then.
+   */
+  readonly settledCountKnown: boolean;
   readonly settledShelfHeaderIndex: number | null;
   /** Arm a timeout here to repartition at snooze expiry rather than the next minute tick. */
   readonly nextSnoozeWakeAt: string | null;
@@ -876,6 +881,8 @@ export interface ThreadListSettledShelfListItem {
   readonly type: "list-settled-shelf";
   readonly key: "list-settled-shelf";
   readonly count: number;
+  /** False while a plugin filter hides rows it has not seen, so the count may include them. */
+  readonly countKnown: boolean;
   readonly expanded: boolean;
   readonly disabled: boolean;
 }
@@ -1048,6 +1055,7 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
       return (
         previous.type === "list-settled-shelf" &&
         previous.count === item.count &&
+        previous.countKnown === item.countKnown &&
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
       );
@@ -1117,6 +1125,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly snoozedShelfExpanded?: boolean;
   readonly snoozedShelfHeaderIndex?: number | null;
   readonly settledCount?: number;
+  readonly settledCountKnown?: boolean;
   readonly settledShelfExpanded?: boolean;
   readonly settledShelfHeaderIndex?: number | null;
   readonly snoozeLabelNow?: string;
@@ -1237,6 +1246,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
       type: "list-settled-shelf",
       key: "list-settled-shelf",
       count: settledCount,
+      countKnown: input.settledCountKnown !== false,
       expanded: input.settledShelfExpanded !== false,
       disabled: shelfDisabled,
     });
@@ -1265,6 +1275,8 @@ export interface ThreadListCollection {
   readonly hiddenKeys: ReadonlySet<string>;
   /** A partial order of loaded rows. Unmentioned rows keep their relative order after them. */
   readonly orderedKeys: ReadonlyArray<string>;
+  /** Whether a policy filters rows at all, even if it hides none of the loaded ones. */
+  readonly filtersVisibility?: boolean;
 }
 
 const NO_COLLECTION_KEYS: ReadonlySet<string> = new Set();
@@ -1360,10 +1372,7 @@ export function buildThreadListItems(input: {
     return buildThreadListItems({
       ...input,
       threads: shown,
-      collection:
-        collection.orderedKeys.length === 0
-          ? null
-          : { hiddenKeys: NO_COLLECTION_KEYS, orderedKeys: collection.orderedKeys },
+      collection: { ...collection, hiddenKeys: NO_COLLECTION_KEYS },
     });
   }
   const now = input.now;
@@ -1451,6 +1460,7 @@ export function buildThreadListItems(input: {
       snoozedCount: 0,
       snoozedShelfHeaderIndex: null,
       settledCount: 0,
+      settledCountKnown: true,
       settledShelfHeaderIndex: null,
       nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
       contentOnlyThreadKeys,
@@ -1569,6 +1579,8 @@ export function buildThreadListItems(input: {
     snoozedCount: shelves.snoozedCount,
     snoozedShelfHeaderIndex,
     settledCount: shelves.settledCount,
+    settledCountKnown:
+      input.collection?.filtersVisibility !== true || (input.unloadedSettledCount ?? 0) === 0,
     settledShelfHeaderIndex,
     nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
     contentOnlyThreadKeys: NO_CONTENT_ONLY_KEYS,

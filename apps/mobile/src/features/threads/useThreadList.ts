@@ -484,6 +484,7 @@ export function useThreadList(input: {
       settledCount: layout.settledCount,
       settledShelfExpanded: input.settledShelfExpanded,
       settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      settledCountKnown: layout.settledCountKnown,
       snoozeLabelNow: threadListMinute(input.now),
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
@@ -515,7 +516,7 @@ export function useThreadList(input: {
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
-    /** Sidebar collection pages for `SidebarCollectionPages`; they draw nothing. */
+    /** Environments whose shared sidebar collection page this list hosts; render `SidebarCollectionPages`. */
     collectionPages,
   };
 }

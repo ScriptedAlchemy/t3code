@@ -487,6 +487,8 @@ const ThreadListSectionDivider = memo(function ThreadListSectionDivider(props: {
 
 type ThreadListShelfHeaderProps = {
   readonly count: number;
+  /** False while a plugin filter has not seen older threads; the header then shows no count. */
+  readonly countKnown?: boolean;
   readonly disabled?: boolean;
   readonly expanded: boolean;
   readonly onToggle: () => void;
@@ -547,7 +549,9 @@ function ThreadListShelfHeader(
   return (
     <Pressable
       accessibilityHint={m(props.expanded ? copy.collapse : copy.expand)}
-      accessibilityLabel={m(copy.count({ count: props.count }))}
+      accessibilityLabel={
+        props.countKnown === false ? m(copy.label) : m(copy.count({ count: props.count }))
+      }
       accessibilityRole="button"
       accessibilityState={{
         disabled: props.disabled,
@@ -564,7 +568,11 @@ function ThreadListShelfHeader(
       >
         {m(copy.label)}
       </Text>
-      <Text className={cn("shrink-0 text-xs tabular-nums", textToneClassName)}>{props.count}</Text>
+      {props.countKnown === false ? null : (
+        <Text className={cn("shrink-0 text-xs tabular-nums", textToneClassName)}>
+          {props.count}
+        </Text>
+      )}
       <SymbolView
         name="chevron.down"
         size={12}
@@ -1177,6 +1185,8 @@ export function renderThreadListProjectFolderRow(input: {
 export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: {
   readonly pane?: "screen" | "sidebar";
   readonly hiddenCount: number;
+  /** False while a plugin filter has not seen older threads; the row then names no count. */
+  readonly countKnown?: boolean;
   /** Older settled threads are loading, or their last read failed. */
   readonly state?: "loading" | "failed";
   readonly onPress: () => void;
@@ -1190,18 +1200,20 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
       ? gt({ context: "older threads are loading" })`Loading`
       : props.state === "failed"
         ? gt`Could not load older threads. Retry`
-        : gt`${plural(
-            { count: nextPageCount },
-            {
-              one: part`Show ${{ count: nextPageCount }} more`,
-              other: part`Show ${{ count: nextPageCount }} more`,
-            },
-          )}`;
+        : props.countKnown === false
+          ? gt`Show more`
+          : gt`${plural(
+              { count: nextPageCount },
+              {
+                one: part`Show ${{ count: nextPageCount }} more`,
+                other: part`Show ${{ count: nextPageCount }} more`,
+              },
+            )}`;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
-        props.state === undefined
+        props.state === undefined && props.countKnown !== false
           ? threadListShowMoreAccessibilityLabel(props.hiddenCount, messages)
           : label
       }

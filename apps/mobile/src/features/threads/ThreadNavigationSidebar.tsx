@@ -131,6 +131,7 @@ type SidebarListItem =
       readonly type: "list-show-more";
       readonly key: string;
       readonly hiddenCount: number;
+      readonly countKnown: boolean;
       readonly state?: "loading" | "failed";
     };
 
@@ -445,6 +446,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             type: "list-show-more",
             key: "list-show-more",
             hiddenCount: threadListLayout.hiddenSettledCount,
+            countKnown: threadListLayout.settledCountKnown,
             ...(olderSettledShelf.loading
               ? { state: "loading" as const }
               : olderSettledFailed
@@ -568,7 +570,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       return threadListRowsAreEqual(previous, item);
     }
     if (previous.type === "list-show-more" && item.type === "list-show-more") {
-      return previous.hiddenCount === item.hiddenCount && previous.state === item.state;
+      return (
+        previous.hiddenCount === item.hiddenCount &&
+        previous.countKnown === item.countKnown &&
+        previous.state === item.state
+      );
     }
     return false;
   };
@@ -780,6 +786,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <ThreadListSettledShelfHeader
             count={item.count}
+            countKnown={item.countKnown}
             disabled={item.disabled}
             expanded={item.expanded}
             onToggle={toggleSettledShelf}
@@ -791,6 +798,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <ThreadListShowMoreRow
             pane="sidebar"
             hiddenCount={item.hiddenCount}
+            countKnown={item.countKnown}
             {...(item.state === undefined ? {} : { state: item.state })}
             onPress={() =>
               showMoreOlderSettled(olderSettledShelf, olderSettledFailed, showMoreSettled)
@@ -895,7 +903,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return (
       <>
         {header}
-        <SidebarCollectionPages pages={collectionPages} />
+        <SidebarCollectionPages environmentIds={collectionPages} />
         <View ref={bindContainer} className="flex-1">
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -952,7 +960,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // Android: the bar floats below the list.
   return (
     <View testID="thread-navigation-sidebar" className="flex-1 bg-header">
-      <SidebarCollectionPages pages={collectionPages} />
+      <SidebarCollectionPages environmentIds={collectionPages} />
       <View
         ref={bindContainer}
         className="flex-1"

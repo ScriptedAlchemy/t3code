@@ -20,6 +20,7 @@ import {
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
   threadTitleActions,
+  type ThreadListCollection,
   type ThreadListItem,
 } from "./threadList.ts";
 
@@ -126,6 +127,47 @@ describe("buildThreadListItems", () => {
       collection: { hiddenKeys: new Set(), orderedKeys: [key(promoted)] },
     });
     expect(slim(paged)).toEqual([promoted]);
+  });
+
+  it("leaves the settled count uncertain while a plugin filter has not seen older history", () => {
+    const settled = ["s1", "s2"].map((id, index) => ({
+      ...active!,
+      id: ThreadId.make(id),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestUserAuthoredMessageAt: `2026-06-01T00:0${index + 1}:00.000Z`,
+      settledOverride: "settled" as const,
+    }));
+    const layoutOf = (collection: ThreadListCollection | null, unloadedSettledCount: number) =>
+      buildThreadListItems({
+        threads: settled,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        unloadedSettledCount,
+        collection,
+      });
+    const filtering = { hiddenKeys: new Set<string>(), orderedKeys: [], filtersVisibility: true };
+    // As on the web sidebar: a filter that has not seen unloaded threads makes a total unreliable.
+    const uncertain = layoutOf(filtering, 3);
+    expect(uncertain.settledCountKnown).toBe(false);
+    expect(layoutOf(filtering, 0).settledCountKnown).toBe(true);
+    expect(layoutOf({ ...filtering, filtersVisibility: false }, 3).settledCountKnown).toBe(true);
+    expect(layoutOf(null, 3).settledCountKnown).toBe(true);
+    // Hiding a loaded row keeps the answer, since the list rebuilds without it.
+    expect(
+      layoutOf({ ...filtering, hiddenKeys: new Set([`${active!.environmentId}:s1`]) }, 3)
+        .settledCountKnown,
+    ).toBe(false);
+
+    const shelf = (layout: ReturnType<typeof buildThreadListItems>) =>
+      buildThreadListRowItems({
+        ...layout,
+        pendingTasks: [],
+        settledShelfExpanded: true,
+        settledCountKnown: layout.settledCountKnown,
+      }).find((row) => row.type === "list-settled-shelf");
+    expect(shelf(uncertain)).toMatchObject({ countKnown: false });
+    expect(shelf(layoutOf(null, 3))).toMatchObject({ countKnown: true });
   });
 
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {

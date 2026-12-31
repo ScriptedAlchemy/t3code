@@ -254,12 +254,14 @@ type Rows = {
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
+    readonly countKnown: boolean;
     readonly expanded: boolean;
     readonly onToggle: () => void;
     readonly sidebarPane: boolean;
   };
   showMore: {
     readonly hiddenCount: number;
+    readonly countKnown: boolean;
     readonly state: "loading" | "failed" | undefined;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
@@ -302,6 +304,7 @@ const chatRenderers: ListRenderers<Rows> = {
     <ShelfHeader
       kind={item.data.kind}
       count={item.data.count}
+      countKnown={item.data.countKnown}
       expanded={item.data.expanded}
       onToggle={item.data.onToggle}
       sidebarPane={item.data.sidebarPane}
@@ -310,6 +313,7 @@ const chatRenderers: ListRenderers<Rows> = {
   showMore: ({ item }) => (
     <ShowMoreRow
       hiddenCount={item.data.hiddenCount}
+      countKnown={item.data.countKnown}
       state={item.data.state}
       onPress={item.data.onPress}
       sidebarPane={item.data.sidebarPane}
@@ -439,10 +443,12 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
+    left.data.countKnown === right.data.countKnown &&
     left.data.expanded === right.data.expanded &&
     left.data.sidebarPane === right.data.sidebarPane,
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.countKnown === right.data.countKnown &&
     left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
@@ -1107,6 +1113,7 @@ function ChatsContent() {
         settledCount: layout.settledCount,
         settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+        settledCountKnown: layout.settledCountKnown,
         snoozeLabelNow,
         moveAvailability,
         groupHeadings: layout.groupHeadings,
@@ -1516,6 +1523,7 @@ function ChatsContent() {
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;
+  const settledCountKnown = layout.settledCountKnown;
 
   // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
   // hands rows known at mount to the list in the commit that mounts it; the list applies them in
@@ -1638,6 +1646,7 @@ function ChatsContent() {
           data: {
             kind,
             count: entry.count,
+            countKnown: entry.type === "list-settled-shelf" ? entry.countKnown : true,
             expanded: entry.expanded,
             onToggle: () => toggleShelf(kind),
             sidebarPane: inSidebar,
@@ -1657,6 +1666,7 @@ function ChatsContent() {
         key: "show-more",
         data: {
           hiddenCount: hiddenSettledCount,
+          countKnown: settledCountKnown,
           state: olderSettledState,
           onPress: showMoreSettled,
           sidebarPane: inSidebar,
@@ -1721,6 +1731,7 @@ function ChatsContent() {
     emptyDetail,
     settledShelfExpanded,
     hiddenSettledCount,
+    settledCountKnown,
     olderSettledState,
     showMoreSettled,
     rows,

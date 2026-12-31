@@ -56,6 +56,8 @@ export const SHELF_MIN_HEIGHT = 32;
 export function ShelfHeader(props: {
   readonly kind: keyof typeof SHELF_LABELS;
   readonly count: number;
+  /** False while a plugin filter has not seen older threads; the header then shows no count. */
+  readonly countKnown?: boolean;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   /** On the split view's drawer surface, where apps/mobile uses the drawer's own roles. */
@@ -86,9 +88,11 @@ export function ShelfHeader(props: {
       >
         {m(SHELF_LABELS[props.kind])}
       </Text>
-      <Text fontSize={13} color={color}>
-        {String(props.count)}
-      </Text>
+      {props.countKnown === false ? null : (
+        <Text fontSize={13} color={color}>
+          {String(props.count)}
+        </Text>
+      )}
       <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
     </Pressable>
   );
@@ -573,6 +577,8 @@ export function ProjectFolderMoreRow(props: {
 /** apps/mobile's ThreadListShowMoreRow under the Settled shelf: the next page of settled rows. */
 export function ShowMoreRow(props: {
   readonly hiddenCount: number;
+  /** False while a plugin filter has not seen older threads; the row then names no count. */
+  readonly countKnown?: boolean;
   /** Older settled threads are loading, or their last read failed. */
   readonly state?: "loading" | "failed" | undefined;
   readonly onPress: () => void;
@@ -602,9 +608,11 @@ export function ShowMoreRow(props: {
           ? m(msg({ context: "older threads are loading" })`Loading`)
           : props.state === "failed"
             ? m(msg`Could not load older threads. Retry`)
-            : m(
-                msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
-              )}
+            : props.countKnown === false
+              ? m(msg("Show more"))
+              : m(
+                  msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
+                )}
       </Text>
     </Pressable>
   );

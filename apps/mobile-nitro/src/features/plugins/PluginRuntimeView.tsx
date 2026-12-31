@@ -54,8 +54,8 @@ export function PluginRuntimeView(props: {
   readonly settingsValues?: SettingsPageMount["values"];
   /** Runs the page out of sight, for a surface that only answers the host. */
   readonly headless?: boolean;
-  /** Current threads of a mounted sidebar collection; sent to the page whenever they change. */
-  readonly collectionInput?: SidebarCollectionRuntimeInput;
+  /** Each list's current threads on a mounted sidebar collection; sent whenever they change. */
+  readonly collectionInputs?: ReadonlyArray<SidebarCollectionRuntimeInput>;
   /** The page's answer, or null once it fails and arranges nothing. */
   readonly onCollection?: (result: SidebarCollectionRuntimeResult | null) => void;
 }) {
@@ -125,11 +125,12 @@ export function PluginRuntimeView(props: {
     if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
   }, [viewJson]);
   const collectionJson =
-    props.collectionInput === undefined ? null : JSON.stringify(props.collectionInput);
+    props.collectionInputs === undefined ? null : JSON.stringify(props.collectionInputs);
   // The page answers the host's latest threads, including any sent before it loaded.
   useEffect(() => {
-    if (collectionJson !== null && state.status === "mounted")
-      host.current?.updateCollection(JSON.parse(collectionJson));
+    if (collectionJson === null || state.status !== "mounted") return;
+    const inputs: ReadonlyArray<SidebarCollectionRuntimeInput> = JSON.parse(collectionJson);
+    for (const input of inputs) host.current?.updateCollection(input);
   }, [collectionJson, state.status]);
   // A failed page arranges nothing, so the host shows every row.
   useEffect(() => {

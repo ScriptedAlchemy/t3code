@@ -17,7 +17,9 @@ import {
   createSidebarCollectionSession,
   mergeSidebarCollections,
   serveSidebarCollection,
+  createSidebarCollectionPages,
   sidebarCollectionThreads,
+  withHostPolicyKinds,
 } from "./sidebarCollection.ts";
 
 const environmentId = EnvironmentId.make("remote");
@@ -52,14 +54,21 @@ describe("sidebar collection threads", () => {
     const threads = sidebarCollectionThreads({
       environmentId,
       threads: [thread("a"), other, long],
-      fillsPolicyKind: true,
       protectedKeys: [key("a"), key("a"), key("elsewhere", "laptop"), key("gone")],
       hasUnloadedSettledThreads: false,
     });
     expect(threads.threads.map(({ key }) => key)).toEqual([key("a"), key("long")]);
     expect(threads.threads[1]!.title).toHaveLength(256);
-    // A server without policy kinds leaves chat threads to the host, as the web sidebar fills them.
-    expect(threads.threads[0]!.policy).not.toBeNull();
+    // A server without policy kinds leaves chat threads to the page's host, as the web sidebar
+    // fills them in; a server that names them keeps its own.
+    const unnamed = {
+      ...threads,
+      threads: threads.threads.map((row) => ({ ...row, policy: null })),
+    };
+    expect(withHostPolicyKinds(unnamed, true).threads.every(({ policy }) => policy !== null)).toBe(
+      true,
+    );
+    expect(withHostPolicyKinds(unnamed, false)).toBe(unnamed);
     // Protection names only listed rows, once.
     expect(threads.protectedKeys).toEqual([key("a")]);
     expect(threads.hasUnloadedSettledThreads).toBe(false);
@@ -70,7 +79,6 @@ describe("sidebar collection threads", () => {
     const bounded = sidebarCollectionThreads({
       environmentId,
       threads: many,
-      fillsPolicyKind: false,
       protectedKeys: [],
       hasUnloadedSettledThreads: false,
     });
@@ -85,7 +93,6 @@ describe("sidebar collection session", () => {
     sidebarCollectionThreads({
       environmentId,
       threads: ids.map((id) => thread(id)),
-      fillsPolicyKind: false,
       protectedKeys: [key("a")],
       hasUnloadedSettledThreads: false,
     });
@@ -93,6 +100,7 @@ describe("sidebar collection session", () => {
     revision: number,
     patch: Partial<SidebarCollectionRuntimeResult>,
   ): SidebarCollectionRuntimeResult => ({
+    channel: "home",
     revision,
     filtersVisibility: true,
     ordersRows: true,
@@ -103,15 +111,16 @@ describe("sidebar collection session", () => {
   });
 
   it("revises only when the threads change and applies only the latest answer", () => {
-    const session = createSidebarCollectionSession();
+    const session = createSidebarCollectionSession("home");
     const first = session.next(threadsOf("a", "b", "c"));
     expect(first.revision).toBe(0);
     // Asking again for the same threads keeps the revision, as a repeated render does.
     expect(session.next(threadsOf("a", "b", "c"))).toBe(first);
     const second = session.next(threadsOf("a", "b"));
     expect(second.revision).toBe(1);
-    // A late answer for the previous revision is dropped.
+    // A late answer for the previous revision is dropped, and so is another list's answer.
     expect(session.accept(result(0, { hiddenKeys: [key("b")] }))).toBeNull();
+    expect(session.accept({ ...result(1, {}), channel: "sidebar" })).toBeNull();
     // Rows that revision lacks are ignored, protected rows stay, and order repeats collapse.
     expect(
       session.accept(
@@ -124,29 +133,48 @@ describe("sidebar collection session", () => {
       hiddenKeys: new Set([key("b")]),
       orderedKeys: [key("b"), key("a")],
       ordersRows: true,
+      filtersVisibility: true,
     });
   });
 
   it("filters with every environment and orders with the first that has an ordering policy", () => {
-    const filtering = { hiddenKeys: new Set(["x:1"]), orderedKeys: [], ordersRows: false };
-    const ordering = { hiddenKeys: new Set(["y:1"]), orderedKeys: ["y:2"], ordersRows: true };
-    const later = { hiddenKeys: new Set<string>(), orderedKeys: ["z:2"], ordersRows: true };
+    const filtering = {
+      hiddenKeys: new Set(["x:1"]),
+      orderedKeys: [],
+      ordersRows: false,
+      filtersVisibility: true,
+    };
+    const ordering = {
+      hiddenKeys: new Set(["y:1"]),
+      orderedKeys: ["y:2"],
+      ordersRows: true,
+      filtersVisibility: false,
+    };
+    const later = {
+      hiddenKeys: new Set<string>(),
+      orderedKeys: ["z:2"],
+      ordersRows: true,
+      filtersVisibility: false,
+    };
     expect(mergeSidebarCollections([null, null])).toBeNull();
     expect(mergeSidebarCollections([filtering, null, ordering, later])).toEqual({
       hiddenKeys: new Set(["x:1", "y:1"]),
       orderedKeys: ["y:2"],
       ordersRows: true,
+      // One environment's filter is enough for the list to treat its count as uncertain.
+      filtersVisibility: true,
     });
+    expect(mergeSidebarCollections([ordering, later])?.filtersVisibility).toBe(false);
   });
 });
 
 describe("sidebar collection runtime", () => {
   const input = {
+    channel: "home",
     revision: 3,
     ...sidebarCollectionThreads({
       environmentId,
       threads: [thread("a"), thread("b"), thread("c")],
-      fillsPolicyKind: false,
       protectedKeys: [key("a")],
       hasUnloadedSettledThreads: false,
     }),
@@ -179,6 +207,7 @@ describe("sidebar collection runtime", () => {
       admitted,
     );
     expect(answer).toEqual({
+      channel: "home",
       revision: 3,
       filtersVisibility: true,
       ordersRows: true,
@@ -197,12 +226,11 @@ describe("sidebar collection runtime", () => {
     const hideB = policy("hide-b", ["visibility"], ({ threads }) => ({
       hiddenKeys: threads.filter(({ title }) => title === "b").map(({ key }) => key),
     }));
-    const session = createSidebarCollectionSession();
+    const session = createSidebarCollectionSession("home");
     const threadsOf = (...ids: string[]) =>
       sidebarCollectionThreads({
         environmentId,
         threads: ids.map((id) => thread(id)),
-        fillsPolicyKind: false,
         protectedKeys: [],
         hasUnloadedSettledThreads: false,
       });
@@ -236,7 +264,12 @@ describe("sidebar collection runtime", () => {
     });
     page.post({ _tag: "ready" });
     expect(applied).toEqual([
-      { hiddenKeys: new Set([key("b")]), orderedKeys: [], ordersRows: false },
+      {
+        hiddenKeys: new Set([key("b")]),
+        orderedKeys: [],
+        ordersRows: false,
+        filtersVisibility: true,
+      },
     ]);
 
     // The page answers revision 1 late, after the host has already moved on to revision 2.
@@ -247,7 +280,7 @@ describe("sidebar collection runtime", () => {
     for (const raw of held) host.receive(raw);
     expect(applied.slice(1)).toEqual([
       null,
-      { hiddenKeys: new Set(), orderedKeys: [], ordersRows: false },
+      { hiddenKeys: new Set(), orderedKeys: [], ordersRows: false, filtersVisibility: true },
     ]);
 
     // Once the host leaves the page, nothing more reaches it or comes back.
@@ -310,5 +343,97 @@ describe("sidebar collection runtime", () => {
         }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("sidebar collection pages shared by lists", () => {
+  it("lets the first list host each environment's page and hands it over when that list leaves", () => {
+    const pages = createSidebarCollectionPages();
+    let notified = 0;
+    pages.subscribe(() => notified++);
+    const channel = (threadsJson: string) => ({ threadsJson, onArrangement: () => {} });
+    pages.set("remote", "home", channel("1"));
+    pages.set("remote", "sidebar", channel("1"));
+    pages.set("laptop", "sidebar", channel("1"));
+    expect(pages.ownedBy("home")).toEqual(["remote"]);
+    expect(pages.ownedBy("sidebar")).toEqual(["laptop"]);
+    // An unchanged list keeps its place and wakes nobody; a changed one keeps its place too.
+    const snapshot = pages.snapshot("remote");
+    expect(pages.snapshot("remote")).toBe(snapshot);
+    const before = notified;
+    pages.set("remote", "home", channel("1"));
+    expect(pages.snapshot("remote")).toBe(snapshot);
+    expect(notified).toBe(before);
+    pages.set("remote", "home", channel("2"));
+    expect(pages.snapshot("remote")).not.toBe(snapshot);
+    expect(pages.snapshot("remote").get("home")?.threadsJson).toBe("2");
+    expect(pages.ownedBy("home")).toEqual(["remote"]);
+    // The sidebar takes the page over when the home list leaves, and nobody hosts an empty one.
+    pages.remove("remote", "home");
+    expect(pages.ownedBy("sidebar")).toEqual(["laptop", "remote"]);
+    pages.remove("remote", "sidebar");
+    expect(pages.channels("remote").size).toBe(0);
+    expect(pages.ownedBy("sidebar")).toEqual(["laptop"]);
+  });
+
+  it("answers each list on one page from its own threads, so no list's scope reaches another", () => {
+    const hideAll = policy("hide-all", ["visibility"], ({ threads }) => ({
+      hiddenKeys: threads.map(({ key }) => key),
+    }));
+    const threadsFor = (protectedId: string) =>
+      sidebarCollectionThreads({
+        environmentId,
+        threads: [thread("a"), thread("b"), thread("c")],
+        protectedKeys: [key(protectedId)],
+        hasUnloadedSettledThreads: false,
+      });
+    const home = createSidebarCollectionSession("home");
+    const sidebar = createSidebarCollectionSession("sidebar");
+    const sessions = new Map([
+      ["home", home],
+      ["sidebar", sidebar],
+    ]);
+    const applied = new Map<string, ReturnType<typeof home.accept>>();
+    const mount: SidebarCollectionMount = {
+      surface: "sidebar.collection",
+      environmentId,
+      admitted,
+      input: home.next(threadsFor("a")),
+    };
+    const page = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+    const host = createPluginRuntimeHost({
+      mount,
+      theme: "light",
+      locale: "en",
+      handlers: () => NO_HANDLERS,
+      send: (message) => page.receive(JSON.stringify(message)),
+      onState: () => {},
+      onCollection: (result) => {
+        const arrangement = sessions.get(result.channel)?.accept(result) ?? null;
+        if (arrangement !== null) applied.set(result.channel, arrangement);
+      },
+    });
+    page.onMount(({ mount: mounted }) => {
+      if (mounted.surface === "sidebar.collection")
+        serveSidebarCollection(page, mounted, () => [hideAll]);
+    });
+    page.post({ _tag: "ready" });
+    host.updateCollection(sidebar.next(threadsFor("c")));
+    // Each list keeps the row it protects; neither sees the other's.
+    expect([...applied.get("home")!.hiddenKeys].sort()).toEqual([key("b"), key("c")]);
+    expect([...applied.get("sidebar")!.hiddenKeys].sort()).toEqual([key("a"), key("b")]);
+
+    // A page that subscribes late answers every list's newest threads, once each.
+    const posted: Array<{ readonly channel: string; readonly revision: number }> = [];
+    const late = createPluginRuntimeClient((message) => {
+      if (message._tag === "collection") posted.push(message.result);
+    });
+    late.receive(JSON.stringify({ _tag: "collection", input: home.next(threadsFor("b")) }));
+    late.receive(JSON.stringify({ _tag: "collection", input: sidebar.next(threadsFor("b")) }));
+    serveSidebarCollection(late, mount, () => [hideAll]);
+    expect(posted.map(({ channel, revision }) => [channel, revision])).toEqual([
+      ["home", 1],
+      ["sidebar", 1],
+    ]);
   });
 });

@@ -238,6 +238,8 @@ const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** The loaded threads a sidebar collection policy sees, tagged so a late answer can be dropped. */
 export const SidebarCollectionRuntimeInput = Schema.Struct({
+  /** The list this input belongs to. One page serves every list on its environment. */
+  channel: Id,
   revision: Revision,
   threads: Schema.Array(
     Schema.Struct({
@@ -257,6 +259,7 @@ export type SidebarCollectionRuntimeInput = typeof SidebarCollectionRuntimeInput
 
 /** What the admitted policies ask of the threads of one input revision. */
 export const SidebarCollectionRuntimeResult = Schema.Struct({
+  channel: Id,
   revision: Revision,
   filtersVisibility: Schema.Boolean,
   /** Whether an admitted policy declares `order`; only the first one orders rows. */
