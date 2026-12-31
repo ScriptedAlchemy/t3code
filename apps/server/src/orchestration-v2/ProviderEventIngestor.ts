@@ -54,6 +54,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { steerEventSignal } from "./steerDeliveryDecisions.ts";
 import { steerUpdates } from "./unconfirmedSteer.ts";
 import { capToolItemForStorage } from "./toolItemStorage.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
@@ -1034,15 +1035,8 @@ export const layer: Layer.Layer<
                   }),
                 ];
               }
-              if (event.status === "pending" && !event.declined && !event.deliveryUnknown)
-                return [];
-              const signal = event.deliveryUnknown
-                ? "unknown"
-                : event.declined
-                  ? "refused"
-                  : event.status === "cancelled"
-                    ? "stop"
-                    : "read";
+              const signal = steerEventSignal(event);
+              if (signal === undefined) return [];
               return yield* Effect.forEach(steerUpdates(item, signal, occurredAt), (payload) =>
                 makeDomainEvent(input, {
                   type: "turn-item.updated",

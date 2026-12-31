@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import type { CheckoutByteRead } from "../workspace/WorkspaceFileSystem.ts";
 import * as CheckoutGit from "./FeatureCheckoutGit.ts";
 import { type CheckoutSearchResult, searchFrames } from "./FeatureCheckoutSearch.ts";
+import { finishProvedRead, type ReadProof, startProvedRead } from "./workerReadProof.ts";
 
 type Json = typeof PluginOperationJson.Type;
 
@@ -362,15 +363,15 @@ export const makeWorkerQueryChannel = ({
             };
             const search = readBytes?.search;
             const verify = readBytes?.verify ?? verifyPages ?? Effect.void;
-            // The proof after one read is also the proof before the next, so everything the worker
-            // receives was still read between two proofs. See tla/plugin-read-proof.tla.ts.
-            let proven = false;
+            // Everything the worker receives was read between two proofs.
+            const proof: ReadProof = { proven: false };
             const proved = Effect.fnUntraced(function* <A, E>(read: Effect.Effect<A, E>) {
-              if (!proven) yield* verify;
-              proven = false;
-              const result = yield* read;
-              yield* verify;
-              proven = true;
+              let result!: A;
+              for (const step of startProvedRead(proof)) {
+                if (step === "read") result = yield* read;
+                else yield* verify;
+              }
+              finishProvedRead(proof);
               return result;
             });
             current.state.pending = {

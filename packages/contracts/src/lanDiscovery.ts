@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { lanDiscoveryProofMessage } from "./lanDiscoveryMessage.ts";
+
 export const LanDiscoveryService = Schema.Struct({
   id: Schema.String.check(Schema.isMaxLength(255)),
   environmentId: Schema.String.check(Schema.isMaxLength(255)),
@@ -18,11 +20,4 @@ export const LanDiscoveryProof = Schema.Struct({
   proof: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)),
 });
 
-export function lanDiscoveryProofMessage(
-  nonce: string,
-  environmentId: string,
-  address: string,
-  port: number,
-): string {
-  return JSON.stringify(["t3code-lan-proof-v1", nonce, environmentId, address, port]);
-}
+export { lanDiscoveryProofMessage };

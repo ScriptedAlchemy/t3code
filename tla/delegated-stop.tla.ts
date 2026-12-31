@@ -1,21 +1,18 @@
-// A parent Stop could not settle a child in its commit (stop-commit.tla.ts), so only the outbox's
-// cleanup stops it, and the user can send the child later work first. One child, one captured run
-// (`source`) and one later run. This checks the protocol, not the server. Each switch is one rule of
-// it; false is a race the rule closes.
+// A Stop that could not settle a child in its commit (stop-commit.tla.ts) leaves it to the outbox's
+// cleanup, and the user can send the child later work first: one captured run (`source`), one later.
+// What cleanup and the Stop's commit interrupt, mark and cancel are the server's own functions. The
+// runs, the user, the provider, delegation admission and `thread.stop` are modeled.
+import {
+  capturedSourceInterrupt,
+  capturedSourceRunIds,
+  hasStopTargets,
+  remoteFollowUpSources,
+  steersReachedByInterrupt,
+  stopsCapturedSourcesOnly,
+} from "../apps/server/src/orchestration-v2/capturedStopCleanup.ts";
 
-// Orchestrator.stopCapturedDelegatedThread: later work does not make cleanup skip the source run.
-const CLEANUP_ACTS_PAST_LATER_WORK: boolean = true;
-// Same function: the source run gets a provider interrupt, not only a Stop marker.
-const CLEANUP_INTERRUPTS_SOURCE: boolean = true;
-// Same function: a finished source run is marked too, even before it owns background work.
-const CLEANUP_MARKS_SETTLED_SOURCE: boolean = true;
-// EffectOutbox.cancelUnsettled: interrupting the source keeps a steer parked for the later run.
-const INTERRUPT_SPARES_LATER_STEERS: boolean = true;
-// EventSink.captureDelegatedStopScope: a source run with a remote task is marked at commit. Here the
-// rule above closes the same race, so the check fails only with both off.
-const STOP_MARKS_REMOTE_SOURCE: boolean = true;
-// EffectWorker "delegated-tasks.stop": a legacy effect with no captured scope does nothing.
-const CLEANUP_REQUIRES_SCOPE: boolean = true;
+const SOURCE = "source";
+const captured = { lastRunOrdinal: 1, runs: [{ runId: SOURCE, attemptId: "source-attempt" }] };
 
 let hasRemoteTask = false;
 let source: "running" | "interrupted" | "completed" = "running";
@@ -30,12 +27,24 @@ let interruptPending = false;
 let laterSteer: "none" | "parked" | "dropped" = "none";
 let delegatedAfterStop = false;
 
+function sourceRun() {
+  return {
+    id: SOURCE,
+    ordinal: 1,
+    activeAttemptId: "source-attempt",
+    rootNodeId: "source-node",
+    providerThreadId: "provider-thread",
+    status: source,
+  };
+}
+
 export function commitStop(withScope: boolean, withRemoteTask: boolean) {
   if (stop !== "none") return;
   stop = "pending";
   scoped = withScope;
   hasRemoteTask = withRemoteTask;
-  if (scoped && hasRemoteTask && STOP_MARKS_REMOTE_SOURCE) sourceMarked = true;
+  const tasks = withRemoteTask ? [{ origin: "app_owned", remoteChild: true }] : [];
+  if (scoped && remoteFollowUpSources(false, tasks, [sourceRun()]).length > 0) sourceMarked = true;
 }
 
 export function sendLaterWork() {
@@ -82,22 +91,38 @@ function stopThread() {
   if (source === "running") interruptPending = true;
 }
 
+// `run.interrupt` of the source. A finished run without a provider turn gets only the marker.
+function interruptSource() {
+  const interrupt = capturedSourceInterrupt(captured, sourceRun(), {
+    live: source === "running",
+    executed: true,
+  });
+  if (interrupt === undefined || (source !== "running" && !interrupt.markSettled)) return;
+  if (source === "running") interruptPending = true;
+  const reached = steersReachedByInterrupt<string>({ type: "run.interrupt" }, SOURCE);
+  if (laterSteer === "parked" && (reached.steerRunId ?? "later") === "later")
+    laterSteer = "dropped";
+  sourceMarked = true;
+}
+
 export function runCleanup() {
   if (stop !== "pending") return;
   stop = "done";
+  if (!hasStopTargets(scoped ? captured : undefined)) return;
+  // A legacy Stop names no runs, so a cleanup that acted on one could only stop the whole thread.
   if (!scoped) {
-    if (!CLEANUP_REQUIRES_SCOPE) stopThread();
-    return;
-  }
-  if (later === "none") {
     stopThread();
     return;
   }
-  if (!CLEANUP_ACTS_PAST_LATER_WORK) return;
-  if (source === "running") interruptPending = CLEANUP_INTERRUPTS_SOURCE;
-  else if (!CLEANUP_MARKS_SETTLED_SOURCE) return;
-  if (laterSteer === "parked" && !INTERRUPT_SPARES_LATER_STEERS) laterSteer = "dropped";
-  sourceMarked = true;
+  const runs = [sourceRun()];
+  if (later !== "none")
+    runs.push({ ...sourceRun(), id: "later", ordinal: 2, activeAttemptId: "later-attempt" });
+  if (!stopsCapturedSourcesOnly(captured, runs)) {
+    stopThread();
+    return;
+  }
+  // The child was not settled at commit, so its source is a pending one.
+  if (capturedSourceRunIds(captured, [SOURCE]).includes(SOURCE)) interruptSource();
 }
 
 // EventSink admission: a pending scoped Stop or a Stop marker refuses the source run's delegation.

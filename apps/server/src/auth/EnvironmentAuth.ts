@@ -58,6 +58,7 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import { verifyRequestDpopProof } from "./dpop.ts";
+import { endsAtServerStart, replacesEarlierSessions } from "./desktopSessionRules.ts";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -105,7 +106,6 @@ const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
 const PAIRING_LINK_SUBJECT = "one-time-token";
-const DESKTOP_BOOTSTRAP_SUBJECT = "desktop-bootstrap";
 
 // T3 Connect logins last 50 to 60 minutes, so apps that signed in together do not all ask the relay
 // for new ones together. Fixed per device, never random per login: a device can hold two logins, and
@@ -1272,7 +1272,7 @@ export const make = Effect.gen(function* () {
                       }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
-                  replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
+                  replaceActiveForSubjectAndMethod: replacesEarlierSessions(grant.method),
                   client: {
                     ...requestMetadata,
                     // A pairing link's label may be a name someone chose. T3 Connect's is fixed.
@@ -1986,11 +1986,8 @@ const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {
  */
 export const revokeDesktopSessions = Effect.gen(function* () {
   const sessions = yield* SessionStore.SessionStore;
-  const stale = (yield* sessions.listActive()).filter(
-    (session) =>
-      session.method === "bearer-access-token" &&
-      (session.subject === DESKTOP_BOOTSTRAP_SUBJECT ||
-        session.subject === DESKTOP_SHARED_HOME_SUBJECT),
+  const stale = (yield* sessions.listActive()).filter((session) =>
+    endsAtServerStart(session, DESKTOP_SHARED_HOME_SUBJECT),
   );
   yield* Effect.forEach(stale, (session) => sessions.revoke(session.sessionId), { discard: true });
 }).pipe(Effect.withSpan("EnvironmentAuth.revokeDesktopSessions"));

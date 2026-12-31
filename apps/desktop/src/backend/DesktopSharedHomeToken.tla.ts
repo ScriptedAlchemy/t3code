@@ -1,13 +1,20 @@
-// Run: npx tla@0.0.22 <this file> -noTE. Turning off any rule set to `true` must break a property.
-const CHALLENGES: boolean = true;
-const PASS_ENDS: boolean = true;
-const ANSWER_NAMES_PORT: boolean = true;
+// Run: npx tla@0.0.22 <this file> -noTE
+// Production: the shared-home pass (bearerTokenRules.ts) and the message a proof signs
+// (lanDiscoveryMessage.ts). Modeled: who holds each port, that only the owner signs, and time.
+// followHomeOwner is left out.
+import { lanDiscoveryProofMessage } from "../../../../packages/contracts/src/lanDiscoveryMessage.ts";
+import {
+  hasSharedHomePass,
+  serverKey,
+  sharedHomePassAfter,
+  type SharedHomePass,
+} from "./bearerTokenRules.ts";
 
 // A shared home: nothing tells the second app that the owner's server stopped.
 let ownerAt: 0 | 1 | 2 = 1;
 let strangerAtOwner = false; // on port 1; it can relay a challenge to the owner on port 2
-let passed = false;
-let passAge: 0 | 1 = 0; // 1: older than SHARED_HOME_PASS_MS
+let passed: SharedHomePass = { server: "", until: 0 };
+let passAge: 0 | 1 = 0; // 1: older than the pass lasts
 let sharedLeaked = false;
 
 export function ownerStops() {
@@ -25,13 +32,19 @@ export function strangerAtTheOwnersPort() {
 export function time() {
   passAge = 1;
 }
-// getBearerToken for an attached home: signedToken in DesktopHomeOwner.ts, then the token to port 1.
+// getBearerToken for an attached home: the pass or a new challenge, then the token to port 1.
 export function useSharedHome() {
-  const remembered = passed && (!PASS_ENDS || passAge === 0);
-  const answered = ownerAt === 1 || (!ANSWER_NAMES_PORT && strangerAtOwner && ownerAt === 2);
-  if (!remembered) {
-    if (CHALLENGES && !answered) return;
-    passed = true;
+  const server = serverKey(1, 1);
+  const now = passAge === 0 ? 0 : passed.until;
+  if (!hasSharedHomePass(passed, server, now)) {
+    // The owner signs with the port it listens on, wherever the challenge came from.
+    const signed =
+      ownerAt !== 0 &&
+      lanDiscoveryProofMessage("nonce", "home", "127.0.0.1", ownerAt) ===
+        lanDiscoveryProofMessage("nonce", "home", "127.0.0.1", 1);
+    const pass = sharedHomePassAfter(signed, server, 0);
+    if (pass === undefined) return;
+    passed = pass;
     passAge = 0;
   }
   if (strangerAtOwner) sharedLeaked = true;

@@ -6,6 +6,7 @@ import {
   externalHistoryPluginNotice,
   externalHistoryUpdateNotice,
 } from "@t3tools/client-runtime/externalHistory";
+import { pluginScreenQuery } from "@t3tools/client-runtime/pluginCatalog/screenRequest";
 import {
   externalHistoryNeedsUpdate,
   linkedPluginScreen,
@@ -112,18 +113,7 @@ function ScreenBody(props: {
     ? NOT_READING
     : pluginScreenView({
         environmentId: params.environmentId,
-        input: {
-          canShowVisual: true,
-          screen: {
-            localId: screen.localId,
-            operationId: screen.operationId,
-            scope: screen.scope,
-            source: screen.source,
-          },
-          projectId: params.projectId ?? null,
-          parameters,
-          locale,
-        },
+        input: pluginScreenQuery(screen, params.projectId ?? null, parameters, locale, true),
       });
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);

@@ -12,9 +12,15 @@ import {
 } from "react";
 
 import type { UiViewKind, UiViewName } from "./uiMetadata.ts";
+import {
+  combineArrangements,
+  viewOrFallback,
+  type UiViewArrangement,
+} from "./uiViewArrangement.ts";
 import type { ComposerUiRegistry, RegisteredUiView } from "./uiRegistry.ts";
 
 export type { UiViewName } from "./uiMetadata.ts";
+export type { UiViewArrangement } from "./uiViewArrangement.ts";
 
 export interface UiViewScope {
   readonly environmentId?: string | null;
@@ -72,18 +78,6 @@ export interface UiViewProps<K extends UiViewName> {
   readonly data: UiViewData[K];
   /** The app's language, as a BCP 47 tag. The host always sets it. */
   readonly locale?: string;
-}
-
-/**
- * How the built-in view shows the items it was given, by item id. Unknown ids are ignored, so an
- * arrangement can only hide or move rows. The host keeps related rows, such as a stack, together.
- */
-export interface UiViewArrangement {
-  readonly hiddenIds?: ReadonlyArray<string>;
-  /** Replaces the view's own sort. Unmentioned rows follow in the view's order. */
-  readonly orderedIds?: ReadonlyArray<string>;
-  /** The view scrolls back to its start when this changes. */
-  readonly revision?: string;
 }
 
 export interface UiViewOriginalProps<K extends UiViewName> {
@@ -145,9 +139,11 @@ class ViewBoundary extends Component<
       registry.reportRenderFailure(view.id, error);
   }
   override render() {
-    return this.state.failed
-      ? this.props.fallback
-      : createElement(Suspense, { fallback: this.props.fallback }, this.props.children);
+    return viewOrFallback<ReactNode>(
+      this.state.failed,
+      createElement(Suspense, { fallback: this.props.fallback }, this.props.children),
+      this.props.fallback,
+    );
   }
 }
 
@@ -170,22 +166,13 @@ export function useUiViewArrangement(): UiViewArrangement | null {
   return useContext(ViewArrangementContext);
 }
 
-/** Hidden rows add up. Only the outermost view that orders rows decides their order. */
 function ArrangedView(props: {
   readonly arrangement: UiViewArrangement;
   readonly children?: ReactNode;
 }) {
   const outer = useContext(ViewArrangementContext);
   const { arrangement } = props;
-  const value = useMemo(() => {
-    if (outer === null) return arrangement;
-    const orderedIds = outer.orderedIds ?? arrangement.orderedIds;
-    return {
-      hiddenIds: [...(outer.hiddenIds ?? []), ...(arrangement.hiddenIds ?? [])],
-      ...(orderedIds && { orderedIds }),
-      revision: JSON.stringify([outer.revision, arrangement.revision]),
-    };
-  }, [outer, arrangement]);
+  const value = useMemo(() => combineArrangements(outer, arrangement), [outer, arrangement]);
   return createElement(ViewArrangementContext, { value }, props.children);
 }
 

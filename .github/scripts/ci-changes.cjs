@@ -27,9 +27,6 @@ const EXTRA_OWNERS = [
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
-  // scripts/tla.test.ts checks the repository's models.
-  [/^tla\//, ["@t3tools/scripts"]],
-  [/^apps\/server\/src\/orchestration-v2\/wakeDelivery\./, ["@t3tools/scripts"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
@@ -46,6 +43,50 @@ const EXTRA_OWNERS = [
     ["@t3tools/mobile-nitro"],
   ],
 ];
+// scripts/tla.test.ts checks every `*.tla.ts` model against the production code it imports.
+const MODEL_ROOTS = ["tla", "apps", "packages"];
+const MODEL = /\.tla\.ts$/;
+const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", ".turbo", ".expo"]);
+
+function listModels(dir = root) {
+  const models = [];
+  const walk = (relative) => {
+    for (const entry of fs.readdirSync(path.join(dir, relative), { withFileTypes: true })) {
+      if (entry.name.startsWith(".") || SKIPPED_DIRS.has(entry.name)) continue;
+      const file = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(file);
+      else if (MODEL.test(entry.name)) models.push(file);
+    }
+  };
+  for (const top of MODEL_ROOTS) if (fs.existsSync(path.join(dir, top))) walk(top);
+  return models.sort();
+}
+
+// Relative imports a model or the code it loads names, values and types alike.
+function relativeImports(file, dir = root) {
+  const source = fs.readFileSync(path.join(dir, file), "utf8");
+  const found = [];
+  for (const match of source.matchAll(
+    /\b(?:import|export)\s[^;]*?\sfrom\s*["'](\.{1,2}\/[^"']+)["']/g,
+  )) {
+    found.push(path.posix.normalize(path.posix.join(path.posix.dirname(file), match[1])));
+  }
+  return found;
+}
+
+/** Every model and the files it loads, so a change to any of them runs the model check. */
+function modelInputs(dir = root, models = listModels(dir)) {
+  const inputs = new Set();
+  const pending = [...models];
+  while (pending.length > 0) {
+    const file = pending.pop();
+    if (inputs.has(file) || !fs.existsSync(path.join(dir, file))) continue;
+    inputs.add(file);
+    pending.push(...relativeImports(file, dir));
+  }
+  return inputs;
+}
+
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 
 // These tests read other packages without declaring dependencies.
@@ -149,7 +190,7 @@ function ownersOf(file, roots) {
   return extra.length > 0 ? extra : null;
 }
 
-function decide(files, packages, full) {
+function decide(files, packages, full, models = modelInputs()) {
   const all = new Set(packages.map((pkg) => pkg.name));
   const roots = new Map(packages.map((pkg) => [pkg.dir, pkg]));
   let affected = new Set();
@@ -158,7 +199,7 @@ function decide(files, packages, full) {
 
   for (const file of files ?? []) {
     if (RUST.test(file)) rust = true;
-    const owners = ownersOf(file, roots);
+    const owners = models.has(file) ? (ownersOf(file, roots) ?? []) : ownersOf(file, roots);
     if (owners === null) {
       everything = true;
       console.error(`Runs everything: ${file}`);
@@ -186,6 +227,11 @@ function decide(files, packages, full) {
     for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
       if (deps.some((dep) => affected.has(dep))) affected.add(name);
     }
+  }
+
+  // The model check reads these from disk; it is not what release smoke reads.
+  if (!everything && files.some((file) => models.has(file) || MODEL.test(file))) {
+    affected.add("@t3tools/scripts");
   }
 
   const tested = packages.filter(
@@ -232,6 +278,6 @@ function main() {
   for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);
 }
 
-module.exports = { readWorkspace, decide };
+module.exports = { readWorkspace, decide, listModels, modelInputs };
 
 if (require.main === module) main();

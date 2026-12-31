@@ -50,6 +50,11 @@ export {
   scheduleVisualRefresh,
   visualTimeoutMs,
 } from "./visual.ts";
+import {
+  pluginChangeCommandId,
+  pluginChangeConfirmation,
+  pluginChangeStaysUncertain,
+} from "./screenChangeRules.ts";
 
 type ServerCommand = NonNullable<ServerFeaturePlugin["domains"]>[number]["commands"][number];
 /** A command a screen can run, with what the plugin wants asked first. */
@@ -793,7 +798,9 @@ const sendPluginScreenChange = Effect.fnUntraced(function* (
   } = screen.source;
   const again =
     unanswered !== null && Equal.equals(changeIdentity(unanswered.change), changeIdentity(change));
-  const commandId = again ? unanswered.commandId : CommandId.make(createId());
+  const commandId = pluginChangeCommandId(again ? unanswered.commandId : undefined, () =>
+    CommandId.make(createId()),
+  );
   const result = yield* executeFeatureCommand(
     identity,
     domainId,
@@ -807,13 +814,13 @@ const sendPluginScreenChange = Effect.fnUntraced(function* (
       commandId,
       requestId: createId(),
       deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
-      ...(command.confirm && { confirmed: true }),
+      ...pluginChangeConfirmation(command.confirm),
     },
   );
   if (result.ok) return { status: "done", ...result.value };
   if (result.pluginError) return { status: "failed", ...result.pluginError };
   // Only the plugin's own answer settles whether the earlier attempt was saved.
-  const uncertain = again || result.uncertain;
+  const uncertain = pluginChangeStaysUncertain(again, result.uncertain);
   return {
     status: "failed",
     ...translatableMessage(changeFailureText(result.code, uncertain)),

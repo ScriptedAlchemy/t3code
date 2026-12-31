@@ -268,6 +268,7 @@ import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as CloudCliState from "./cloud/CliState.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import { holdOtherAddress, refuseAnsweredPort } from "./desktopPort.ts";
+import { claimPort } from "./desktopPortDecisions.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import { SupervisedRestart } from "./cloud/requestedRestart.ts";
 import * as ServerRestart from "./cloud/serverRestart.ts";
@@ -471,9 +472,10 @@ const layerHttpServer = Layer.unwrap(
     const desktop = config.mode === "desktop";
     let settleOtherAddress = (_server: NodeHttp.Server): Effect.Effect<void> => Effect.void;
     let httpServer: NodeHttp.Server | undefined;
-    if (ManagedLimits.allowsRemoteClients(policy)) {
+    const claim = claimPort(ManagedLimits.allowsRemoteClients(policy), desktop);
+    if (claim === "hold-other-address") {
       settleOtherAddress = yield* holdOtherAddress(bindHost, config.port, desktop);
-    } else if (desktop) {
+    } else if (claim === "refuse-if-answered") {
       yield* refuseAnsweredPort(config.port);
     }
     yield* ManagedLimits.closeTailscaleServeTo(policy, {

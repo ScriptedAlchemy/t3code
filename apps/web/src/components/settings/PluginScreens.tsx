@@ -6,6 +6,7 @@ import {
   extensionFormFields,
   extensionSettingsPatch,
 } from "@t3tools/client-runtime/pluginCatalog/forms";
+import { pluginScreenQuery } from "@t3tools/client-runtime/pluginCatalog/screenRequest";
 import {
   linkedPluginScreen,
   pluginHostSurface,
@@ -241,17 +242,12 @@ function ScreenPanel({
       ? null
       : pluginScreenView({
           environmentId,
-          input: {
-            screen: {
-              localId: screen.localId,
-              operationId: screen.operationId,
-              scope: screen.scope,
-              source: screen.source,
-            },
-            projectId: screen.scope === "project" ? projectId : null,
+          input: pluginScreenQuery(
+            screen,
+            screen.scope === "project" ? projectId : null,
             parameters,
             locale,
-          },
+          ),
         }),
   );
   // The last answer stays up while the next one loads.

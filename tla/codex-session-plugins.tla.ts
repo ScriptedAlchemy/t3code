@@ -1,24 +1,21 @@
-// A plugin that sets up a separate Codex home while a session starts. See CodexSessionPlugins.ts,
-// ensureInitialized in CodexAdapter.ts and setup.ts of the codex-computer-use plugin.
+// Plugin setup of a Codex home while a session starts; codexSessionDecisions.ts is production code.
+// Assumed: setup.ts of codex-computer-use (in t3-plugins) leaves a home that already chose alone and
+// loses its write once config.toml changed, and ensureInitialized in CodexAdapter.ts waits for the
+// plugin call before it returns, so setup ends before the first thread loads.
 
-// Codex reads its tools when a thread loads, so setup ends before the first one.
-const SETUP_BEFORE_THREADS: boolean = true;
-// A home that already turned the tool on or off is left alone.
-const HOME_CHOICE_WINS: boolean = true;
-// Codex refuses the write if config.toml changed after the plugin read it.
-const WRITE_CHECKS_VERSION: boolean = true;
-// While Peekaboo controls the Mac, the host does not call session plugins.
-const PEEKABOO_ALONE: boolean = true;
-// A call that timed out can no longer reach Codex.
-const REQUEST_ENDS_WITH_CALL: boolean = true;
+import {
+  callsSessionPlugins,
+  duringCall,
+} from "../apps/server/src/plugins/codexSessionDecisions.ts";
 
 let home: "unset" | "off" | "on" = "unset";
 let version = 0;
 let peekaboo = false;
-let phase: "idle" | "starting" | "checking" | "ready" = "idle";
+/** "ready" once ensureInitialized has returned, so a thread can load. */
+let phase: "idle" | "starting" | "ready" = "idle";
+/** The host's call to the plugin. "late" is a timed out call whose plugin still wants to write. */
+let call: "none" | "open" | "late" = "none";
 let seen: { home: "unset" | "off" | "on"; version: number } = { home: "unset", version: 0 };
-// A timed out plugin call that still wants to write.
-let late = false;
 let threads = false;
 let overruled = false;
 let wrote = false;
@@ -41,18 +38,17 @@ export function startSession() {
 }
 
 export function callPlugin() {
-  if (phase !== "starting") return;
-  if (peekaboo && PEEKABOO_ALONE) {
+  if (phase !== "starting" || call !== "none") return;
+  if (!callsSessionPlugins(peekaboo)) {
     phase = "ready";
     return;
   }
   seen = { home, version };
-  phase = "checking";
+  call = "open";
 }
 
 const write = () => {
-  if (HOME_CHOICE_WINS && seen.home !== "unset") return;
-  if (WRITE_CHECKS_VERSION && version !== seen.version) return;
+  if (seen.home !== "unset" || version !== seen.version) return;
   if (home === "off") overruled = true;
   if (threads) wroteAfterThreads = true;
   home = "on";
@@ -60,27 +56,29 @@ const write = () => {
   wrote = true;
 };
 
+const request = (open: boolean) => duringCall(open, write, () => {});
+
 export function pluginWrites() {
-  if (phase !== "checking") return;
-  write();
+  if (call !== "open") return;
+  request(true);
+  call = "none";
   phase = "ready";
 }
 
 export function callTimesOut() {
-  if (phase !== "checking") return;
-  late = true;
+  if (call !== "open") return;
+  call = "late";
   phase = "ready";
 }
 
 export function latePluginWrites() {
-  if (!late) return;
-  late = false;
-  if (!REQUEST_ENDS_WITH_CALL) write();
+  if (call !== "late") return;
+  call = "none";
+  request(false);
 }
 
 export function startThread() {
-  if (threads || phase === "idle") return;
-  if (SETUP_BEFORE_THREADS && phase !== "ready") return;
+  if (threads || phase !== "ready") return;
   threads = true;
 }
 

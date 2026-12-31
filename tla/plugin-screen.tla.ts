@@ -1,19 +1,19 @@
 // One plugin screen: submits, links to other parameters, and a plugin that restarts meanwhile.
-// See createPluginScreenAtoms and the screens that use it in apps/web, apps/mobile and
-// apps/mobile-nitro.
-
-// An answer belongs to the request that asked for it, so an older one is never shown.
-const ANSWER_IS_KEYED: boolean = true;
-// The plugin's generation is part of the request, so a restarted plugin is asked again.
-const REQUEST_NAMES_GENERATION: boolean = true;
+// Production: pluginScreenQuery (the web and both mobile screens) and environmentRpcKey (the query
+// atoms under createPluginScreenAtoms). Modeled: the server, the order of answers and the restart.
+import { pluginScreenQuery } from "../packages/client-runtime/src/pluginCatalog/screenRequest.ts";
+import type { PluginScreenQuery } from "../packages/client-runtime/src/pluginCatalog/screens.ts";
+import { environmentRpcKey } from "../packages/client-runtime/src/state/environmentRpcKey.ts";
 
 let generation = 0;
-// What the page asks for now.
+// What the page asks for now, and the key it reads that under.
 let asked = 0;
-let askedGeneration = 0;
-// Requests in the order they were sent: which parameters, and what answered them.
+let askedKey = "";
+// Requests by parameters: their key, the generation they named, and what answered them.
 let pending0 = false;
 let pending1 = false;
+let key0 = "";
+let key1 = "";
 let sent0 = 0;
 let sent1 = 0;
 let answer0 = -1;
@@ -22,35 +22,54 @@ let shown = -1;
 let shownGeneration = -1;
 let stale = false;
 
-const send = () => {
+// The screen as the catalog names it now.
+const keyOf = (parameters: number) => {
+  const screen = {
+    localId: "screen",
+    operationId: "read",
+    scope: "environment",
+    source: { pluginId: "plugin", generation: generation === 0 ? "first" : "second" },
+  } as unknown as PluginScreenQuery["screen"];
+  return environmentRpcKey({
+    environmentId: "environment",
+    input: pluginScreenQuery(screen, null, { submitted: parameters === 1 }, "en"),
+  });
+};
+
+// A request the page already reads under the same key is not sent again.
+const ask = () => {
+  const key = keyOf(asked);
+  if (key === askedKey) return;
+  askedKey = key;
   if (asked === 0) {
     pending0 = true;
+    key0 = key;
     sent0 = generation;
     answer0 = -1;
   } else {
     pending1 = true;
+    key1 = key;
     sent1 = generation;
     answer1 = -1;
   }
-  askedGeneration = generation;
 };
 
 export function open() {
   if (shown !== -1 || pending0) return;
-  send();
+  ask();
 }
 
 export function submit() {
   if (asked === 1 || shown !== 0) return;
   asked = 1;
-  send();
+  ask();
 }
 
 export function restartPlugin() {
   if (generation === 1) return;
   generation = 1;
-  // The catalog names the new generation, which changes the request the page makes.
-  if (REQUEST_NAMES_GENERATION && (pending0 || pending1 || shown !== -1)) send();
+  // The catalog names the new generation.
+  if (pending0 || pending1 || shown !== -1) ask();
 }
 
 export function serverAnswers(parameters: 0 | 1) {
@@ -76,7 +95,8 @@ export function answerArrives(parameters: 0 | 1) {
     pending1 = false;
     answer1 = -1;
   }
-  if (ANSWER_IS_KEYED && (parameters !== asked || answer !== askedGeneration)) return;
+  // The page shows only what is kept under the key it reads.
+  if ((parameters === 0 ? key0 : key1) !== askedKey) return;
   if (parameters !== asked) stale = true;
   shown = parameters;
   shownGeneration = answer;

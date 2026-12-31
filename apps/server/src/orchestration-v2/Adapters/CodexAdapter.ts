@@ -4,6 +4,7 @@ import {
   type CodexSteerState,
   type CodexSteerUpdate,
 } from "./CodexSteerReceipts.ts";
+import { codexDeclinesUnrecordedSteers } from "../steerDeliveryDecisions.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
@@ -181,6 +182,7 @@ import {
   buildCodexAdditionalContext,
   PEEKABOO_INSTRUCTIONS,
 } from "../../provider/CodexDeveloperInstructions.ts";
+import { callsSessionPlugins } from "../../plugins/codexSessionDecisions.ts";
 import { codexPluginContext, CodexSessionPlugins } from "../../plugins/CodexSessionPlugins.ts";
 import { isComputerUseSkill } from "../../plugins/Peekaboo.ts";
 import {
@@ -2921,7 +2923,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
-            if (!(yield* mcpSessions.read(input.threadId))?.peekaboo) {
+            // Codex reads its tools when a thread loads, so setup ends before initialization does.
+            if (callsSessionPlugins(Boolean((yield* mcpSessions.read(input.threadId))?.peekaboo))) {
               yield* sessionPlugins.call(client, {
                 operation: "start",
                 homePath:
@@ -9403,10 +9406,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               for (const item of payload.turn.items) {
                 if (item.type === "userMessage") yield* markSteerRecorded(context, item.clientId);
               }
-              if (
-                recordsSteersBeforeCompletion &&
-                (status === "completed" || status === "failed")
-              ) {
+              if (codexDeclinesUnrecordedSteers(recordsSteersBeforeCompletion, status)) {
                 for (const { update, accepted } of context.pendingSteers.values()) {
                   if (accepted) yield* emitProviderEvent({ ...update, declined: true });
                 }

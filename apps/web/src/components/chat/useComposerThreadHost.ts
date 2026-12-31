@@ -6,6 +6,10 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ComposerThreadHost, ComposerTurnRequest } from "@t3tools/plugin-api/ui";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import {
+  pluginTurnSourcePlan,
+  removesNewThread,
+} from "@t3tools/client-runtime/state/composer-plugin-turn";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import {
   isAtomCommandInterrupted,
@@ -125,9 +129,9 @@ export function useComposerThreadHost(input: ComposerThreadHostInput): ComposerT
               ...turn,
             },
           });
+    if (removesNewThread(created._tag === "Success", result._tag === "Success"))
+      await deleteThread({ environmentId, input: { threadId } });
     if (result._tag === "Failure") {
-      // Only an empty thread is removed: once a turn started, its thread has work in it.
-      if (created._tag === "Success") await deleteThread({ environmentId, input: { threadId } });
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -176,9 +180,7 @@ export function useComposerThreadHost(input: ComposerThreadHostInput): ComposerT
     const interactionMode = request.interactionMode ?? context.interactionMode;
     const turn = {
       interactionMode,
-      ...(request.implementsPlanId !== undefined && plan !== null
-        ? { sourceProposedPlan: { threadId: activeThread.id, planId: plan.id } }
-        : {}),
+      ...pluginTurnSourcePlan(request.implementsPlanId, activeThread.id, plan),
     };
     if (request.newThread) {
       sendInFlight.current = true;

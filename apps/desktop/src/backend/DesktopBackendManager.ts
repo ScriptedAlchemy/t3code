@@ -43,6 +43,8 @@ import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { manageTailscaleServe } from "@t3tools/tailscale";
 
+import { isRestartRequest } from "./restartRelaunch.ts";
+import { afterExit, readyWaitAnswer } from "./ownServerRules.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -1046,7 +1048,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ) {
             const stateDirOwned = exitCode === SERVER_EXIT_CODE_STATE_DIR_OWNED;
             const incompatibleDatabase = exitCode === SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
-            const restartRequested = exitCode === SERVER_EXIT_CODE_RESTART_REQUESTED;
+            const restartRequested = isRestartRequest(exitCode, SERVER_EXIT_CODE_RESTART_REQUESTED);
             yield* mutex.withPermits(1)(
               Effect.gen(function* () {
                 const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
@@ -1192,10 +1194,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 Option.getOrUndefined(latest.active)?.id === runId
                   ? [
                       latest.ready,
-                      {
-                        ...withActiveRun(runId, (run) => ({ ...run, exitObserved: true }))(latest),
-                        ready: false,
-                      },
+                      afterExit(
+                        withActiveRun(runId, (run) => ({ ...run, exitObserved: true }))(latest),
+                      ),
                     ]
                   : [false, latest],
               );
@@ -1486,8 +1487,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const waitForReady = Effect.fn("DesktopBackendManager.waitForReady")(
     (timeout: Duration.Duration) =>
       SubscriptionRef.changes(state).pipe(
-        Stream.filter((current) => current.ready || !current.desiredRunning),
-        Stream.map((current) => current.ready),
+        Stream.map(readyWaitAnswer),
+        Stream.filter((answer) => answer !== undefined),
         Stream.runHead,
         Effect.timeoutOption(timeout),
         Effect.map(

@@ -8,7 +8,7 @@
     "dev": "node scripts/stage-install-scripts.mjs && astro dev",
     "preview": "astro preview",
     "test": "rs test run",
-    "build": "pnpm --filter @t3tools/docs run build && node scripts/stage-install-scripts.mjs && astro build && node scripts/copy-docs.mjs",
+    "build": "node ../../scripts/build-producer.ts marketing && node scripts/stage-install-scripts.mjs && astro build && node scripts/copy-docs.mjs",
     "typecheck": "astro check"
   },
   "dependencies": {

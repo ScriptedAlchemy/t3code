@@ -52,6 +52,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { forkParked } from "../serverActivation.ts";
 import { DelegatedStopScope } from "./PolicyWorkStop.ts";
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
+import { recoverableSteerEffect } from "./steerDeliveryDecisions.ts";
 
 export const PluginTaskRequest = Schema.Struct({
   type: Schema.Literal("plugin.task"),
@@ -665,14 +666,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         { discard: true },
       );
-    // A clean shutdown on an older server cancelled a steer before its first claim,
-    // leaving the optimistic completion in the transcript. Never revive user cancellations.
-    const recoverableSteer = sql`effect_type = 'provider-turn.steer' AND (
-      status IN ('pending', 'running') OR (
-        status = 'cancelled' AND attempt_count = 0
-        AND last_error = 'Cancelled because the server shut down before the provider work completed.'
-      )
-    )`;
+    const recoverableSteer = sql`effect_type = 'provider-turn.steer' AND ${recoverableSteerEffect({
+      // Literals, not bound values, so SQLite can still match its status indexes.
+      statusIn: (statuses) =>
+        sql`status IN (${sql.literal(statuses.map((status) => `'${status}'`).join(", "))})`,
+      neverAttempted: () => sql`attempt_count = 0`,
+      lastError: (error) => sql`last_error = ${error}`,
+      both: (left, right) => sql`(${left} AND ${right})`,
+      either: (left, right) => sql`(${left} OR ${right})`,
+    })}`;
     const effectPayload = sql`CASE
       WHEN json_valid(orchestration_v2_effect_outbox.payload_json)
       THEN orchestration_v2_effect_outbox.payload_json ELSE '{}' END`;

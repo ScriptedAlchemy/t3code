@@ -6,74 +6,32 @@ import * as Effect from "effect/Effect";
 
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import type { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import {
+  settleSteer,
+  type SteerSignal,
+  unconfirmedSteerNoticeId,
+} from "./steerDeliveryDecisions.ts";
 
 type Steer = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
-
-export const isPendingSteer = (item: OrchestrationV2TurnItem): item is Steer =>
-  item.type === "user_message" &&
-  item.status === "pending" &&
-  (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
-
-export type SteerSignal = "offer" | "refused" | "read" | "unknown" | "stop" | "archive" | "end";
-
-// Only an explicit refusal restores permission to send. A missing receipt, even on a clean
-// turn end, says nothing about what the agent read. A terminal item never reopens.
-export function decideSteer(
-  item: Steer,
-  signal: SteerSignal,
-): "settled" | "offer" | "read" | "next" | "notice" {
-  // Archive and deletion also cancel a refused steer already moved to the queue.
-  if (
-    signal === "archive" &&
-    item.status === "pending" &&
-    item.inputIntent === "queued_turn" &&
-    item.steerUnsent
-  )
-    return "notice";
-  if (!isPendingSteer(item)) return "settled";
-  switch (signal) {
-    case "offer":
-      return item.steerUnsent ? "offer" : "notice";
-    case "refused":
-      return "next";
-    case "read":
-      return "read";
-    case "end":
-      return item.steerUnsent ? "next" : "notice";
-    case "unknown":
-    case "stop":
-    case "archive":
-      return "notice";
-  }
-}
 
 export function steerUpdates(
   item: Steer,
   signal: SteerSignal,
   now: DateTime.Utc,
 ): ReadonlyArray<OrchestrationV2TurnItem> {
+  const change = settleSteer(item, signal);
+  if (change === undefined) return [];
+  const updated: Steer = {
+    ...change.item,
+    updatedAt: now,
+    ...(change.item.status === item.status ? {} : { completedAt: now }),
+  };
+  if (!change.notice) return [updated];
   const { steerUnsent: _, ...current } = item;
-  switch (decideSteer(item, signal)) {
-    case "settled":
-      return [];
-    case "offer":
-      return [{ ...current, updatedAt: now }];
-    case "next":
-      return item.steerUnsent ? [] : [{ ...current, steerUnsent: true, updatedAt: now }];
-    case "read":
-      return [
-        { ...current, steerUnsent: false, status: "completed", completedAt: now, updatedAt: now },
-      ];
-    case "notice":
-      return [
-        { ...current, status: "cancelled", completedAt: now, updatedAt: now },
-        unconfirmedSteerNotice({
-          ...current,
-          now,
-          ...(signal === "stop" ? { stopped: true } : {}),
-        }),
-      ];
-  }
+  return [
+    updated,
+    unconfirmedSteerNotice({ ...current, now, ...(signal === "stop" ? { stopped: true } : {}) }),
+  ];
 }
 
 /**
@@ -92,7 +50,7 @@ const unconfirmedSteerNotice = (
     readonly stopped?: true;
   },
 ): OrchestrationV2TurnItem => ({
-  id: TurnItemId.make(`turn-item:unconfirmed-steer:${input.messageId}`),
+  id: TurnItemId.make(unconfirmedSteerNoticeId(input)),
   threadId: input.threadId,
   runId: input.runId,
   nodeId: input.nodeId,

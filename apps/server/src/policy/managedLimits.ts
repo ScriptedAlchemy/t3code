@@ -23,6 +23,7 @@ import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
 import { PortInUseError } from "../desktopPort.ts";
+import { reportsBusyPort } from "../desktopPortDecisions.ts";
 
 type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
 
@@ -120,7 +121,7 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
   // Another app holds the port, so its routes are not ours to remove. It could let go before the
   // bind, which would then take over those routes, so the server does not start.
   if (!(yield* (yield* NetService.NetService).canListenOnHost(target.port, target.host))) {
-    if (target.desktop) return yield* new PortInUseError({ port: target.port });
+    if (reportsBusyPort(target.desktop)) return yield* new PortInUseError({ port: target.port });
     return yield* refuseRemoteClients(
       policy,
       `so the server does not start while it cannot bind ${target.host}:${target.port}; if another app holds that port, the server would take over its Tailscale Serve routes`,

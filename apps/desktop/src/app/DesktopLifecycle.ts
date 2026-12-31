@@ -12,6 +12,7 @@ import type * as Electron from "electron";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { relaunchSteps } from "../backend/restartRelaunch.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
@@ -240,23 +241,31 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       if (!channelSwitch && quit.phase === "running") yield* startWaitingForShutdown(quit);
       yield* Ref.set(state.quitting, true);
       const shutdown = requestDesktopShutdownAndWait();
-      yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;
-      // Last, so it also has what was typed while the backend stopped.
-      yield* (yield* DesktopWindow.DesktopWindow).saveForRelaunch;
-      if (environment.isDevelopment && !channelSwitch) {
-        yield* electronApp.exit(75);
-        return;
-      }
-      // Startup already acted on the app link that launched it; passing it on replays it.
-      const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
-      const args = yield* HostProcess.Arguments;
-      yield* electronApp.relaunch({
-        execPath: channelSwitch?.execPath ?? (yield* HostProcess.ExecutablePath),
-        args: channelSwitch
-          ? []
-          : args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
+      const exit = Effect.gen(function* () {
+        if (environment.isDevelopment && !channelSwitch) {
+          yield* electronApp.exit(75);
+          return;
+        }
+        // Startup already acted on the app link that launched it; passing it on replays it.
+        const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
+        const args = yield* HostProcess.Arguments;
+        yield* electronApp.relaunch({
+          execPath: channelSwitch?.execPath ?? (yield* HostProcess.ExecutablePath),
+          args: channelSwitch
+            ? []
+            : args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
+        });
+        yield* electronApp.exit(0);
       });
-      yield* electronApp.exit(0);
+      for (const step of relaunchSteps({
+        stopBackend: channelSwitch
+          ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD))
+          : shutdown,
+        savePage: Effect.flatMap(DesktopWindow.DesktopWindow, (window) => window.saveForRelaunch),
+        exit,
+      })) {
+        yield* step;
+      }
     }).pipe(
       Effect.catchCause((cause) => {
         const error = new DesktopLifecycleRelaunchError({ reason, cause });

@@ -48,6 +48,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { answersFromReceipt, refusesUnconfirmed } from "./commandRules.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
@@ -550,7 +551,7 @@ export const layer = Layer.effect(
               sessionId: principal.sessionId,
               ...(options?.legacyCommandId && { legacyCommandId: options.legacyCommandId }),
             });
-            if (receipt !== null) {
+            if (answersFromReceipt(receipt)) {
               const { value, revision } = receipt;
               return { requestId, commandId, value, revision, replayed };
             }
@@ -575,7 +576,7 @@ export const layer = Layer.effect(
           if (scope.threadId === undefined && request.expectedRevision !== undefined)
             return yield* fail("execute", "invalid-input");
           // After the receipt lookup: reading a saved result again changes nothing.
-          if (command.confirm !== undefined && request.confirmed !== true)
+          if (refusesUnconfirmed(command.confirm, request.confirmed))
             return yield* new PluginCommandError({
               requestId,
               commandId,

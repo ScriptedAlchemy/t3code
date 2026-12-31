@@ -38,6 +38,12 @@ import {
   FeatureProjectRepositoryError,
   isMissing,
 } from "./checkoutOwnership.ts";
+import {
+  keepDecisions,
+  keptDecisionsHold,
+  noKeptDecisions,
+  undecidedFolders,
+} from "./keptCheckoutDecisions.ts";
 import { makeProjectFolderListing, type FolderListing } from "./projectFolderListing.ts";
 
 export { FeatureProjectRepositoryError };
@@ -699,27 +705,25 @@ const make = Effect.gen(function* () {
       ]);
       return { key, decisions };
     });
-    const checks: Array<Effect.Effect<void, FeatureProjectRepositoryError>> = [];
     // One question asks about the same folders again and again. `verify` proves the kept answers.
-    const decided = new Map<string, "included" | "excluded" | "unknown">();
+    let kept = noKeptDecisions<"included" | "excluded" | "unknown">();
     return {
       read: Effect.fn("FeatureProjectRepositories.readExclusions")(function* ({ paths }) {
-        const added = [...new Set(paths)].filter((name) => !decided.has(name));
-        if (decided.size + added.length > CHECKOUT_FOLDERS_MAX) return yield* unavailable();
-        if (added.length > 0) {
-          const before = yield* observe(added);
-          checks.push(
-            observe(added).pipe(
-              Effect.flatMap((after) =>
-                after.key === before.key ? Effect.void : Effect.fail(unavailable()),
-              ),
-            ),
-          );
-          added.forEach((name, index) => decided.set(name, before.decisions[index]!));
-        }
-        return { state: "ready" as const, decisions: paths.map((name) => decided.get(name)!) };
+        const added = undecidedFolders(kept, paths);
+        if (kept.decided.size + added.length > CHECKOUT_FOLDERS_MAX) return yield* unavailable();
+        if (added.length > 0) kept = keepDecisions(kept, added, yield* observe(added));
+        return { state: "ready" as const, decisions: paths.map((name) => kept.decided.get(name)!) };
       }),
-      verify: Effect.suspend(() => Effect.all(checks, { discard: true })),
+      verify: Effect.suspend(() => {
+        const checked = kept;
+        return Effect.forEach(checked.batches, (batch) =>
+          observe(batch.names).pipe(Effect.map((after) => after.key)),
+        ).pipe(
+          Effect.flatMap((again) =>
+            keptDecisionsHold(checked, again) ? Effect.void : Effect.fail(unavailable()),
+          ),
+        );
+      }),
     };
   };
 
