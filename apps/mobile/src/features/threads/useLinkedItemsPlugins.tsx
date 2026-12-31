@@ -14,10 +14,9 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
+import { useFeatureBridge } from "../plugins/useFeatureBridge";
 import { PluginRuntimeView } from "../plugins/PluginRuntimeView";
 import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions";
-
-const NO_HANDLERS = {};
 
 /**
  * Plugin views around a thread's linked pull requests, such as Linked Items' search, sort and
@@ -41,6 +40,12 @@ export function useLinkedItemsPlugins(
   const admitted = admittedRuntimeReleases(config, environmentId).filter(({ pluginId }) =>
     views.some((view) => view.pluginId === pluginId),
   );
+  const bridge = useFeatureBridge(
+    thread === null
+      ? null
+      : { environmentId: thread.environmentId, projectId: thread.projectId, threadId: thread.id },
+    admitted,
+  );
   if (thread === null || admitted.length === 0)
     return { strip: null, lines, arranged: false } as const;
   const data = linkedItemsViewData({
@@ -58,6 +63,7 @@ export function useLinkedItemsPlugins(
     },
     data,
     admitted,
+    ...(bridge.context ? { feature: bridge.context } : {}),
   };
   const arranged = arrangeLinkedItems(
     lines.map((line) => line.link),
@@ -68,11 +74,11 @@ export function useLinkedItemsPlugins(
   return {
     strip: (
       <PluginRuntimeView
-        // A new thread or a changed set of admitted releases is a new page.
-        key={JSON.stringify([thread.environmentId, thread.id, admitted])}
+        // A new thread, admitted release or grant is a new page.
+        key={JSON.stringify([thread.environmentId, thread.id, admitted, bridge.context])}
         environmentId={environmentId}
         mount={mount}
-        handlers={NO_HANDLERS}
+        handlers={bridge.handlers}
         label={gt`Linked items`}
         fitContent
         viewData={data}

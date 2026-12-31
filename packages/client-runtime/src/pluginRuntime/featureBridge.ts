@@ -3,6 +3,7 @@ import {
   PluginInvocationScope,
   ServerFeaturePlugin,
 } from "@t3tools/contracts/plugins";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type { FeatureInvocationScope, FeatureResult } from "@t3tools/plugin-api/feature-client";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -168,5 +169,33 @@ export function createFeatureBridgeInvoker<R, E>(input: {
     return Exit.isSuccess(result)
       ? result.value
       : { ok: false, code: "unavailable", retryable: true };
+  };
+}
+
+/** The context a host gives a runtime page: only admitted releases, the owner and current grants. */
+export function featureBridgeContext(input: {
+  readonly owner: FeatureBridgeContext["owner"];
+  readonly config: Pick<ServerConfig, "environment" | "featurePlugins"> | null | undefined;
+  readonly admitted: ReadonlyArray<{ readonly pluginId: string; readonly releaseId: string }>;
+  readonly canRead: boolean;
+  readonly canReadFiles: boolean;
+}): FeatureBridgeContext | undefined {
+  const { config } = input;
+  if (!config || config.environment.environmentId !== input.owner.environmentId) return undefined;
+  const admitted = new Set(
+    input.admitted.map(({ pluginId, releaseId }) => `${pluginId}@${releaseId}`),
+  );
+  return {
+    owner: input.owner,
+    config: {
+      environment: { environmentId: config.environment.environmentId },
+      featurePlugins: (config.featurePlugins ?? []).filter(({ pluginId, releaseId }) =>
+        admitted.has(`${pluginId}@${releaseId}`),
+      ),
+    },
+    canRead: input.canRead,
+    canReadFiles: input.canReadFiles,
+    // Commands do not cross the bridge yet, so the page never offers them.
+    canOperate: false,
   };
 }

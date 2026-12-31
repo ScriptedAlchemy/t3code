@@ -68,6 +68,12 @@ describe("PreviewPanelShell resize", () => {
         </PreviewPanelShell>
       </div>
     );
+    const { innerWidth, innerHeight } = window;
+    // The content never grows past the window, so the window must fit the widths dragged to.
+    await page.viewport(1000, 800);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+    };
     try {
       using _width = stubGlobal("innerWidth", 1000);
       await using screen = await render(panel(true));
