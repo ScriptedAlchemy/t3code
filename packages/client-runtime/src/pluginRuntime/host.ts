@@ -12,7 +12,9 @@ import {
   type PluginRuntimeMount,
   type PluginRuntimeOperation,
   type PluginRuntimeParams,
+  type SettingsPageMount,
 } from "./protocol.ts";
+import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
 
 /**
  * What a client does for each method its surface may call. The bridge has already checked surface
@@ -85,6 +87,9 @@ export function createPluginRuntimeHost(input: {
   const inFlight = new Map<number, AbortController>();
   let disposed = false;
   let commandSettled = false;
+  // A settings page opens with the values that apply when its page is ready, not when it was made.
+  let latest = mount;
+  let ready = false;
 
   const answer = (id: number, result: unknown) => {
     if (!disposed) send({ _tag: "response", id, result });
@@ -93,13 +98,15 @@ export function createPluginRuntimeHost(input: {
   const authorize = <M extends PluginRuntimeMethod>(method: M, params: PluginRuntimeParams<M>) => {
     if (!(PluginRuntimeMethods[method].surfaces as ReadonlyArray<string>).includes(mount.surface))
       return false;
-    if (mount.surface === "navigation.page") {
-      // A page opens only its own plugin's pages; the client still checks the page is active.
-      if (method !== "page.open") return false;
+    // A page opens only its own plugin's pages; the client still checks the page is active.
+    if (method === "page.open") {
       const { pageId } = params as PluginRuntimeParams<"page.open">;
-      const pluginId = mount.contributionId.slice(0, mount.contributionId.lastIndexOf("/"));
-      return pageId.startsWith(`${pluginId}/`) && !pageId.slice(pluginId.length + 1).includes("/");
+      return (
+        (mount.surface === "navigation.page" || mount.surface === "settings.page") &&
+        opensOwnPluginPage(mount.contributionId, pageId)
+      );
     }
+    if (mount.surface === "navigation.page") return false;
     if (method === "feature.read") {
       const { operation } = params as PluginRuntimeParams<"feature.read">;
       return (
@@ -107,16 +114,16 @@ export function createPluginRuntimeHost(input: {
         mount.featureContext?.operations.some((entry) => sameOperation(entry, operation)) === true
       );
     }
-    if (method === "feature.invoke") return mount.surface === "view" && mount.feature !== undefined;
+    if (method === "feature.invoke")
+      return (
+        (mount.surface === "view" || mount.surface === "settings.page") &&
+        mount.feature !== undefined
+      );
     if (method === "projectCode.query")
       return mount.surface === "pull-request.code-view" && mount.canQueryProjectCode;
     if (method === "settings.set" || method === "settings.reset") {
       const { fieldId } = params as PluginRuntimeParams<"settings.reset">;
-      return (
-        mount.surface === "settings.page" &&
-        mount.writable &&
-        mount.fields.some((field) => field.id === fieldId)
-      );
+      return mount.surface === "settings.page" && settingsPageMayWrite(mount, fieldId);
     }
     if (isPluginRuntimeComposerMethod(method)) {
       if (mount.surface !== "command" || commandSettled || input.composer === undefined)
@@ -173,7 +180,8 @@ export function createPluginRuntimeHost(input: {
       if (message === null) return;
       switch (message._tag) {
         case "ready":
-          send({ _tag: "mount", mount, theme: input.theme, locale: input.locale });
+          ready = true;
+          send({ _tag: "mount", mount: latest, theme: input.theme, locale: input.locale });
           return input.onState({ status: "loading" });
         case "mounted":
           return input.onState({ status: "mounted" });
@@ -198,6 +206,12 @@ export function createPluginRuntimeHost(input: {
     /** Sends a mounted view its current data. */
     update(data: LinkedItemsViewData) {
       if (!disposed && isLinkedItems) send({ _tag: "update", data });
+    },
+    /** Sends a mounted settings page what now applies, after a save from this client or another. */
+    settings(values: SettingsPageMount["values"]) {
+      if (disposed || latest.surface !== "settings.page") return;
+      latest = { ...latest, values };
+      if (ready) send({ _tag: "settings", values });
     },
     dispose() {
       if (disposed) return;

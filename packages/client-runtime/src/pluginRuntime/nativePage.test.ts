@@ -129,10 +129,9 @@ describe("native pages on Nitro", () => {
     const { client, mounted } = connect(
       mount,
       settingsPageHandlers({
-        contributionId: page.id,
-        projectId: project,
-        fields: page.fields!,
+        mount,
         permitted: () => true,
+        open: () => false,
         persist: async (patch) => {
           patches.push(patch);
           const next = { ...saved };
@@ -166,10 +165,11 @@ describe("native pages on Nitro", () => {
     });
     expect(saved[extensionSettingKey(page.id, "limit", project)]).toBeUndefined();
     expect(saved[extensionSettingKey(page.id, "limit", ProjectId.make("other"))]).toBe(1);
-    // It may change only its own declared fields, and reach nothing a navigation page or code
-    // view may.
+    // It may change only its own declared fields, open only its own plugin's pages, which this
+    // client declines here, and reach nothing a code view may.
     expect(await client.request("settings.set", { fieldId: "other", value: 1 })).toEqual(refused);
-    expect(await client.request("page.open", { pageId: "t3/notes/overview" })).toEqual(refused);
+    expect(await client.request("page.open", { pageId: "t3/notes/overview" })).toBe(false);
+    expect(await client.request("page.open", { pageId: "t3/other/overview" })).toEqual(refused);
     expect(await client.request("pullRequest.readRevisionFile", { path: "a.ts" })).toEqual(refused);
     expect(patches).toHaveLength(2);
   });
@@ -177,20 +177,20 @@ describe("native pages on Nitro", () => {
   it("saves nothing from a settings-paired page on a read-only connection", async () => {
     const page = pairedRuntimePage(served, "t3/notes/preferences")!;
     const persisted: unknown[] = [];
+    const mount = settingsPageMount({
+      contributionId: page.id,
+      environmentId: "env",
+      projectId: null,
+      fields: page.fields!,
+      saved: {},
+      writable: false,
+    });
     const { client, mounted } = connect(
-      settingsPageMount({
-        contributionId: page.id,
-        environmentId: "env",
-        projectId: null,
-        fields: page.fields!,
-        saved: {},
-        writable: false,
-      }),
+      mount,
       settingsPageHandlers({
-        contributionId: page.id,
-        projectId: null,
-        fields: page.fields!,
+        mount,
         permitted: () => false,
+        open: () => false,
         persist: async (patch) => {
           persisted.push(patch);
           return {};

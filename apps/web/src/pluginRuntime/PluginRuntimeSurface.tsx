@@ -37,12 +37,11 @@ import {
   type ReactNode,
 } from "react";
 
-import { pluginControls } from "../components/plugins/PluginControls";
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
 import { observeResize } from "../lib/observeResize";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
 
-type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onUpdate">;
+type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onUpdate" | "onSettings">;
 
 /** Reports a render failure to the host instead of leaving a blank page. */
 class Boundary extends Component<{ readonly bridge: Bridge; readonly children: ReactNode }> {
@@ -143,9 +142,7 @@ export function PluginRuntimeSurface(props: {
       return (
         <Boundary bridge={props.bridge}>
           <Mounted bridge={props.bridge}>
-            <FeatureClientProvider client={unavailableFeatureClient}>
-              <SettingsPage bridge={props.bridge} mount={mount} page={page} />
-            </FeatureClientProvider>
+            <SettingsPage bridge={props.bridge} mount={mount} page={page} />
           </Mounted>
         </Boundary>
       );
@@ -355,7 +352,11 @@ const decodeWritten = Schema.decodeUnknownOption(
   Schema.Struct({ ok: Schema.Literal(true), setting: PluginSettingState }),
 );
 
-/** A plugin's settings page whose values the native client resolves, validates and saves. */
+/**
+ * A plugin's settings page, as desktop draws it. The native client resolves, validates and saves its
+ * values, sends what applies after a save from any client, answers its own release's reads in the
+ * page's scope, and opens its plugin's other pages over it.
+ */
 function SettingsPage(props: {
   readonly bridge: Bridge;
   readonly mount: SettingsPageMount;
@@ -364,6 +365,11 @@ function SettingsPage(props: {
   const { bridge, mount, page } = props;
   // What applies after each confirmed write, which a reset may hand back to a wider scope.
   const [values, setValues] = useState(mount.values);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native client sends saves from anywhere, as desktop reads its settings atom
+  useEffect(() => bridge.onSettings(setValues), [bridge]);
+  const [client] = useState(() =>
+    mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
+  );
   const declared = (fieldId: string) => mount.fields.some((field) => field.id === fieldId);
   const write = async (fieldId: string, request: Promise<unknown>) => {
     const written = decodeWritten(await request);
@@ -387,15 +393,15 @@ function SettingsPage(props: {
     environmentId: mount.scope.environmentId,
     ...(mount.scope.projectId !== null && { projectId: mount.scope.projectId }),
   });
+  const openPluginView = async (qualifiedPageId: string) =>
+    (await bridge.request("page.open", { pageId: qualifiedPageId })) === true;
   return (
-    <PluginHostProvider surface={{ scope, controls: pluginControls }}>
-      <page.Component
-        scope={scope}
-        settings={settings}
-        // The native client has no route to another plugin page from here.
-        openPluginView={() => Promise.resolve(false)}
-      />
-    </PluginHostProvider>
+    <FeatureClientProvider client={client}>
+      {/* No settings controls: they read the signed-in session, which this page never holds. */}
+      <PluginHostProvider surface={{ scope }}>
+        <page.Component scope={scope} settings={settings} openPluginView={openPluginView} />
+      </PluginHostProvider>
+    </FeatureClientProvider>
   );
 }
 

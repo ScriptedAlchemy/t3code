@@ -116,6 +116,8 @@ export const SettingsPageMount = Schema.Struct({
   values: Schema.Record(Id, PluginSettingState),
   /** Whether this connection may change settings on the environment. */
   writable: Schema.Boolean,
+  /** The page's own release, for reads in the page's environment or project. */
+  feature: Schema.optionalKey(FeatureBridgeContext),
 });
 export type SettingsPageMount = typeof SettingsPageMount.Type;
 
@@ -264,7 +266,7 @@ export const PluginRuntimeMethods = {
     params: Schema.Struct({ operation: PluginRuntimeOperation, input: Schema.Unknown }),
   },
   "feature.invoke": {
-    surfaces: ["view"],
+    surfaces: ["view", "settings.page"],
     params: FeatureInvokeParams,
   },
   "settings.set": {
@@ -277,7 +279,7 @@ export const PluginRuntimeMethods = {
   },
   /** Pushes another page of the same plugin onto the client's back stack, in the same scope. */
   "page.open": {
-    surfaces: ["navigation.page"],
+    surfaces: ["navigation.page", "settings.page"],
     params: Schema.Struct({ pageId: Id }),
   },
   "composer.appendText": {
@@ -345,6 +347,8 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("response", { id: RequestId, result: Schema.Unknown }),
   /** New data for a mounted host view. */
   Schema.TaggedStruct("update", { data: LinkedItemsViewData }),
+  /** What now applies to each field of a mounted settings page, after a save from anywhere. */
+  Schema.TaggedStruct("settings", { values: Schema.Record(Id, PluginSettingState) }),
 ]);
 export type PluginRuntimeInbound = typeof PluginRuntimeInbound.Type;
 

@@ -13,6 +13,7 @@ import {
   type LinkedItemsViewData,
   type PluginRuntimeArrangement,
   type PluginRuntimeMount,
+  type SettingsPageMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -47,6 +48,8 @@ export function PluginRuntimeView(props: {
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
+  /** What now applies to a mounted settings page's fields; sent whenever it changes. */
+  readonly settingsValues?: SettingsPageMount["values"];
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -98,6 +101,12 @@ export function PluginRuntimeView(props: {
     };
   }, []);
 
+  const settingsJson =
+    props.settingsValues === undefined ? null : JSON.stringify(props.settingsValues);
+  // A mounted settings page shows saves from anywhere, as desktop does.
+  useEffect(() => {
+    if (settingsJson !== null) host.current?.settings(JSON.parse(settingsJson));
+  }, [settingsJson]);
   const viewJson = props.viewData === undefined ? null : JSON.stringify(props.viewData);
   // The page holds its own copy of the host view's rows.
   useEffect(() => {

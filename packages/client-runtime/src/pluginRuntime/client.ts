@@ -13,6 +13,9 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const updateListeners = new Set<
     (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void
   >();
+  const settingsListeners = new Set<
+    (values: Extract<PluginRuntimeInbound, { _tag: "settings" }>["values"]) => void
+  >();
   const mountListeners = new Set<
     (mount: Extract<PluginRuntimeInbound, { _tag: "mount" }>) => void
   >();
@@ -25,6 +28,13 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     onUpdate(listener: (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void) {
       updateListeners.add(listener);
       return () => void updateListeners.delete(listener);
+    },
+    /** What now applies to a mounted settings page's fields, whoever saved them. */
+    onSettings(
+      listener: (values: Extract<PluginRuntimeInbound, { _tag: "settings" }>["values"]) => void,
+    ) {
+      settingsListeners.add(listener);
+      return () => void settingsListeners.delete(listener);
     },
     /** Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. */
     request<M extends PluginRuntimeMethod>(
@@ -54,6 +64,10 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       if (message === null) return;
       if (message._tag === "mount") {
         for (const listener of mountListeners) listener(message);
+        return;
+      }
+      if (message._tag === "settings") {
+        for (const listener of settingsListeners) listener(message.values);
         return;
       }
       if (message._tag === "update") {
