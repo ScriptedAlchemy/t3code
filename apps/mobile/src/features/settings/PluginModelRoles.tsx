@@ -47,6 +47,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 const EFFORT_LABELS = {
   low: msg({ context: "reasoning level" })`Low`,
@@ -138,55 +139,59 @@ export function PluginModelRoles(props: {
 
   return (
     <>
-      <SettingsSection title={gt`Models`} separated footer={roleLock}>
-        <Text textRole="footnote" className="px-4 py-3 text-foreground-muted">
-          <T>
-            Choose what this plugin's agents run on. Changes apply to new tasks on{" "}
-            <Var>{label}</Var>. Roles with one model per task use the first that works, unless the
-            agent picks another. Automatic follows the models you have: the thread's model first,
-            then your starred models and each provider's default, with a different maker for each
-            seat.
-          </T>
-        </Text>
-        {roles.map((role) => {
-          const open = expanded === role.id;
-          const mode =
-            role.role.kind === "panel" ? gt`All models together` : gt`One model per task`;
-          return (
-            <View key={role.id}>
-              <ListActionRow
-                icon={open ? "chevron.down" : "chevron.right"}
-                label={role.role.title}
-                description={[mode, !role.chosen && gt`Plugin default`].filter(Boolean).join(" · ")}
-                onPress={() => setExpanded(open ? null : role.id)}
-              />
-              {open ? (
-                <RoleEditor
-                  config={serverConfig}
-                  exclusions={exclusions}
-                  role={role}
-                  disabled={disabled}
-                  onSave={(seats) => void save({ setPluginModelRoles: { [role.id]: seats } })}
+      <SettingsSectionViews sectionId="plugin-model-roles" environmentId={environmentId}>
+        <SettingsSection title={gt`Models`} separated footer={roleLock}>
+          <Text textRole="footnote" className="px-4 py-3 text-foreground-muted">
+            <T>
+              Choose what this plugin's agents run on. Changes apply to new tasks on{" "}
+              <Var>{label}</Var>. Roles with one model per task use the first that works, unless the
+              agent picks another. Automatic follows the models you have: the thread's model first,
+              then your starred models and each provider's default, with a different maker for each
+              seat.
+            </T>
+          </Text>
+          {roles.map((role) => {
+            const open = expanded === role.id;
+            const mode =
+              role.role.kind === "panel" ? gt`All models together` : gt`One model per task`;
+            return (
+              <View key={role.id}>
+                <ListActionRow
+                  icon={open ? "chevron.down" : "chevron.right"}
+                  label={role.role.title}
+                  description={[mode, !role.chosen && gt`Plugin default`]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  onPress={() => setExpanded(open ? null : role.id)}
                 />
-              ) : null}
-            </View>
-          );
-        })}
-        <EffortPicker disabled={disabled} onChange={setEffort} />
-        {chosen.length > 0 ? (
-          <ListActionRow
-            icon="arrow.uturn.backward"
-            label={gt`Reset all`}
-            disabled={disabled}
-            onPress={() =>
-              void saveAll(
-                Object.fromEntries(chosen.map(({ id }) => [id, null])),
-                gt`All roles use the plugin's defaults`,
-              )
-            }
-          />
-        ) : null}
-      </SettingsSection>
+                {open ? (
+                  <RoleEditor
+                    config={serverConfig}
+                    exclusions={exclusions}
+                    role={role}
+                    disabled={disabled}
+                    onSave={(seats) => void save({ setPluginModelRoles: { [role.id]: seats } })}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+          <EffortPicker disabled={disabled} onChange={setEffort} />
+          {chosen.length > 0 ? (
+            <ListActionRow
+              icon="arrow.uturn.backward"
+              label={gt`Reset all`}
+              disabled={disabled}
+              onPress={() =>
+                void saveAll(
+                  Object.fromEntries(chosen.map(({ id }) => [id, null])),
+                  gt`All roles use the plugin's defaults`,
+                )
+              }
+            />
+          ) : null}
+        </SettingsSection>
+      </SettingsSectionViews>
       <RoleText
         label={gt`Never use`}
         description={gt`T3 Code enforces this list: it never picks a matching model for a role, even one you chose above. Roles that use the thread's model still follow the thread. Write one entry per line. An entry matches part of a model's name, its ID or its provider's ID.`}

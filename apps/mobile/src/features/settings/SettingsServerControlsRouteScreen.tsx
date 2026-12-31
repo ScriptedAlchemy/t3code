@@ -75,6 +75,7 @@ import {
 } from "@t3tools/client-runtime/state/shared-settings";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useEnvironments } from "../../state/environments";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance" | "plugins";
 
@@ -248,6 +249,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
+  // Plugin views bind to one environment or project, as web's settings sections do.
+  const sectionScope =
+    targets.length === 1
+      ? { environmentId: targets[0]!.environment.environmentId, projectId: targets[0]!.projectId }
+      : { environmentId: null, projectId: null };
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -520,111 +526,115 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </SettingsSection>
                 )}
-                <SettingsSection title={gt`Preview browser`}>
-                  <SettingsSwitchRow
-                    icon="globe"
-                    label={gt`Agent browser access`}
-                    subtitle={managedSubtitle(
-                      "enableAgentBrowserAccess",
-                      gt`Allow agents to use the in-app preview browser.`,
-                    )}
-                    value={uniform("enableAgentBrowserAccess")}
-                    disabled={disabledFor("enableAgentBrowserAccess")}
-                    onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
-                  />
-                </SettingsSection>
+                <SettingsSectionViews sectionId="browser-agent-access" {...sectionScope}>
+                  <SettingsSection title={gt`Preview browser`}>
+                    <SettingsSwitchRow
+                      icon="globe"
+                      label={gt`Agent browser access`}
+                      subtitle={managedSubtitle(
+                        "enableAgentBrowserAccess",
+                        gt`Allow agents to use the in-app preview browser.`,
+                      )}
+                      value={uniform("enableAgentBrowserAccess")}
+                      disabled={disabledFor("enableAgentBrowserAccess")}
+                      onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
+                    />
+                  </SettingsSection>
+                </SettingsSectionViews>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {rememberedApprovals.length > 0 ? (
-                  <SettingsSection>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: approvalsOpen }}
-                      accessibilityLabel={[
-                        m(T3_TOOLS_TITLE),
-                        m(alwaysAllowedCount(rememberedApprovals.length)),
-                      ].join(", ")}
-                      className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-60"
-                      onPress={() => setApprovalsOpen(!approvalsOpen)}
-                    >
-                      <SymbolView
-                        name="wrench.and.screwdriver"
-                        size={22}
-                        tintColorClassName="accent-icon"
-                      />
-                      <Text textRole="body" className="flex-1 text-foreground">
-                        {m(T3_TOOLS_TITLE)}
-                      </Text>
-                      <Text
-                        textRole="footnote"
-                        className="max-w-[40%] text-right text-foreground-muted"
+                  <SettingsSectionViews sectionId="remembered-tool-approvals" {...sectionScope}>
+                    <SettingsSection>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: approvalsOpen }}
+                        accessibilityLabel={[
+                          m(T3_TOOLS_TITLE),
+                          m(alwaysAllowedCount(rememberedApprovals.length)),
+                        ].join(", ")}
+                        className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-60"
+                        onPress={() => setApprovalsOpen(!approvalsOpen)}
                       >
-                        {m(alwaysAllowedCount(rememberedApprovals.length))}
-                      </Text>
-                      <SymbolView
-                        name={approvalsOpen ? "chevron.down" : "chevron.right"}
-                        size={16}
-                        tintColorClassName="accent-chevron"
-                      />
-                    </Pressable>
-                    {approvalsOpen ? (
-                      <>
-                        {rememberedApprovals.map((entry) => {
-                          const { approval, environmentId, detail } = entry;
-                          const disabled = !writableEnvironments.has(environmentId);
-                          return (
-                            <View
-                              key={JSON.stringify([
-                                environmentId,
-                                codexMcpToolApprovalKey(approval),
-                              ])}
-                              className="min-h-16 flex-row items-center gap-2 border-t border-border-subtle ps-4 pe-1"
-                            >
-                              <View className="min-w-0 flex-1 gap-1 py-3">
-                                <Text textRole="body" className="text-foreground">
-                                  {approval.tool}
-                                </Text>
-                                <Text textRole="footnote" className="text-foreground-muted">
-                                  {detail}
-                                </Text>
-                              </View>
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
-                                className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
-                                disabled={disabled}
-                                onPress={() =>
-                                  void writeSettings(targets, revokeToolApprovalWrites([entry]))
-                                }
-                              >
-                                <Text className="text-sm font-t3-medium text-primary-text">{gt`Revoke`}</Text>
-                              </Pressable>
-                            </View>
-                          );
-                        })}
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={gt`Reset all`}
-                          className="min-h-[48px] items-center justify-center border-t border-border-subtle px-4 active:opacity-60 disabled:opacity-45"
-                          disabled={
-                            !rememberedApprovals.every(({ environmentId }) =>
-                              writableEnvironments.has(environmentId),
-                            )
-                          }
-                          onPress={() =>
-                            void writeSettings(
-                              targets,
-                              revokeToolApprovalWrites(rememberedApprovals),
-                            )
-                          }
+                        <SymbolView
+                          name="wrench.and.screwdriver"
+                          size={22}
+                          tintColorClassName="accent-icon"
+                        />
+                        <Text textRole="body" className="flex-1 text-foreground">
+                          {m(T3_TOOLS_TITLE)}
+                        </Text>
+                        <Text
+                          textRole="footnote"
+                          className="max-w-[40%] text-right text-foreground-muted"
                         >
-                          <Text
-                            textRole="body"
-                            className="text-danger-foreground"
-                          >{gt`Reset all`}</Text>
-                        </Pressable>
-                      </>
-                    ) : null}
-                  </SettingsSection>
+                          {m(alwaysAllowedCount(rememberedApprovals.length))}
+                        </Text>
+                        <SymbolView
+                          name={approvalsOpen ? "chevron.down" : "chevron.right"}
+                          size={16}
+                          tintColorClassName="accent-chevron"
+                        />
+                      </Pressable>
+                      {approvalsOpen ? (
+                        <>
+                          {rememberedApprovals.map((entry) => {
+                            const { approval, environmentId, detail } = entry;
+                            const disabled = !writableEnvironments.has(environmentId);
+                            return (
+                              <View
+                                key={JSON.stringify([
+                                  environmentId,
+                                  codexMcpToolApprovalKey(approval),
+                                ])}
+                                className="min-h-16 flex-row items-center gap-2 border-t border-border-subtle ps-4 pe-1"
+                              >
+                                <View className="min-w-0 flex-1 gap-1 py-3">
+                                  <Text textRole="body" className="text-foreground">
+                                    {approval.tool}
+                                  </Text>
+                                  <Text textRole="footnote" className="text-foreground-muted">
+                                    {detail}
+                                  </Text>
+                                </View>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
+                                  className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
+                                  disabled={disabled}
+                                  onPress={() =>
+                                    void writeSettings(targets, revokeToolApprovalWrites([entry]))
+                                  }
+                                >
+                                  <Text className="text-sm font-t3-medium text-primary-text">{gt`Revoke`}</Text>
+                                </Pressable>
+                              </View>
+                            );
+                          })}
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={gt`Reset all`}
+                            className="min-h-[48px] items-center justify-center border-t border-border-subtle px-4 active:opacity-60 disabled:opacity-45"
+                            disabled={
+                              !rememberedApprovals.every(({ environmentId }) =>
+                                writableEnvironments.has(environmentId),
+                              )
+                            }
+                            onPress={() =>
+                              void writeSettings(
+                                targets,
+                                revokeToolApprovalWrites(rememberedApprovals),
+                              )
+                            }
+                          >
+                            <Text
+                              textRole="body"
+                              className="text-danger-foreground"
+                            >{gt`Reset all`}</Text>
+                          </Pressable>
+                        </>
+                      ) : null}
+                    </SettingsSection>
+                  </SettingsSectionViews>
                 ) : null}
               </>
             ) : null}
@@ -726,12 +736,18 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "source-control" ? (
               <>
                 {projectSelected ? null : (
-                  <SourceControlProvidersSection
-                    environments={selectedTargets}
-                    canWrite={(environmentId) => writableEnvironments.has(environmentId)}
-                  />
+                  <SettingsSectionViews sectionId="source-control" {...sectionScope}>
+                    <SourceControlProvidersSection
+                      environments={selectedTargets}
+                      canWrite={(environmentId) => writableEnvironments.has(environmentId)}
+                    />
+                  </SettingsSectionViews>
                 )}
-                {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
+                {projectSelected ? null : (
+                  <SettingsSectionViews sectionId="issue-trackers" {...sectionScope}>
+                    <IssueTrackerSection environments={selectedTargets} />
+                  </SettingsSectionViews>
+                )}
                 <SettingsSection title={gt`Pull requests`}>
                   <SettingsSwitchRow
                     icon={PullRequestGlyph.merged}
@@ -773,69 +789,75 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "worktrees" ? (
               <>
-                <SettingsSection title={gt`New worktrees`}>
-                  <SettingsSwitchRow
-                    icon="arrow.triangle.branch"
-                    label={gt`Start from remote`}
-                    subtitle={managedSubtitle(
-                      "newWorktreesStartFromOrigin",
-                      gt`Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.`,
-                    )}
-                    value={uniform("newWorktreesStartFromOrigin")}
-                    disabled={disabledFor("newWorktreesStartFromOrigin")}
-                    onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
-                  />
-                </SettingsSection>
-                <SettingsSection
-                  title={gt`Worktree submodules`}
-                  footer={managed("worktreeSubmodules")}
-                  trailing={
-                    pendingWrites === 0 && isMixed("worktreeSubmodules") ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
-                  }
-                >
-                  {SUBMODULE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
-                  ).map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode ?? "inherit"}
-                      label={m(choice.label)}
-                      description={m(choice.description)}
-                      selected={
-                        !isMixed("worktreeSubmodules") &&
-                        uniform("worktreeSubmodules") === choice.mode
-                      }
-                      separated={index > 0}
-                      disabled={disabledFor("worktreeSubmodules")}
-                      onPress={() => write({ worktreeSubmodules: choice.mode })}
+                <SettingsSectionViews sectionId="worktree-creation" {...sectionScope}>
+                  <SettingsSection title={gt`New worktrees`}>
+                    <SettingsSwitchRow
+                      icon="arrow.triangle.branch"
+                      label={gt`Start from remote`}
+                      subtitle={managedSubtitle(
+                        "newWorktreesStartFromOrigin",
+                        gt`Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.`,
+                      )}
+                      value={uniform("newWorktreesStartFromOrigin")}
+                      disabled={disabledFor("newWorktreesStartFromOrigin")}
+                      onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
                     />
-                  ))}
-                </SettingsSection>
-                <BranchNamingSettings
-                  key={targetsKey}
-                  mode={uniform("branchNamingMode")}
-                  prefix={uniform("branchNamePrefix")}
-                  instructions={uniform("branchNameInstructions")}
-                  disabled={{
-                    mode: disabledFor("branchNamingMode"),
-                    prefix: disabledFor("branchNamePrefix"),
-                    instructions: disabledFor("branchNameInstructions"),
-                  }}
-                  onChange={write}
-                />
+                  </SettingsSection>
+                  <SettingsSection
+                    title={gt`Worktree submodules`}
+                    footer={managed("worktreeSubmodules")}
+                    trailing={
+                      pendingWrites === 0 && isMixed("worktreeSubmodules") ? (
+                        <MixedValuesLabel projectSelected={projectSelected} />
+                      ) : null
+                    }
+                  >
+                    {SUBMODULE_CHOICES.filter(
+                      (choice) => choice.mode !== null || !projectSelected,
+                    ).map((choice, index) => (
+                      <SettingsChoiceRow
+                        key={choice.mode ?? "inherit"}
+                        label={m(choice.label)}
+                        description={m(choice.description)}
+                        selected={
+                          !isMixed("worktreeSubmodules") &&
+                          uniform("worktreeSubmodules") === choice.mode
+                        }
+                        separated={index > 0}
+                        disabled={disabledFor("worktreeSubmodules")}
+                        onPress={() => write({ worktreeSubmodules: choice.mode })}
+                      />
+                    ))}
+                  </SettingsSection>
+                </SettingsSectionViews>
+                <SettingsSectionViews sectionId="worktree-branches" {...sectionScope}>
+                  <BranchNamingSettings
+                    key={targetsKey}
+                    mode={uniform("branchNamingMode")}
+                    prefix={uniform("branchNamePrefix")}
+                    instructions={uniform("branchNameInstructions")}
+                    disabled={{
+                      mode: disabledFor("branchNamingMode"),
+                      prefix: disabledFor("branchNamePrefix"),
+                      instructions: disabledFor("branchNameInstructions"),
+                    }}
+                    onChange={write}
+                  />
+                </SettingsSectionViews>
               </>
             ) : null}
 
             {props.page === "maintenance" ? (
               <>
                 {!projectSelected ? (
-                  <DatabaseStorageNotice
-                    targets={selectedTargets.filter(
-                      (target) =>
-                        target.serverConfig.environment.capabilities.databaseStorage === true,
-                    )}
-                  />
+                  <SettingsSectionViews sectionId="storage-database" {...sectionScope}>
+                    <DatabaseStorageNotice
+                      targets={selectedTargets.filter(
+                        (target) =>
+                          target.serverConfig.environment.capabilities.databaseStorage === true,
+                      )}
+                    />
+                  </SettingsSectionViews>
                 ) : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>

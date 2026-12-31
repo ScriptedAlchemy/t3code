@@ -58,6 +58,7 @@ import { unavailableFeatureClient } from "../federation/unavailableFeatureClient
 import { observeResize } from "../lib/observeResize";
 import { createBridgedFeatureClient } from "./bridgedFeatureClient";
 import { startRuntimeSearch } from "./runtimeSearch";
+import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
 
 type Bridge = Pick<
   PluginRuntimeClient,
@@ -163,6 +164,19 @@ export function PluginRuntimeSurface(props: {
       );
     }
     case "view": {
+      if (mount.view === "settings.section")
+        return (
+          <Boundary bridge={props.bridge}>
+            <Mounted bridge={props.bridge}>
+              <SettingsSectionRuntime
+                bridge={props.bridge}
+                mount={mount}
+                registry={props.registry}
+                locale={props.locale}
+              />
+            </Mounted>
+          </Boundary>
+        );
       if (mount.view !== "thread.linked-items") {
         const { selection } = mount;
         // The page renders exactly the contribution the user chose, from the release it was

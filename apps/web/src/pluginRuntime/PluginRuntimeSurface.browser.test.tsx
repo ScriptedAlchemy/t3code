@@ -13,16 +13,35 @@ import {
   type FilePreviewMount,
   type PluginRuntimeInbound,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
-import type { UiCommandInvocation } from "@t3tools/plugin-api/ui";
+import { extensionSettingKey } from "@t3tools/client-runtime/pluginCatalog/extensionSettings";
+import {
+  answerFeatureInvoke,
+  featureBridgeContext,
+} from "@t3tools/client-runtime/pluginRuntime/featureBridge";
+import {
+  settingsPageHandlers,
+  settingsPageMount,
+  settingsPageRefresh,
+} from "@t3tools/client-runtime/pluginRuntime/settingsPage";
+import { settingsSectionMount } from "@t3tools/client-runtime/pluginRuntime/settingsSection";
+import type { SettingsSectionSlot } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PluginSettingField } from "@t3tools/contracts/pluginScreens";
+import type { ExtensionSettingValue, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import { type FeatureClient, useFeatureClient } from "@t3tools/plugin-api/feature-client";
+import type { PluginPageProps, UiCommandInvocation } from "@t3tools/plugin-api/ui";
 import type {
   ComposerUiRegistry,
   RegisteredUiCommand,
   RegisteredUiView,
 } from "@t3tools/plugin-api/ui-registry";
 import { describe, expect, it } from "@rstest/core";
-import type { ComponentType } from "react";
 
-import { render } from "../../test/render";
+import * as Schema from "effect/Schema";
+import { useLayoutEffect, type ComponentType } from "react";
+
+import { act, render } from "../../test/render";
 import { PluginRuntimeSurface } from "./PluginRuntimeSurface";
 
 function command(execute: (invocation: UiCommandInvocation) => void | Promise<void>) {
@@ -331,5 +350,297 @@ describe("plugin runtime file preview", () => {
       <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />,
     );
     await expect.poll(() => posted).toEqual(["failed:unavailable"]);
+  });
+});
+
+const PAGE = "t3/notes/preferences";
+const release = { pluginId: "t3/notes", releaseId: "r1", hostApiVersion: "1" };
+const limit: PluginSettingField = {
+  id: "limit",
+  label: "Limit",
+  kind: "number",
+  default: 5,
+  scopes: ["environment", "project"],
+};
+const usage = defineFeatureOperation({
+  localId: "usage",
+  version: "1",
+  scope: "project",
+  access: "read",
+  input: Schema.Struct({ q: Schema.Number }),
+  output: Schema.Struct({ count: Schema.Number }),
+  error: Schema.Unknown,
+});
+const featureConfig = {
+  environment: { environmentId: "env" },
+  featurePlugins: [
+    {
+      ...release,
+      available: true,
+      generation: "g1",
+      operations: [{ localId: "usage", version: "1", scope: "project", access: "read" }],
+    },
+  ],
+} as unknown as NonNullable<Parameters<typeof featureBridgeContext>[0]["config"]>;
+
+/** What the plugin's page last received, so a test acts as the plugin would. */
+const latest: {
+  current: { readonly props: PluginPageProps; readonly feature: FeatureClient } | null;
+} = { current: null };
+function Preferences(props: PluginPageProps) {
+  const feature = useFeatureClient();
+  useLayoutEffect(() => {
+    latest.current = { props, feature };
+  });
+  const state = props.settings?.get("limit");
+  return <output aria-label="Limit">{`${String(state?.value)}:${state?.source}`}</output>;
+}
+
+/** The environment's saved settings, kept and answered as the server does. */
+function server(saved: Record<string, ExtensionSettingValue>) {
+  return {
+    saved,
+    save(patch: ServerSettingsPatch) {
+      const next = { ...this.saved };
+      for (const [key, value] of Object.entries(patch.extensionSettings ?? {}))
+        if (value === null) delete next[key];
+        else next[key] = value;
+      this.saved = next;
+    },
+  };
+}
+
+/** A settings page in the runtime and a native host over one environment, joined as the WebView joins them. */
+async function openSettingsPage(store: ReturnType<typeof server>, projectId: ProjectId | null) {
+  const opened: string[] = [];
+  const feature = featureBridgeContext({
+    owner: { environmentId: "env", projectId, threadId: null },
+    config: featureConfig,
+    admitted: [{ pluginId: release.pluginId, releaseId: release.releaseId }],
+    canRead: true,
+    canReadFiles: false,
+  });
+  const mount = settingsPageMount({
+    contributionId: PAGE,
+    environmentId: "env",
+    projectId,
+    fields: [limit],
+    saved: store.saved,
+    writable: true,
+    feature,
+  });
+  let client: ReturnType<typeof createPluginRuntimeClient>;
+  const host = createPluginRuntimeHost({
+    mount,
+    theme: "light",
+    locale: "en",
+    handlers: () => ({
+      "feature.invoke": (params, signal) =>
+        answerFeatureInvoke(feature ?? null, params, signal, async (sent) => ({
+          ok: true,
+          value: { count: (sent.input as { q: number }).q + 1 },
+        })),
+      ...settingsPageHandlers({
+        mount,
+        permitted: () => true,
+        persist: async (patch) => (store.save(patch), store.saved),
+        open: (pageId) => (opened.push(pageId), true),
+      }),
+    }),
+    send: (message: PluginRuntimeInbound) => {
+      const script = pluginRuntimeDelivery(message);
+      client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));
+    },
+    onState: () => {},
+  });
+  client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+  client.post({ _tag: "ready" });
+  const registry = {
+    getSnapshot: () => ({
+      settingsPages: [
+        {
+          id: PAGE,
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          instanceId: 1,
+          title: "Preferences",
+          searchTerms: [],
+          fields: [limit],
+          Component: Preferences,
+        },
+      ],
+    }),
+  } as unknown as ComposerUiRegistry;
+  const screen = await render(
+    <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />,
+  );
+  return {
+    screen,
+    opened,
+    shown: () => screen.getByRole("status", { name: "Limit" }),
+    /** What the native client does after a save from any client. */
+    refresh: () => act(() => host.settings(settingsPageRefresh(mount, store.saved))),
+    settings: () => latest.current!.props.settings!,
+  };
+}
+
+describe("plugin runtime settings pages", () => {
+  it("saves, resets and reopens a project page, and shows another client's saves", async () => {
+    const project = ProjectId.make("p");
+    const store = server({ [extensionSettingKey(PAGE, "limit", null)]: 8 });
+    const page = await openSettingsPage(store, project);
+    await using _screen = page.screen;
+    await expect.element(page.shown()).toHaveText("8:environment");
+    expect(await act(() => page.settings().set("limit", 3))).toBe(true);
+    await expect.element(page.shown()).toHaveText("3:project");
+    // Another client changes the environment's value; this project's own value still wins.
+    store.save({ extensionSettings: { [extensionSettingKey(PAGE, "limit", null)]: 9 } });
+    await page.refresh();
+    await expect.element(page.shown()).toHaveText("3:project");
+    expect(await act(() => page.settings().reset("limit"))).toBe(true);
+    await expect.element(page.shown()).toHaveText("9:environment");
+    await page.screen.unmount();
+    const reopened = await openSettingsPage(store, project);
+    await using _reopened = reopened.screen;
+    await expect.element(reopened.shown()).toHaveText("9:environment");
+  });
+
+  it("saves, resets and reopens an environment page, and shows another client's saves", async () => {
+    const store = server({
+      [extensionSettingKey(PAGE, "limit", null)]: 8,
+      [extensionSettingKey(PAGE, "limit", ProjectId.make("p"))]: 2,
+    });
+    const page = await openSettingsPage(store, null);
+    await using _screen = page.screen;
+    await expect.element(page.shown()).toHaveText("8:environment");
+    store.save({ extensionSettings: { [extensionSettingKey(PAGE, "limit", null)]: 4 } });
+    await page.refresh();
+    await expect.element(page.shown()).toHaveText("4:environment");
+    expect(await act(() => page.settings().set("limit", 6))).toBe(true);
+    await expect.element(page.shown()).toHaveText("6:environment");
+    expect(await act(() => page.settings().reset("limit"))).toBe(true);
+    await expect.element(page.shown()).toHaveText("5:default");
+    // The project's own value was never the environment page's to change.
+    expect(store.saved).toEqual({ [extensionSettingKey(PAGE, "limit", ProjectId.make("p"))]: 2 });
+    await page.screen.unmount();
+    const reopened = await openSettingsPage(store, null);
+    await using _reopened = reopened.screen;
+    await expect.element(reopened.shown()).toHaveText("5:default");
+  });
+
+  it("reads its own release in its project and opens only its own plugin's pages", async () => {
+    const page = await openSettingsPage(server({}), ProjectId.make("p"));
+    await using _screen = page.screen;
+    await expect.element(page.shown()).toHaveText("5:default");
+    const { props, feature } = latest.current!;
+    const project = { type: "project", environmentId: "env", projectId: "p" } as const;
+    expect(await feature.invoke(release, usage, { q: 1 }, { scope: project })).toEqual({
+      ok: true,
+      value: { count: 2 },
+    });
+    expect(
+      await feature.invoke(release, usage, { q: 1 }, { scope: { ...project, projectId: "q" } }),
+    ).toMatchObject({ ok: false, code: "invalid-scope" });
+    expect(
+      await feature.invoke(
+        { ...release, pluginId: "t3/other" },
+        usage,
+        { q: 1 },
+        { scope: project },
+      ),
+    ).toMatchObject({ ok: false, code: "unavailable" });
+    expect(await props.openPluginView("t3/notes/advanced")).toBe(true);
+    expect(await props.openPluginView("t3/other/advanced")).toBe(false);
+    expect(page.opened).toEqual(["t3/notes/advanced"]);
+  });
+});
+
+/** A settings section's views in the runtime and a native host, joined as the WebView joins them. */
+async function openSettingsSection(views: ReadonlyArray<RegisteredUiView>, sectionId = "plugins") {
+  const slots: SettingsSectionSlot[] = [];
+  const mount = settingsSectionMount({
+    environmentId: "env",
+    projectId: null,
+    sectionId,
+    admitted: [{ pluginId: release.pluginId, releaseId: release.releaseId }],
+  });
+  let client: ReturnType<typeof createPluginRuntimeClient>;
+  const host = createPluginRuntimeHost({
+    mount,
+    theme: "light",
+    locale: "en",
+    handlers: () => ({}),
+    send: (message: PluginRuntimeInbound) => {
+      const script = pluginRuntimeDelivery(message);
+      client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));
+    },
+    onState: () => {},
+    onSlot: (slot) => slots.push(slot),
+  });
+  client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+  const snapshot = { views };
+  const registry = {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+  } as unknown as ComposerUiRegistry;
+  const screen = await render(
+    <div id="t3-plugin-runtime">
+      <PluginRuntimeSurface bridge={client} mount={mount} registry={registry} locale="en" />
+    </div>,
+  );
+  return { screen, slots };
+}
+
+const sectionView = (
+  kind: RegisteredUiView["kind"],
+  Component: RegisteredUiView["Component"],
+  releaseId = release.releaseId,
+): RegisteredUiView =>
+  ({
+    id: `${release.pluginId}/${kind}`,
+    pluginId: release.pluginId,
+    releaseId,
+    instanceId: 1,
+    kind,
+    surface: "settings.section",
+    selected: kind === "view.replacement",
+    Component,
+  }) as RegisteredUiView;
+
+const Note = (props: { readonly data: { readonly sectionId: string } }) => (
+  <p style={{ height: 24, margin: 0 }}>{`Note for ${props.data.sectionId}`}</p>
+);
+
+describe("plugin runtime settings sections", () => {
+  it("keeps the section first beside a contribution, as web renders contributions after it", async () => {
+    const page = await openSettingsSection([sectionView("view.contribution", Note as never)]);
+    await using _screen = page.screen;
+    await expect.element(page.screen.getByText("Note for plugins")).toBeVisible();
+    expect(page.slots.at(-1)).toBe("start");
+  });
+
+  it("reports a decorator that renders before the section", async () => {
+    const Banner = (props: { readonly Original: ComponentType }) => (
+      <>
+        <p style={{ height: 24, margin: 0 }}>Banner</p>
+        <props.Original />
+      </>
+    );
+    const page = await openSettingsSection([sectionView("view.decorator", Banner as never)]);
+    await using _screen = page.screen;
+    await expect.element(page.screen.getByText("Banner")).toBeVisible();
+    expect(page.slots.at(-1)).toBe("end");
+  });
+
+  it("reports a replacement that leaves the section out, and renders no unadmitted release", async () => {
+    const Instead = () => <p style={{ height: 24, margin: 0 }}>Instead</p>;
+    const page = await openSettingsSection([
+      sectionView("view.replacement", Instead as never),
+      sectionView("view.contribution", Note as never, "r0"),
+    ]);
+    await using _screen = page.screen;
+    await expect.element(page.screen.getByText("Instead")).toBeVisible();
+    expect(page.slots.at(-1)).toBe("absent");
+    await expect.element(page.screen.getByText("Note for plugins")).not.toBeAttached();
   });
 });

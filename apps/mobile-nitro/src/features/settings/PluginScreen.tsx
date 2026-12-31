@@ -27,6 +27,7 @@ import { PluginModelUse } from "./PluginGenerationSettings.tsx";
 import { PluginModelRoles } from "./PluginModelRoles.tsx";
 import { PluginOptions } from "./PluginOptions.tsx";
 import { RestartingSection, RestartSection } from "./PluginsScreen.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 /** apps/mobile's plugin page: one plugin on one environment. */
 export function PluginScreen() {
@@ -189,28 +190,33 @@ export function PluginScreen() {
               </GroupedSection>
             )}
             {code ? (
-              <GroupedSection
+              <SettingsSectionViews
                 key="intelligence"
-                title={m(msg("Project intelligence"))}
-                footer={
-                  code.overridden
-                    ? m(msg("An environment variable controls this setting."))
-                    : m(
-                        msg(
-                          "Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.",
-                        ),
-                      )
-                }
+                sectionId="plugin-intelligence"
+                environmentId={environmentId}
               >
-                <ToggleRow
-                  title={m(msg("Code search in drafts and threads"))}
-                  value={code.selected}
-                  disabled={!plugins.canChange || pending !== null || code.disabled}
-                  onChange={(selected) =>
-                    perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+                <GroupedSection
+                  title={m(msg("Project intelligence"))}
+                  footer={
+                    code.overridden
+                      ? m(msg("An environment variable controls this setting."))
+                      : m(
+                          msg(
+                            "Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.",
+                          ),
+                        )
                   }
-                />
-              </GroupedSection>
+                >
+                  <ToggleRow
+                    title={m(msg("Code search in drafts and threads"))}
+                    value={code.selected}
+                    disabled={!plugins.canChange || pending !== null || code.disabled}
+                    onChange={(selected) =>
+                      perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+                    }
+                  />
+                </GroupedSection>
+              </SettingsSectionViews>
             ) : null}
             {plugin.installed ? (
               <PluginModelUse

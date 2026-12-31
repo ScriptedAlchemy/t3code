@@ -16,6 +16,7 @@ import {
   type PluginRuntimeArrangement,
   type PluginRuntimeMount,
   type SettingsPageMount,
+  type SettingsSectionSlot,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
   type SearchResults,
@@ -49,6 +50,8 @@ export function PluginRuntimeView(props: {
   /** Current rows of a mounted host view; sent to the page whenever they change. */
   readonly viewData?: LinkedItemsViewData;
   readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
+  /** Where a settings section's views put the host's own section. */
+  readonly onSlot?: (slot: SettingsSectionSlot) => void;
   /** A command mount's composer edits. */
   readonly composer?: () => PluginRuntimeComposerHandlers;
   readonly onCommandResult?: (result: PluginRuntimeCommandResult) => void;
@@ -96,6 +99,7 @@ export function PluginRuntimeView(props: {
   const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
     props.onArrangement?.(arrangement),
   );
+  const placeSection = useEffectEvent((slot: SettingsSectionSlot) => props.onSlot?.(slot));
   const commandResult = useEffectEvent((result: PluginRuntimeCommandResult) =>
     props.onCommandResult?.(result),
   );
@@ -113,6 +117,7 @@ export function PluginRuntimeView(props: {
       send: (message) => events.deliver(pluginRuntimeDelivery(message)),
       onState: setState,
       onArrangement: (arrangement) => arrange(arrangement),
+      onSlot: (slot) => placeSection(slot),
       onCollection: (result) => collect(result),
       onSize: setHeight,
       ...(props.composer ? { composer: () => props.composer!() } : {}),
@@ -168,6 +173,8 @@ export function PluginRuntimeView(props: {
     if (state.status !== "failed") return;
     arrange(null);
     collect(null);
+    // A section whose views cannot load shows as it is, like a failed view on web.
+    placeSection("start");
   }, [state.status]);
   const unreachable = runtimeUrl === null || state.status === "failed";
   // A page that leaves with its connection or fails takes its pending host work with it, and the

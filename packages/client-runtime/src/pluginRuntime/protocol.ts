@@ -204,6 +204,30 @@ export const FilePreviewMount = Schema.Struct({
 });
 export type FilePreviewMount = typeof FilePreviewMount.Type;
 
+/**
+ * The plugin views of one settings section, bound to the environment or project the screen edits.
+ * The host draws the section itself; the page reports where its decorators and replacement put it.
+ */
+export const SettingsSectionMount = Schema.Struct({
+  surface: Schema.Literal("view"),
+  view: Schema.Literal("settings.section"),
+  scope: Schema.Struct({ environmentId: Id, projectId: Schema.NullOr(Id) }),
+  data: Schema.Struct({ sectionId: Id }),
+  /** Releases the host admits for this scope; the page renders no other plugin's view. */
+  admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
+    Schema.isMaxLength(64),
+  ),
+  feature: Schema.optionalKey(FeatureBridgeContext),
+});
+export type SettingsSectionMount = typeof SettingsSectionMount.Type;
+
+/**
+ * Where a page's views placed the host's own section: before or after their content, between it,
+ * or nowhere, when a replacement leaves it out.
+ */
+export const SettingsSectionSlot = Schema.Literals(["start", "end", "middle", "absent"]);
+export type SettingsSectionSlot = typeof SettingsSectionSlot.Type;
+
 const DraftText = Schema.String.check(Schema.isMaxLength(200_000));
 const InteractionMode = Schema.Literals(["default", "plan"]);
 const Label = Schema.String.check(Schema.isMaxLength(256));
@@ -425,6 +449,7 @@ export const PluginRuntimeMount = Schema.Union([
   NavigationPageMount,
   FilePreviewActionsMount,
   FilePreviewMount,
+  SettingsSectionMount,
   CommandMount,
   ComposerIntentMount,
   SidebarCollectionMount,
@@ -450,6 +475,9 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "view.contribution:file.preview",
   "view.decorator:file.preview",
   "view.replacement:file.preview",
+  "view.contribution:settings.section",
+  "view.decorator:settings.section",
+  "view.replacement:settings.section",
   "command",
   "composer.intent.prepare",
   "composer.intent.validate",
@@ -608,6 +636,8 @@ export const PluginRuntimeOutbound = Schema.Union([
     height: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100_000 })),
   }),
   Schema.TaggedStruct("searchResults", SearchResults.fields),
+  /** Where a settings section's views put the host's section, whenever it changes. */
+  Schema.TaggedStruct("slot", { slot: SettingsSectionSlot }),
 ]);
 export type PluginRuntimeOutbound = typeof PluginRuntimeOutbound.Type;
 

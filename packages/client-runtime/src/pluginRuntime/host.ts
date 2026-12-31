@@ -16,6 +16,7 @@ import {
   type PluginRuntimeOperation,
   type PluginRuntimeParams,
   type SettingsPageMount,
+  type SettingsSectionSlot,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
   type SearchResults,
@@ -95,6 +96,8 @@ export function createPluginRuntimeHost(input: {
   readonly onCollection?: (result: SidebarCollectionRuntimeResult) => void;
   /** The page's content height, for a host that sizes the page to its content. */
   readonly onSize?: (height: number) => void;
+  /** Where a settings section's views put the host's own section. */
+  readonly onSlot?: (slot: SettingsSectionSlot) => void;
   /** A command mount's composer edits, read per request. Without it composer calls are refused. */
   readonly composer?: () => PluginRuntimeComposerHandlers;
   /** A command mount's result, reported once. */
@@ -307,6 +310,10 @@ export function createPluginRuntimeHost(input: {
           if (mount.surface !== "composer.intent" || !takesIntentAnswer(intentSettled)) return;
           intentSettled = true;
           return input.onIntentResult?.(message.result);
+        case "slot":
+          if (mount.surface === "view" && mount.view === "settings.section")
+            input.onSlot?.(message.slot);
+          return;
         case "commandResult":
           if (mount.surface !== "command" || !takesCommandResult(commandSettled)) return;
           commandSettled = true;

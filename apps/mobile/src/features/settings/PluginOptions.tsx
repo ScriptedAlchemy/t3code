@@ -51,6 +51,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { pushSettingsPage } from "./settings-navigation";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
 
@@ -125,26 +126,32 @@ export function PluginOptions(props: {
         </SettingsSection>
       ) : null}
       {shown.length > 0 ? (
-        <SettingsSection separated>
-          {shown.map((screen) => (
-            <SettingsRow
-              key={screen.localId}
-              icon="square.grid.2x2"
-              label={screen.title}
-              value={screen.description}
-              valuePosition="below"
-              // It opens once a project is chosen above.
-              disabled={screen.scope === "project" && projectId === null}
-              onPress={() =>
-                pushSettingsPage(
-                  navigation,
-                  "SettingsPluginScreen",
-                  pluginSettingsTarget(screen, environmentId, projectId),
-                )
-              }
-            />
-          ))}
-        </SettingsSection>
+        <SettingsSectionViews
+          sectionId="plugin-screens"
+          environmentId={environmentId}
+          projectId={projectId}
+        >
+          <SettingsSection separated>
+            {shown.map((screen) => (
+              <SettingsRow
+                key={screen.localId}
+                icon="square.grid.2x2"
+                label={screen.title}
+                value={screen.description}
+                valuePosition="below"
+                // It opens once a project is chosen above.
+                disabled={screen.scope === "project" && projectId === null}
+                onPress={() =>
+                  pushSettingsPage(
+                    navigation,
+                    "SettingsPluginScreen",
+                    pluginSettingsTarget(screen, environmentId, projectId),
+                  )
+                }
+              />
+            ))}
+          </SettingsSection>
+        </SettingsSectionViews>
       ) : null}
       {pages.length > 0 ? (
         <SettingsSection separated>
@@ -254,30 +261,38 @@ function ProviderOptions(props: {
   return (
     <>
       {scalars.length > 0 ? (
-        <PluginForm
-          environmentId={environmentId}
-          title={gt`Options`}
-          fields={providerFormFields(scalars, settings.values)}
-          disabled={disabled}
-          onSave={async (values) => {
-            for (const [key, value] of Object.entries(values)) {
-              const problem = await run({ action: "set", pluginId, key, value });
-              if (problem !== null) return problem;
-            }
-            return null;
-          }}
-        />
+        <SettingsSectionViews sectionId="plugin-options" environmentId={environmentId}>
+          <PluginForm
+            environmentId={environmentId}
+            title={gt`Options`}
+            fields={providerFormFields(scalars, settings.values)}
+            disabled={disabled}
+            onSave={async (values) => {
+              for (const [key, value] of Object.entries(values)) {
+                const problem = await run({ action: "set", pluginId, key, value });
+                if (problem !== null) return problem;
+              }
+              return null;
+            }}
+          />
+        </SettingsSectionViews>
       ) : null}
       {lists.map((field) => (
-        <OptionList
+        <SettingsSectionViews
           key={field.key}
+          sectionId={`plugin-option-${field.key}`}
           environmentId={environmentId}
-          pluginId={pluginId}
-          field={field}
-          rows={settings.lists[field.key] ?? []}
-          disabled={disabled}
-          run={run}
-        />
+        >
+          <OptionList
+            key={field.key}
+            environmentId={environmentId}
+            pluginId={pluginId}
+            field={field}
+            rows={settings.lists[field.key] ?? []}
+            disabled={disabled}
+            run={run}
+          />
+        </SettingsSectionViews>
       ))}
     </>
   );

@@ -59,6 +59,7 @@ import { MatrixListRow, type MatrixNote } from "./EnvironmentMatrix.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { runToolWrite, toolCommands, useTools } from "./tools.ts";
 import { UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 /** apps/mobile's server page: how each environment runs it, and what can be done with it there. */
 export function ToolsServerScreen() {
@@ -365,28 +366,35 @@ function ServerPage(props: {
         </GroupedSection>
       ) : null}
       {agents.length > 0 ? (
-        <GroupedSection
+        <SettingsSectionViews
           key="agents"
-          separated
-          title={m(msg("Found in your agents"))}
-          footer={toolAgentsCopy(row, projectSelected)
-            .map((line) => m(line))
-            .join("\n")}
+          sectionId="agent-mcp-servers"
+          environmentId={
+            props.environments.length === 1 ? props.environments[0]!.environmentId : null
+          }
         >
-          {agents.map((agent) => (
-            <MatrixListRow
-              key={agent.driver}
-              leading={<ProviderIcon driver={agent.driver} size={22} />}
-              title={agent.label}
-              note={
-                agent.unsupported
-                  ? { tone: "muted", text: msg("Uses SSE, which T3 Code doesn't support.") }
-                  : null
-              }
-              {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
-            />
-          ))}
-        </GroupedSection>
+          <GroupedSection
+            separated
+            title={m(msg("Found in your agents"))}
+            footer={toolAgentsCopy(row, projectSelected)
+              .map((line) => m(line))
+              .join("\n")}
+          >
+            {agents.map((agent) => (
+              <MatrixListRow
+                key={agent.driver}
+                leading={<ProviderIcon driver={agent.driver} size={22} />}
+                title={agent.label}
+                note={
+                  agent.unsupported
+                    ? { tone: "muted", text: msg("Uses SSE, which T3 Code doesn't support.") }
+                    : null
+                }
+                {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
+              />
+            ))}
+          </GroupedSection>
+        </SettingsSectionViews>
       ) : null}
       {removal.cells.length > 0 ? (
         <GroupedSection key="remove">

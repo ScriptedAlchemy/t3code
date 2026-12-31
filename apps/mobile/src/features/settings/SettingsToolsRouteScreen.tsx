@@ -27,6 +27,7 @@ import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
 import { useTools, useToolsEnvironment } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 /**
  * Settings → Tools: every MCP server once, with its state on each environment. A server's page
@@ -67,41 +68,48 @@ export function SettingsToolsRouteScreen() {
         ) : (
           <>
             <UnreadToolsSection environments={environments} />
-            <EnvironmentMatrix
-              rows={rows}
-              environments={online}
-              renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
-              note={(row) => toolRowNote(row, online)}
-              onOpen={(row) => open(row.key)}
-              {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
+            <SettingsSectionViews
+              sectionId="mcp-servers"
+              environmentId={online.length === 1 ? online[0]!.environmentId : null}
             >
-              {rows.length > 0 ? null : toolsLoading(online) ? (
-                <View
-                  accessibilityRole="progressbar"
-                  className="min-h-14 flex-row items-center gap-3 px-4 py-3"
-                >
-                  <AppActivityIndicator size="small" />
-                  <Text textRole="body" className="flex-1 text-foreground-muted">
-                    {gt`Checking your MCP servers…`}
+              <EnvironmentMatrix
+                rows={rows}
+                environments={online}
+                renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
+                note={(row) => toolRowNote(row, online)}
+                onOpen={(row) => open(row.key)}
+                {...(footer.length === 0
+                  ? {}
+                  : { footer: footer.map((line) => m(line)).join("\n") })}
+              >
+                {rows.length > 0 ? null : toolsLoading(online) ? (
+                  <View
+                    accessibilityRole="progressbar"
+                    className="min-h-14 flex-row items-center gap-3 px-4 py-3"
+                  >
+                    <AppActivityIndicator size="small" />
+                    <Text textRole="body" className="flex-1 text-foreground-muted">
+                      {gt`Checking your MCP servers…`}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text textRole="body" className="px-4 py-3 text-foreground-muted">
+                    {gt`No MCP servers`}
                   </Text>
-                </View>
-              ) : (
-                <Text textRole="body" className="px-4 py-3 text-foreground-muted">
-                  {gt`No MCP servers`}
-                </Text>
-              )}
-              <ListActionRow
-                icon="plus"
-                label={gt`Add server`}
-                disabled={addable.length === 0}
-                onPress={() =>
-                  setForm({
-                    mode: { kind: "add" },
-                    environmentIds: addable.map(({ environmentId }) => environmentId),
-                  })
-                }
-              />
-            </EnvironmentMatrix>
+                )}
+                <ListActionRow
+                  icon="plus"
+                  label={gt`Add server`}
+                  disabled={addable.length === 0}
+                  onPress={() =>
+                    setForm({
+                      mode: { kind: "add" },
+                      environmentIds: addable.map(({ environmentId }) => environmentId),
+                    })
+                  }
+                />
+              </EnvironmentMatrix>
+            </SettingsSectionViews>
           </>
         )}
       </ScrollView>

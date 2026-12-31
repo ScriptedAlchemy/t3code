@@ -40,6 +40,7 @@ import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.t
 import { PluginGenerationSettings } from "./PluginGenerationSettings.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
 import { usePlugins, useServerRestart } from "./plugins.ts";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 export const PLUGINS_TITLE = msg("Plugins");
 
@@ -188,16 +189,18 @@ function EnvironmentPlugins(props: {
     : m(msg("Installed"));
   if (!catalog) {
     return (
-      <GroupedSection title={installedTitle} problem={plugins.error ?? undefined}>
-        <ActionRow
-          icon="arrow.clockwise"
-          title={plugins.error === null ? m(msg("Loading plugins…")) : m(msg("Try again"))}
-          busyTitle={m(msg("Loading plugins…"))}
-          busy={plugins.isLoading}
-          spinner
-          onPress={plugins.retry}
-        />
-      </GroupedSection>
+      <SettingsSectionViews sectionId="plugins" environmentId={environmentId}>
+        <GroupedSection title={installedTitle} problem={plugins.error ?? undefined}>
+          <ActionRow
+            icon="arrow.clockwise"
+            title={plugins.error === null ? m(msg("Loading plugins…")) : m(msg("Try again"))}
+            busyTitle={m(msg("Loading plugins…"))}
+            busy={plugins.isLoading}
+            spinner
+            onPress={plugins.retry}
+          />
+        </GroupedSection>
+      </SettingsSectionViews>
     );
   }
   const { installed, available } = pluginLists(catalog, query);
@@ -266,51 +269,55 @@ function EnvironmentPlugins(props: {
           onChange={setQuery}
         />
       </GroupedSection>
-      <GroupedSection
-        separated
-        title={installedTitle}
-        trailing={
-          <Pressable
-            disabled={pending !== null}
-            onPress={plugins.checkForUpdates}
-            layout={CHECK_LAYOUT}
-          >
-            <Text
-              fontSize={size("footnote")}
-              fontWeight="medium"
-              color={pending === null ? theme.primaryText : theme.muted}
-            >
-              {pending === "refresh"
-                ? m(msg("Checking for updates…"))
-                : m(msg("Check for updates"))}
-            </Text>
-          </Pressable>
-        }
-      >
-        {installed.length === 0 ? (
-          <GroupedRow key="empty" title={m(msg("No plugins installed."))} disabled />
-        ) : (
-          installed.map(row)
-        )}
-      </GroupedSection>
-      {available.length === 0 && failing.length === 0 ? null : (
+      <SettingsSectionViews sectionId="plugins" environmentId={environmentId}>
         <GroupedSection
           separated
-          title={
-            named
-              ? m(msg`Available for ${{ environment: label }}`)
-              : m(msg({ context: "plugins you can install" })`Available`)
-          }
-          problem={
-            failing.length === 0
-              ? undefined
-              : m(
-                  msg`Some plugins may be missing because T3 Code couldn't read all of ${{ sources: failing.map(({ name }) => name).join(", ") }}.`,
-                )
+          title={installedTitle}
+          trailing={
+            <Pressable
+              disabled={pending !== null}
+              onPress={plugins.checkForUpdates}
+              layout={CHECK_LAYOUT}
+            >
+              <Text
+                fontSize={size("footnote")}
+                fontWeight="medium"
+                color={pending === null ? theme.primaryText : theme.muted}
+              >
+                {pending === "refresh"
+                  ? m(msg("Checking for updates…"))
+                  : m(msg("Check for updates"))}
+              </Text>
+            </Pressable>
           }
         >
-          {available.map(row)}
+          {installed.length === 0 ? (
+            <GroupedRow key="empty" title={m(msg("No plugins installed."))} disabled />
+          ) : (
+            installed.map(row)
+          )}
         </GroupedSection>
+      </SettingsSectionViews>
+      {available.length === 0 && failing.length === 0 ? null : (
+        <SettingsSectionViews sectionId="plugins-available" environmentId={environmentId}>
+          <GroupedSection
+            separated
+            title={
+              named
+                ? m(msg`Available for ${{ environment: label }}`)
+                : m(msg({ context: "plugins you can install" })`Available`)
+            }
+            problem={
+              failing.length === 0
+                ? undefined
+                : m(
+                    msg`Some plugins may be missing because T3 Code couldn't read all of ${{ sources: failing.map(({ name }) => name).join(", ") }}.`,
+                  )
+            }
+          >
+            {available.map(row)}
+          </GroupedSection>
+        </SettingsSectionViews>
       )}
       {searching && available.length === 0 && installed.length === 0 ? (
         <Note key="no-match">{m(msg("No plugins match your search."))}</Note>
@@ -335,61 +342,66 @@ function EnvironmentPlugins(props: {
         </GroupedSection>
       )}
       {searching ? null : (
-        <GroupedSection
+        <SettingsSectionViews
           key="sources"
-          separated
-          title={named ? m(msg`Sources for ${{ environment: label }}`) : m(msg("Sources"))}
-          footer={m(msg`Where ${{ environment: label }} finds plugins and updates.`)}
+          sectionId="plugin-sources"
+          environmentId={environmentId}
         >
-          {catalog.registries.flatMap((registry) => {
-            const changes = pluginSourceChanges(registry);
-            const source =
-              registry.official || !registry.url
-                ? registry.name
-                : `${registry.name} · ${registry.url}`;
-            return [
-              <ToggleRow
-                key={`toggle:${registry.id}`}
-                title={registry.name}
-                description={
-                  registry.enabled && registry.problem
-                    ? registry.problem
-                    : registry.url || m(msg("Set outside T3 Code"))
+          <GroupedSection
+            separated
+            title={named ? m(msg`Sources for ${{ environment: label }}`) : m(msg("Sources"))}
+            footer={m(msg`Where ${{ environment: label }} finds plugins and updates.`)}
+          >
+            {catalog.registries.flatMap((registry) => {
+              const changes = pluginSourceChanges(registry);
+              const source =
+                registry.official || !registry.url
+                  ? registry.name
+                  : `${registry.name} · ${registry.url}`;
+              return [
+                <ToggleRow
+                  key={`toggle:${registry.id}`}
+                  title={registry.name}
+                  description={
+                    registry.enabled && registry.problem
+                      ? registry.problem
+                      : registry.url || m(msg("Set outside T3 Code"))
+                  }
+                  value={registry.enabled}
+                  disabled={!plugins.canChange || !changes.toggle || pending !== null}
+                  onChange={(enabled) => void plugins.setSourceEnabled(registry, enabled)}
+                />,
+                ...(plugins.canChange && changes.remove
+                  ? [
+                      <ActionRow
+                        key={`remove:${registry.id}`}
+                        icon="trash"
+                        destructive
+                        title={m(msg`Remove ${{ name: source }}`)}
+                        busy={pending === `source:${registry.id}`}
+                        spinner
+                        disabled={pending !== null}
+                        onPress={() => void plugins.removeSource(catalog, registry)}
+                      />,
+                    ]
+                  : []),
+              ];
+            })}
+            {plugins.canChange ? (
+              <ActionRow
+                key="add-source"
+                icon="plus"
+                title={m(msg("Add source"))}
+                busy={
+                  pending === "previewRegistry" || pending === "addRegistry" || pending === "addUrl"
                 }
-                value={registry.enabled}
-                disabled={!plugins.canChange || !changes.toggle || pending !== null}
-                onChange={(enabled) => void plugins.setSourceEnabled(registry, enabled)}
-              />,
-              ...(plugins.canChange && changes.remove
-                ? [
-                    <ActionRow
-                      key={`remove:${registry.id}`}
-                      icon="trash"
-                      destructive
-                      title={m(msg`Remove ${{ name: source }}`)}
-                      busy={pending === `source:${registry.id}`}
-                      spinner
-                      disabled={pending !== null}
-                      onPress={() => void plugins.removeSource(catalog, registry)}
-                    />,
-                  ]
-                : []),
-            ];
-          })}
-          {plugins.canChange ? (
-            <ActionRow
-              key="add-source"
-              icon="plus"
-              title={m(msg("Add source"))}
-              busy={
-                pending === "previewRegistry" || pending === "addRegistry" || pending === "addUrl"
-              }
-              spinner
-              disabled={pending !== null}
-              onPress={() => void plugins.addSource(catalog)}
-            />
-          ) : null}
-        </GroupedSection>
+                spinner
+                disabled={pending !== null}
+                onPress={() => void plugins.addSource(catalog)}
+              />
+            ) : null}
+          </GroupedSection>
+        </SettingsSectionViews>
       )}
     </View>
   );

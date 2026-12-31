@@ -32,6 +32,7 @@ import { PluginModelRoles } from "./PluginModelRoles";
 import { PluginOptions } from "./PluginOptions";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { usePlugins } from "./plugins";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 /** One plugin on one environment. */
 export function SettingsPluginRouteScreen({
@@ -199,23 +200,25 @@ export function SettingsPluginRouteScreen({
               </SettingsSection>
             )}
             {code ? (
-              <SettingsSection
-                title={gt`Project intelligence`}
-                footer={
-                  code.overridden
-                    ? gt`An environment variable controls this setting.`
-                    : gt`Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.`
-                }
-              >
-                <SettingsSwitchRow
-                  label={gt`Code search in drafts and threads`}
-                  value={code.selected}
-                  disabled={!plugins.canChange || pending !== null || code.disabled}
-                  onValueChange={(selected) =>
-                    perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+              <SettingsSectionViews sectionId="plugin-intelligence" environmentId={environmentId}>
+                <SettingsSection
+                  title={gt`Project intelligence`}
+                  footer={
+                    code.overridden
+                      ? gt`An environment variable controls this setting.`
+                      : gt`Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.`
                   }
-                />
-              </SettingsSection>
+                >
+                  <SettingsSwitchRow
+                    label={gt`Code search in drafts and threads`}
+                    value={code.selected}
+                    disabled={!plugins.canChange || pending !== null || code.disabled}
+                    onValueChange={(selected) =>
+                      perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+                    }
+                  />
+                </SettingsSection>
+              </SettingsSectionViews>
             ) : null}
             {plugin.installed ? (
               <>

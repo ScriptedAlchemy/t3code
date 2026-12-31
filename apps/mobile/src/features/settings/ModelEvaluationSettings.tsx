@@ -50,6 +50,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { textGeneratorCommands, textGeneratorModels } from "./textGenerators";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 export function ModelEvaluationSettings() {
   const { selectedTargets, selectedProjectKey, projectGroups } = useSettingsEnvironmentFilter();
@@ -214,101 +215,103 @@ export function EnvironmentEvaluationSettings(props: {
     ...buildModelMenuActions(groupByProvider(models), selection, m),
   ];
   return (
-    <SettingsSection
-      title={gt`Model evaluations · ${{
-        environment: label,
-      }}`}
-    >
-      {active ? null : (
-        <Text className="px-4 py-3 text-sm text-foreground-muted">
-          {m(modelEvaluationsInactiveNotice(config))}
-        </Text>
-      )}
-      <SettingsSwitchRow
-        icon="flask"
-        label={gt`Blind model evaluations`}
-        subtitle={
-          props.projectSelected
-            ? gt`Environment-wide setting. Select all projects to change it.`
-            : (paused ?? gt`Each evaluation uses an additional model call.`)
-        }
-        value={settings.enableModelEvaluations}
-        disabled={
-          disabledFor("enableModelEvaluations") ||
-          (!settings.enableModelEvaluations && !(active && judgeAvailable))
-        }
-        onValueChange={(enabled) => {
-          if (enabled && !(active && judgeAvailable)) return;
-          if (!enabled && needsPlugin)
-            setOptOuts((current) => new Set([...current, environmentId]));
-          void write({ enableModelEvaluations: enabled });
-        }}
-      />
-      <EvaluationMenu
-        label={gt`Judge model`}
-        value={modelEvaluationSelectionLabel(selection)}
-        disabled={!active || disabledFor("modelEvaluationModelSelection")}
-        actions={actions}
-        onSelect={(key) => {
-          if (key === "default") {
-            void write({ modelEvaluationModelSelection: null });
-            return;
+    <SettingsSectionViews sectionId="model-evaluations" environmentId={environmentId}>
+      <SettingsSection
+        title={gt`Model evaluations · ${{
+          environment: label,
+        }}`}
+      >
+        {active ? null : (
+          <Text className="px-4 py-3 text-sm text-foreground-muted">
+            {m(modelEvaluationsInactiveNotice(config))}
+          </Text>
+        )}
+        <SettingsSwitchRow
+          icon="flask"
+          label={gt`Blind model evaluations`}
+          subtitle={
+            props.projectSelected
+              ? gt`Environment-wide setting. Select all projects to change it.`
+              : (paused ?? gt`Each evaluation uses an additional model call.`)
           }
-          const model = models.find((candidate) => `model:${candidate.key}` === key);
-          if (model) void write({ modelEvaluationModelSelection: model.selection });
-        }}
-      />
-      {active && apiJudges.length > 0 ? (
-        <View className="gap-2 px-4 py-2">
-          {failedApis.length > 0 ? (
-            <Text className="text-sm text-foreground-muted">
-              <T>
-                Could not load models from <Var>{failedApis.join(", ")}</Var>.
-              </T>
-            </Text>
-          ) : null}
-          <Button
-            label={apiModelsLoading ? gt`Loading API models…` : gt`Refresh API models`}
-            tone="text"
-            disabled={apiModelsLoading}
-            onPress={() => void refreshApiModels()}
-          />
-        </View>
-      ) : null}
-      {active && !judgeAvailable ? (
-        <Text className="px-4 py-2 text-sm text-foreground-muted">
-          <T>Choose an available judge before enabling.</T>
-        </Text>
-      ) : null}
-      <EvaluationMenu
-        label={gt`Project guidance`}
-        value={project?.title ?? gt`Choose a project`}
-        disabled={props.projectSelected || projects.length === 0}
-        actions={projects.map((item) => ({
-          id: item.id,
-          title: item.title,
-          state: item.id === project?.id ? "on" : undefined,
-        }))}
-        onSelect={(id) => {
-          const selected = projects.find((item) => item.id === id);
-          if (selected) setChosenProjectId(selected.id);
-        }}
-      />
-      {project ? (
-        <ProjectEvaluationReport
-          key={project.id}
-          environmentId={environmentId}
-          projectId={project.id}
-          projectTitle={project.title}
-          enabled={settings.enableModelEvaluations}
-          active={active}
+          value={settings.enableModelEvaluations}
+          disabled={
+            disabledFor("enableModelEvaluations") ||
+            (!settings.enableModelEvaluations && !(active && judgeAvailable))
+          }
+          onValueChange={(enabled) => {
+            if (enabled && !(active && judgeAvailable)) return;
+            if (!enabled && needsPlugin)
+              setOptOuts((current) => new Set([...current, environmentId]));
+            void write({ enableModelEvaluations: enabled });
+          }}
         />
-      ) : (
-        <Text className="px-4 py-3 text-sm text-foreground-muted">
-          <T>Choose a project to view its evaluations and guidance.</T>
-        </Text>
-      )}
-    </SettingsSection>
+        <EvaluationMenu
+          label={gt`Judge model`}
+          value={modelEvaluationSelectionLabel(selection)}
+          disabled={!active || disabledFor("modelEvaluationModelSelection")}
+          actions={actions}
+          onSelect={(key) => {
+            if (key === "default") {
+              void write({ modelEvaluationModelSelection: null });
+              return;
+            }
+            const model = models.find((candidate) => `model:${candidate.key}` === key);
+            if (model) void write({ modelEvaluationModelSelection: model.selection });
+          }}
+        />
+        {active && apiJudges.length > 0 ? (
+          <View className="gap-2 px-4 py-2">
+            {failedApis.length > 0 ? (
+              <Text className="text-sm text-foreground-muted">
+                <T>
+                  Could not load models from <Var>{failedApis.join(", ")}</Var>.
+                </T>
+              </Text>
+            ) : null}
+            <Button
+              label={apiModelsLoading ? gt`Loading API models…` : gt`Refresh API models`}
+              tone="text"
+              disabled={apiModelsLoading}
+              onPress={() => void refreshApiModels()}
+            />
+          </View>
+        ) : null}
+        {active && !judgeAvailable ? (
+          <Text className="px-4 py-2 text-sm text-foreground-muted">
+            <T>Choose an available judge before enabling.</T>
+          </Text>
+        ) : null}
+        <EvaluationMenu
+          label={gt`Project guidance`}
+          value={project?.title ?? gt`Choose a project`}
+          disabled={props.projectSelected || projects.length === 0}
+          actions={projects.map((item) => ({
+            id: item.id,
+            title: item.title,
+            state: item.id === project?.id ? "on" : undefined,
+          }))}
+          onSelect={(id) => {
+            const selected = projects.find((item) => item.id === id);
+            if (selected) setChosenProjectId(selected.id);
+          }}
+        />
+        {project ? (
+          <ProjectEvaluationReport
+            key={project.id}
+            environmentId={environmentId}
+            projectId={project.id}
+            projectTitle={project.title}
+            enabled={settings.enableModelEvaluations}
+            active={active}
+          />
+        ) : (
+          <Text className="px-4 py-3 text-sm text-foreground-muted">
+            <T>Choose a project to view its evaluations and guidance.</T>
+          </Text>
+        )}
+      </SettingsSection>
+    </SettingsSectionViews>
   );
 }
 

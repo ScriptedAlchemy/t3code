@@ -17,6 +17,10 @@ export const PLUGIN_RUNTIME_ROUTES = {
   // A file a plugin decorates or replaces opens over web's source viewer on the file screen.
   "view.decorator:file.preview": "ThreadFile",
   "view.replacement:file.preview": "ThreadFile",
+  // Each settings section's views sit beside it, on the Settings screen that shows it.
+  "view.contribution:settings.section": "Settings",
+  "view.decorator:settings.section": "Settings",
+  "view.replacement:settings.section": "Settings",
   "settings.page": "SettingsPluginPage",
   // The native page route: one deep link and back stack, whichever remote draws the page.
   "navigation.page": "NativePluginPage",

@@ -1,6 +1,6 @@
 import type { PluginRuntimeHostedKind } from "@t3tools/client-runtime/pluginRuntime/protocol";
 
-import type { TabStackRoutes } from "../../routes.ts";
+import type { SettingsRoutes, TabStackRoutes } from "../../routes.ts";
 
 /**
  * The screen that places each hosted kind. A kind the runtime hosts fails type checking until a
@@ -19,6 +19,10 @@ export const PLUGIN_RUNTIME_ROUTES = {
   // A file a plugin decorates or replaces opens over web's source viewer on the file screen.
   "view.decorator:file.preview": "ThreadFile",
   "view.replacement:file.preview": "ThreadFile",
+  // Each settings section's views sit beside it, on the Settings screen that shows it.
+  "view.contribution:settings.section": "Settings",
+  "view.decorator:settings.section": "Settings",
+  "view.replacement:settings.section": "Settings",
   "settings.page": "PluginSettingsPage",
   "navigation.page": "PluginPage",
   // Commands run headless from the thread composer's plugin menu, against its draft.
@@ -34,4 +38,5 @@ export const PLUGIN_RUNTIME_ROUTES = {
   "browser.toolbar": "ThreadBrowserPreview",
   "browser.menu": "ThreadBrowserPreview",
   "browser.panel": "ThreadBrowserPreview",
-} as const satisfies Record<PluginRuntimeHostedKind, keyof TabStackRoutes>;
+  // Settings sections sit on the Settings tab's own stack.
+} as const satisfies Record<PluginRuntimeHostedKind, keyof TabStackRoutes | keyof SettingsRoutes>;

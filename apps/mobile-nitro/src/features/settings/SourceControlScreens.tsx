@@ -52,6 +52,7 @@ import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -279,9 +280,13 @@ export function SourceControlSections(props: {
   // One page block, so it spaces its own sections like SettingsPage does.
   return (
     <View layout={{ gap: 28 }}>
-      <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
+      <SettingsSectionViews sectionId="source-control" environmentId={props.target.environmentId}>
+        <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
+      </SettingsSectionViews>
       {props.target.serverConfig.environment.capabilities.issues === true ? (
-        <EnvironmentTrackers target={props.target} />
+        <SettingsSectionViews sectionId="issue-trackers" environmentId={props.target.environmentId}>
+          <EnvironmentTrackers target={props.target} />
+        </SettingsSectionViews>
       ) : null}
     </View>
   );

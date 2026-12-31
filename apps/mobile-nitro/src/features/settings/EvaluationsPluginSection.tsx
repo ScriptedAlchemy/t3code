@@ -16,6 +16,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ToggleRow } from "./controls.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 /** For an environment opted in to scoring whose evaluation plugin is not running. */
 export function EvaluationsPluginSection(props: {
@@ -48,30 +49,32 @@ export function EvaluationsPluginSection(props: {
     setProblem(pluginCommandProblem(result, m));
   };
   return (
-    <GroupedSection
-      separated
-      title={m(msg`Model evaluations · ${{ environment: label }}`)}
-      problem={problem ?? undefined}
-      footer={m(modelEvaluationsInactiveNotice(config))}
-    >
-      <ToggleRow
-        key="enabled"
-        title={m(msg("Blind model evaluations"))}
-        {...(managed
-          ? {
-              description: m(
-                msg`Managed by ${{ organization: config.managedPolicy?.organization }}.`,
-              ),
-            }
-          : canWrite
-            ? {}
-            : { description: m(msg("This connection cannot change environment settings.")) })}
-        value={needsPlugin}
-        disabled={!needsPlugin || managed || !canWrite || pending}
-        onChange={(enabled) => {
-          if (!enabled) void turnOff();
-        }}
-      />
-    </GroupedSection>
+    <SettingsSectionViews sectionId="model-evaluations" environmentId={environmentId}>
+      <GroupedSection
+        separated
+        title={m(msg`Model evaluations · ${{ environment: label }}`)}
+        problem={problem ?? undefined}
+        footer={m(modelEvaluationsInactiveNotice(config))}
+      >
+        <ToggleRow
+          key="enabled"
+          title={m(msg("Blind model evaluations"))}
+          {...(managed
+            ? {
+                description: m(
+                  msg`Managed by ${{ organization: config.managedPolicy?.organization }}.`,
+                ),
+              }
+            : canWrite
+              ? {}
+              : { description: m(msg("This connection cannot change environment settings.")) })}
+          value={needsPlugin}
+          disabled={!needsPlugin || managed || !canWrite || pending}
+          onChange={(enabled) => {
+            if (!enabled) void turnOff();
+          }}
+        />
+      </GroupedSection>
+    </SettingsSectionViews>
   );
 }

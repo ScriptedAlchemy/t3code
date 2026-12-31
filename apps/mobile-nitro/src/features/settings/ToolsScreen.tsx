@@ -29,6 +29,7 @@ import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { useTools, useToolsEnvironment } from "./tools.ts";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 export const TOOLS_TITLE = msg("Tools");
 
@@ -64,41 +65,46 @@ export function ToolsScreen() {
           <UnreadToolsSection key="unread" environments={environments} />
         ) : null}
         {online.length === 0 ? null : (
-          <EnvironmentMatrix
-            key="servers"
-            rows={rows}
-            environments={online}
-            renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
-            note={(row) => toolRowNote(row, online)}
-            onOpen={(row) => open(row.key)}
-            {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
+          <SettingsSectionViews
+            sectionId="mcp-servers"
+            environmentId={online.length === 1 ? online[0]!.environmentId : null}
           >
-            {rows.length > 0 ? null : (
-              <MatrixListRow
-                key="empty"
-                dimmed
-                title={
-                  toolsLoading(online)
-                    ? m(msg("Checking your MCP servers…"))
-                    : m(msg("No MCP servers"))
-                }
+            <EnvironmentMatrix
+              key="servers"
+              rows={rows}
+              environments={online}
+              renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
+              note={(row) => toolRowNote(row, online)}
+              onOpen={(row) => open(row.key)}
+              {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
+            >
+              {rows.length > 0 ? null : (
+                <MatrixListRow
+                  key="empty"
+                  dimmed
+                  title={
+                    toolsLoading(online)
+                      ? m(msg("Checking your MCP servers…"))
+                      : m(msg("No MCP servers"))
+                  }
+                />
+              )}
+              <ActionRow
+                key="add"
+                icon="plus"
+                title={m(msg("Add server"))}
+                disabled={addable.length === 0}
+                onPress={() => {
+                  startMcpServerEditor({
+                    mode: { kind: "add" },
+                    environmentIds: addable.map(({ environmentId }) => environmentId),
+                    onAdded,
+                  });
+                  navigation.navigate("McpServer");
+                }}
               />
-            )}
-            <ActionRow
-              key="add"
-              icon="plus"
-              title={m(msg("Add server"))}
-              disabled={addable.length === 0}
-              onPress={() => {
-                startMcpServerEditor({
-                  mode: { kind: "add" },
-                  environmentIds: addable.map(({ environmentId }) => environmentId),
-                  onAdded,
-                });
-                navigation.navigate("McpServer");
-              }}
-            />
-          </EnvironmentMatrix>
+            </EnvironmentMatrix>
+          </SettingsSectionViews>
         )}
       </SettingsPage>
     </View>

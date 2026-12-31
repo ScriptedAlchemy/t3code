@@ -46,6 +46,7 @@ import {
   ToggleRow,
 } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
@@ -358,20 +359,26 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
 
   return (
     <SettingsPage lazy>
-      <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
-        <FieldRow
-          placeholder={m(msg("Project name"))}
-          defaultValue={displayName}
-          onChange={setName}
-        />
-        <ActionRow
-          icon="checkmark.circle"
-          title={m(msg("Save project name"))}
-          busy={pending}
-          disabled={trimmed === "" || trimmed === displayName || !members.every(connected)}
-          onPress={() => void update({ title: trimmed })}
-        />
-      </GroupedSection>
+      <SettingsSectionViews
+        sectionId="project-overview"
+        environmentId={members.length === 1 ? members[0]!.environmentId : null}
+        projectId={members.length === 1 ? members[0]!.id : null}
+      >
+        <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
+          <FieldRow
+            placeholder={m(msg("Project name"))}
+            defaultValue={displayName}
+            onChange={setName}
+          />
+          <ActionRow
+            icon="checkmark.circle"
+            title={m(msg("Save project name"))}
+            busy={pending}
+            disabled={trimmed === "" || trimmed === displayName || !members.every(connected)}
+            onPress={() => void update({ title: trimmed })}
+          />
+        </GroupedSection>
+      </SettingsSectionViews>
       <GroupedSection
         title={m(msg("Organize"))}
         {...(canOrganize
@@ -415,15 +422,23 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         ])}
       </GroupedSection>
       {members.map((member) => (
-        <ProjectRepositoriesSection
+        <SettingsSectionViews
           key={`${member.environmentId}:${member.id}`}
-          member={member}
-          title={
-            members.length === 1
-              ? m(msg("Repositories"))
-              : m(msg`Repositories · ${{ environment: labelOf(member) ?? m(msg("Environment")) }}`)
-          }
-        />
+          sectionId="project-repositories"
+          environmentId={member.environmentId}
+          projectId={member.id}
+        >
+          <ProjectRepositoriesSection
+            member={member}
+            title={
+              members.length === 1
+                ? m(msg("Repositories"))
+                : m(
+                    msg`Repositories · ${{ environment: labelOf(member) ?? m(msg("Environment")) }}`,
+                  )
+            }
+          />
+        </SettingsSectionViews>
       ))}
       <GroupedSection>
         <ConfirmRow

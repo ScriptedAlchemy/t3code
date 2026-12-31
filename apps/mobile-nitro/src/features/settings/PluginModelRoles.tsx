@@ -46,6 +46,7 @@ import {
 import { ActionRow, FieldRow, SETTINGS_SECTION_GAP, TextBlock, ToggleRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 const EFFORT_LABELS = {
   low: msg({ context: "reasoning level" })`Low`,
@@ -152,55 +153,57 @@ export function PluginModelRoles(props: {
 
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
-      <GroupedSection separated title={m(msg("Models"))} footer={reason}>
-        {roles.map((role) => {
-          const open = expanded === role.id;
-          const mode =
-            role.role.kind === "panel"
-              ? m(msg("All models together"))
-              : m(msg("One model per task"));
-          return (
-            <View key={role.id}>
-              <GroupedRow
-                icon={open ? "chevron.down" : "chevron.right"}
-                title={role.role.title}
-                titleLines={0}
-                subtitle={role.chosen ? mode : `${mode} · ${m(msg("Plugin default"))}`}
-                onPress={() => setExpanded(open ? null : role.id)}
-              />
-              {open ? (
-                <RoleEditor
-                  config={config}
-                  role={role}
-                  disabled={disabled}
-                  exclusions={exclusions}
-                  onSave={(seats) => void save({ setPluginModelRoles: { [role.id]: seats } })}
+      <SettingsSectionViews sectionId="plugin-model-roles" environmentId={environmentId}>
+        <GroupedSection separated title={m(msg("Models"))} footer={reason}>
+          {roles.map((role) => {
+            const open = expanded === role.id;
+            const mode =
+              role.role.kind === "panel"
+                ? m(msg("All models together"))
+                : m(msg("One model per task"));
+            return (
+              <View key={role.id}>
+                <GroupedRow
+                  icon={open ? "chevron.down" : "chevron.right"}
+                  title={role.role.title}
+                  titleLines={0}
+                  subtitle={role.chosen ? mode : `${mode} · ${m(msg("Plugin default"))}`}
+                  onPress={() => setExpanded(open ? null : role.id)}
                 />
-              ) : null}
-            </View>
-          );
-        })}
-        <ActionRow
-          icon="brain"
-          title={m(msg("Reasoning for all"))}
-          line={m(msg("Each model gets this level or the nearest one it has."))}
-          disabled={disabled}
-          onPress={() => void setEffort()}
-        />
-        {chosen.length > 0 ? (
+                {open ? (
+                  <RoleEditor
+                    config={config}
+                    role={role}
+                    disabled={disabled}
+                    exclusions={exclusions}
+                    onSave={(seats) => void save({ setPluginModelRoles: { [role.id]: seats } })}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
           <ActionRow
-            icon="arrow.uturn.backward"
-            title={m(msg("Reset all"))}
+            icon="brain"
+            title={m(msg("Reasoning for all"))}
+            line={m(msg("Each model gets this level or the nearest one it has."))}
             disabled={disabled}
-            onPress={() =>
-              void saveAll(
-                Object.fromEntries(chosen.map(({ id }) => [id, null])),
-                m(msg("All roles use the plugin's defaults")),
-              )
-            }
+            onPress={() => void setEffort()}
           />
-        ) : null}
-      </GroupedSection>
+          {chosen.length > 0 ? (
+            <ActionRow
+              icon="arrow.uturn.backward"
+              title={m(msg("Reset all"))}
+              disabled={disabled}
+              onPress={() =>
+                void saveAll(
+                  Object.fromEntries(chosen.map(({ id }) => [id, null])),
+                  m(msg("All roles use the plugin's defaults")),
+                )
+              }
+            />
+          ) : null}
+        </GroupedSection>
+      </SettingsSectionViews>
       <RoleText
         key={`exclusions:${exclusions.join("\n")}`}
         title={m(msg("Never use"))}

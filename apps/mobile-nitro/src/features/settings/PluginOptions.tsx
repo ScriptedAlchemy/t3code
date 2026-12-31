@@ -87,6 +87,7 @@ import { EvaluationReport } from "./EvaluationReport.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
 import { SkillsLibrarySection } from "./SkillsLibrarySection.tsx";
 import { textGeneratorCommands, textGeneratorModels } from "./TextGeneratorScreens.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
 
@@ -195,25 +196,31 @@ export function PluginOptions(props: {
         />
       ) : null}
       {shown.length > 0 ? (
-        <GroupedSection separated>
-          {shown.map((screen) => (
-            <GroupedRow
-              key={screen.localId}
-              icon="square.grid.2x2"
-              title={screen.title}
-              {...(screen.description === undefined ? {} : { subtitle: screen.description })}
-              chevron
-              // It opens once a project is chosen above.
-              disabled={screen.scope === "project" && projectId === null}
-              onPress={() =>
-                navigation.push(
-                  "PluginView",
-                  pluginSettingsTarget(screen, environmentId, projectId),
-                )
-              }
-            />
-          ))}
-        </GroupedSection>
+        <SettingsSectionViews
+          sectionId="plugin-screens"
+          environmentId={environmentId}
+          projectId={projectId}
+        >
+          <GroupedSection separated>
+            {shown.map((screen) => (
+              <GroupedRow
+                key={screen.localId}
+                icon="square.grid.2x2"
+                title={screen.title}
+                {...(screen.description === undefined ? {} : { subtitle: screen.description })}
+                chevron
+                // It opens once a project is chosen above.
+                disabled={screen.scope === "project" && projectId === null}
+                onPress={() =>
+                  navigation.push(
+                    "PluginView",
+                    pluginSettingsTarget(screen, environmentId, projectId),
+                  )
+                }
+              />
+            ))}
+          </GroupedSection>
+        </SettingsSectionViews>
       ) : null}
       {pluginPages.length > 0 ? (
         <GroupedSection separated>
@@ -598,30 +605,38 @@ function LoadedProviderOptions(props: {
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {scalars.length > 0 ? (
-        <PluginForm
-          environmentId={environmentId}
-          title={m(msg("Options"))}
-          fields={providerFormFields(scalars, settings.values)}
-          disabled={disabled}
-          onSave={async (values) => {
-            for (const [key, value] of Object.entries(values)) {
-              const problem = await run({ action: "set", pluginId, key, value });
-              if (problem !== null) return problem;
-            }
-            return null;
-          }}
-        />
+        <SettingsSectionViews sectionId="plugin-options" environmentId={environmentId}>
+          <PluginForm
+            environmentId={environmentId}
+            title={m(msg("Options"))}
+            fields={providerFormFields(scalars, settings.values)}
+            disabled={disabled}
+            onSave={async (values) => {
+              for (const [key, value] of Object.entries(values)) {
+                const problem = await run({ action: "set", pluginId, key, value });
+                if (problem !== null) return problem;
+              }
+              return null;
+            }}
+          />
+        </SettingsSectionViews>
       ) : null}
       {lists.map((field) => (
-        <OptionList
+        <SettingsSectionViews
           key={field.key}
+          sectionId={`plugin-option-${field.key}`}
           environmentId={environmentId}
-          pluginId={pluginId}
-          field={field}
-          rows={settings.lists[field.key] ?? []}
-          disabled={disabled}
-          run={run}
-        />
+        >
+          <OptionList
+            key={field.key}
+            environmentId={environmentId}
+            pluginId={pluginId}
+            field={field}
+            rows={settings.lists[field.key] ?? []}
+            disabled={disabled}
+            run={run}
+          />
+        </SettingsSectionViews>
       ))}
     </View>
   );

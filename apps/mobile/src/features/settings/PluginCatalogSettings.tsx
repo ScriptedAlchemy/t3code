@@ -27,6 +27,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { usePlugins, useServerRestart } from "./plugins";
 import { pushSettingsPage } from "./settings-navigation";
 import type { SettingsTarget } from "./settings-environment-filter";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 /** Each selected environment's plugins. A plugin's page holds what can be done with it. */
 export function PluginCatalogSettings(props: { readonly targets: readonly SettingsTarget[] }) {
@@ -125,14 +126,16 @@ function EnvironmentPlugins(props: {
   const installedTitle = named ? gt`Installed on ${{ environment: label }}` : gt`Installed`;
   if (!catalog) {
     return (
-      <SettingsSection title={installedTitle} problem={plugins.error ?? undefined}>
-        <ListActionRow
-          icon="arrow.clockwise"
-          label={plugins.error === null ? gt`Loading plugins…` : gt`Try again`}
-          loading={plugins.isLoading}
-          onPress={plugins.retry}
-        />
-      </SettingsSection>
+      <SettingsSectionViews sectionId="plugins" environmentId={environmentId}>
+        <SettingsSection title={installedTitle} problem={plugins.error ?? undefined}>
+          <ListActionRow
+            icon="arrow.clockwise"
+            label={plugins.error === null ? gt`Loading plugins…` : gt`Try again`}
+            loading={plugins.isLoading}
+            onPress={plugins.retry}
+          />
+        </SettingsSection>
+      </SettingsSectionViews>
     );
   }
   const { installed, available } = pluginLists(catalog, query);
@@ -192,55 +195,59 @@ function EnvironmentPlugins(props: {
           onChangeText={setQuery}
         />
       </View>
-      <SettingsSection
-        separated
-        title={installedTitle}
-        trailing={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: pending !== null, busy: pending === "refresh" }}
-            disabled={pending !== null}
-            onPress={plugins.checkForUpdates}
-            style={{ minHeight: 44 }}
-            className="justify-center px-2 active:opacity-70"
-          >
-            <Text
-              textRole="footnote"
-              className={
-                pending === null
-                  ? "font-t3-medium text-primary-text"
-                  : "font-t3-medium text-foreground-muted"
-              }
-            >
-              {pending === "refresh" ? gt`Checking for updates…` : gt`Check for updates`}
-            </Text>
-          </Pressable>
-        }
-      >
-        {installed.length === 0 ? (
-          <Text className="px-4 py-3 text-base text-foreground-muted">
-            {gt`No plugins installed.`}
-          </Text>
-        ) : (
-          installed.map(row)
-        )}
-      </SettingsSection>
-      {available.length === 0 && failing.length === 0 ? null : (
+      <SettingsSectionViews sectionId="plugins" environmentId={environmentId}>
         <SettingsSection
           separated
-          title={
-            named
-              ? gt`Available for ${{ environment: label }}`
-              : gt({ context: "plugins you can install" })`Available`
-          }
-          problem={
-            failing.length === 0
-              ? undefined
-              : gt`Some plugins may be missing because T3 Code couldn't read all of ${{ sources: failing.map(({ name }) => name).join(", ") }}.`
+          title={installedTitle}
+          trailing={
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: pending !== null, busy: pending === "refresh" }}
+              disabled={pending !== null}
+              onPress={plugins.checkForUpdates}
+              style={{ minHeight: 44 }}
+              className="justify-center px-2 active:opacity-70"
+            >
+              <Text
+                textRole="footnote"
+                className={
+                  pending === null
+                    ? "font-t3-medium text-primary-text"
+                    : "font-t3-medium text-foreground-muted"
+                }
+              >
+                {pending === "refresh" ? gt`Checking for updates…` : gt`Check for updates`}
+              </Text>
+            </Pressable>
           }
         >
-          {available.map(row)}
+          {installed.length === 0 ? (
+            <Text className="px-4 py-3 text-base text-foreground-muted">
+              {gt`No plugins installed.`}
+            </Text>
+          ) : (
+            installed.map(row)
+          )}
         </SettingsSection>
+      </SettingsSectionViews>
+      {available.length === 0 && failing.length === 0 ? null : (
+        <SettingsSectionViews sectionId="plugins-available" environmentId={environmentId}>
+          <SettingsSection
+            separated
+            title={
+              named
+                ? gt`Available for ${{ environment: label }}`
+                : gt({ context: "plugins you can install" })`Available`
+            }
+            problem={
+              failing.length === 0
+                ? undefined
+                : gt`Some plugins may be missing because T3 Code couldn't read all of ${{ sources: failing.map(({ name }) => name).join(", ") }}.`
+            }
+          >
+            {available.map(row)}
+          </SettingsSection>
+        </SettingsSectionViews>
       )}
       {searching && available.length === 0 && installed.length === 0 ? (
         <Text className="px-2 text-sm text-foreground-muted">{gt`No plugins match your search.`}</Text>
@@ -262,55 +269,57 @@ function EnvironmentPlugins(props: {
         </SettingsSection>
       )}
       {searching ? null : (
-        <SettingsSection
-          separated
-          title={named ? gt`Sources for ${{ environment: label }}` : gt`Sources`}
-          footer={gt`Where ${{ environment: label }} finds plugins and updates.`}
-        >
-          {catalog.registries.map((registry) => {
-            const changes = pluginSourceChanges(registry);
-            const source =
-              registry.official || !registry.url
-                ? registry.name
-                : `${registry.name} · ${registry.url}`;
-            return (
-              <View key={registry.id}>
-                <SettingsSwitchRow
-                  label={registry.name}
-                  subtitle={
-                    registry.enabled && registry.problem
-                      ? registry.problem
-                      : registry.url || gt`Set outside T3 Code`
-                  }
-                  value={registry.enabled}
-                  disabled={!plugins.canChange || !changes.toggle || pending !== null}
-                  onValueChange={(enabled) => void plugins.setSourceEnabled(registry, enabled)}
-                />
-                {plugins.canChange && changes.remove ? (
-                  <ListActionRow
-                    icon="trash"
-                    tone="danger"
-                    label={gt`Remove ${{ name: source }}`}
-                    loading={pending === `source:${registry.id}`}
-                    disabled={pending !== null}
-                    onPress={() => void plugins.removeSource(catalog, registry)}
+        <SettingsSectionViews sectionId="plugin-sources" environmentId={environmentId}>
+          <SettingsSection
+            separated
+            title={named ? gt`Sources for ${{ environment: label }}` : gt`Sources`}
+            footer={gt`Where ${{ environment: label }} finds plugins and updates.`}
+          >
+            {catalog.registries.map((registry) => {
+              const changes = pluginSourceChanges(registry);
+              const source =
+                registry.official || !registry.url
+                  ? registry.name
+                  : `${registry.name} · ${registry.url}`;
+              return (
+                <View key={registry.id}>
+                  <SettingsSwitchRow
+                    label={registry.name}
+                    subtitle={
+                      registry.enabled && registry.problem
+                        ? registry.problem
+                        : registry.url || gt`Set outside T3 Code`
+                    }
+                    value={registry.enabled}
+                    disabled={!plugins.canChange || !changes.toggle || pending !== null}
+                    onValueChange={(enabled) => void plugins.setSourceEnabled(registry, enabled)}
                   />
-                ) : null}
-              </View>
-            );
-          })}
-          {plugins.canChange ? (
-            <ListActionRow
-              icon="plus"
-              label={gt`Add source`}
-              loading={
-                pending === "previewRegistry" || pending === "addRegistry" || pending === "addUrl"
-              }
-              disabled={pending !== null}
-              onPress={() => void plugins.addSource(catalog)}
-            />
-          ) : null}
-        </SettingsSection>
+                  {plugins.canChange && changes.remove ? (
+                    <ListActionRow
+                      icon="trash"
+                      tone="danger"
+                      label={gt`Remove ${{ name: source }}`}
+                      loading={pending === `source:${registry.id}`}
+                      disabled={pending !== null}
+                      onPress={() => void plugins.removeSource(catalog, registry)}
+                    />
+                  ) : null}
+                </View>
+              );
+            })}
+            {plugins.canChange ? (
+              <ListActionRow
+                icon="plus"
+                label={gt`Add source`}
+                loading={
+                  pending === "previewRegistry" || pending === "addRegistry" || pending === "addUrl"
+                }
+                disabled={pending !== null}
+                onPress={() => void plugins.addSource(catalog)}
+              />
+            ) : null}
+          </SettingsSection>
+        </SettingsSectionViews>
       )}
     </>
   );
