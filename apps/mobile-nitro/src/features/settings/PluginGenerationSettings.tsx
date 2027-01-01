@@ -28,6 +28,7 @@ import { SETTINGS_SECTION_GAP, TextBlock } from "./controls.tsx";
 import { useSettingsEnvironments } from "./providers.ts";
 import { ScopedSettingChoice } from "./ScopedSettingChoice.tsx";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 const update = ({ environmentId, config }: ProvidersEnvironment, patch: ServerSettingsPatch) =>
   runAtomCommand(
@@ -108,36 +109,45 @@ function PluginSection(props: {
     m,
   );
   return (
-    <GroupedSection separated title={props.detail ? m(msg("Model use")) : pluginId}>
-      <ScopedSettingSwitch
-        title={m(msg("Call a model in the background"))}
-        targets={enabled}
-        write={(environment, on) =>
-          update(environment, { pluginGeneration: { [pluginId]: { enabled: on } } })
-        }
-      />
-      <ScopedSettingChoice
-        label={m(msg("Daily call limit"))}
-        targets={dailyCallLimit}
-        options={pluginDailyLimitOptions(dailyCallLimit.map(({ value }) => value))}
-        text={String}
-        write={(environment, limit) =>
-          update(environment, { pluginGeneration: { [pluginId]: { dailyCallLimit: limit } } })
-        }
-      />
-      {paused === null ? null : (
-        <TextBlock lines={[props.detail ? m(msg("Paused for all plugins.")) : paused]} />
-      )}
-      {dailyCallLimit.map(({ environment, value }) => (
-        <PluginUsage
-          key={environment.environmentId}
-          pluginId={pluginId}
-          environment={environment}
-          limit={value}
-          showLabel={dailyCallLimit.length > 1}
+    <SettingsSectionViews
+      sectionId="plugin-models"
+      environmentId={
+        props.detail && props.environments.length === 1
+          ? props.environments[0]!.environmentId
+          : null
+      }
+    >
+      <GroupedSection separated title={props.detail ? m(msg("Model use")) : pluginId}>
+        <ScopedSettingSwitch
+          title={m(msg("Call a model in the background"))}
+          targets={enabled}
+          write={(environment, on) =>
+            update(environment, { pluginGeneration: { [pluginId]: { enabled: on } } })
+          }
         />
-      ))}
-    </GroupedSection>
+        <ScopedSettingChoice
+          label={m(msg("Daily call limit"))}
+          targets={dailyCallLimit}
+          options={pluginDailyLimitOptions(dailyCallLimit.map(({ value }) => value))}
+          text={String}
+          write={(environment, limit) =>
+            update(environment, { pluginGeneration: { [pluginId]: { dailyCallLimit: limit } } })
+          }
+        />
+        {paused === null ? null : (
+          <TextBlock lines={[props.detail ? m(msg("Paused for all plugins.")) : paused]} />
+        )}
+        {dailyCallLimit.map(({ environment, value }) => (
+          <PluginUsage
+            key={environment.environmentId}
+            pluginId={pluginId}
+            environment={environment}
+            limit={value}
+            showLabel={dailyCallLimit.length > 1}
+          />
+        ))}
+      </GroupedSection>
+    </SettingsSectionViews>
   );
 }
 

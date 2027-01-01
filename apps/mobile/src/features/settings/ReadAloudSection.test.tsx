@@ -20,6 +20,10 @@ const mocks = rs.hoisted(() => ({
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
 }));
+// Plugin views around a section run in a web view; these cases cover the section itself.
+rs.mock("./components/SettingsSectionViews", () => ({
+  SettingsSectionViews: (props: { readonly children?: unknown }) => props.children,
+}));
 rs.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
 }));

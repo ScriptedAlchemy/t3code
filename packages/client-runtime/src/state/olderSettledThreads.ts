@@ -187,13 +187,23 @@ export function unloadedOlderSettledCount(input: {
   }>;
 }): number {
   let unloaded = 0;
+  for (const count of unloadedOlderSettledCounts(input).values()) unloaded += count;
+  return unloaded;
+}
+
+/** `unloadedOlderSettledCount` for each environment in scope that has unloaded settled threads. */
+export function unloadedOlderSettledCounts(
+  input: Parameters<typeof unloadedOlderSettledCount>[0],
+): ReadonlyMap<EnvironmentId, number> {
+  const unloaded = new Map<EnvironmentId, number>();
   for (const scope of input.scopes) {
     const older = input.olderSettled(scope.environmentId);
     if (older === null) continue;
+    let count = unloaded.get(scope.environmentId) ?? 0;
     if (scope.projectIds === null) {
-      for (const count of older.counts.values()) unloaded += count;
+      for (const projectCount of older.counts.values()) count += projectCount;
     } else {
-      for (const projectId of scope.projectIds) unloaded += older.counts.get(projectId) ?? 0;
+      for (const projectId of scope.projectIds) count += older.counts.get(projectId) ?? 0;
     }
     for (const thread of input.threads) {
       if (
@@ -201,11 +211,16 @@ export function unloadedOlderSettledCount(input: {
         (scope.projectIds === null || scope.projectIds.includes(thread.source.projectId)) &&
         isOlderSettledThreadShell(thread.source, older.beforeMs)
       ) {
-        unloaded -= 1;
+        count -= 1;
       }
     }
+    unloaded.set(scope.environmentId, count);
   }
-  return Math.max(0, unloaded);
+  // One environment's extra local rows never stand in for another's unloaded ones.
+  for (const [environmentId, count] of unloaded)
+    if (count > 0) unloaded.set(environmentId, count);
+    else unloaded.delete(environmentId);
+  return unloaded;
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { PluginShortcutCommand } from "@t3tools/client-runtime/pluginRuntime/shortcuts";
 import { createThreadJumpHints } from "@t3tools/client-runtime/thread-jump-hints";
 import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
@@ -24,7 +25,9 @@ export type HardwareKeyboardCommand =
   | "cycleHost"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
-  | "threadJumpRelease";
+  | "threadJumpRelease"
+  // A plugin command's declared shortcut, bound while that command is offered.
+  | PluginShortcutCommand;
 
 export const threadJumpHints = createThreadJumpHints();
 

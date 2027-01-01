@@ -38,6 +38,8 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   LinkedThread: sheet(0.9),
   GitOverview: sheet(0.55),
   ThreadPullRequests: sheet(0.55),
+  ThreadDetails: sheet(0.55),
+  DraftThreadDetails: sheet(0.55),
   GitCommit: sheet(0.8),
   GitBranches: sheet(0.55),
   // apps/mobile caps this sheet at 0.7 instead of full height.

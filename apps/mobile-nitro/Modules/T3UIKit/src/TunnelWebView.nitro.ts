@@ -27,6 +27,15 @@ export interface TunnelLoadError {
 }
 
 /**
+ * The environment's browser deny rules: canonical http(s) origins no frame may navigate to.
+ * `blocksAll` is the policy for rules the client could not read, refusing all but `about:` pages.
+ */
+export interface TunnelNavigationPolicy {
+  deniedOrigins: string[];
+  blocksAll: boolean;
+}
+
+/**
  * apps/mobile's T3PreviewTunnel view: `localhost` is the environment's loopback, via its tunnel.
  * Each connection asks JS for a ticketed tunnel URL through `onAccessRequest`; answer with
  * `resolveAccess`. `environmentId` is read once: remount for another environment.
@@ -40,6 +49,8 @@ export declare class TunnelWebView extends View {
   url: string;
   /** Room at the top the page scrolls under, for a bar laid over it. */
   topInset: number;
+  /** Until set, the view refuses every navigation, holding the first load until it is. */
+  navigationPolicy: TunnelNavigationPolicy;
   /** Opens `url`, even when it is the address already showing. */
   loadUrl(url: string): void;
   goBack(): void;
@@ -53,4 +64,6 @@ export declare class TunnelWebView extends View {
   setOnLoadError(listener: ((error: TunnelLoadError) => void) | undefined): void;
   /** How far the user has scrolled down since the top, every few dozen points. */
   setOnPageScroll(listener: ((y: number) => void) | undefined): void;
+  /** A load, link, redirect or frame the deny rules refused, with its address. */
+  setOnNavigationBlocked(listener: ((url: string) => void) | undefined): void;
 }

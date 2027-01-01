@@ -73,6 +73,7 @@ import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { PluginScreen } from "./PluginScreen.tsx";
+import { SkillsLibraryIssuesScreen } from "./SkillsLibrarySection.tsx";
 import { PLUGINS_TITLE, PluginsScreen } from "./PluginsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
@@ -406,6 +407,11 @@ export function SettingsTab() {
         name="Plugin"
         component={PluginScreen}
         options={{ title: m(msg("Plugin")) }}
+      />
+      <SettingsStack.Screen
+        name="SkillsLibraryIssues"
+        component={SkillsLibraryIssuesScreen}
+        options={{ title: m(msg("Skill issues")) }}
       />
       <SettingsStack.Screen
         name="Tools"

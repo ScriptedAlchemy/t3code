@@ -1,3 +1,4 @@
+import { sheetMayOpen } from "@t3tools/client-runtime/pluginRuntime/commandRules";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   withRememberedModelOptions,
@@ -1185,8 +1186,13 @@ function ModelPickerContent() {
 let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
+// Set from presenting until UIKit reports the sheet gone, on every way it closes.
+let sheetShowing = false;
 
-function presentModelSheet(target: PickerTarget): void {
+/** Presents the model sheet; false while it is already showing, so it never stacks on itself. */
+function presentModelSheet(target: PickerTarget): boolean {
+  if (!sheetMayOpen(sheetShowing)) return false;
+  sheetShowing = true;
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
@@ -1205,16 +1211,23 @@ function presentModelSheet(target: PickerTarget): void {
     "",
     mNow(msg("Find a model")),
     (text) => appAtomRegistry.set(queryAtom, text),
-    () => appAtomRegistry.set(queryAtom, ""),
+    () => {
+      sheetShowing = false;
+      appAtomRegistry.set(queryAtom, "");
+    },
   );
+  return true;
 }
 
-/** Opens the native model sheet for `ref`. Its React root is created once and reused. */
-export function openModelPicker(ref: ThreadRef): void {
-  presentModelSheet(ref);
+/**
+ * Opens the native model sheet for `ref`; false while it already shows. Its React root is
+ * created once and reused.
+ */
+export function openModelPicker(ref: ThreadRef): boolean {
+  return presentModelSheet(ref);
 }
 
 /** Opens the native model sheet for an external draft (e.g. a scheduled task). */
-export function openModelPickerForDraft(target: Omit<DraftModelPickerTarget, "kind">): void {
-  presentModelSheet({ ...target, kind: "draft" });
+export function openModelPickerForDraft(target: Omit<DraftModelPickerTarget, "kind">): boolean {
+  return presentModelSheet({ ...target, kind: "draft" });
 }

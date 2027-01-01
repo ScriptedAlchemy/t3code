@@ -32,6 +32,9 @@ import {
   parseStartupCrashRecords,
   type StartupCrashRecord,
 } from "./crash-log-model";
+import { useSettingsSectionEnvironment } from "../settings/components/SettingsSectionViews";
+import { TelemetryExport } from "../settings/TelemetryExport";
+import { useEnvironments } from "../../state/environments";
 
 // expo-updates retains only seven days of logs.
 const LOG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -86,6 +89,12 @@ function appIdentity() {
 }
 
 export function SettingsDiagnosticsRouteScreen() {
+  const candidates = useEnvironments().environments.map(({ environmentId, label }) => ({
+    environmentId,
+    label,
+  }));
+  // Telemetry export is drawn natively, so every environment is one to choose.
+  const sectionChoice = useSettingsSectionEnvironment(candidates, { drawsNatively: true });
   const insets = useSafeAreaInsets();
   const state = useCrashLogState();
   const gt = useGT();
@@ -155,6 +164,14 @@ export function SettingsDiagnosticsRouteScreen() {
             </T>
           </Text>
         </View>
+        {sectionChoice.chooser}
+        <TelemetryExport
+          environmentId={sectionChoice.environmentId}
+          label={
+            candidates.find(({ environmentId }) => environmentId === sectionChoice.environmentId)
+              ?.label ?? ""
+          }
+        />
       </ScrollView>
     </SettingsScreen>
   );

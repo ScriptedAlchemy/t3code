@@ -41,7 +41,14 @@ import type { BrowserSurfaceProps } from "./browser.ts";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { ExtensionSettingValue } from "@t3tools/contracts/settings";
 import type { ComposerDraftHistory } from "./uiDrafts.ts";
-export type { ComposerDraftHistory, DraftStep, DraftVersion, ShownDraft } from "./uiDrafts.ts";
+export type {
+  ComposerDraftHistory,
+  DraftStep,
+  DraftVersion,
+  RewindCopyKey,
+  RewindCopyStore,
+  ShownDraft,
+} from "./uiDrafts.ts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import {
   EMPTY_COMPOSER_THREAD,
@@ -108,9 +115,12 @@ export {
   type ComposerContextValue,
 } from "./uiComposerContext.ts";
 export {
+  UiViewPreferencesProvider,
   UiViewSurface,
   useUiViewArrangement,
   type UiViewArrangement,
+  type UiViewPreferences,
+  type UiViewPreferencesSource,
   type UiViewCompositionProps,
   type UiViewContribution,
   type UiViewData,

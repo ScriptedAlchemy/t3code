@@ -52,4 +52,5 @@ export const blockedNavigationMessage = (policy: BrowserOriginPolicy) =>
     ? "Previews are blocked: this host's feature selection could not be read, so its browser origin rules cannot be enforced. Run t3 plugins feature status."
     : "A browser extension blocked this address.";
 
+export { compileBrowserOriginPolicy } from "./uiMetadata.ts";
 export type { BrowserOriginPolicy } from "./uiMetadata.ts";

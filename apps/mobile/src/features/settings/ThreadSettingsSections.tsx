@@ -30,8 +30,15 @@ import {
   resolveMobileSettingsTargets,
   uniformMobileSetting,
 } from "./settings-scoped-server";
+import {
+  SettingsSectionViews,
+  useSettingsSectionEnvironment,
+} from "./components/SettingsSectionViews";
 
 export function SettingsLabsRouteScreen() {
+  const sectionChoice = useSettingsSectionEnvironment(
+    useEnvironments().environments.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
   const m = useMessages();
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -128,6 +135,25 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
+        {sectionChoice.chooser}
+        <SettingsSectionViews
+          sectionId="legacy-features"
+          environmentId={sectionChoice.environmentId}
+        >
+          <View className="gap-3">
+            <SettingsSection title={gt`Legacy`}>
+              <SettingsSwitchRow
+                icon="list.bullet.indent"
+                label={gt`Plan mode (legacy)`}
+                value={preferences.value.planModeEnabled === true}
+                onValueChange={(value) => void savePreferences({ planModeEnabled: value })}
+              />
+            </SettingsSection>
+            <Text className="px-2 text-sm text-foreground-muted">
+              {gt`Restore Build/Plan, /plan and /default where the model can plan. Off uses build mode.`}
+            </Text>
+          </View>
+        </SettingsSectionViews>
       </ScrollView>
     </SettingsScreen>
   );

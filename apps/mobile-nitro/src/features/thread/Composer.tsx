@@ -52,6 +52,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   hasUnavailablePluginContext,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
@@ -126,6 +127,7 @@ import {
   freshSessionAtom,
   keepUnsentMessage,
   queuedEditDraftKey,
+  addComposerDraftRecord,
   readComposerDraft,
   restoreComposerDraft,
   sentOverSuggestionAtom,
@@ -138,7 +140,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -159,7 +161,23 @@ import {
   pendingReviewCommentsAtom,
   takeReviewCommentsForSend,
 } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  selectThreadModel,
+  sendMessage,
+} from "../../state/threads.ts";
+import { sendThreadMessage } from "../../state/threadSends.ts";
+import {
+  planModeOffered,
+  providerOffersCompaction,
+} from "@t3tools/client-runtime/pluginRuntime/commandRules";
+import { gatedSendStillCurrent } from "@t3tools/client-runtime/pluginRuntime/intentRules";
+import { draftPluginRecords } from "@t3tools/client-runtime/pluginRuntime/composerContext";
+import {
+  hostContextActions,
+  receiptsStillCurrent,
+} from "@t3tools/client-runtime/pluginRuntime/contextRules";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -215,6 +233,18 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
+import { usePluginCommands } from "../plugins/usePluginCommands.tsx";
+import { DraftVersionNotice } from "./DraftVersionNotice.tsx";
+import { RewindCopyCards } from "./RewindCopyCards.tsx";
+import { usePluginContextCodecs } from "../plugins/usePluginContextCodecs.tsx";
+import { useDraftThumbnails } from "../plugins/useDraftThumbnails.ts";
+import { hostDraftAttachments } from "@t3tools/client-runtime/pluginRuntime/hostThumbnails";
+import {
+  readCommandPlan,
+  readThreadShell,
+  setCommandInteractionMode,
+  startCommandTurn,
+} from "../plugins/pluginCommandTurns.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
@@ -764,14 +794,21 @@ export const Composer = memo(function Composer(props: {
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
   const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
   // What the draft's `$skill` and `model:` mentions chip as.
+  const invocableSkills = useMemo(
+    () =>
+      resolveProviderSkillsForCwd(local.provider, cwd, picks.config?.pluginSkills).filter(
+        isProviderSkillUserInvocable,
+      ),
+    [local.provider, cwd, picks.config?.pluginSkills],
+  );
   const skillLabels = useMemo(
     () =>
       new Map(
-        resolveProviderSkillsForCwd(local.provider, cwd, picks.config?.pluginSkills)
-          .filter(isProviderSkillUserInvocable)
-          .map((skill) => [skill.name, skill.displayName?.trim() || skill.name] as const),
+        invocableSkills.map(
+          (skill) => [skill.name, skill.displayName?.trim() || skill.name] as const,
+        ),
       ),
-    [local.provider, cwd, picks.config?.pluginSkills],
+    [invocableSkills],
   );
   const modelLabels = useMemo(
     () =>
@@ -1278,8 +1315,18 @@ export const Composer = memo(function Composer(props: {
     text: string,
     records: ReturnType<typeof composerDraftContext>,
     sendingReviewCommentIds: Parameters<typeof takeReviewCommentsForSend>[4],
+    /** Receipts read for this send, sent in place of the draft's plugin records they name. */
+    receipts?: ReadonlyArray<ComposerContextRecord>,
   ) => {
     setError(null);
+    // The draft keeps its own records for a restore; only what leaves carries the receipts.
+    const outgoing = (draft: ReadonlyArray<ComposerContextRecord>) =>
+      receipts === undefined
+        ? draft
+        : draft.map(
+            (record) =>
+              receipts.find((receipt) => receipt.contextId === record.contextId) ?? record,
+          );
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
@@ -1419,7 +1466,7 @@ export const Composer = memo(function Composer(props: {
       restoreDraft(text, records, sending, restoreReviewComments);
     };
     const context: OrchestrationMessageContext | undefined =
-      records.length > 0 ? { version: 1, records } : undefined;
+      records.length > 0 ? { version: 1, records: outgoing(records) } : undefined;
     if (props.onSend) {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
@@ -1454,7 +1501,7 @@ export const Composer = memo(function Composer(props: {
         draftAttachments: sending,
         context:
           reviewComments.records.length > 0
-            ? { version: 1, records: reviewComments.records }
+            ? { version: 1, records: outgoing(reviewComments.records) }
             : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
@@ -1501,12 +1548,13 @@ export const Composer = memo(function Composer(props: {
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
-    const result = await sendMessage({
+    // Kept on disk until the server has it, so a lost socket or a kill resends it with its ids.
+    const result = await sendThreadMessage({
       ...props.threadRef,
       text: reviewComments.text,
       attachments: references,
       ...(reviewComments.records.length > 0
-        ? { context: { version: 1, records: reviewComments.records } }
+        ? { context: { version: 1, records: outgoing(reviewComments.records) } }
         : {}),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
@@ -1547,7 +1595,18 @@ export const Composer = memo(function Composer(props: {
     const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     // Saving an edit keeps the queued message's own records, which this draft does not hold.
-    const carried = [...(queuedEdit?.context?.records ?? []), ...records];
+    const carried = [
+      ...(queuedEdit?.context?.records ?? []),
+      // A plugin record of this draft is read again through its codec below, after the hooks;
+      // a queued edit's records are not, as web saves an edit without preparing it again.
+      ...(queuedEdit === null
+        ? records.map((record) =>
+            draftPluginRecords({ records: [record] }).length > 0
+              ? { ...record, required: false }
+              : record,
+          )
+        : records),
+    ];
     if (
       hasUnavailablePluginContext(text, carried, {
         environmentId,
@@ -1575,9 +1634,60 @@ export const Composer = memo(function Composer(props: {
     setSendInFlight(true);
     let handOffSucceeded = false;
     try {
+      // Web's composer runs plugins' intent hooks before a provider turn; a rejection keeps the draft.
+      const gate = await pluginCommands.gateSend({
+        text,
+        dispatchMode: followUp,
+        queuedEdit: queuedEdit !== null,
+      });
+      if (
+        !gatedSendStillCurrent({
+          draftKeyAtSend: draftKey,
+          draftKeyNow: latestDraftKey.current,
+          textAtSend: typed,
+          textNow: draftRef.current,
+        })
+      )
+        return;
+      if (gate.decision === "reject") {
+        setError(gate.message ?? m(msg("A plugin could not check this message.")));
+        return;
+      }
+      const gatedFollowUp = gate.dispatchMode === "auto" ? undefined : gate.dispatchMode;
+      const gatedRecords = gate.text === text ? records : composerDraftContext(draftKey, gate.text);
+      // Web reads each plugin record again through its live codec for this send.
+      const prepared =
+        queuedEdit === null
+          ? await pluginContext.prepareSend(gate.text, { version: 1, records: gatedRecords })
+          : null;
+      if (prepared === "refused") {
+        setError(m(msg("Some context is unavailable. Remove it from the draft and try again.")));
+        return;
+      }
+      if (
+        prepared !== null &&
+        (!gatedSendStillCurrent({
+          draftKeyAtSend: draftKey,
+          draftKeyNow: latestDraftKey.current,
+          textAtSend: typed,
+          textNow: draftRef.current,
+        }) ||
+          !receiptsStillCurrent(
+            JSON.stringify(gatedRecords),
+            JSON.stringify(composerDraftContext(draftKey, gate.text)),
+          ))
+      )
+        return;
       handOffSucceeded =
-        (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
-        true;
+        (await performSend(
+          gatedFollowUp,
+          sending,
+          typed,
+          gate.text,
+          gatedRecords,
+          sendingReviewCommentIds,
+          prepared?.context?.records,
+        )) === true;
     } finally {
       if (!handOffSucceeded) {
         sendInFlightRef.current = false;
@@ -1585,6 +1695,237 @@ export const Composer = memo(function Composer(props: {
       }
     }
   };
+  // Web's plugin commands, run in the plugin runtime against this draft.
+  const hasThread = props.run !== undefined && props.onSend === undefined;
+  const threadInteractionMode = () =>
+    appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))
+      ?.interactionMode ?? "default";
+  const pluginContext = usePluginContextCodecs({
+    environmentId,
+    scope:
+      props.onSend === undefined && picks.projectId != null
+        ? { environmentId, projectId: picks.projectId, threadId: props.threadRef.threadId }
+        : null,
+    // Web prepares plugin context only for a live thread that waits on nothing from the user.
+    threadCurrent: () => {
+      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
+      return (
+        shell != null &&
+        shell.archivedAt === null &&
+        !shell.hasPendingApprovals &&
+        !shell.hasPendingUserInput
+      );
+    },
+    canEdit: editable,
+    // A picked record joins the draft with its chip after the text, as a mention does.
+    insert: (record) => {
+      if (!addComposerDraftRecord(draftKey, record)) return false;
+      const text = readComposerDraft(draftKey).text;
+      replaceDraft(
+        `${text}${text === "" || /\s$/.test(text) ? "" : " "}${formatComposerContextReference(record)} `,
+      );
+      return true;
+    },
+    draftKey: () => latestDraftKey.current,
+  });
+  const pluginCommands = usePluginCommands({
+    environmentId,
+    scope: {
+      environmentId,
+      projectId: picks.projectId ?? null,
+      threadId: props.onSend === undefined ? props.threadRef.threadId : null,
+    },
+    canEdit: editable,
+    composer: {
+      draftKey,
+      read: () => {
+        const running = props.run?.controls.stopTarget != null;
+        // Web's `threadIdle` and `canOperateThread`: nothing runs or waits on the user.
+        const idle =
+          hasThread &&
+          !running &&
+          !operateDenied &&
+          !workspaceBlocked &&
+          !sendInFlightRef.current &&
+          (props.run?.approvals.length ?? 0) === 0 &&
+          props.run?.userInput == null;
+        const mode = threadInteractionMode();
+        return {
+          text: draftRef.current,
+          attachmentCount: attachments.length,
+          canEdit: editable,
+          canSubmit: canSend,
+          disabledReason: null,
+          isRunning: running,
+          // Messages here take the thread's own mode, which a command sets on the server.
+          interactionMode: mode,
+          // A new chat here starts in the default mode and holds no other until it has a thread,
+          // so only a thread offers plan mode, by the legacy preference.
+          planModeAvailable:
+            hasThread &&
+            planModeOffered({
+              preference: readPreferences().planModeEnabled,
+              providerCanPlan: local.provider?.showInteractionModeToggle !== false,
+              interactionMode: mode,
+            }),
+          modelSelection: picks.selection && {
+            instanceId: picks.selection.instanceId,
+            model: picks.selection.model,
+          },
+          // Web's `acceptsComposerExtensionChoice`: a new thread's draft chooses too.
+          availableModels: picks.options.map(({ selection, label }) => ({
+            instanceId: selection.instanceId,
+            model: selection.model,
+            label,
+          })),
+          canChoose: !operateDenied && !sendInFlightRef.current,
+          hasThread,
+          compaction: providerOffersCompaction(local.provider)
+            ? {
+                disabledReason:
+                  idle && local.hasCompactableConversation
+                    ? null
+                    : operateDenied
+                      ? m(msg("This connection cannot change threads."))
+                      : m(msg("Compacting is unavailable right now")),
+              }
+            : null,
+          canStartTurn: idle && !modelUnavailable,
+          // A new thread starts in this thread's project and checkout, with the composer's model.
+          canStartNewThread:
+            idle && !modelUnavailable && picks.selection !== null && picks.projectId != null,
+          proposedPlan: hasThread ? readCommandPlan(props.threadRef, idle) : null,
+        };
+      },
+      // The page's editor draws this draft with the native caret, chip records and skills.
+      editor: () => ({
+        selection: selection.current ?? {
+          start: draftRef.current.length,
+          end: draftRef.current.length,
+        },
+        records: readComposerDraft(draftKey).records,
+        skills: invocableSkills,
+        // Images carry the picker's own small thumbnail, read on the device, never its path.
+        attachments: hostDraftAttachments(
+          attachments.flatMap((attachment) =>
+            attachment.kind === "video"
+              ? []
+              : [
+                  {
+                    type: attachment.kind === "image" ? ("image" as const) : ("file" as const),
+                    id: attachment.id,
+                    name: attachment.name,
+                    mimeType: attachment.mimeType,
+                    sizeBytes: attachment.sizeBytes,
+                    thumbnail:
+                      attachment.kind === "image"
+                        ? (draftThumbnails.get(attachment.id) ?? null)
+                        : null,
+                  },
+                ],
+          ),
+        ),
+        canInterrupt: props.run?.controls.stopTarget != null,
+        contextActions: hostContextActions(pluginContext.actions),
+      }),
+      actions: {
+        write: (text) => replaceDraft(text),
+        removeAttachment: (id) => {
+          if (!readDraftAttachments(draftKey).some((attachment) => attachment.id === id)) {
+            return false;
+          }
+          removeDraftAttachment(draftKey, environmentId, id);
+          return true;
+        },
+        interrupt: () => {
+          if (props.run?.controls.stopTarget == null) return false;
+          props.run.onStop();
+          return true;
+        },
+        // The native model sheet, as the composer's own model control opens.
+        // False while the model sheet already shows, so a page cannot stack a second one.
+        openModelPicker: () => openModelPicker(props.threadRef),
+        // The codec's own native pick, as its item in the composer menu runs it.
+        runContextAction: (codecId) => pluginContext.runAction(codecId),
+        // The page's caret drives the native `/` and `@` menus and dictation, as typing here does.
+        select: (range) => {
+          track(draftRef.current, range);
+          return true;
+        },
+        submit: () => {
+          if (!canSend) return false;
+          void send();
+          return true;
+        },
+        // Changes the thread's mode on the server, so only between runs, never under one.
+        chooseMode: (mode) => {
+          if (props.run?.controls.stopTarget != null) return false;
+          // A new thread starts in the default mode, which its draft keeps; plan needs a thread.
+          if (!hasThread) return mode === "default";
+          if (mode !== threadInteractionMode()) setCommandInteractionMode(props.threadRef, mode);
+          return true;
+        },
+        chooseModel: (choice) => {
+          const option = picks.options.find(
+            ({ selection }) =>
+              selection.instanceId === choice.instanceId && selection.model === choice.model,
+          );
+          if (option === undefined) return false;
+          selectThreadModel(props.threadRef, option.selection);
+          return true;
+        },
+        // Web's `onCompactContext`: `/compact` on its own, as the provider's command.
+        compact: () => {
+          void sendMessage({
+            ...props.threadRef,
+            text: "/compact",
+            modelSelection: picks.selection,
+          });
+          return true;
+        },
+        startTurn: async (turn) => {
+          const mode = threadInteractionMode();
+          // A plain turn sends as this composer's messages do; a plan, a new thread or another
+          // mode starts through the server commands web uses for them.
+          if (
+            turn.implementsPlanId === null &&
+            turn.newThreadTitle === null &&
+            (turn.interactionMode === null || turn.interactionMode === mode)
+          ) {
+            const result = await sendMessage({
+              ...props.threadRef,
+              text: turn.text,
+              modelSelection: picks.selection,
+            });
+            return result?._tag === "Success";
+          }
+          if (picks.selection === null) return false;
+          const threadId = await startCommandTurn({
+            ref: props.threadRef,
+            turn,
+            modelSelection: picks.selection,
+            runtimeMode: picks.runtimeMode,
+          });
+          if (threadId === null) return false;
+          if (turn.newThreadTitle !== null) {
+            navigation.push("Thread", {
+              environmentId,
+              threadId,
+              title: readThreadShell({ environmentId, threadId })?.title ?? turn.newThreadTitle,
+              subtitle: "",
+            });
+          }
+          return true;
+        },
+      },
+    },
+  });
+  // Read by the page editor above; only while a plugin page draws this draft.
+  const draftThumbnails = useDraftThumbnails(
+    draftKey,
+    attachments.filter((attachment) => attachment.kind === "image"),
+    pluginCommands.wantsThumbnails,
+  );
 
   const queuedFollowUp = useRef<{
     readonly draftKey: string;
@@ -1834,7 +2175,7 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
-      pluginActions={pluginActions}
+      pluginActions={[...pluginActions, ...pluginCommands.items, ...pluginContext.items]}
       {...(canAddSecret ? { onAddSecret: addSecret } : {})}
       onPick={(source) =>
         void pickDraftAttachments({
@@ -1965,6 +2306,8 @@ export const Composer = memo(function Composer(props: {
       }}
       layout={outerLayout}
     >
+      {pluginCommands.runner}
+      {pluginContext.runner}
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={draftKey}
@@ -2061,6 +2404,8 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
+      <RewindCopyCards threadRef={props.threadRef} />
+      <DraftVersionNotice draftKey={draftKey} />
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}
@@ -2115,143 +2460,148 @@ export const Composer = memo(function Composer(props: {
             />
           </View>
         ) : null}
-        <View ref={pillRow} layout={pillContainerLayout}>
-          <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-            {expanded ? null : attachButton}
-            <View layout={textLayout}>
-              <ComposerEditor
-                placeholder={offeredPromptSuggestion ?? placeholder}
-                placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
-                textColor={theme.foreground}
-                placeholderColor={theme.secondary}
-                fontSize={FONT_SIZE}
-                font={uiFonts.regular}
-                lineHeight={LINE_HEIGHT}
-                contentInsetVertical={TEXT_INSET}
-                editable={editable}
-                scrollEnabled={editorScrolls}
-                enterBehavior={composerEnterBehavior}
-                submitTitle={presentation.label}
-                alternateSubmitTitle={
-                  presentation.alternate === null
-                    ? presentation.label
-                    : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
-                }
-                textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
-                maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                {...(props.onFocusChange === undefined
-                  ? {}
-                  : { onFocusChange: props.onFocusChange })}
-                onAttach={(handle) => {
-                  editor.current = handle;
-                  const text = draftRef.current;
-                  handle.setDocument(
-                    {
-                      text,
-                      selectionStart: selection.current?.start ?? text.length,
-                      selectionEnd: selection.current?.end ?? text.length,
-                    },
-                    chipsFor(text),
-                  );
-                  return () => {
-                    if (editor.current === handle) editor.current = null;
-                    props.onFocusChange?.(false);
-                  };
-                }}
-                onChange={(state) => {
-                  // Mobile has no Tab key; a leading space has no other use in an empty draft.
-                  if (
-                    offeredPromptSuggestion !== null &&
-                    (state.text === " " || state.text === "\u3000")
-                  ) {
-                    const end = offeredPromptSuggestion.length;
-                    replaceDraft(offeredPromptSuggestion);
-                    // UIKit places its caret after the typed space once this edit returns.
-                    requestAnimationFrame(() => editor.current?.setSelection(end, end));
-                    return;
-                  }
-                  const previous = draftRef.current;
-                  draftRef.current = state.text;
-                  setDraft(state.text);
-                  setComposerDraftText(draftKey, state.text);
-                  props.onEdit?.();
-                  track(state.text, { start: state.selectionStart, end: state.selectionEnd });
-                  editor.current?.setChips(state.text, chipsFor(state.text));
-                  offerToSecurePastedKeys(previous, state.text);
-                }}
-                onSelectionChange={(state) =>
-                  track(state.text, { start: state.selectionStart, end: state.selectionEnd })
-                }
-                onSubmit={(alternate) =>
-                  void (dictating ? sendDictation : send)(
-                    alternate && presentation.alternate !== null
-                      ? presentation.alternate
-                      : undefined,
-                  )
-                }
-                onPasteImages={(fileURLs, loading, providerFailed) => {
-                  if (
-                    (editable || dictation.sendQueued) &&
-                    (fileURLs.length > 0 || providerFailed)
-                  ) {
-                    void addPastedImages({
-                      key: draftKey,
-                      environmentId,
-                      existingCount: keptAttachments.length,
-                      fileURLs,
-                      providerFailed,
-                      onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
-                    });
-                  }
-                  loadingPasteRef.current = loading;
-                  setLoadingPaste(loading);
-                }}
-                onPasteText={(text, state) => void pasteText(text, state)}
-                onChipPress={openChip}
-                onContentSizeChange={(width, height, viewWidth) => {
-                  setTextSize((size) =>
-                    nextComposerTextSize(
-                      size,
-                      { width, height, viewWidth },
-                      draftRef.current || (offeredPromptSuggestion ?? ""),
-                      {
-                        lineHeight: LINE_HEIGHT,
-                        minMeasurableWidth: MIN_MEASURABLE_WIDTH,
-                      },
-                    ),
-                  );
-                }}
-                layout={EDITOR_FILL_LAYOUT}
-              />
-            </View>
-            {expanded ? null : (
-              <>
-                {attachments.length > 0 && !showAttachmentStrip ? (
-                  <CompactAttachments
-                    attachments={attachments}
-                    environmentId={environmentId}
-                    limit={splitExpanded ? 3 : 1}
-                    {...(editable
-                      ? {
-                          onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
-                        }
-                      : {})}
-                    onPreview={(id) => {
-                      if (editable) void previewDraftAttachments(attachments, id);
+        {pluginCommands.toolbar}
+        {pluginCommands.composer ?? (
+          <View ref={pillRow} layout={pillContainerLayout}>
+            <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
+              {expanded ? null : attachButton}
+              <View layout={textLayout}>
+                {pluginCommands.editor ?? (
+                  <ComposerEditor
+                    placeholder={offeredPromptSuggestion ?? placeholder}
+                    placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
+                    textColor={theme.foreground}
+                    placeholderColor={theme.secondary}
+                    fontSize={FONT_SIZE}
+                    font={uiFonts.regular}
+                    lineHeight={LINE_HEIGHT}
+                    contentInsetVertical={TEXT_INSET}
+                    editable={editable}
+                    scrollEnabled={editorScrolls}
+                    enterBehavior={composerEnterBehavior}
+                    submitTitle={presentation.label}
+                    alternateSubmitTitle={
+                      presentation.alternate === null
+                        ? presentation.label
+                        : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
+                    }
+                    textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
+                    maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+                    {...(props.onFocusChange === undefined
+                      ? {}
+                      : { onFocusChange: props.onFocusChange })}
+                    onAttach={(handle) => {
+                      editor.current = handle;
+                      const text = draftRef.current;
+                      handle.setDocument(
+                        {
+                          text,
+                          selectionStart: selection.current?.start ?? text.length,
+                          selectionEnd: selection.current?.end ?? text.length,
+                        },
+                        chipsFor(text),
+                      );
+                      return () => {
+                        if (editor.current === handle) editor.current = null;
+                        props.onFocusChange?.(false);
+                      };
                     }}
+                    onChange={(state) => {
+                      // Mobile has no Tab key; a leading space has no other use in an empty draft.
+                      if (
+                        offeredPromptSuggestion !== null &&
+                        (state.text === " " || state.text === "\u3000")
+                      ) {
+                        const end = offeredPromptSuggestion.length;
+                        replaceDraft(offeredPromptSuggestion);
+                        // UIKit places its caret after the typed space once this edit returns.
+                        requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                        return;
+                      }
+                      const previous = draftRef.current;
+                      draftRef.current = state.text;
+                      setDraft(state.text);
+                      setComposerDraftText(draftKey, state.text);
+                      props.onEdit?.();
+                      track(state.text, { start: state.selectionStart, end: state.selectionEnd });
+                      editor.current?.setChips(state.text, chipsFor(state.text));
+                      offerToSecurePastedKeys(previous, state.text);
+                    }}
+                    onSelectionChange={(state) =>
+                      track(state.text, { start: state.selectionStart, end: state.selectionEnd })
+                    }
+                    onSubmit={(alternate) =>
+                      void (dictating ? sendDictation : send)(
+                        alternate && presentation.alternate !== null
+                          ? presentation.alternate
+                          : undefined,
+                      )
+                    }
+                    onPasteImages={(fileURLs, loading, providerFailed) => {
+                      if (
+                        (editable || dictation.sendQueued) &&
+                        (fileURLs.length > 0 || providerFailed)
+                      ) {
+                        void addPastedImages({
+                          key: draftKey,
+                          environmentId,
+                          existingCount: keptAttachments.length,
+                          fileURLs,
+                          providerFailed,
+                          onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+                        });
+                      }
+                      loadingPasteRef.current = loading;
+                      setLoadingPaste(loading);
+                    }}
+                    onPasteText={(text, state) => void pasteText(text, state)}
+                    onChipPress={openChip}
+                    onContentSizeChange={(width, height, viewWidth) => {
+                      setTextSize((size) =>
+                        nextComposerTextSize(
+                          size,
+                          { width, height, viewWidth },
+                          draftRef.current || (offeredPromptSuggestion ?? ""),
+                          {
+                            lineHeight: LINE_HEIGHT,
+                            minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                          },
+                        ),
+                      );
+                    }}
+                    layout={EDITOR_FILL_LAYOUT}
                   />
-                ) : null}
-                {trailingControls}
-              </>
-            )}
-          </View>
-          {expanded ? (
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              {attachButton}
-              {trailingControls}
+                )}
+              </View>
+              {expanded ? null : (
+                <>
+                  {attachments.length > 0 && !showAttachmentStrip ? (
+                    <CompactAttachments
+                      attachments={attachments}
+                      environmentId={environmentId}
+                      limit={splitExpanded ? 3 : 1}
+                      {...(editable
+                        ? {
+                            onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
+                          }
+                        : {})}
+                      onPreview={(id) => {
+                        if (editable) void previewDraftAttachments(attachments, id);
+                      }}
+                    />
+                  ) : null}
+                  {trailingControls}
+                </>
+              )}
             </View>
-          ) : null}
-        </View>
+            {expanded ? (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                {attachButton}
+                {trailingControls}
+              </View>
+            ) : null}
+          </View>
+        )}
       </ComposerSurface>
       {operateDenied ? (
         <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>

@@ -498,7 +498,7 @@ minimumReleaseAgeExclude:
   - nitro-ui-renderer@0.6.1
   - nitro-ui-runtime@0.6.1
   - knip@6.53.0
-  - agent-device@0.22.0
+  - agent-device@0.22.21
   - "@rstackjs/cli-darwin-arm64@0.10.3"
   - "@rstackjs/cli-darwin-x64@0.10.3"
   - "@rstackjs/cli-linux-arm64-gnu@0.10.3"

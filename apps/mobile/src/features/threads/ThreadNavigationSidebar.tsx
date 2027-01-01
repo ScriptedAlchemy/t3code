@@ -11,6 +11,8 @@ import {
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
+import { WorkspaceSidebarCollections } from "./WorkspaceSidebarCollections";
+import { PluginRowFrame, usePluginRows } from "../plugins/PluginRows";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -130,6 +132,7 @@ type SidebarListItem =
       readonly type: "list-show-more";
       readonly key: string;
       readonly hiddenCount: number;
+      readonly countKnown: boolean;
       readonly state?: "loading" | "failed";
     };
 
@@ -390,6 +393,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
+    collectionPages,
   } = useThreadList({
     threads: launchingThreads,
     pendingTasks,
@@ -443,6 +447,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             type: "list-show-more",
             key: "list-show-more",
             hiddenCount: threadListLayout.hiddenSettledCount,
+            countKnown: threadListLayout.settledCountKnown,
             ...(olderSettledShelf.loading
               ? { state: "loading" as const }
               : olderSettledFailed
@@ -519,9 +524,22 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const handleScrollBeginDrag = () => {
     openSwipeableRef.current?.close();
   };
+  const pluginRows = usePluginRows({
+    environmentIds: [
+      ...new Set(
+        threadListItems.flatMap((item) =>
+          item.type === "list-thread" ? [item.item.thread.environmentId] : [],
+        ),
+      ),
+    ].sort(),
+    views: ["sidebar.thread"],
+  });
   const onFabScroll = useFabScroll();
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
-    onScroll: onFabScroll,
+    onScroll: (event) => {
+      onFabScroll?.(event);
+      pluginRows.onScroll();
+    },
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   const jumpHintByKey = useThreadJumpShortcuts(
@@ -566,7 +584,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       return threadListRowsAreEqual(previous, item);
     }
     if (previous.type === "list-show-more" && item.type === "list-show-more") {
-      return previous.hiddenCount === item.hiddenCount && previous.state === item.state;
+      return (
+        previous.hiddenCount === item.hiddenCount &&
+        previous.countKnown === item.countKnown &&
+        previous.state === item.state
+      );
     }
     return false;
   };
@@ -638,80 +660,87 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         const rowPermissions =
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
-          <ThreadListRow
-            threadSwipes={threadSwipes}
-            rowLayout={rowLayout}
-            selectionMode={selectionMode}
-            multiSelected={selectedThreadKeys.has(threadKey)}
-            onStartMultiSelect={startSelection}
-            onToggleMultiSelect={toggleSelection}
-            onNewThreadOnBranch={props.onNewThreadOnBranch}
-            thread={thread}
-            variant={item.item.variant}
-            outline={item.item.outline}
-            groupEnd={item.item.groupEnd}
-            groupActive={item.item.groupActive}
-            canGroupThreads={rowPermissions.canGroupThreads}
-            threadGroups={listedThreadGroups}
-            hasQueuedMessages={item.hasQueuedMessages}
-            snoozed={item.item.snoozed}
-            pinned={item.item.pinned}
-            wokeAt={item.item.wokeAt}
-            snoozePresetMinute={snoozePresetMinute}
-            resolvedSnoozePresets={resolvedSnoozePresets.get(thread.environmentId)}
-            snoozeWakeLabelText={item.snoozeWakeLabelText}
-            timeLabel={item.timeLabel}
-            project={projectByKey.get(scopeKey) ?? null}
-            projectDisplayName={projectDisplayNameByKey.get(scopeKey) ?? null}
-            projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
-            providerInstance={resolveProviderInstance(thread)}
-            providers={providersByEnvironmentId.get(thread.environmentId)}
-            environmentLabel={
-              environmentLabelsById.size > 1
-                ? (environmentLabelsById.get(thread.environmentId) ?? null)
-                : null
-            }
-            environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
-            searchMatch={searchMatch}
-            // Only rows that show the query get it, so a new one does not render the others.
-            searchQuery={searchMatch ? threadSearch.query : ""}
-            pane="sidebar"
-            selected={
-              !activeNewTask &&
-              scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey
-            }
-            fullSwipeWidth={props.width - 20}
-            onSelectThread={handleSelectThread}
-            onOpenThreadPullRequests={handleOpenThreadPullRequests}
-            onDeleteThread={confirmDeleteThread}
-            onArchiveThread={archiveThread}
-            onRenameThread={renameThread}
-            onRegenerateThreadTitle={regenerateThreadTitle}
-            titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
-            canOperateThread={rowPermissions.canOperateThread}
-            triageOnly={rowPermissions.triageOnly}
-            canShareWithGuest={rowPermissions.canShareWithGuest}
-            canMoveThreads={rowPermissions.canMoveThreads}
-            settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
-            onSettleThread={settleThread}
-            snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
-            snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
-            pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
-            autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
-            reorderSupported={item.reorderSupported}
-            canMoveUp={item.canMoveUp}
-            canMoveDown={item.canMoveDown}
-            onSnoozeThread={snoozeThread}
-            onUnsnoozeThread={unsnoozeThread}
-            onUnsettleThread={unsettleThread}
-            onPinThread={pinThread}
-            onUnpinThread={unpinThread}
-            onSetThreadAutoSettle={setThreadAutoSettle}
-            onMoveThread={moveThread}
-            onSwipeableClose={handleSwipeableClose}
-            onSwipeableWillOpen={handleSwipeableWillOpen}
-            simultaneousSwipeGesture={sidebarScrollGesture}
-          />
+          <PluginRowFrame
+            id={threadKey}
+            environmentId={thread.environmentId}
+            scope={{ projectId: thread.projectId, threadId: thread.id }}
+            data={{ title: thread.title, active: threadKey === selectedThreadKey }}
+          >
+            <ThreadListRow
+              threadSwipes={threadSwipes}
+              rowLayout={rowLayout}
+              selectionMode={selectionMode}
+              multiSelected={selectedThreadKeys.has(threadKey)}
+              onStartMultiSelect={startSelection}
+              onToggleMultiSelect={toggleSelection}
+              onNewThreadOnBranch={props.onNewThreadOnBranch}
+              thread={thread}
+              variant={item.item.variant}
+              outline={item.item.outline}
+              groupEnd={item.item.groupEnd}
+              groupActive={item.item.groupActive}
+              canGroupThreads={rowPermissions.canGroupThreads}
+              threadGroups={listedThreadGroups}
+              hasQueuedMessages={item.hasQueuedMessages}
+              snoozed={item.item.snoozed}
+              pinned={item.item.pinned}
+              wokeAt={item.item.wokeAt}
+              snoozePresetMinute={snoozePresetMinute}
+              resolvedSnoozePresets={resolvedSnoozePresets.get(thread.environmentId)}
+              snoozeWakeLabelText={item.snoozeWakeLabelText}
+              timeLabel={item.timeLabel}
+              project={projectByKey.get(scopeKey) ?? null}
+              projectDisplayName={projectDisplayNameByKey.get(scopeKey) ?? null}
+              projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
+              providerInstance={resolveProviderInstance(thread)}
+              providers={providersByEnvironmentId.get(thread.environmentId)}
+              environmentLabel={
+                environmentLabelsById.size > 1
+                  ? (environmentLabelsById.get(thread.environmentId) ?? null)
+                  : null
+              }
+              environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
+              searchMatch={searchMatch}
+              // Only rows that show the query get it, so a new one does not render the others.
+              searchQuery={searchMatch ? threadSearch.query : ""}
+              pane="sidebar"
+              selected={
+                !activeNewTask &&
+                scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey
+              }
+              fullSwipeWidth={props.width - 20}
+              onSelectThread={handleSelectThread}
+              onOpenThreadPullRequests={handleOpenThreadPullRequests}
+              onDeleteThread={confirmDeleteThread}
+              onArchiveThread={archiveThread}
+              onRenameThread={renameThread}
+              onRegenerateThreadTitle={regenerateThreadTitle}
+              titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
+              canOperateThread={rowPermissions.canOperateThread}
+              triageOnly={rowPermissions.triageOnly}
+              canShareWithGuest={rowPermissions.canShareWithGuest}
+              canMoveThreads={rowPermissions.canMoveThreads}
+              settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
+              onSettleThread={settleThread}
+              snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
+              snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
+              pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
+              autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
+              reorderSupported={item.reorderSupported}
+              canMoveUp={item.canMoveUp}
+              canMoveDown={item.canMoveDown}
+              onSnoozeThread={snoozeThread}
+              onUnsnoozeThread={unsnoozeThread}
+              onUnsettleThread={unsettleThread}
+              onPinThread={pinThread}
+              onUnpinThread={unpinThread}
+              onSetThreadAutoSettle={setThreadAutoSettle}
+              onMoveThread={moveThread}
+              onSwipeableClose={handleSwipeableClose}
+              onSwipeableWillOpen={handleSwipeableWillOpen}
+              simultaneousSwipeGesture={sidebarScrollGesture}
+            />
+          </PluginRowFrame>
         );
       }
       case "list-group":
@@ -778,6 +807,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <ThreadListSettledShelfHeader
             count={item.count}
+            countKnown={item.countKnown}
             disabled={item.disabled}
             expanded={item.expanded}
             onToggle={toggleSettledShelf}
@@ -789,6 +819,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <ThreadListShowMoreRow
             pane="sidebar"
             hiddenCount={item.hiddenCount}
+            countKnown={item.countKnown}
             {...(item.state === undefined ? {} : { state: item.state })}
             onPress={() =>
               showMoreOlderSettled(olderSettledShelf, olderSettledFailed, showMoreSettled)
@@ -893,47 +924,51 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return (
       <>
         {header}
+        <WorkspaceSidebarCollections environmentIds={collectionPages} />
         <View ref={bindContainer} className="flex-1">
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
-            <GestureDetector gesture={sidebarScrollGesture}>
-              <AnimatedLegendList
-                ref={listRef}
-                onLayout={shelfAnchor.sync}
-                onLoad={shelfAnchor.sync}
-                renderScrollComponent={NativeScrollView}
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
-                data={listItems}
-                drawDistance={500}
-                estimatedItemSize={64}
-                maintainVisibleContentPosition={maintainVisibleContentPosition}
-                extraData={listExtraData}
-                getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
-                }
-                itemsAreEqual={sidebarItemsAreEqual}
-                keyExtractor={(item) => item.key}
-                renderItem={renderListItem}
-                automaticallyAdjustsScrollIndicatorInsets
-                // The column lays the list under its bar, glass or solid; UIKit insets it past both.
-                contentInsetAdjustmentBehavior="automatic"
-                contentContainerStyle={[
-                  styles.threadListContent,
-                  {
-                    paddingBottom: iosListPaddingBottom,
-                    paddingTop: 6,
-                  },
-                ]}
-                keyboardDismissMode="on-drag"
-                keyboardShouldPersistTaps="handled"
-                {...scrollGateHandlers}
-                recycleItems
-                scrollEventThrottle={16}
-                showsVerticalScrollIndicator={false}
-                style={styles.threadList}
-                ListEmptyComponent={listEmpty}
-              />
-            </GestureDetector>
+            {pluginRows.wrap(
+              <GestureDetector gesture={sidebarScrollGesture}>
+                <AnimatedLegendList
+                  ref={listRef}
+                  onLayout={shelfAnchor.sync}
+                  onLoad={shelfAnchor.sync}
+                  renderScrollComponent={NativeScrollView}
+                  itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                  data={listItems}
+                  drawDistance={500}
+                  estimatedItemSize={64}
+                  maintainVisibleContentPosition={maintainVisibleContentPosition}
+                  extraData={listExtraData}
+                  getItemType={(item) =>
+                    item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  }
+                  itemsAreEqual={sidebarItemsAreEqual}
+                  keyExtractor={(item) => item.key}
+                  renderItem={renderListItem}
+                  automaticallyAdjustsScrollIndicatorInsets
+                  // The column lays the list under its bar, glass or solid; UIKit insets it past both.
+                  contentInsetAdjustmentBehavior="automatic"
+                  contentContainerStyle={[
+                    styles.threadListContent,
+                    {
+                      paddingBottom: iosListPaddingBottom,
+                      paddingTop: 6,
+                    },
+                  ]}
+                  keyboardDismissMode="on-drag"
+                  keyboardShouldPersistTaps="handled"
+                  {...scrollGateHandlers}
+                  recycleItems
+                  scrollEventThrottle={16}
+                  showsVerticalScrollIndicator={false}
+                  style={styles.threadList}
+                  ListEmptyComponent={listEmpty}
+                />
+              </GestureDetector>,
+            )}
           </SwipeableScrollGateProvider>
+          {pluginRows.overlay}
           {recentSearchesOverlay}
           <ThreadUndoNotice
             visible={props.visible}
@@ -949,6 +984,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // Android: the bar floats below the list.
   return (
     <View testID="thread-navigation-sidebar" className="flex-1 bg-header">
+      <WorkspaceSidebarCollections environmentIds={collectionPages} />
       <View
         ref={bindContainer}
         className="flex-1"
@@ -964,40 +1000,45 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         {listItems.length === 0 ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
-          <SwipeableScrollGateProvider enabled={swipeEnabled}>
-            <GestureDetector gesture={sidebarScrollGesture}>
-              {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
-              <AnimatedLegendList
-                ref={listRef}
-                onLayout={shelfAnchor.sync}
-                onLoad={shelfAnchor.sync}
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
-                data={listItems}
-                drawDistance={500}
-                estimatedItemSize={64}
-                maintainVisibleContentPosition={maintainVisibleContentPosition}
-                extraData={listExtraData}
-                getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
-                }
-                itemsAreEqual={sidebarItemsAreEqual}
-                keyExtractor={(item) => item.key}
-                renderItem={renderListItem}
-                contentContainerStyle={{
-                  paddingBottom: androidListPaddingBottom,
-                  paddingTop: 6,
-                }}
-                keyboardDismissMode="on-drag"
-                keyboardShouldPersistTaps="handled"
-                {...scrollGateHandlers}
-                recycleItems
-                scrollEventThrottle={16}
-                showsVerticalScrollIndicator={false}
-                style={styles.threadList}
-                ListEmptyComponent={listEmpty}
-              />
-            </GestureDetector>
-          </SwipeableScrollGateProvider>
+          <>
+            <SwipeableScrollGateProvider enabled={swipeEnabled}>
+              {pluginRows.wrap(
+                <GestureDetector gesture={sidebarScrollGesture}>
+                  {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
+                  <AnimatedLegendList
+                    ref={listRef}
+                    onLayout={shelfAnchor.sync}
+                    onLoad={shelfAnchor.sync}
+                    itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                    data={listItems}
+                    drawDistance={500}
+                    estimatedItemSize={64}
+                    maintainVisibleContentPosition={maintainVisibleContentPosition}
+                    extraData={listExtraData}
+                    getItemType={(item) =>
+                      item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                    }
+                    itemsAreEqual={sidebarItemsAreEqual}
+                    keyExtractor={(item) => item.key}
+                    renderItem={renderListItem}
+                    contentContainerStyle={{
+                      paddingBottom: androidListPaddingBottom,
+                      paddingTop: 6,
+                    }}
+                    keyboardDismissMode="on-drag"
+                    keyboardShouldPersistTaps="handled"
+                    {...scrollGateHandlers}
+                    recycleItems
+                    scrollEventThrottle={16}
+                    showsVerticalScrollIndicator={false}
+                    style={styles.threadList}
+                    ListEmptyComponent={listEmpty}
+                  />
+                </GestureDetector>,
+              )}
+            </SwipeableScrollGateProvider>
+            {pluginRows.overlay}
+          </>
         )}
         {recentSearchesOverlay}
       </View>

@@ -49,6 +49,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -57,6 +58,8 @@ import {
   isSameReviewCommentSelectionScope,
   reviewCommentSelectionAtom,
 } from "../review/reviewCommentSelection.ts";
+import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
+import { filePreviewActionEntries } from "./filePreviewActionEntries.ts";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -73,6 +76,8 @@ import {
 } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
+import { useComposedFilePreview } from "./ComposedFilePreview.tsx";
+import { composedFileQuoteTarget } from "./composedFileQuote.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { ZipArchiveView } from "./ZipArchiveView.tsx";
 import { isZipFile } from "./zipFile.ts";
@@ -131,7 +136,7 @@ export function ThreadFileScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const { cwd, projectName, projectId } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(params.environmentId);
   const theme = useTheme();
   const m = useMessages();
@@ -207,6 +212,7 @@ export function ThreadFileScreen() {
   const view = fileView(params.path);
   const fileProps = {
     threadRef,
+    projectId: projectId === null ? null : String(projectId),
     cwd,
     path: params.path,
     title,
@@ -232,6 +238,7 @@ export function ThreadFileScreen() {
 
 interface FileProps {
   readonly threadRef: ScopedThreadRef;
+  readonly projectId: string | null;
   readonly cwd: string;
   readonly path: string;
   readonly title: string;
@@ -312,6 +319,17 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const fileAtom = projectEnvironment.readFile({
     environmentId: threadRef.environmentId,
     input: { cwd, relativePath: path },
+  });
+  const config = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
+  const views = usePluginRuntimeContributions(threadRef.environmentId, "view");
+  const fileActions = filePreviewActionEntries({
+    contributions: views,
+    threadRef,
+    path,
+    line: props.line,
+    titleOf: (pluginId) =>
+      config?.featurePlugins?.find((plugin) => plugin.pluginId === pluginId)?.title,
+    composedTitle: m(msg("File actions")),
   });
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(
@@ -470,6 +488,15 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       onPress: () => copyText(path),
     },
     ...(previewsHtml ? urlMenuItems(htmlUrl, m) : []),
+    // Offered for every loaded file; the actions screen explains a file too large to open.
+    ...(file === null
+      ? []
+      : fileActions.map((action) => ({
+          id: action.id,
+          title: action.title,
+          icon: "point.3.connected.trianglepath.dotted",
+          onPress: () => navigation.push(action.route, action.params),
+        }))),
     ...(file === null
       ? []
       : [
@@ -482,6 +509,30 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         ]),
   ];
   const refresh = () => appAtomRegistry.refresh(fileAtom);
+  // A plugin that decorates or replaces the source view gets the server's own read of the file.
+  const composedPreview = useComposedFilePreview({
+    environmentId: threadRef.environmentId,
+    thread:
+      props.projectId === null
+        ? null
+        : { projectId: props.projectId, threadId: String(threadRef.threadId) },
+    file: showsSource ? file : null,
+    initialLine: props.line ?? null,
+    canQuote: showsSource,
+    onQuote: (range) => {
+      if (file === null) return;
+      const target = composedFileQuoteTarget(path, file.contents, range);
+      if (target === null) return;
+      if (!addReviewComment(threadRef, target, "")) {
+        alert(
+          m(msg("Too many context items")),
+          m(msg("Remove some context from the draft and try again.")),
+        );
+        return;
+      }
+      setQuotedCount((count) => count + 1);
+    },
+  });
 
   const body = (() => {
     if (fileError !== null && file === null) {
@@ -517,6 +568,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         </ScrollView>
       );
     }
+    if (composedPreview !== null) return composedPreview;
     return (
       <View layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}>
         <SourceView

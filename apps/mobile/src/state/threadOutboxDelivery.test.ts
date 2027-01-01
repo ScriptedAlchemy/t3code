@@ -174,6 +174,13 @@ import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  contextWithReceipts,
+  planPluginContextSend,
+  pluginContextReceipts,
+} from "@t3tools/client-runtime/pluginRuntime/composerContext";
+import { ComposerContextId, type PluginContextRecord } from "@t3tools/contracts/composerContext";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as composerDrafts from "./use-composer-drafts";
 import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
@@ -528,6 +535,65 @@ describe("thread outbox recovery rollback", () => {
         ],
       ).toEqual({ kind: "failed", message, reason: "rejected by server" });
     }),
+  );
+
+  it.effect(
+    "hands a rejected plugin-context send back with the draft's records, so it sends again",
+    () =>
+      Effect.gen(function* () {
+        const scope = {
+          environmentId: "environment-1",
+          projectId: "project-1",
+          threadId: "thread-1",
+        };
+        const pin = {
+          codecId: "example/issues/issue",
+          pluginId: "example/issues",
+          releaseId: "r1",
+          schemaVersion: 2,
+          generation: "g1",
+        };
+        const record = {
+          version: 1,
+          kind: "plugin",
+          contextId: ComposerContextId.make("ctx1"),
+          label: "Issue 7",
+          pluginId: "example/issues",
+          codecId: "issue",
+          schemaVersion: 2,
+          required: true,
+          scope,
+          scopePolicy: "block",
+          sources: [{ sourceId: "issue:7", sourceRevision: "r2" }],
+          payload: "issue:7",
+        } as unknown as PluginContextRecord;
+        const text = `Fix ${formatComposerContextReference(record)}`;
+        const draftContext = { version: 1 as const, records: [record] };
+        // The send as the composer prepared it: the live codec's receipts went out in place of it.
+        const plan = planPluginContextSend(scope, text, [record], [pin])!;
+        const receipts = pluginContextReceipts(scope, plan, [
+          { releaseId: "r1", text: "Body", sources: record.sources },
+        ])!;
+        const message: QueuedThreadMessage = {
+          ...queuedMessage({ messageId: "message-plugin-context", text }),
+          context: contextWithReceipts(draftContext, plan, receipts),
+          draftContext,
+        };
+        const draftKey = `${message.environmentId}:${message.threadId}`;
+        yield* Effect.promise(() => harness.manager.enqueue(message));
+
+        expect(yield* restoreRejectedQueuedMessage(message, "rejected by server")).toBe("restored");
+
+        // The composer has the draft's own record back, never the receipt that went out.
+        const restored = composerDrafts.getComposerDraftSnapshot(draftKey);
+        expect(restored.text).toBe(text);
+        expect(restored.context?.records).toEqual([record]);
+        // So the next send reads it through its codec again; a receipt could not be.
+        expect(
+          planPluginContextSend(scope, restored.text, restored.context!.records as never, [pin]),
+        ).toEqual([{ record, pin }]);
+        expect(planPluginContextSend(scope, text, receipts as never, [pin])).toBeNull();
+      }),
   );
 
   it.effect("rolls a failed recovery merge back so the retry cannot duplicate the text", () =>

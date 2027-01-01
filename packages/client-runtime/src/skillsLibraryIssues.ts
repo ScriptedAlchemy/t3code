@@ -111,3 +111,38 @@ export function filterSkillsLibraryIssues(
       )
     : issues;
 }
+
+/** Whether to offer Refresh: the library is on, something failed, or old shared links remain. */
+export const skillsLibraryNeedsRefresh = (input: {
+  readonly enabled: boolean;
+  readonly failed: boolean;
+  readonly status: SkillsLibraryStatus | null;
+}) => input.enabled || input.failed || (input.status?.linked.length ?? 0) > 0;
+
+/** Who may switch the library: changing it moves skill folders, so it also needs Refresh. */
+export const skillsLibraryCanSwitch = (input: {
+  readonly canWrite: boolean;
+  readonly canRefresh: boolean;
+  readonly managed: boolean;
+}) => input.canWrite && input.canRefresh && !input.managed;
+
+type Outcome =
+  | { readonly _tag: "Success" }
+  | { readonly _tag: "Failure"; readonly problem: string };
+
+/**
+ * Saves the switch, when given, then reconciles the shared folders. Stops at the first failure so a
+ * refused save never moves folders. Resolves the problem to show, or null.
+ */
+export async function reconcileSkillsLibrary(work: {
+  readonly next?: boolean;
+  readonly save: (enabled: boolean) => Promise<Outcome>;
+  readonly refresh: () => Promise<Outcome>;
+}): Promise<string | null> {
+  if (work.next !== undefined) {
+    const saved = await work.save(work.next);
+    if (saved._tag === "Failure") return saved.problem;
+  }
+  const refreshed = await work.refresh();
+  return refreshed._tag === "Failure" ? refreshed.problem : null;
+}

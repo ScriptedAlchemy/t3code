@@ -226,7 +226,8 @@ export function parseSemuPacket(raw: ArrayBuffer): {
   return { data: bytes, isKey: null, timestamp: null };
 }
 
-const isVideoSessionMessage = (text: string) => {
+/** Whether a device socket text message says the encoder restarted at a new size. */
+export const isVideoSessionMessage = (text: string) => {
   try {
     const message = JSON.parse(text) as { type?: unknown };
     return message.type === "video-session";

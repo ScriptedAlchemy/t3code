@@ -68,6 +68,10 @@ public final class T3HardwareKeyboardManager {
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
     }
+    for identifier in enabledCommands.sorted() {
+      guard let shortcut = t3PluginShortcut(identifier) else { continue }
+      add(identifier, shortcut.input, shortcut.modifiers, "")
+    }
 
     cachedCommands = commands
     return commands
@@ -78,7 +82,7 @@ public final class T3HardwareKeyboardManager {
       let id = command.propertyList as? String, enabledCommands.contains(id)
     else { return false }
     if id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"
-      || id == "paletteSubmit" || id == "paletteDismiss",
+      || id == "paletteSubmit" || id == "paletteDismiss" || id.hasPrefix("plugin.shortcut."),
       let input = activeFirstResponder() as? UITextInput,
       input.markedTextRange != nil
     {
@@ -106,6 +110,27 @@ public final class T3HardwareKeyboardManager {
       .first(where: \.isKeyWindow)
     return window?.t3FirstResponder
   }
+}
+
+/// A declared plugin shortcut, named as client-runtime's `pluginRuntime/shortcuts.ts` names it:
+/// `plugin.shortcut.<key>.<shift><alt>`, a lowercase letter or digit held with ⌘. The client only
+/// sends shortcuts it may bind, so built-in and text editing keys never arrive here.
+func t3PluginShortcut(_ identifier: String) -> (input: String, modifiers: UIKeyModifierFlags)? {
+  let prefix = "plugin.shortcut."
+  guard identifier.hasPrefix(prefix) else { return nil }
+  let parts = Array(identifier.dropFirst(prefix.count))
+  guard parts.count == 4, parts[1] == ".", let key = parts.first, key.isASCII,
+    key.isLowercase || key.isNumber
+  else { return nil }
+  var modifiers: UIKeyModifierFlags = .command
+  for (flag, modifier) in [(parts[2], UIKeyModifierFlags.shift), (parts[3], .alternate)] {
+    switch flag {
+    case "1": modifiers.insert(modifier)
+    case "0": break
+    default: return nil
+    }
+  }
+  return (String(key), modifiers)
 }
 
 private extension UIView {

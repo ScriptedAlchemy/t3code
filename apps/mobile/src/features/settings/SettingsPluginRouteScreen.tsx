@@ -1,7 +1,13 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
 import {
+  findCatalogPlugin,
+  PEEKABOO_PLUGIN_ID,
+  pluginFacts,
+} from "@t3tools/client-runtime/pluginCatalog";
+import {
+  accountRequestDisclosure,
   type PluginAction,
+  pluginActionKey,
   pluginActions,
   pluginCodeSearch,
   pluginNotes,
@@ -25,11 +31,18 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
 import { EnvironmentEvaluationSettings } from "./ModelEvaluationSettings";
+import { PeekabooAccess } from "./PeekabooAccess";
+import { PluginAccounts } from "./PluginAccounts";
+import { PluginComposerParts } from "./PluginComposerParts";
 import { PluginModelUse } from "./PluginGenerationSettings";
 import { PluginModelRoles } from "./PluginModelRoles";
 import { PluginOptions } from "./PluginOptions";
+import { PluginToolApprovals } from "./PluginToolApprovals";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
-import { pluginActionKey, usePlugins } from "./plugins";
+import { usePlugins } from "./plugins";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
+import { usePluginPlacesBody } from "./usePluginPlacesBody";
+import { usePluginsStartupBody } from "./usePluginsStartupBody";
 
 /** One plugin on one environment. */
 export function SettingsPluginRouteScreen({
@@ -53,6 +66,8 @@ export function SettingsPluginRouteScreen({
   const target = environment && serverConfig ? { ...environment, serverConfig } : null;
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
+  const startup = usePluginsStartupBody(environmentId, catalog, route.params.pluginId);
+  const places = usePluginPlacesBody(environmentId, route.params.pluginId);
   const plugin = catalog && findCatalogPlugin(catalog, route.params.pluginId, route.params.source);
   const hostSetting = plugin && pluginHostSetting(serverConfig, plugin);
   // Keeps the title while the page slides away after Uninstall.
@@ -62,9 +77,9 @@ export function SettingsPluginRouteScreen({
   const code = catalog && plugin ? pluginCodeSearch(catalog, plugin) : null;
   const perform = (action: PluginAction) => {
     if (!catalog || !plugin) return;
-    plugins.perform(action, catalog, plugin, () => {
+    void plugins.perform(action, catalog, plugin).then((done) => {
       // Files installed by hand are listed nowhere once they are gone.
-      if (action === "uninstall" && !plugin.available && navigation.isFocused())
+      if (done && action === "uninstall" && !plugin.available && navigation.isFocused())
         navigation.goBack();
     });
   };
@@ -112,6 +127,15 @@ export function SettingsPluginRouteScreen({
                 />
               );
             })}
+            {plugin.accountRequest ? (
+              <Notice
+                tone="warning"
+                icon="exclamationmark.triangle"
+                message={accountRequestDisclosure(plugin.accountRequest, label)
+                  .map((line) => m(line.text))
+                  .join("\n")}
+              />
+            ) : null}
             {catalog.restartRequired ? (
               <RestartSection
                 environmentId={environmentId}
@@ -130,11 +154,7 @@ export function SettingsPluginRouteScreen({
                   ? {
                       footer: gt`The plugin starts after you restart T3 Code on ${{ environment: label }}.`,
                     }
-                  : plugin.registryId !== undefined || plugin.installed.source?.type === "registry"
-                    ? {
-                        footer: gt`Change a plugin's sources in Settings → Plugins on web or desktop.`,
-                      }
-                    : {})}
+                  : {})}
               >
                 {plugin.installed ? (
                   <SettingsSwitchRow
@@ -158,6 +178,24 @@ export function SettingsPluginRouteScreen({
                     onPress={() => perform("update")}
                   />
                 ) : null}
+                {actions.includes("replaceFiles") ? (
+                  <ListActionRow
+                    icon="exclamationmark.triangle"
+                    label={isPending("replaceFiles") ? gt`Updating…` : gt`Review`}
+                    loading={isPending("replaceFiles")}
+                    disabled={pending !== null}
+                    onPress={() => perform("replaceFiles")}
+                  />
+                ) : null}
+                {actions.includes("allowAccounts") ? (
+                  <ListActionRow
+                    icon="checkmark.circle"
+                    label={gt`Allow accounts`}
+                    loading={isPending("allowAccounts")}
+                    disabled={pending !== null}
+                    onPress={() => perform("allowAccounts")}
+                  />
+                ) : null}
                 {actions.includes("install") ? (
                   <ListActionRow
                     icon="arrow.down.circle"
@@ -173,24 +211,31 @@ export function SettingsPluginRouteScreen({
                 ) : null}
               </SettingsSection>
             )}
+            <SettingsSectionViews
+              sectionId="plugins-startup"
+              environmentId={environmentId}
+              body={startup}
+            />
             {code ? (
-              <SettingsSection
-                title={gt`Project intelligence`}
-                footer={
-                  code.overridden
-                    ? gt`An environment variable controls this setting.`
-                    : gt`Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.`
-                }
-              >
-                <SettingsSwitchRow
-                  label={gt`Code search in drafts and threads`}
-                  value={code.selected}
-                  disabled={!plugins.canChange || pending !== null || code.disabled}
-                  onValueChange={(selected) =>
-                    perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+              <SettingsSectionViews sectionId="plugin-intelligence" environmentId={environmentId}>
+                <SettingsSection
+                  title={gt`Project intelligence`}
+                  footer={
+                    code.overridden
+                      ? gt`An environment variable controls this setting.`
+                      : gt`Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.`
                   }
-                />
-              </SettingsSection>
+                >
+                  <SettingsSwitchRow
+                    label={gt`Code search in drafts and threads`}
+                    value={code.selected}
+                    disabled={!plugins.canChange || pending !== null || code.disabled}
+                    onValueChange={(selected) =>
+                      perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+                    }
+                  />
+                </SettingsSection>
+              </SettingsSectionViews>
             ) : null}
             {plugin.installed ? (
               <>
@@ -218,6 +263,34 @@ export function SettingsPluginRouteScreen({
                   />
                 ) : null}
                 <PluginOptions environmentId={environmentId} plugin={plugin} />
+                {/* Sections web shows on a plugin's page that have no native control here. */}
+                {plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+                  <PeekabooAccess
+                    environmentId={environmentId}
+                    label={label}
+                    plugin={plugin.installed.enabled ? "enabled" : "disabled"}
+                  />
+                ) : null}
+                {plugin.kind === "provider" ? (
+                  <PluginAccounts
+                    environmentId={environmentId}
+                    plugin={plugin}
+                    restartRequired={catalog.restartRequired}
+                  />
+                ) : null}
+                <PluginComposerParts
+                  environmentId={environmentId}
+                  plugin={plugin}
+                  plugins={plugins}
+                />
+                <SettingsSectionViews
+                  sectionId="plugin-places"
+                  environmentId={environmentId}
+                  body={plugin.installed.enabled ? places : null}
+                />
+                {plugin.kind === "feature" ? (
+                  <PluginToolApprovals environmentId={environmentId} pluginId={plugin.pluginId} />
+                ) : null}
               </>
             ) : null}
             {actions.includes("uninstall") ? (

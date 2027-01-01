@@ -21,6 +21,7 @@ import {
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import { orderSidebarCollection } from "@t3tools/plugin-api/ui-collections";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
@@ -37,6 +38,7 @@ import {
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
   partitionThreadList,
+  type ThreadListPartition,
   resolveThreadListSection,
   searchThreadList,
   type ThreadListMessageMatches,
@@ -814,6 +816,11 @@ export interface ThreadListLayout {
   readonly snoozedCount: number;
   readonly snoozedShelfHeaderIndex: number | null;
   readonly settledCount: number;
+  /**
+   * False when a plugin filter hides rows and older settled threads are not loaded: the filter has
+   * not seen them, so a total would count rows it may hide. The web sidebar drops the count then.
+   */
+  readonly settledCountKnown: boolean;
   readonly settledShelfHeaderIndex: number | null;
   /** Arm a timeout here to repartition at snooze expiry rather than the next minute tick. */
   readonly nextSnoozeWakeAt: string | null;
@@ -875,6 +882,8 @@ export interface ThreadListSettledShelfListItem {
   readonly type: "list-settled-shelf";
   readonly key: "list-settled-shelf";
   readonly count: number;
+  /** False while a plugin filter hides rows it has not seen, so the count may include them. */
+  readonly countKnown: boolean;
   readonly expanded: boolean;
   readonly disabled: boolean;
 }
@@ -1047,6 +1056,7 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
       return (
         previous.type === "list-settled-shelf" &&
         previous.count === item.count &&
+        previous.countKnown === item.countKnown &&
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
       );
@@ -1116,6 +1126,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly snoozedShelfExpanded?: boolean;
   readonly snoozedShelfHeaderIndex?: number | null;
   readonly settledCount?: number;
+  readonly settledCountKnown?: boolean;
   readonly settledShelfExpanded?: boolean;
   readonly settledShelfHeaderIndex?: number | null;
   readonly snoozeLabelNow?: string;
@@ -1236,6 +1247,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
       type: "list-settled-shelf",
       key: "list-settled-shelf",
       count: settledCount,
+      countKnown: input.settledCountKnown !== false,
       expanded: input.settledShelfExpanded !== false,
       disabled: shelfDisabled,
     });
@@ -1259,6 +1271,64 @@ let sortSettledThreadsReusingLast:
   | undefined;
 
 const NO_CONTENT_ONLY_KEYS: ReadonlySet<string> = new Set();
+
+export interface ThreadListCollection {
+  readonly hiddenKeys: ReadonlySet<string>;
+  /** A partial order of loaded rows. Unmentioned rows keep their relative order after them. */
+  readonly orderedKeys: ReadonlyArray<string>;
+  /** Whether a policy filters rows at all, even if it hides none of the loaded ones. */
+  readonly filtersVisibility?: boolean;
+  /**
+   * Whether a filtering policy's environment has unloaded settled history. When set, it decides
+   * whether the settled count is exact instead of `filtersVisibility` and the total unloaded count.
+   */
+  readonly uncertainSettledCount?: boolean;
+}
+
+const NO_COLLECTION_KEYS: ReadonlySet<string> = new Set();
+const threadKeyOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
+  `${thread.environmentId}:${thread.id}`;
+
+function collectionShownThreads(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  hiddenKeys: ReadonlySet<string>,
+  selectedThreadKey: string | null | undefined,
+): ReadonlyArray<EnvironmentThreadShell> {
+  const selected =
+    selectedThreadKey == null
+      ? undefined
+      : threads.find((thread) => threadKeyOf(thread) === selectedThreadKey);
+  const parentKey =
+    selected?.lineage.parentThreadId == null
+      ? null
+      : `${selected.environmentId}:${selected.lineage.parentThreadId}`;
+  return threads.filter((thread) => {
+    const key = threadKeyOf(thread);
+    return key === selectedThreadKey || key === parentKey || !hiddenKeys.has(key);
+  });
+}
+
+/**
+ * Applies a policy's order within each section before shelves page it, as the web sidebar does. Each
+ * environment orders only its own rows, in their places, and groups are put back together.
+ */
+function orderCollectionSections(
+  partition: ThreadListPartition<EnvironmentThreadShell>,
+  orderedKeys: ReadonlyArray<string>,
+): ThreadListPartition<EnvironmentThreadShell> {
+  if (orderedKeys.length === 0) return partition;
+  const order = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+    orderSidebarCollection(threads, orderedKeys, threadKeyOf, (thread) => thread.environmentId);
+  return {
+    ...partition,
+    pinnedThreads: adjacentGroupMembers(order(partition.pinnedThreads)),
+    activeThreads: adjacentGroupMembers(order(partition.activeThreads)),
+    workingThreads: adjacentGroupMembers(order(partition.workingThreads)),
+    snoozedThreads: adjacentGroupMembers(order(partition.snoozedThreads)),
+    // The shelf groups settled members after taking its page, so groups do not exceed the limit.
+    settledThreads: order(partition.settledThreads),
+  };
+}
 
 export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
@@ -1291,7 +1361,25 @@ export function buildThreadListItems(input: {
   readonly unloadedSettledCount?: number;
   /** Groups toggled away from how their section starts (see threadGroupCollapseKey). */
   readonly toggledGroupKeys?: ReadonlySet<string>;
+  /**
+   * What plugin sidebar collection policies ask of these rows, keyed `environmentId:threadId`.
+   * The selected thread and the row it sits under always stay listed.
+   */
+  readonly collection?: ThreadListCollection | null;
 }): ThreadListLayout {
+  const collection = input.collection;
+  if (collection && collection.hiddenKeys.size > 0) {
+    const shown = collectionShownThreads(
+      input.threads,
+      collection.hiddenKeys,
+      input.selectedThreadKey,
+    );
+    return buildThreadListItems({
+      ...input,
+      threads: shown,
+      collection: { ...collection, hiddenKeys: NO_COLLECTION_KEYS },
+    });
+  }
   const now = input.now;
   const pending =
     input.pendingOrder == null
@@ -1311,20 +1399,23 @@ export function buildThreadListItems(input: {
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
-  const partition = partitionThreadList({
-    threads: input.threads,
-    now,
-    environmentId: input.environmentId,
-    scopedProjectKeys,
-    delegatedUnderParent: input.delegatedUnderParent,
-    queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
-    workingShelfEnabled,
-    sortActiveBySend: projectFolders !== null,
-    isWorking: input.isWorking,
-    inboxReturnAt: input.inboxReturnAt,
-    sortSettled: sortSettledThreadsReusingLast,
-    sortSections: sortSectionsReusingLast,
-  });
+  const partition = orderCollectionSections(
+    partitionThreadList({
+      threads: input.threads,
+      now,
+      environmentId: input.environmentId,
+      scopedProjectKeys,
+      delegatedUnderParent: input.delegatedUnderParent,
+      queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
+      workingShelfEnabled,
+      sortActiveBySend: projectFolders !== null,
+      isWorking: input.isWorking,
+      inboxReturnAt: input.inboxReturnAt,
+      sortSettled: sortSettledThreadsReusingLast,
+      sortSections: sortSectionsReusingLast,
+    }),
+    collection?.orderedKeys ?? [],
+  );
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match across shelves, in the order the palette and
@@ -1374,6 +1465,7 @@ export function buildThreadListItems(input: {
       snoozedCount: 0,
       snoozedShelfHeaderIndex: null,
       settledCount: 0,
+      settledCountKnown: true,
       settledShelfHeaderIndex: null,
       nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
       contentOnlyThreadKeys,
@@ -1492,6 +1584,10 @@ export function buildThreadListItems(input: {
     snoozedCount: shelves.snoozedCount,
     snoozedShelfHeaderIndex,
     settledCount: shelves.settledCount,
+    settledCountKnown: !(
+      input.collection?.uncertainSettledCount ??
+      (input.collection?.filtersVisibility === true && (input.unloadedSettledCount ?? 0) > 0)
+    ),
     settledShelfHeaderIndex,
     nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
     contentOnlyThreadKeys: NO_CONTENT_ONLY_KEYS,

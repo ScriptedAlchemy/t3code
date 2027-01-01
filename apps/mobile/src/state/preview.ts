@@ -197,7 +197,7 @@ const previewStreamNotBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(0).pipe(Atom.withLabel(`mobile-preview-stream-retry:${environmentId}`)),
 );
 
-const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+export const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime
     .atom((get) => {
       const prepared = Option.getOrNull(

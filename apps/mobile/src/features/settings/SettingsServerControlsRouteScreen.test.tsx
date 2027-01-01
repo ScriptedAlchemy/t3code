@@ -23,6 +23,11 @@ const { Children, mocks } = rs.hoisted(() => ({
   },
 }));
 
+// Plugin views around a section run in a web view; these cases cover the section itself.
+rs.mock("./components/SettingsSectionViews", () => ({
+  SettingsSectionViews: (props: { readonly children?: unknown }) => props.children,
+  useSettingsSectionEnvironment: () => ({ environmentId: null, projectId: null, chooser: null }),
+}));
 rs.mock("react-native", () => ({
   View: Children,
   Alert: { alert: mocks.alert },
@@ -52,6 +57,9 @@ rs.mock("../../state/preferences", () => ({
 }));
 rs.mock("./ModelEvaluationSettings", () => ({ ModelEvaluationSettings: () => null }));
 rs.mock("./PluginCatalogSettings", () => ({ PluginCatalogSettings: () => null }));
+rs.mock("./StorageCleanup", () => ({ StorageCleanup: () => null }));
+rs.mock("./SnoozePresets", () => ({ SnoozePresets: () => null }));
+rs.mock("./components/DeviceSettingsSection", () => ({ DeviceSettingsSection: () => null }));
 rs.mock("./PluginGenerationSettings", () => ({ PluginGenerationSettings: () => null }));
 rs.mock("./SkillsLibrarySettings", () => ({ SkillsLibrarySettings: () => null }));
 rs.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));

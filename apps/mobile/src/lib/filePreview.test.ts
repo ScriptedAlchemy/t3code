@@ -208,7 +208,12 @@ rs.mock("../state/session", () => ({
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://example.com" } }),
 }));
 rs.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
-rs.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
+rs.mock("../state/threads", () => {
+  const { Atom } = effectReactivity;
+  // The feed scopes a message's plugin rows by its thread's project; these threads have none.
+  const noShell = Atom.make(null);
+  return { environmentThreadShells: { threadShellAtom: () => noShell }, threadEnvironment: {} };
+});
 rs.mock("../features/threads/useThreadChipIcons", () => ({ useThreadChipIcons: () => new Map() }));
 rs.mock("../state/entities", () => ({
   useLiveThreadLinkLabels: (text: string) => text,

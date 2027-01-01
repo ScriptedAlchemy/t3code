@@ -1396,29 +1396,43 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     if (yield* Effect.isSuccess(threadPolicies.value.resolveDistributionDefault)) return true;
     return isStarting(distributionDefault.pluginId) ? undefined : false;
   });
+  const claimRetry = Effect.fnUntraced(function* (
+    pluginId: string,
+    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+  ) {
+    const start = starts.get(pluginId);
+    if (closed || !start) return "unavailable" as const;
+    if (start.status === "changed") return "changed" as const;
+    if (start.status !== "failed") return "started" as const;
+    if (!entries.get(pluginId)?.startup?.canRetry) return "unavailable" as const;
+    // Claimed before the first wait, so two requests cannot both start it.
+    start.status = "starting";
+    start.startedAt = yield* Clock.currentTimeMillis;
+    const current = yield* restore(selectionIsCurrent(pluginId)).pipe(
+      Effect.onInterrupt(() =>
+        Effect.suspend(() => {
+          start.status = "failed";
+          return offerRetry(start);
+        }),
+      ),
+    );
+    if (closed) return "unavailable" as const;
+    if (!current) {
+      start.status = "changed";
+      yield* listUnavailable(start, "changed");
+      return "changed" as const;
+    }
+    if (start.definition) {
+      start.status = "waiting";
+      yield* startWaiting;
+    } else yield* load(start);
+    return "started" as const;
+  });
   const retry: FeatureRuntime["Service"]["retry"] = Effect.fn("FeatureRuntime.retry")(
-    function* (pluginId) {
-      const start = starts.get(pluginId);
-      if (closed || !start) return "unavailable";
-      if (start.status === "changed") return "changed";
-      if (start.status !== "failed") return "started";
-      if (!entries.get(pluginId)?.startup?.canRetry) return "unavailable";
-      // Claimed before the first wait, so two requests cannot both start it.
-      start.status = "starting";
-      start.startedAt = yield* Clock.currentTimeMillis;
-      const current = yield* selectionIsCurrent(pluginId);
-      if (closed) return "unavailable";
-      if (!current) {
-        start.status = "changed";
-        yield* listUnavailable(start, "changed");
-        return "changed";
-      }
-      if (start.definition) {
-        start.status = "waiting";
-        yield* startWaiting;
-      } else yield* load(start);
-      return "started";
-    },
+    (pluginId) =>
+      // A caller that goes away (a closed connection) must not strand the claimed plugin in
+      // "starting" with no attempt running, so only the selection read can be interrupted.
+      Effect.uninterruptibleMask((restore) => claimRetry(pluginId, restore)),
     Effect.provideContext(yield* Effect.context<Effect.Services<ReturnType<typeof load>>>()),
   );
   const projects = yield* ProjectStore.ProjectStoreV2;

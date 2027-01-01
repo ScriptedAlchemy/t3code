@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { externalHistoryUpdateNotice } from "@t3tools/client-runtime/externalHistory";
+import {
+  externalHistoryLock,
+  externalHistoryUpdateNotice,
+  saveExternalHistory,
+} from "@t3tools/client-runtime/externalHistory";
 import {
   modelEvaluationJudgeModels,
   modelEvaluationJudgeReady,
@@ -59,12 +63,18 @@ import { View } from "nitro-ui-renderer";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { buildModelOptions } from "../modelPicker/modelOptions.ts";
+import { PLUGIN_RUNTIME_ROUTES } from "../plugins/runtimeRoutes.ts";
+import { usePluginRuntimeContributions } from "../plugins/usePluginRuntimeContributions.ts";
 import {
   ActionRow,
   FieldRow,
@@ -73,8 +83,11 @@ import {
   ToggleRow,
   ValueRow,
 } from "./controls.tsx";
+import { EvaluationReport } from "./EvaluationReport.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
+import { SkillsLibrarySection } from "./SkillsLibrarySection.tsx";
 import { textGeneratorCommands, textGeneratorModels } from "./TextGeneratorScreens.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
 
@@ -112,11 +125,15 @@ export function PluginOptions(props: {
       config !== null &&
       extensionFormFields(page, projectId, config.settings.extensionSettings).length > 0,
   );
+  const pluginPages = usePluginRuntimeContributions(environmentId, "settings.page").filter(
+    (page) => page.pluginId === plugin.pluginId,
+  );
   const providerOptions =
     plugin.hasSettings && !plugin.accountRequest && !plugin.startsAfterRestart;
   // An empty child would still take the page's gap.
   if (
     tools.length === 0 &&
+    pluginPages.length === 0 &&
     !hostSetting &&
     shown.length === 0 &&
     pages.length === 0 &&
@@ -166,36 +183,62 @@ export function PluginOptions(props: {
         <ExternalHistoryPermission environmentId={environmentId} />
       ) : null}
       {config && hostSetting === "skillsLibrary" ? (
-        <HostSwitch
-          environmentId={environmentId}
-          title={m(msg("Skills library"))}
-          footer={m(
-            msg("Share skills across providers and accounts. Off restores separate skill folders."),
-          )}
-          path="skillsLibraryEnabled"
-          value={config.settings.skillsLibraryEnabled}
-          patch={(skillsLibraryEnabled) => ({ skillsLibraryEnabled })}
-        />
+        <SkillsLibrarySection environmentId={environmentId} config={config} />
       ) : null}
       {config && hostSetting === "modelEvaluations" ? (
         <EvaluationSettings environmentId={environmentId} config={config} />
       ) : null}
+      {config && hostSetting === "modelEvaluations" ? (
+        <EvaluationReport
+          environmentId={environmentId}
+          enabled={config.settings.enableModelEvaluations}
+          active={config.environment.capabilities.modelEvaluations === true}
+        />
+      ) : null}
       {shown.length > 0 ? (
+        <SettingsSectionViews
+          sectionId="plugin-screens"
+          environmentId={environmentId}
+          projectId={projectId}
+        >
+          <GroupedSection separated>
+            {shown.map((screen) => (
+              <GroupedRow
+                key={screen.localId}
+                icon="square.grid.2x2"
+                title={screen.title}
+                {...(screen.description === undefined ? {} : { subtitle: screen.description })}
+                chevron
+                // It opens once a project is chosen above.
+                disabled={screen.scope === "project" && projectId === null}
+                onPress={() =>
+                  navigation.push(
+                    "PluginView",
+                    pluginSettingsTarget(screen, environmentId, projectId),
+                  )
+                }
+              />
+            ))}
+          </GroupedSection>
+        </SettingsSectionViews>
+      ) : null}
+      {pluginPages.length > 0 ? (
         <GroupedSection separated>
-          {shown.map((screen) => (
+          {pluginPages.map((page) => (
             <GroupedRow
-              key={screen.localId}
-              icon="square.grid.2x2"
-              title={screen.title}
-              {...(screen.description === undefined ? {} : { subtitle: screen.description })}
+              key={page.id}
+              icon="slider.horizontal.3"
+              title={page.title}
               chevron
-              // It opens once a project is chosen above.
-              disabled={screen.scope === "project" && projectId === null}
+              // Opens for the project chosen above, or the environment.
               onPress={() =>
-                navigation.push(
-                  "PluginView",
-                  pluginSettingsTarget(screen, environmentId, projectId),
-                )
+                navigation.push(PLUGIN_RUNTIME_ROUTES["settings.page"], {
+                  environmentId,
+                  pluginId: plugin.pluginId,
+                  contributionId: page.id,
+                  title: page.title,
+                  projectId,
+                })
               }
             />
           ))}
@@ -222,26 +265,66 @@ export function PluginOptions(props: {
 
 /** apps/mobile's ExternalHistory switch. The server refuses every search and read while it is off. */
 function ExternalHistoryPermission(props: { readonly environmentId: EnvironmentId }) {
+  const { environmentId } = props;
   const m = useMessages();
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const allowed = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope) && allowed;
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   if (!config) return null;
-  return (
-    <HostSwitch
-      environmentId={props.environmentId}
-      title={m(msg("Allow external history search"))}
-      footer={m(
-        msg(
-          "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
+  const lock = externalHistoryLock({ config, canWrite });
+  const save = async (enabled: boolean) => {
+    if (pending) return;
+    const sending = saveExternalHistory(
+      () => readHostAccess(environmentId),
+      enabled,
+      (patch) =>
+        runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.updateSettings,
+          { environmentId, input: { patch } },
+          { reportFailure: false },
         ),
-      )}
-      path="externalHistory.enabled"
-      value={config.settings.externalHistory.enabled}
-      patch={(enabled) => ({ externalHistory: { enabled } })}
+    );
+    if (sending === null) return;
+    setPending(true);
+    setProblem(null);
+    const result = await sending;
+    setPending(false);
+    setProblem(pluginCommandProblem(result, m));
+  };
+  return (
+    <GroupedSection
+      problem={problem ?? undefined}
+      footer={
+        lock === null
+          ? m(
+              msg(
+                "Makes these sources available to this environment's connected clients and agents with thread access. Source files stay in their existing locations.",
+              ),
+            )
+          : m(lock)
+      }
     >
       {externalHistoryNeedsUpdate(config) ? <Note>{m(externalHistoryUpdateNotice)}</Note> : null}
-    </HostSwitch>
+      <ToggleRow
+        title={m(msg("Allow external history search"))}
+        value={config.settings.externalHistory.enabled}
+        disabled={pending || lock !== null}
+        onChange={(next) => void save(next)}
+      />
+    </GroupedSection>
   );
 }
+
+/** The environment's settings and this connection's access as they are now, for a save. */
+const readHostAccess = (environmentId: EnvironmentId) => ({
+  config: appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+  canWrite:
+    readEnvironmentScope(environmentId, AuthSettingsWriteScope) &&
+    appAtomRegistry.get(serverEnvironment.updateSettings.permissionAtom(environmentId)),
+});
 
 function useHostSettings(environmentId: EnvironmentId) {
   const m = useMessages();
@@ -259,8 +342,15 @@ function useHostSettings(environmentId: EnvironmentId) {
       : canWrite
         ? undefined
         : m(msg("This connection cannot change environment settings."));
-  const save = async (patch: ServerSettingsPatch) => {
-    if (pending || !canWrite) return;
+  /**
+   * Checks again when it sends, against the settings and access as they are now, so a policy or
+   * grant revoked after the control rendered still wins. Settings that have not loaded deny it.
+   */
+  const save = async (path: string, patch: ServerSettingsPatch) => {
+    if (pending) return;
+    const now = readHostAccess(environmentId);
+    if (!now.config || isManagedSettingPath(now.config.managedPolicy, path) || !now.canWrite)
+      return;
     setPending(true);
     setProblem(null);
     const result = await runAtomCommand(
@@ -273,30 +363,6 @@ function useHostSettings(environmentId: EnvironmentId) {
     setProblem(pluginCommandProblem(result, m));
   };
   return { pending, problem: problem ?? undefined, lock, save };
-}
-
-function HostSwitch(props: {
-  readonly environmentId: EnvironmentId;
-  readonly title: string;
-  readonly footer: string;
-  readonly path: string;
-  readonly value: boolean;
-  readonly patch: (value: boolean) => ServerSettingsPatch;
-  readonly children?: ReactNode;
-}) {
-  const { pending, problem, lock, save } = useHostSettings(props.environmentId);
-  const locked = lock(props.path);
-  return (
-    <GroupedSection problem={problem} footer={locked ?? props.footer}>
-      {props.children}
-      <ToggleRow
-        title={props.title}
-        value={props.value}
-        disabled={locked !== undefined || pending}
-        onChange={(next) => void save(props.patch(next))}
-      />
-    </GroupedSection>
-  );
 }
 
 function EvaluationSettings(props: {
@@ -395,7 +461,7 @@ function EvaluationSettings(props: {
         }
         onChange={(enabled) => {
           if (consentLock === undefined && (!enabled || judgeReady))
-            void save({ enableModelEvaluations: enabled });
+            void save("enableModelEvaluations", { enableModelEvaluations: enabled });
         }}
       />
       <ValueRow
@@ -426,7 +492,8 @@ function EvaluationSettings(props: {
               if (disabled || key === selectedKey) return;
               const next =
                 key === "default" ? null : models.find((model) => model.key === key)?.selection;
-              if (next !== undefined) void save({ modelEvaluationModelSelection: next });
+              if (next !== undefined)
+                void save("modelEvaluationModelSelection", { modelEvaluationModelSelection: next });
             }}
           />
         }
@@ -538,30 +605,38 @@ function LoadedProviderOptions(props: {
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {scalars.length > 0 ? (
-        <PluginForm
-          environmentId={environmentId}
-          title={m(msg("Options"))}
-          fields={providerFormFields(scalars, settings.values)}
-          disabled={disabled}
-          onSave={async (values) => {
-            for (const [key, value] of Object.entries(values)) {
-              const problem = await run({ action: "set", pluginId, key, value });
-              if (problem !== null) return problem;
-            }
-            return null;
-          }}
-        />
+        <SettingsSectionViews sectionId="plugin-options" environmentId={environmentId}>
+          <PluginForm
+            environmentId={environmentId}
+            title={m(msg("Options"))}
+            fields={providerFormFields(scalars, settings.values)}
+            disabled={disabled}
+            onSave={async (values) => {
+              for (const [key, value] of Object.entries(values)) {
+                const problem = await run({ action: "set", pluginId, key, value });
+                if (problem !== null) return problem;
+              }
+              return null;
+            }}
+          />
+        </SettingsSectionViews>
       ) : null}
       {lists.map((field) => (
-        <OptionList
+        <SettingsSectionViews
           key={field.key}
+          sectionId={`plugin-option-${field.key}`}
           environmentId={environmentId}
-          pluginId={pluginId}
-          field={field}
-          rows={settings.lists[field.key] ?? []}
-          disabled={disabled}
-          run={run}
-        />
+        >
+          <OptionList
+            key={field.key}
+            environmentId={environmentId}
+            pluginId={pluginId}
+            field={field}
+            rows={settings.lists[field.key] ?? []}
+            disabled={disabled}
+            run={run}
+          />
+        </SettingsSectionViews>
       ))}
     </View>
   );

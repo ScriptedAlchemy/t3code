@@ -45,6 +45,12 @@ rs.mock("../components/ui/EmptyState", () => ({
 }));
 rs.mock("../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 rs.mock("./navigation", () => ({ openNativePage: () => true }));
+// The WebView under the runtime page has no DOM build; the fallback choice is what is tested here.
+rs.mock("./RuntimeNavigationPage", () => ({
+  RuntimeNavigationPage: ({ target }: { target: { pluginId: string; pageId: string } }) => (
+    <p>{`runtime ${target.pluginId}/${target.pageId}`}</p>
+  ),
+}));
 rs.mock("./serverReads", () => ({ bindNativeServerRead: () => undefined }));
 rs.mock("./composerTokens", () => ({
   createNativeComposerTokenInserter: () => ({
@@ -225,6 +231,20 @@ async function mount() {
     },
   };
 }
+
+it("draws a page no native plugin answers in the runtime, and only with an environment", async () => {
+  const { show, text } = await mount();
+  await show({
+    native: routeTo("sibling"),
+    web: { pluginId: "tracedecay/workspace", pageId: "squad", environmentId: "env" },
+    unscoped: { pluginId: "tracedecay/workspace", pageId: "squad" },
+  });
+  expect(text()).toEqual([
+    "sibling",
+    "runtime tracedecay/workspace/squad",
+    "Extension unavailable",
+  ]);
+});
 
 it("keeps the original page usable when a later listener prevents removal", async () => {
   const { show, controllers, beforeRemove, call } = await mount();

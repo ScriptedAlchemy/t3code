@@ -14,11 +14,17 @@ import {
   resolveFeatureOperation,
 } from "@t3tools/client-runtime/rpc/feature-operations";
 import {
+  followEnvironmentWatch,
   resolveFeatureSubscription,
   resolveProjectCollectionWatch,
   watchProjectCollection as watchCollection,
   watchFeatureSubscription,
 } from "@t3tools/client-runtime/rpc/feature-subscriptions";
+import {
+  ownsFeatureReadScope,
+  ownsFeatureScope,
+  ownsFeatureThread,
+} from "@t3tools/client-runtime/pluginRuntime/featureBridge";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   createThreadPolicyTransports,
@@ -42,6 +48,7 @@ import {
   type FeatureInvocationScope,
   type FeatureReadScope,
   type FeatureResult,
+  type FeatureSubscriptionResult,
   type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
 import type { FeatureServiceDefinition } from "@t3tools/plugin-api/feature-services";
@@ -102,29 +109,16 @@ export function createHostFeatureClient(
   canOperate = false,
   pluginId?: string,
 ): FeatureClient {
-  const projectId = owner.projectId ?? null;
-  const threadId = owner.threadId ?? null;
-  const ownsProject = (scope: FeatureReadScope) =>
-    projectId !== null &&
-    scope.environmentId === owner.environmentId &&
-    scope.projectId === projectId;
-  const ownsThread = (scope: FeatureReadScope) =>
-    threadId !== null &&
-    ownsProject(scope) &&
-    "threadId" in scope &&
-    scope.threadId === threadId &&
-    (!("type" in scope) || scope.type === undefined || scope.type === "thread");
-  // A panel may reach its containing project without sending its thread to a project handler.
-  const owns = (scope: FeatureInvocationScope) =>
-    "type" in scope && scope.type === "environment"
-      ? !("projectId" in scope) &&
-        !("threadId" in scope) &&
-        scope.environmentId === owner.environmentId
-      : ownsInProject(scope);
-  const ownsInProject = (scope: FeatureReadScope) =>
-    "type" in scope && scope.type === "project" && !("threadId" in scope)
-      ? ownsProject(scope)
-      : ownsThread(scope);
+  // The same scope rules the runtime bridge applies for mobile pages. A panel may reach its
+  // containing project without sending its thread to a project handler.
+  const scopeOwner = {
+    environmentId: owner.environmentId,
+    projectId: owner.projectId ?? null,
+    threadId: owner.threadId ?? null,
+  };
+  const owns = (scope: FeatureInvocationScope) => ownsFeatureScope(scopeOwner, scope);
+  const ownsThread = (scope: FeatureReadScope) => ownsFeatureThread(scopeOwner, scope);
+  const ownsInProject = (scope: FeatureReadScope) => ownsFeatureReadScope(scopeOwner, scope);
   const environmentId = EnvironmentId.make(owner.environmentId);
   const runPolicyRequest = async <Value,>(
     operation: Effect.Effect<
@@ -326,7 +320,7 @@ export function createHostFeatureClient(
   const watchInLifetime = async (
     options: { readonly signal?: AbortSignal },
     checkScope: () => boolean,
-    watch: ReturnType<typeof watchCollection>,
+    watch: Effect.Effect<FeatureSubscriptionResult, never, EnvironmentRegistry.EnvironmentRegistry>,
   ): ReturnType<FeatureClient["watch"]> => {
     const stopped = (code: "cancelled" | "invalid-scope" | "forbidden" | "unavailable") => ({
       ok: false as const,
@@ -338,10 +332,7 @@ export function createHostFeatureClient(
     if (!canRead) return stopped("forbidden");
     const lifetimeRequest = lifetime.begin(options.signal);
     if (lifetimeRequest === null) return stopped("cancelled");
-    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
-      Effect.flatMap((registry) => registry.run(environmentId, watch)),
-      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
-    );
+    const request = watch.pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime));
     const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
     lifetimeRequest.release();
     if (lifetimeRequest.signal.aborted || !lifetime.isActive()) return stopped("cancelled");
@@ -353,11 +344,11 @@ export function createHostFeatureClient(
     return watchInLifetime(
       options,
       () => ownsThread(scope),
-      watchFeatureSubscription(identity, subscription, {
-        ...options,
-        scope,
-        createRequestId: SecureRandom.uuidV4Unsafe,
-      }),
+      followEnvironmentWatch(
+        environmentId,
+        { ...options, scope, createRequestId: SecureRandom.uuidV4Unsafe },
+        (current) => watchFeatureSubscription(identity, subscription, current),
+      ),
     );
   };
   const projectCollectionAvailability: FeatureClient["projectCollectionAvailability"] = (
@@ -382,11 +373,11 @@ export function createHostFeatureClient(
     return watchInLifetime(
       options,
       () => ownsInProject(scope),
-      watchCollection(identity, collectionId, {
-        ...options,
-        scope,
-        createRequestId: SecureRandom.uuidV4Unsafe,
-      }),
+      followEnvironmentWatch(
+        environmentId,
+        { ...options, scope, createRequestId: SecureRandom.uuidV4Unsafe },
+        (current) => watchCollection(identity, collectionId, current),
+      ),
     );
   };
   return {

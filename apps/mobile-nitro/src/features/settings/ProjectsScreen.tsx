@@ -46,6 +46,9 @@ import {
   ToggleRow,
 } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
+import { ProjectActions, projectForActions } from "./ProjectActions.tsx";
+import { ProjectWorktreeLayout } from "./ProjectWorktreeLayout.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
@@ -293,6 +296,16 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const [error, setError] = useState<string | null>(null);
   const labelOf = (project: EnvironmentProject) =>
     presentations.get(project.environmentId)?.entry.target.label ?? null;
+  // With checkouts on several environments, the user chooses whose plugin views show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    members.map((member) => ({
+      environmentId: member.environmentId,
+      label: labelOf(member) ?? member.environmentId,
+      projectId: member.id,
+    })),
+    // Project actions are edited natively, so every checkout is one to choose.
+    { drawsNatively: true },
+  );
   const connected = (project: EnvironmentProject) => isConnected(presentations, project);
   const canOrganize = members.every(
     (member) =>
@@ -358,20 +371,27 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
 
   return (
     <SettingsPage lazy>
-      <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
-        <FieldRow
-          placeholder={m(msg("Project name"))}
-          defaultValue={displayName}
-          onChange={setName}
-        />
-        <ActionRow
-          icon="checkmark.circle"
-          title={m(msg("Save project name"))}
-          busy={pending}
-          disabled={trimmed === "" || trimmed === displayName || !members.every(connected)}
-          onPress={() => void update({ title: trimmed })}
-        />
-      </GroupedSection>
+      {sectionChoice.chooser}
+      <SettingsSectionViews
+        sectionId="project-overview"
+        environmentId={sectionChoice.environmentId}
+        projectId={sectionChoice.projectId}
+      >
+        <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
+          <FieldRow
+            placeholder={m(msg("Project name"))}
+            defaultValue={displayName}
+            onChange={setName}
+          />
+          <ActionRow
+            icon="checkmark.circle"
+            title={m(msg("Save project name"))}
+            busy={pending}
+            disabled={trimmed === "" || trimmed === displayName || !members.every(connected)}
+            onPress={() => void update({ title: trimmed })}
+          />
+        </GroupedSection>
+      </SettingsSectionViews>
       <GroupedSection
         title={m(msg("Organize"))}
         {...(canOrganize
@@ -415,16 +435,29 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         ])}
       </GroupedSection>
       {members.map((member) => (
-        <ProjectRepositoriesSection
+        <SettingsSectionViews
           key={`${member.environmentId}:${member.id}`}
-          member={member}
-          title={
-            members.length === 1
-              ? m(msg("Repositories"))
-              : m(msg`Repositories · ${{ environment: labelOf(member) ?? m(msg("Environment")) }}`)
-          }
-        />
+          sectionId="project-repositories"
+          environmentId={member.environmentId}
+          projectId={member.id}
+        >
+          <ProjectRepositoriesSection
+            member={member}
+            title={
+              members.length === 1
+                ? m(msg("Repositories"))
+                : m(
+                    msg`Repositories · ${{ environment: labelOf(member) ?? m(msg("Environment")) }}`,
+                  )
+            }
+          />
+        </SettingsSectionViews>
       ))}
+      <ProjectActions
+        key="project-actions"
+        project={projectForActions(members, sectionChoice.environmentId, sectionChoice.projectId)}
+      />
+      <ProjectWorktreeLayout key="worktree-layout" members={members} labelOf={labelOf} />
       <GroupedSection>
         <ConfirmRow
           icon="trash"

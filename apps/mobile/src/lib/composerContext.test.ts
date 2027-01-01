@@ -1,4 +1,10 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  contextWithReceipts,
+  planPluginContextSend,
+  pluginContextReceipts,
+  pluginContextRecordFromChoice,
+} from "@t3tools/client-runtime/pluginRuntime/composerContext";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
@@ -116,6 +122,66 @@ describe("mobile composer context", () => {
     expect(projected).toContain('unavailable="true"');
     expect(projected).not.toContain("opaque input");
     expect(projected).not.toContain("Previous send");
+  });
+
+  it("admits a prepared plugin send by its draft records, never by its receipts", () => {
+    const scope = {
+      environmentId: EnvironmentId.make("local"),
+      projectId: ProjectId.make("project-1"),
+      threadId: ThreadId.make("thread-1"),
+    };
+    const pin = {
+      codecId: "example/build/excerpt",
+      pluginId: "example/build",
+      releaseId: "v1",
+      schemaVersion: 1,
+      generation: "g1",
+    };
+    const sources = [{ sourceId: "build", sourceRevision: "r1" }];
+    // As a pick adds it: required, blocked outside its thread.
+    const record = pluginContextRecordFromChoice({
+      scope,
+      pin,
+      choice: { label: "Build", reference: "build:1" },
+      prepared: { releaseId: "v1", text: "Picked", sources },
+      contextId: "plugin-1",
+    })!;
+    expect(record.required).toBe(true);
+    const text = `Check ${formatComposerContextReference(record)}`;
+    const draft: OrchestrationMessageContext = { version: 1, records: [terminal, record] };
+    const plan = planPluginContextSend(scope, text, [record], [pin])!;
+    const receipts = pluginContextReceipts(scope, plan, [
+      { releaseId: "v1", text: "Build passed", sources },
+    ])!;
+    const sent = contextWithReceipts(draft, plan, receipts);
+    // The send path's old check: the receipt alone refused every prepared plugin send.
+    expect(composerContextSendBlockReason(sent, text, undefined, scope)).not.toBeNull();
+    expect(composerContextSendBlockReason(sent, text, undefined, scope, draft)).toBeNull();
+    // A draft record that was not read again for this send still needs its codec.
+    expect(composerContextSendBlockReason(draft, text, undefined, scope, draft)).not.toBeNull();
+    // The draft record's scope still applies to what was read again.
+    expect(
+      composerContextSendBlockReason(
+        sent,
+        text,
+        undefined,
+        { ...scope, threadId: ThreadId.make("thread-2") },
+        draft,
+      ),
+    ).not.toBeNull();
+    // A receipt with no draft record behind it, as a restored send holds, still blocks.
+    expect(
+      composerContextSendBlockReason(sent, text, undefined, scope, { version: 1, records: [] }),
+    ).not.toBeNull();
+    // The receipts are what leave, so their budget is checked.
+    const extra = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) => ({
+      ...terminal,
+      contextId: ComposerContextId.make(`terminal-${index + 2}`),
+    }));
+    const crowded = { version: 1 as const, records: [...sent.records, ...extra] };
+    expect(composerContextSendBlockReason(crowded, text, undefined, scope, draft)?.title).toBe(
+      "Too much context",
+    );
   });
 
   it("blocks context over the count or aggregate wire budget as too much context", () => {

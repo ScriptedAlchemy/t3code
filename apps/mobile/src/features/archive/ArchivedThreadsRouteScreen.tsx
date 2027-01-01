@@ -16,6 +16,7 @@ import {
   refreshArchivedThreadsForEnvironment,
   useArchivedThreadSnapshots,
 } from "./useArchivedThreadSnapshots";
+import { SettingsSectionViews } from "../settings/components/SettingsSectionViews";
 
 export function ArchivedThreadsRouteScreen() {
   const { environments: allEnvironments } = useEnvironments();
@@ -85,20 +86,22 @@ export function ArchivedThreadsRouteScreen() {
   );
 
   return (
-    <ArchivedThreadsScreen
-      environments={environments}
-      error={error}
-      groups={groups}
-      isLoading={isLoading}
-      onDeleteThread={confirmDeleteThread}
-      onEnvironmentChange={setSelectedEnvironmentId}
-      onRefresh={refresh}
-      onSearchQueryChange={setSearchQuery}
-      onSortOrderChange={setSortOrder}
-      onUnarchiveThread={unarchiveThread}
-      searchQuery={searchQuery}
-      selectedEnvironmentId={activeSelectedEnvironmentId}
-      sortOrder={sortOrder}
-    />
+    <SettingsSectionViews sectionId="archive" environmentId={activeSelectedEnvironmentId} fill>
+      <ArchivedThreadsScreen
+        environments={environments}
+        error={error}
+        groups={groups}
+        isLoading={isLoading}
+        onDeleteThread={confirmDeleteThread}
+        onEnvironmentChange={setSelectedEnvironmentId}
+        onRefresh={refresh}
+        onSearchQueryChange={setSearchQuery}
+        onSortOrderChange={setSortOrder}
+        onUnarchiveThread={unarchiveThread}
+        searchQuery={searchQuery}
+        selectedEnvironmentId={activeSelectedEnvironmentId}
+        sortOrder={sortOrder}
+      />
+    </SettingsSectionViews>
   );
 }

@@ -3,6 +3,10 @@ import {
   EXTERNAL_HISTORY_PLUGIN_ID,
   EXTERNAL_HISTORY_SCREEN_ID,
 } from "@t3tools/client-runtime/externalHistory";
+import {
+  navigationPageRouteParams,
+  navigationPageTarget,
+} from "@t3tools/client-runtime/pluginRuntime/navigationPage";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
@@ -86,6 +90,10 @@ export type AppLink =
       readonly scope: string;
       readonly issueKey: string;
       readonly host?: string;
+    }
+  | {
+      readonly kind: "plugin-page";
+      readonly page: ReturnType<typeof navigationPageRouteParams>;
     }
   | { readonly kind: "settings"; readonly screen: SettingsLinkScreen };
 
@@ -366,6 +374,23 @@ export function parseAppLink(href: string): AppLink | null {
         { kind: "issue" as const, environmentId, projectId, tracker, scope, issueKey },
         host,
       );
+    }
+    // apps/mobile presents some native pages as sheets; Nitro opens their paired page either way.
+    case "extension-sheets":
+    case "extensions": {
+      // apps/mobile encodes the plugin ID as one segment; the web route leaves its slashes in.
+      if (segments.length < 3) return null;
+      const pluginId = decodePathSegments(segments.slice(1, -1));
+      const pageId = decode(segments.at(-1));
+      const target = navigationPageTarget({
+        pluginId,
+        pageId,
+        environmentId: query.get("environmentId"),
+        projectId: query.get("projectId"),
+        threadId: query.get("threadId"),
+        resultKey: query.get("resultKey"),
+      });
+      return target ? { kind: "plugin-page", page: navigationPageRouteParams(target) } : null;
     }
     case "connect-onboarding":
       return segments.length === 1

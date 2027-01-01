@@ -32,10 +32,7 @@ import type {
   KeybindingShortcut,
   KeybindingWhenNode,
 } from "@t3tools/contracts/keybindings";
-import type {
-  ServerRemoveKeybindingInput,
-  ServerUpsertKeybindingInput,
-} from "@t3tools/contracts/server";
+import type { ServerUpsertKeybindingInput } from "@t3tools/contracts/server";
 import {
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
@@ -53,6 +50,14 @@ import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
+import {
+  keybindingRowActions,
+  keybindingRowSaveInput,
+  keybindingRowTarget,
+  keybindingSaveInput,
+  resetKeybindingInput,
+  unassignKeybindingInput,
+} from "@t3tools/client-runtime/keybinding-settings";
 import { serverEnvironment } from "../../state/server";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -753,14 +758,6 @@ function keybindingRowDraftReducer(
   return { ...state, ...patch };
 }
 
-function rowKeybindingTarget(row: KeybindingRow): ServerRemoveKeybindingInput {
-  return {
-    command: row.command,
-    key: row.key,
-    ...(row.when.trim().length > 0 ? { when: row.when } : {}),
-  };
-}
-
 // Esc with a modifier is not a cancel.
 function isBareEscape(event: KeyboardEvent<HTMLInputElement>) {
   return (
@@ -805,12 +802,7 @@ function useKeybindingRowEditor({
     });
 
   const save = () => {
-    onSave({
-      command: row.command,
-      key: keyDraft,
-      when: whenDraftExpression.trim().length > 0 ? whenDraftExpression : undefined,
-      ...(row.binding ? { replace: rowKeybindingTarget(row) } : {}),
-    });
+    onSave(keybindingRowSaveInput(row, { key: keyDraft, when: whenDraftExpression }));
   };
 
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -1020,10 +1012,7 @@ function KeybindingRowMenu({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const canReset = row.source === "Custom" && row.defaultKey !== null;
-  const canUnassign = row.source === "Default" && row.binding !== null;
-  // Reset to default is the way back; removing would drop the default for good.
-  const canRemove = row.source !== "Default" && !row.isUnassigned;
+  const { canReset, canUnassign, canRemove } = keybindingRowActions(row);
   if (!canReset && !canUnassign && !canRemove) return null;
 
   return (
@@ -1611,12 +1600,7 @@ export function KeybindingsSettingsPanel() {
     )
       return;
     setSavingCommand(input.command);
-    const payload: ServerUpsertKeybindingInput = {
-      command: input.command,
-      key: input.key.trim(),
-      ...(input.when?.trim() ? { when: input.when.trim() } : {}),
-      ...(input.replace ? { replace: input.replace } : {}),
-    };
+    const payload = keybindingSaveInput(input);
     void (async () => {
       const results = await Promise.all(
         connectedEnvironments.map((target) =>
@@ -1657,7 +1641,7 @@ export function KeybindingsSettingsPanel() {
         connectedEnvironments.map((target) =>
           removeKeybindingMutation({
             environmentId: target.environmentId,
-            input: rowKeybindingTarget(row),
+            input: keybindingRowTarget(row),
           }),
         ),
       );
@@ -1678,27 +1662,13 @@ export function KeybindingsSettingsPanel() {
   };
 
   const unassignKeybinding = (row: KeybindingRow) => {
-    if (row.source !== "Default") return;
-    saveKeybinding({
-      command: row.command,
-      key: row.key,
-      when: "false",
-      replace: rowKeybindingTarget(row),
-    });
+    const input = unassignKeybindingInput(row);
+    if (input) saveKeybinding(input);
   };
 
   const resetKeybinding = (row: KeybindingRow) => {
-    if (!row.defaultKey) return;
-    saveKeybinding({
-      command: row.command,
-      key: row.defaultKey,
-      when: row.defaultWhen.trim().length > 0 ? row.defaultWhen : undefined,
-      replace: {
-        command: row.command,
-        key: row.key,
-        ...(row.when.trim().length > 0 ? { when: row.when } : {}),
-      },
-    });
+    const input = resetKeybindingInput(row);
+    if (input) saveKeybinding(input);
   };
 
   const cancelAdd = () => setIsAddingBinding(false);

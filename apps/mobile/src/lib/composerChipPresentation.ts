@@ -54,6 +54,8 @@ const CONTEXT_CHIP_PRESENTATIONS = {
   environment: { accent: "#3f9a4f", icon: "server" },
   // An earlier response the message replies to. Mobile shows it as a plain labelled chip.
   response: { accent: "#7f8793", icon: null },
+  // A plugin's context and its sent receipt: web's neutral PluginContextChip, never "missing".
+  plugin: { icon: "book-open" },
 } as const satisfies Record<string, ContextChipPresentation>;
 
 const CHIP_CONTRAST = 5;
@@ -167,6 +169,16 @@ export function contextChipPresentation(
   return Object.hasOwn(CONTEXT_CHIP_PRESENTATIONS, presentationKind)
     ? CONTEXT_CHIP_PRESENTATIONS[presentationKind as keyof typeof CONTEXT_CHIP_PRESENTATIONS]
     : UNAVAILABLE_CONTEXT_CHIP_PRESENTATION;
+}
+
+/** A context reference's chip: its kind's look, or the missing look once its record is gone. */
+export function contextReferenceChipPresentation(
+  kind: string,
+  record: Parameters<typeof contextChipPresentation>[1],
+): ContextChipPresentation {
+  return record === undefined
+    ? UNAVAILABLE_CONTEXT_CHIP_PRESENTATION
+    : contextChipPresentation(kind, record);
 }
 
 export type ContextChipIconRef =

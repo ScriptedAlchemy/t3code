@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PluginShortcutCommand } from "@t3tools/client-runtime/pluginRuntime/shortcuts";
 import type { ThreadJumpKeybindingCommand } from "@t3tools/contracts/keybindings";
 import { use, useEffect } from "react";
 
@@ -22,7 +23,9 @@ export type HardwareKeyboardCommand =
   | "cycleHost"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
-  | "threadJumpRelease";
+  | "threadJumpRelease"
+  // A plugin command's declared shortcut, bound while that command is offered.
+  | PluginShortcutCommand;
 
 type CommandHandler = (command: HardwareKeyboardCommand) => boolean | void;
 

@@ -12,6 +12,8 @@ interface NativeProps extends SharedViewProps {
   scrollEnabled?: boolean;
   injectedScript?: string;
   mediaPlaybackRequiresUserAction?: boolean;
+  touchRegions?: number[];
+  touchRegionsEnabled?: boolean;
 }
 
 declare module "nitro-ui-renderer" {
@@ -49,6 +51,12 @@ const NativeWebViewHost = registerView("WebView", () => new NativeWebView(), {
   mediaPlaybackRequiresUserAction: (view, value) => {
     view.mediaPlaybackRequiresUserAction = value ?? true;
   },
+  touchRegions: (view, value) => {
+    view.touchRegions = value ?? [];
+  },
+  touchRegionsEnabled: (view, value) => {
+    view.touchRegionsEnabled = value ?? false;
+  },
 });
 
 /** Sends a JSON value to the page's top frame as a `message` event. */
@@ -78,6 +86,11 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   readonly onTerminate?: () => void;
   /** Called once the native view exists; the returned cleanup runs when it goes away. */
   readonly onAttach?: (post: PostToPage, run: RunScript) => (() => void) | void;
+  /**
+   * Where the view takes touches, as flat x, y, width, height groups in points. Set, touches
+   * elsewhere reach the views behind; an empty list takes none. Unset, it takes every touch.
+   */
+  readonly touchRegions?: ReadonlyArray<number>;
 }
 
 /**
@@ -125,6 +138,8 @@ export function WebView(props: WebViewProps) {
       scrollEnabled={props.scrollEnabled ?? true}
       injectedScript={props.injectedScript ?? ""}
       mediaPlaybackRequiresUserAction={props.mediaPlaybackRequiresUserAction ?? true}
+      touchRegions={props.touchRegions === undefined ? [] : [...props.touchRegions]}
+      touchRegionsEnabled={props.touchRegions !== undefined}
       ref={attach}
     />
   );

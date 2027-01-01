@@ -38,6 +38,9 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { type PreparedSendContext } from "@t3tools/client-runtime/pluginRuntime/composerContext";
+import { receiptsStillCurrent } from "@t3tools/client-runtime/pluginRuntime/contextRules";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -718,6 +721,8 @@ export function useThreadComposerState(input: {
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
+    /** Receipts read for this send in place of the draft's plugin records. */
+    preparedContext?: PreparedSendContext<OrchestrationMessageContext | undefined>,
   ) => {
     if (
       selectedThreadShell &&
@@ -797,11 +802,25 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const contextBlock = composerContextSendBlockReason(draft.context, text, resolve, {
-      environmentId: thread.environmentId,
-      projectId: thread.projectId,
-      threadId: thread.id,
-    });
+    // Receipts stand in for the draft's plugin records only while the draft is what they were
+    // read from; the draft itself keeps its records for the next send or a restore.
+    if (
+      preparedContext !== undefined &&
+      !receiptsStillCurrent(
+        JSON.stringify(preparedContext.forContext),
+        JSON.stringify(draft.context),
+      )
+    )
+      return null;
+    const sendContext = preparedContext?.context ?? draft.context;
+    // Receipts carry what leaves; the draft's own records say which plugin context it may carry.
+    const contextBlock = composerContextSendBlockReason(
+      sendContext,
+      text,
+      resolve,
+      { environmentId: thread.environmentId, projectId: thread.projectId, threadId: thread.id },
+      preparedContext?.forContext,
+    );
     if (contextBlock) {
       Dialog.alert(contextBlock.title, contextBlock.detail);
       return null;
@@ -849,7 +868,7 @@ export function useThreadComposerState(input: {
                   sideChatCommand.prompt,
                   prepared.attachments.length > 0,
                 ),
-                uploadedComposerContext(draft.context, attachments, prepared.attachments),
+                uploadedComposerContext(sendContext, attachments, prepared.attachments),
               ),
               attachments: prepared.attachments,
               draftAttachments: attachments,
@@ -1012,7 +1031,9 @@ export function useThreadComposerState(input: {
       commandId: CommandId.make(metadata.commandId),
       text,
       attachments,
-      context: draft.context,
+      context: sendContext,
+      // A rejected or handed-back send restores the draft's records, never the receipts.
+      ...(preparedContext?.forContext ? { draftContext: preparedContext.forContext } : {}),
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: sendInteractionMode,
@@ -1084,8 +1105,14 @@ export function useThreadComposerState(input: {
     return null;
   })();
 
-  /** Queues a standalone text command such as `/goal clear` and leaves the composer draft alone. */
-  const onSendCommand = async (text: string) => {
+  /**
+   * Queues a standalone text command such as `/goal clear` and leaves the composer draft alone. A
+   * plugin command's new turn may name its own interaction mode.
+   */
+  const onSendCommand = async (
+    text: string,
+    options?: { readonly interactionMode?: ProviderInteractionMode },
+  ) => {
     if (
       input.workspaceMissing ||
       !selectedThreadShell ||
@@ -1128,7 +1155,7 @@ export function useThreadComposerState(input: {
         serverConfig?.providers.find(
           (provider) => provider.instanceId === modelSelection.instanceId,
         ),
-        thread.interactionMode,
+        options?.interactionMode ?? thread.interactionMode,
       ),
       createdAt: metadata.createdAt,
     });

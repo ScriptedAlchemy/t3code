@@ -56,6 +56,7 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
+import { decodeBase64ToBytes } from "../ui/dataImageUri.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment, refreshAssetUrl } from "./assets.ts";
@@ -768,24 +769,21 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
 export async function copySentAttachments(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<ChatAttachment>,
+  /** The attachments' saved contents in order, e.g. a rewind copy's, instead of the environment's. */
+  contents?: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<DraftAttachment>> {
   const copies: DraftAttachment[] = [];
   try {
-    for (const attachment of attachments) {
+    for (const [index, attachment] of attachments.entries()) {
       if (attachment.type !== "image" && attachment.type !== "file")
         throw new Error(mNow(msg("This message has an attachment that cannot be restored.")));
       const { name, mimeType, sizeBytes } = attachment;
-      const url = await refreshAssetUrl(environmentId, {
-        _tag: "attachment",
-        attachmentId: attachment.id,
-        fileName: name,
-        mimeType,
-      });
-      const response = url === null ? null : await fetch(url);
-      if (!response?.ok) throw new Error(mNow(msg`Could not restore attachment: ${{ name }}`));
+      const bytes = contents
+        ? savedContents(contents[index], name)
+        : await downloadAttachment(environmentId, attachment.id, name, mimeType);
       const id = randomUUID();
       const path = `composer-attachments/${id}-${name.replace(/[^\w.-]+/g, "_").slice(-120)}`;
-      await t3Platform().writeCacheFileBytes(path, await response.arrayBuffer());
+      await t3Platform().writeCacheFileBytes(path, bytes);
       copies.push({
         id,
         kind:
@@ -804,6 +802,29 @@ export async function copySentAttachments(
     discardAttachmentFiles(copies);
     throw error;
   }
+}
+
+function savedContents(base64: string | undefined, name: string): ArrayBuffer {
+  if (base64 === undefined) throw new Error(mNow(msg`Could not restore attachment: ${{ name }}`));
+  const bytes = decodeBase64ToBytes(base64);
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
+async function downloadAttachment(
+  environmentId: EnvironmentId,
+  attachmentId: ChatAttachment["id"],
+  name: string,
+  mimeType: string,
+): Promise<ArrayBuffer> {
+  const url = await refreshAssetUrl(environmentId, {
+    _tag: "attachment",
+    attachmentId,
+    fileName: name,
+    mimeType,
+  });
+  const response = url === null ? null : await fetch(url);
+  if (!response?.ok) throw new Error(mNow(msg`Could not restore attachment: ${{ name }}`));
+  return response.arrayBuffer();
 }
 
 const STAGED_PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
@@ -922,6 +943,8 @@ async function importPastedText(
     readonly text: string;
     /** A queued message being edited keeps its attachments outside the draft. */
     readonly existingAttachmentNames?: ReadonlyArray<string>;
+    /** A generated file's own name, such as a workspace panel's context; else `pasted-text.txt`. */
+    readonly name?: string;
   },
   readTarget: () => ImportTarget<typeof input> | null,
   addition: AttachmentAddition,
@@ -937,10 +960,12 @@ async function importPastedText(
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  const name = nextPastedTextFileName([
-    ...(input.existingAttachmentNames ?? []),
-    ...existing.map((attachment) => attachment.name),
-  ]);
+  const name =
+    input.name ??
+    nextPastedTextFileName([
+      ...(input.existingAttachmentNames ?? []),
+      ...existing.map((attachment) => attachment.name),
+    ]);
   const sizeBytes = new TextEncoder().encode(input.text).byteLength;
   const limit = clampFileAttachmentUploadBytes(maxUploadBytes);
   if (sizeBytes > limit) {

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  pluginScreenEntries,
-  type PluginScreenEntry,
+  pluginSidebarEntries,
+  type PluginSidebarEntry,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
@@ -19,7 +19,6 @@ import type { MenuItem } from "../../ui/NavigationBar.tsx";
 import { PLUGIN_ICON } from "../settings/PluginIcon.tsx";
 
 type ProjectMenuScope = HomeProjectScope | EnvironmentId | "all" | null;
-type ProjectMenuEntry = PluginScreenEntry & { readonly subtitle: string };
 
 function projectMenuEntriesAtom(scope: ProjectMenuScope) {
   return Atom.make((get) => {
@@ -34,27 +33,30 @@ function projectMenuEntriesAtom(scope: ProjectMenuScope) {
             environmentId: project.environmentId,
             project,
           }));
-    const entries = new Map<string, ProjectMenuEntry>();
-    for (const { environmentId, project } of members) {
-      const owner = get(environmentPresentations.presentationAtom(environmentId));
-      if (owner?.connection.phase !== "connected" || !owner.entry.enabled) continue;
-      const { serverConfig } = owner;
-      const projectId =
-        project && !isScratchProject(project, serverConfig?.scratchWorkspaceRoot)
-          ? project.id
-          : null;
-      const screens = pluginScreenEntries(serverConfig, "sidebar", { environmentId, projectId });
-      const label = owner.entry.target.label;
-      for (const entry of screens) {
-        const subtitle =
-          project && entry.target.projectId !== undefined
-            ? `${label} · ${members.length > 1 ? project.workspaceRoot : project.title}`
-            : label;
-        entries.set(entry.id, { ...entry, subtitle });
-      }
-    }
-    return [...entries.values()];
-  }).pipe(Atom.withEquality<ReadonlyArray<ProjectMenuEntry>>(Equal.equals));
+    const byEnvironment = new Map<EnvironmentId, Array<(typeof members)[number]>>();
+    for (const member of members)
+      byEnvironment.set(member.environmentId, [
+        ...(byEnvironment.get(member.environmentId) ?? []),
+        member,
+      ]);
+    return pluginSidebarEntries(
+      Array.from(byEnvironment, ([environmentId, group]) => {
+        const owner = get(environmentPresentations.presentationAtom(environmentId));
+        if (owner?.connection.phase !== "connected" || !owner.entry.enabled) return null;
+        const { serverConfig } = owner;
+        return {
+          environmentId,
+          environmentLabel: owner.entry.target.label,
+          config: serverConfig,
+          members: group.map(({ project }) =>
+            project && !isScratchProject(project, serverConfig?.scratchWorkspaceRoot)
+              ? project
+              : null,
+          ),
+        };
+      }).filter((scope) => scope !== null),
+    );
+  }).pipe(Atom.withEquality<ReadonlyArray<PluginSidebarEntry>>(Equal.equals));
 }
 
 export function useProjectPluginActions(scope: ProjectMenuScope): ReadonlyArray<MenuItem> {

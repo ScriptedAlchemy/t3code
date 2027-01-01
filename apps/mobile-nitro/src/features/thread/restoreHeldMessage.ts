@@ -23,17 +23,21 @@ import {
 import { queueComposerDraft } from "./Composer.tsx";
 import { heldMessageDraftContent } from "./heldMessageDraft.ts";
 
-/** Puts the message an ended approval held back in its thread's draft, unless it is still there. */
+/**
+ * Puts the message an ended approval or a rewind held back in its thread's draft, unless it is still
+ * there. Its files come from `contents`, their saved contents in order, when given.
+ */
 export async function restoreHeldMessage(
   ref: ScopedThreadRef,
-  message: RestorableHeldMessage,
+  message: Pick<RestorableHeldMessage, "approvalId" | "text" | "context" | "attachments">,
+  contents?: ReadonlyArray<string>,
 ): Promise<void> {
   const key = `${ref.environmentId}:${ref.threadId}`;
   await waitForComposerDraftsLoaded();
   const readDraft = () => ({ ...readComposerDraft(key), attachments: readDraftAttachments(key) });
   if (heldMessageMissingFromDraft(message, readDraft()).complete) return;
   await trackDraftImport(key, async () => {
-    const copies = await copySentAttachments(ref.environmentId, message.attachments);
+    const copies = await copySentAttachments(ref.environmentId, message.attachments, contents);
     // Read after the files load, and added without a pause, so a second restore sees the first.
     const draft = readDraft();
     const content = heldMessageDraftContent(message, copies, draft, randomUUID);

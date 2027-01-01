@@ -69,6 +69,8 @@ const PRESENTATIONS = {
   thread: { accent: "#009c96", symbol: "bubble.left.and.bubble.right", icon: "messages-square" },
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
   secret: { accent: "#009f6e", symbol: "lock", icon: "lock" },
+  // Web's PluginContextChip: a neutral chip, so a plugin's context never reads as missing.
+  plugin: { accent: "", symbol: "book", icon: "book-open" },
   response: { accent: "#7f8793", symbol: "", icon: null },
 } as const satisfies Record<string, Look>;
 
@@ -246,7 +248,8 @@ export function composerChips(input: ComposerChipInputs): {
               })`${{ label: reference.label }} · unavailable`,
             )
           : reference.label,
-        presentation(reference.kind, known),
+        // A plugin's record and its sent receipt both carry `payload`; only the kind is known.
+        record?.kind === "plugin" ? PRESENTATIONS.plugin : presentation(reference.kind, known),
         sizeDetail(known, resolve, locale),
         known !== undefined && "path" in known && typeof known.path === "string"
           ? known.path

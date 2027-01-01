@@ -130,3 +130,24 @@ export interface ComposerDraftHistory {
     use: (store: IDBObjectStore) => IDBRequest<A> | void,
   ): Promise<A | undefined>;
 }
+
+/** Which saved rewind copy, and the thread its message was taken out of. */
+export interface RewindCopyKey {
+  readonly commandId: string;
+  readonly environmentId: string;
+  readonly threadId: string;
+}
+/**
+ * The host's store of rewind copies, kept by the host on every client: a plugin page may live in
+ * a WebView that keeps nothing. Each operation touches rewind copies only. `add` resolves once the
+ * whole copy, files included, is saved, and rejects when it is not.
+ */
+export interface RewindCopyStore<Copy extends RewindCopyKey> {
+  /** Rejects with an error tagged `RewindCopyExists`, and changes nothing, for a command it has. */
+  add(copy: Copy): Promise<void>;
+  has(commandId: string): Promise<boolean>;
+  remove(commandId: string): Promise<void>;
+  list(): Promise<ReadonlyArray<Copy>>;
+  /** Removes the copies `isErased` picks, by the thread or environment they came from. */
+  erase(isErased: (copy: Copy) => boolean): Promise<void>;
+}

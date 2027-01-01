@@ -167,7 +167,7 @@ function createHostComposerController(
   );
 }
 
-function ComposerExtensionActionButton(props: ComposerActionButtonProps) {
+export function ComposerExtensionActionButton(props: ComposerActionButtonProps) {
   const isMobileViewport = useMediaQuery("max-sm");
   return (
     <ComposerControl

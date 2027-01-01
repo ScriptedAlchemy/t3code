@@ -117,6 +117,7 @@ export default defineConfig(async ({ command }) => {
       entry: {
         index: "./src/bootstrap.ts",
         "epub-preview": "./src/epubPreviewMain.tsx",
+        "plugin-runtime": "./src/pluginRuntime/main.tsx",
       },
       define: {
         // Vite exposed every VITE_ variable; the app reads a few the map below does not name.

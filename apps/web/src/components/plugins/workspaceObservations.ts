@@ -17,6 +17,8 @@ const utf8 = new TextEncoder();
 export interface WorkspaceImageCapture {
   readonly blob: Blob;
   readonly capturedAt: string;
+  /** The host's name for the exact frame these pixels came from, when the host relayed it. */
+  readonly frameRef?: string;
 }
 
 export type WorkspaceCapture =
@@ -127,7 +129,11 @@ export function createWorkspaceObservationOwner(scope: ActivityScope): Workspace
       } else {
         capture = Object.freeze({
           observation,
-          image: Object.freeze({ blob: image.blob, capturedAt: image.capturedAt }),
+          image: Object.freeze({
+            blob: image.blob,
+            capturedAt: image.capturedAt,
+            ...(image.frameRef === undefined ? {} : { frameRef: image.frameRef }),
+          }),
         });
         bytes = image.blob.size;
       }

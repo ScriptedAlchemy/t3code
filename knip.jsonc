@@ -265,7 +265,10 @@
     },
     "packages/client-runtime": {
       "includeEntryExports": true,
-      "entry": ["rstack.config.ts", "stories/*.story.ts"],
+      // TLA-ts checks the plugin runtime models from disk.
+      "entry": ["rstack.config.ts", "stories/*.story.ts", "src/**/*.tla.ts"],
+      // A model's exports are its state and actions, which TLA-ts reads by name.
+      "ignoreIssues": { "src/**/*.tla.ts": ["exports"] },
     },
     "packages/provider-cursor": {
       "includeEntryExports": true,

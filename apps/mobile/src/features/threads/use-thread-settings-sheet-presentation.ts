@@ -1,5 +1,6 @@
 import { useRef, useState, type RefObject } from "react";
 import { KeyboardController } from "react-native-keyboard-controller";
+import { sheetMayOpen, sheetMayPresent } from "@t3tools/client-runtime/pluginRuntime/commandRules";
 
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 
@@ -41,17 +42,21 @@ export function useThreadSettingsSheetPresentation(input: {
     }
   };
 
-  const open = () => {
-    if (isActiveRef.current) {
-      return;
+  /** Opens the sheet; false while it is already opening or showing. */
+  const open = (): boolean => {
+    if (!sheetMayOpen(isActiveRef.current)) {
+      return false;
     }
+    // A composer a plugin page draws has no native editor; its sheet still presents.
+    const hadEditor = editorRef.current !== null;
 
     isActiveRef.current = true;
     focusRestoreIdRef.current += 1;
     clearDismissRestoreTimer();
     restorePendingRef.current = false;
     restoreFocusAfterDismissRef.current =
-      phase === "restoring" || isEditorFocusedRef.current || KeyboardController.isVisible();
+      hadEditor &&
+      (phase === "restoring" || isEditorFocusedRef.current || KeyboardController.isVisible());
     setPhase("opening");
 
     const openingId = openingIdRef.current + 1;
@@ -62,17 +67,20 @@ export function useThreadSettingsSheetPresentation(input: {
     editorRef.current?.blur();
 
     requestAnimationFrame(() => {
+      const stillOpening = isActiveRef.current && openingIdRef.current === openingId;
       // A composer unmounted during the frame takes its editor with it; present nothing.
-      if (
-        !isActiveRef.current ||
-        openingIdRef.current !== openingId ||
-        editorRef.current === null
-      ) {
+      if (!sheetMayPresent({ stillOpening, hadEditor, hasEditor: editorRef.current !== null })) {
+        // Nothing showed, so a later open may try again.
+        if (stillOpening) {
+          isActiveRef.current = false;
+          setPhase("closed");
+        }
         return;
       }
       setPhase("visible");
       onPresent();
     });
+    return true;
   };
 
   const restoreEditorFocus = () => {

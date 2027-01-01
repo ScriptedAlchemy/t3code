@@ -39,6 +39,7 @@ import {
   pluginOrigin,
   pluginSource,
 } from "@t3tools/client-runtime/pluginCatalog";
+import { pluginChanges, pluginSourceChanges } from "@t3tools/client-runtime/pluginCatalog/actions";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
@@ -319,7 +320,7 @@ function PluginList({
                 description={plugin.description}
                 status={plugin.installed?.unavailable ?? pluginOrigin(catalog, plugin).join(" · ")}
               >
-                {plugin.update === "available" && api.canChange ? (
+                {api.canChange && pluginChanges(plugin).includes("update") ? (
                   <Button
                     size="xs"
                     variant="outline"
@@ -472,7 +473,7 @@ const AvailableRow = memo(function AvailableRow({
       description={plugin.description}
       status={problem}
     >
-      {canChange && problem === undefined ? (
+      {canChange && pluginChanges(plugin).includes("install") ? (
         <Button
           size="xs"
           variant="outline"
@@ -513,6 +514,7 @@ function SourceRow({
   const gt = useGT();
   const { id, name, url } = registry;
   const source = registry.official || !url ? name : `${name} · ${url}`;
+  const changes = pluginSourceChanges(registry);
   const remove = () =>
     actions.ask({
       title: gt`Remove ${{ source: name }}?`,
@@ -557,7 +559,7 @@ function SourceRow({
       }
       control={
         <>
-          {registry.readOnly || registry.official ? null : (
+          {changes.remove ? (
             <Button
               size="xs"
               variant="ghost-muted"
@@ -567,10 +569,10 @@ function SourceRow({
             >
               <T>Remove</T>
             </Button>
-          )}
+          ) : null}
           <Switch
             checked={registry.enabled}
-            disabled={disabled || registry.readOnly}
+            disabled={disabled || !changes.toggle}
             readOnly={busy}
             aria-label={gt`Use ${{ source }}`}
             onCheckedChange={(enabled) =>

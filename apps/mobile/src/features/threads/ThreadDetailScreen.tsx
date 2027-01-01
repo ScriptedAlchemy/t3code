@@ -1,3 +1,5 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useThreadRewind } from "./useThreadRewind";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -69,6 +71,8 @@ import type {
   RuntimeRequestId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { PreparedSendContext } from "@t3tools/client-runtime/pluginRuntime/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
@@ -227,6 +231,8 @@ import {
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
+import { DraftVersionNotice } from "./DraftVersionNotice";
+import { RewindCopyCards } from "./RewindCopyCards";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
@@ -375,9 +381,17 @@ export interface ThreadDetailScreenProps {
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
+    preparedContext?: PreparedSendContext<OrchestrationMessageContext | undefined>,
   ) => Promise<MessageId | null>;
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
-  readonly onSendCommand: (text: string) => Promise<MessageId | null>;
+  readonly onSendCommand: (
+    text: string,
+    options?: { readonly interactionMode?: ProviderInteractionMode },
+  ) => Promise<MessageId | null>;
+  /** Sets the draft's interaction mode, for a plugin command that asks to. */
+  readonly onChooseInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
+  /** A new thread's draft: where a plugin command's model pick goes, by the option's key. */
+  readonly onChooseModelKey?: (key: string) => void;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
   readonly onUpdateThreadInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
@@ -1630,6 +1644,7 @@ function ThreadDetailBody(
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    preparedContext?: PreparedSendContext<OrchestrationMessageContext | undefined>,
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
@@ -1682,18 +1697,23 @@ function ThreadDetailBody(
           }
         : undefined;
     let dismissingKeyboard = false;
-    const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
-      if (
-        scope.aborted ||
-        Platform.OS !== "ios" ||
-        !hasUserMessage ||
-        !isAtEnd ||
-        !KeyboardController.isVisible()
-      )
-        return;
-      setSendingWithKeyboard(true);
-      dismissingKeyboard = true;
-    });
+    const messageId = await props.onSendMessage(
+      followUp,
+      declineBeforeDispatch,
+      () => {
+        if (
+          scope.aborted ||
+          Platform.OS !== "ios" ||
+          !hasUserMessage ||
+          !isAtEnd ||
+          !KeyboardController.isVisible()
+        )
+          return;
+        setSendingWithKeyboard(true);
+        dismissingKeyboard = true;
+      },
+      preparedContext,
+    );
     if (messageId === null || scope.aborted) {
       return messageId;
     }
@@ -1867,6 +1887,14 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  // A native subagent's conversation belongs to its parent, which rewinds it.
+  const threadRewind = useThreadRewind({
+    threadRef: isProviderSubagent
+      ? null
+      : scopeThreadRef(props.environmentId, props.selectedThread.id),
+    detailRef: props.selectedThreadDetailRef,
+    history: props.historyControls ?? null,
+  });
   const feedProps = {
     toolCallVisibility,
     foldBackgroundUpdates,
@@ -1905,6 +1933,7 @@ function ThreadDetailBody(
     // Cancel on the edit banner would discard it.
     onEditPendingMessage:
       isProviderSubagent || pendingMessageEditBlocked ? null : handleEditPendingMessage,
+    rewind: threadRewind,
     contentPresentation: props.contentPresentation,
     syncing: props.syncing,
     threadTitle: props.selectedThread.title,
@@ -2203,6 +2232,13 @@ function ThreadDetailBody(
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
+                    <DraftVersionNotice draftKey={selectedThreadKey} />
+                    <RewindCopyCards
+                      threadRef={{
+                        environmentId: props.selectedThread.environmentId,
+                        threadId: props.selectedThread.id,
+                      }}
+                    />
                     {props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
                         threadKey={selectedThreadKey}
@@ -2470,6 +2506,13 @@ function ThreadDetailBody(
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
                         onUpdateInteractionMode={props.onUpdateThreadInteractionMode}
+                        onSendCommand={props.onSendCommand}
+                        {...(props.onChooseInteractionMode
+                          ? { onChooseInteractionMode: props.onChooseInteractionMode }
+                          : {})}
+                        {...(props.onChooseModelKey
+                          ? { onChooseModelKey: props.onChooseModelKey }
+                          : {})}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />

@@ -1,3 +1,4 @@
+import { NO_ENVIRONMENT_ID } from "@t3tools/client-runtime/environment";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -65,6 +66,7 @@ import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { FileCodeRelationships } from "./FileCodeRelationships";
+import { FilePreviewActionsEntries } from "./FilePreviewActionsEntries";
 import { useFileTreeEntries } from "./useFileTreeEntries";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { buildNativeSourceCommentData } from "./nativeSourceFileAdapter";
@@ -94,6 +96,10 @@ import {
 } from "./filePath";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
+import { useComposedFilePreview } from "./ComposedFilePreview";
+import { composedFileQuoteTarget } from "./composedFileQuote";
+import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
+import { reviewCommentComposerDraft } from "../review/reviewCommentSelection";
 
 function FilesBrowserHeader(props: {
   readonly projectName: string;
@@ -930,6 +936,30 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     selectionMode: "file",
     onQuoted: () => setQuotedToastCount((count) => count + 1),
   });
+  // A plugin that decorates or replaces the source view gets the server's own read of the file,
+  // and quotes lines of it the way this viewer does.
+  const composedPreview = useComposedFilePreview({
+    environmentId: environmentId ?? NO_ENVIRONMENT_ID,
+    thread:
+      environmentId !== null && threadId !== null && selectedThread !== null
+        ? { projectId: selectedThread.projectId, threadId }
+        : null,
+    file: resolvedActiveMode === "source" ? fileData : null,
+    initialLine: targetLine,
+    canQuote: canQuoteLines,
+    onQuote: (range) => {
+      if (environmentId === null || threadId === null || fileData === null) return;
+      const target = composedFileQuoteTarget(fileData.relativePath, fileData.contents, range);
+      if (
+        target !== null &&
+        appendReviewCommentToDraft(
+          { environmentId, threadId, draft: reviewCommentComposerDraft(target, "") },
+          messages,
+        )
+      )
+        setQuotedToastCount((count) => count + 1);
+    },
+  });
 
   const handleSelectFile = (path: string) => {
     const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
@@ -1232,35 +1262,37 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         actions={fileMenuActions}
       />
       <ScreenContent>
-        <FileContent
-          key={previewKey}
-          activeMode={resolvedActiveMode}
-          cwd={cwd}
-          environmentId={environmentId}
-          previewUri={previewUri}
-          previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
-          onRetryPreview={handleRetryPreview}
-          videoSource={videoSource}
-          mediaSource={mediaSource}
-          resolveVideoUri={assetPreview.refresh}
-          fileContents={fileContents}
-          fileError={decodedTextPending ? null : fileQuery.error}
-          initialLine={targetLine}
-          relativePath={relativePath}
-          threadId={threadId}
-          truncated={fileTruncated}
-          selectable={selectingText}
-          selectedRowIds={canQuoteLines ? commentSelection.selectedRowIds : undefined}
-          onPressLine={
-            canQuoteLines
-              ? ({ rowId, gesture }) => commentSelection.pressLine(rowId, gesture)
-              : undefined
-          }
-          onRefresh={() => {
-            setFileRefreshCount((count) => count + 1);
-            return fileQuery.refresh();
-          }}
-        />
+        {composedPreview ?? (
+          <FileContent
+            key={previewKey}
+            activeMode={resolvedActiveMode}
+            cwd={cwd}
+            environmentId={environmentId}
+            previewUri={previewUri}
+            previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
+            onRetryPreview={handleRetryPreview}
+            videoSource={videoSource}
+            mediaSource={mediaSource}
+            resolveVideoUri={assetPreview.refresh}
+            fileContents={fileContents}
+            fileError={decodedTextPending ? null : fileQuery.error}
+            initialLine={targetLine}
+            relativePath={relativePath}
+            threadId={threadId}
+            truncated={fileTruncated}
+            selectable={selectingText}
+            selectedRowIds={canQuoteLines ? commentSelection.selectedRowIds : undefined}
+            onPressLine={
+              canQuoteLines
+                ? ({ rowId, gesture }) => commentSelection.pressLine(rowId, gesture)
+                : undefined
+            }
+            onRefresh={() => {
+              setFileRefreshCount((count) => count + 1);
+              return fileQuery.refresh();
+            }}
+          />
+        )}
         {canQuoteLines ? (
           <ReviewSelectionActionBar
             bottomInset={insets.bottom}
@@ -1269,6 +1301,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           />
         ) : null}
       </ScreenContent>
+      {threadId !== null && selectedThread !== null && cwd !== null && fileContents !== null ? (
+        <FilePreviewActionsEntries
+          environmentId={environmentId}
+          projectId={selectedThread.projectId}
+          threadId={threadId}
+          cwd={cwd}
+          relativePath={relativePath}
+          line={targetLine}
+        />
+      ) : null}
       {threadId !== null && selectedThread !== null ? (
         <FileCodeRelationships
           environmentId={environmentId}

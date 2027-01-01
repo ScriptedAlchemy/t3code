@@ -141,6 +141,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Plugins":
     case "Plugin":
     case "PluginView":
+    case "PluginSettingsPage":
       return "plugins";
     case "Tools":
     case "ToolsServer":
@@ -625,6 +626,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`background compaction`,
             msg("Fold background updates"),
             msg("Delete old tool calls"),
+            msg("Plan mode (legacy)"),
+            msg({ context: "settings search keyword" })`plan mode`,
           ],
           open: openPage("Labs"),
         },

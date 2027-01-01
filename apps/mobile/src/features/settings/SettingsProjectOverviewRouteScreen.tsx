@@ -52,6 +52,12 @@ import { leaveSettingsPage } from "./settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
+import {
+  SettingsSectionViews,
+  useSettingsSectionEnvironment,
+} from "./components/SettingsSectionViews";
+import { ProjectActions, projectForActions } from "./ProjectActions";
+import { ProjectWorktreeLayout } from "./ProjectWorktreeLayout";
 
 export function SettingsProjectOverviewRouteScreen() {
   const gt = useGT();
@@ -148,6 +154,18 @@ function ProjectOverviewContent(props: {
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
 }) {
+  // With checkouts on several environments, the user chooses whose plugin views show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    props.members.map((member) => ({
+      environmentId: member.environmentId,
+      label:
+        props.environments.find((entry) => entry.environmentId === member.environmentId)?.label ??
+        member.environmentId,
+      projectId: member.id,
+    })),
+    // Project actions are edited natively, so every checkout is one to choose.
+    { drawsNatively: true },
+  );
   const m = useMessages();
   const gt = useGT();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
@@ -377,32 +395,39 @@ function ProjectOverviewContent(props: {
         </View>
       </View>
 
-      <SettingsSection title={gt`Project`}>
-        <View className="gap-3 p-4">
-          <Text className="text-sm font-t3-medium text-foreground-muted">
-            <T>Name</T>
-          </Text>
-          <View className="flex-row items-center gap-3">
-            <AppTextInput
-              accessibilityLabel={gt`Project name`}
-              className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
-              value={draftName ?? displayName}
-              onChangeText={setDraftName}
-              onSubmitEditing={saveName}
-              returnKeyType="done"
-              editable={!isSaving}
-            />
-            {canSave ? (
-              <Button
-                label={gt`Save`}
-                accessibilityHint={gt`Save project name`}
-                tone="secondary"
-                onPress={saveName}
+      {sectionChoice.chooser}
+      <SettingsSectionViews
+        sectionId="project-overview"
+        environmentId={sectionChoice.environmentId}
+        projectId={sectionChoice.projectId}
+      >
+        <SettingsSection title={gt`Project`}>
+          <View className="gap-3 p-4">
+            <Text className="text-sm font-t3-medium text-foreground-muted">
+              <T>Name</T>
+            </Text>
+            <View className="flex-row items-center gap-3">
+              <AppTextInput
+                accessibilityLabel={gt`Project name`}
+                className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+                value={draftName ?? displayName}
+                onChangeText={setDraftName}
+                onSubmitEditing={saveName}
+                returnKeyType="done"
+                editable={!isSaving}
               />
-            ) : null}
+              {canSave ? (
+                <Button
+                  label={gt`Save`}
+                  accessibilityHint={gt`Save project name`}
+                  tone="secondary"
+                  onPress={saveName}
+                />
+              ) : null}
+            </View>
           </View>
-        </View>
-      </SettingsSection>
+        </SettingsSection>
+      </SettingsSectionViews>
 
       {canOrganize ? (
         <SettingsSection title={gt`Organize`}>
@@ -475,17 +500,37 @@ function ProjectOverviewContent(props: {
           (entry) => entry.environmentId === member.environmentId,
         )?.label;
         return (
-          <ProjectRepositoriesSection
+          <SettingsSectionViews
             key={`${member.environmentId}:${member.id}`}
-            member={member}
-            title={
-              props.members.length === 1
-                ? gt`Repositories`
-                : gt`Repositories · ${{ environment: environment ?? gt`Environment` }}`
-            }
-          />
+            sectionId="project-repositories"
+            environmentId={member.environmentId}
+            projectId={member.id}
+          >
+            <ProjectRepositoriesSection
+              member={member}
+              title={
+                props.members.length === 1
+                  ? gt`Repositories`
+                  : gt`Repositories · ${{ environment: environment ?? gt`Environment` }}`
+              }
+            />
+          </SettingsSectionViews>
         );
       })}
+      {/* Sections web shows for a project that have no native control here. */}
+      <ProjectActions
+        project={projectForActions(
+          props.members,
+          sectionChoice.environmentId,
+          sectionChoice.projectId,
+        )}
+      />
+      <ProjectWorktreeLayout
+        members={props.members}
+        labelOf={(member) =>
+          props.environments.find((entry) => entry.environmentId === member.environmentId)?.label
+        }
+      />
       <SettingsSection title={gt({ context: "section heading for destructive actions" })`Danger`}>
         <SettingsActionRow
           icon="trash"

@@ -65,7 +65,9 @@ class T3KeyboardCommandsView(
 
   private fun handleKeyEvent(event: KeyEvent): Boolean {
     jumpModifier.onKeyEvent(event)
-    val command = commandFor(event)?.takeIf { enabledCommands.contains(it) } ?: return false
+    val command =
+      (commandFor(event) ?: pluginShortcutFor(event))?.takeIf { enabledCommands.contains(it) }
+        ?: return false
     onCommand(mapOf("command" to command))
     return true
   }
@@ -92,6 +94,37 @@ class T3KeyboardCommandsView(
       else -> null
     }
   }
+
+  private fun pluginShortcutFor(event: KeyEvent): String? {
+    val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+    if (!pressed || !event.isCtrlPressed || event.isMetaPressed) return null
+    return pluginShortcutCommand(
+      event.keyCode,
+      event.isShiftPressed,
+      event.isAltPressed,
+      (event.metaState and KeyEvent.META_ALT_RIGHT_ON) != 0
+    )
+  }
+}
+
+/**
+ * client-runtime's `plugin.shortcut.<key>.<shift><alt>` for a letter or digit held with the
+ * primary modifier, or null. Right Alt is AltGr on many layouts, which types characters, so it
+ * never names a shortcut.
+ */
+internal fun pluginShortcutCommand(
+  keyCode: Int,
+  shift: Boolean,
+  alt: Boolean,
+  altGr: Boolean
+): String? {
+  val key = when {
+    altGr -> null
+    keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> 'a' + (keyCode - KeyEvent.KEYCODE_A)
+    keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> '0' + (keyCode - KeyEvent.KEYCODE_0)
+    else -> null
+  }
+  return key?.let { "plugin.shortcut.$it.${if (shift) 1 else 0}${if (alt) 1 else 0}" }
 }
 
 /**

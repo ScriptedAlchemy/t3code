@@ -29,7 +29,12 @@ export { SwipeActionsView, type SwipeAction } from "./SwipeActionsView.nitro";
 export { SwitchView } from "./SwitchView.nitro";
 export { SymbolIconView } from "./SymbolIconView.nitro";
 export { WebView, type WebViewSource } from "./WebView.nitro";
-export { TunnelWebView, type TunnelLoadError, type TunnelNavigation } from "./TunnelWebView.nitro";
+export {
+  TunnelWebView,
+  type TunnelLoadError,
+  type TunnelNavigation,
+  type TunnelNavigationPolicy,
+} from "./TunnelWebView.nitro";
 export { PdfView } from "./PdfView.nitro";
 export { VideoPlayerView } from "./VideoPlayerView.nitro";
 export { AudioPlayer, type AudioPlayerStatus } from "./AudioPlayer.nitro";

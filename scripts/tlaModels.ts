@@ -19,6 +19,383 @@ export interface Guard {
 
 export const guards: ReadonlyArray<Guard> = [
   {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        'return saved ? "dispatch" : "abort";',
+        'return "dispatch";',
+      ],
+    ],
+    property: "nothingIsSentWithoutASavedCopy",
+    steps: ["tap", "copyFailsToSave", "sendRequest"],
+  },
+  {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        "return !inFlight.has(threadKey);",
+        "return true;",
+      ],
+    ],
+    property: "aThreadRewindsOnceAtATime",
+    steps: ["tap", "copySaves", "sendRequest", "tap", "copySaves", "sendRequest"],
+  },
+  {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        '  if (input.outcomeUnknown) return "lost";\n',
+        "",
+      ],
+    ],
+    property: "aRewoundMessageKeepsItsCopy",
+    steps: ["tap", "copySaves", "sendRequest", "replyLostAfterRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        '  if (input.serverDispatchFailed) return "failed";\n',
+        "",
+      ],
+    ],
+    property: "aRewoundMessageKeepsItsCopy",
+    steps: ["tap", "copySaves", "sendRequest", "serverFailsAfterRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
+        'return reply !== "refused";',
+        "return true;",
+      ],
+    ],
+    property: "aRefusalLeavesNoCopy",
+    steps: ["tap", "copySaves", "sendRequest", "serverRefuses"],
+  },
+  {
+    model: "packages/client-runtime/src/state/rewindCopies.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/rewindCopyRules.ts",
+        'return (error as { readonly _tag?: unknown } | null)?._tag !== "RewindCopyExists";',
+        "return true;",
+      ],
+    ],
+    property: "neverLosesARewoundMessage",
+    steps: ["prepare", "saveLands", "serverRewinds", "duplicateSaveFails"],
+  },
+  {
+    model: "packages/client-runtime/src/state/rewindCopies.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/rewindCopyRules.ts",
+        "return erasures.slice(since).some((isErased) => isErased(copy));",
+        "return false;",
+      ],
+    ],
+    property: "neverKeepsErasedData",
+    steps: ["prepare", "userErasesThread", "saveLands"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/threadDetailsRules.ts",
+        "  if (page !== current) return kept;\n",
+        "",
+      ],
+    ],
+    property: "staleReportsChangeNothing",
+    steps: [
+      "openPageKeepingOriginal",
+      "openPageKeepingOriginal",
+      "firstPageMounts",
+      "firstPageDelivers",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/threadDetailsRules.ts",
+        "return kept?.page === page ? null : kept;",
+        "return kept;",
+      ],
+    ],
+    property: "rowsOverlayOnlyAMountedPage",
+    steps: ["openPageKeepingOriginal", "firstPageMounts", "firstPageDelivers", "firstPageFails"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/threadDetailsRules.ts",
+        " || kept.page !== current) return",
+        ") return",
+      ],
+    ],
+    property: "rowsOverlayOnlyAMountedPage",
+    steps: [
+      "openPageKeepingOriginal",
+      "firstPageMounts",
+      "firstPageDelivers",
+      "openPageKeepingOriginal",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/threadDetails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/threadDetailsRules.ts",
+        "report: load.mounted ? placement : null",
+        "report: placement",
+      ],
+    ],
+    property: "rowsOverlayOnlyAMountedPage",
+    steps: ["openPageKeepingOriginal", "firstPageLays", "firstPageDelivers"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "export const draftShowApplies = (draftAtStep: string, draftNow: string) => draftAtStep === draftNow;",
+        "export const draftShowApplies = (_draftAtStep: string, _draftNow: string) => true;",
+      ],
+    ],
+    property: "neverOverwritesATypedDraft",
+    steps: ["hostSendsStep", "userTypes", "pageAnswers"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "  revisionAtStep === revisionNow;",
+        "  revisionAtStep >= 0 && revisionNow >= 0;",
+      ],
+    ],
+    property: "neverWritesOverNewerStorage",
+    steps: ["hostSendsStep", "storageWritten", "pageAnswers"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "export const takesDraftsResult = (sentSeq: number, resultSeq: number) => resultSeq === sentSeq;",
+        "export const takesDraftsResult = (sentSeq: number, resultSeq: number) => resultSeq <= sentSeq;",
+      ],
+    ],
+    property: "takesOnlyTheCurrentAnswer",
+    steps: ["hostSendsStep", "hostSendsStep", "pageAnswersLate"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        " && now.generation === started.generation",
+        "",
+      ],
+    ],
+    property: "nothingLandsAfterAReload",
+    steps: ["releaseReloads", "pageAnswersRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "  live && pinned === answered;",
+        "  live || pinned === answered;",
+      ],
+    ],
+    property: "rewindCardsOnlyFromTheOwner",
+    steps: ["otherReleaseAnswersRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerDrafts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/draftsRules.ts",
+        "  live && pinned === answered;",
+        "  pinned === answered;",
+      ],
+    ],
+    property: "nothingLandsAfterAReload",
+    steps: ["releaseReloads", "pageAnswersRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/state/draftVersionRetention.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/draftVersionRules.ts",
+        "return Array.isArray(attachments) ? (attachments as ReadonlyArray<Attachment>) : [];",
+        "return [];",
+      ],
+    ],
+    property: "neverShowsAMissingFile",
+    steps: ["cleanupRuns", "userShowsOther"],
+  },
+  {
+    model: "packages/client-runtime/src/state/draftVersionRetention.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/draftVersionRules.ts",
+        "return attachments.filter((attachment) => !hidden.some((kept) => sameFile(kept, attachment)));",
+        "return attachments;",
+      ],
+    ],
+    property: "neverShowsAMissingFile",
+    steps: ["cleanupRuns", "userShowsOther"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pluginSearch.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/searchRules.ts",
+        "return resultSeq === sentSeq;",
+        "return true;",
+      ],
+    ],
+    property: "screenShowsOnlyTheLastQuery",
+    steps: [
+      "hostSendsQuery",
+      "pageHearsQuery",
+      "hostSendsQuery",
+      "sourceReads",
+      "readAnswers",
+      "hostReceives",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pluginSearch.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/searchRules.ts",
+        "if (previous !== null) cancel(previous);",
+        "",
+      ],
+    ],
+    property: "noSupersededReadAnswers",
+    steps: [
+      "hostSendsQuery",
+      "pageHearsQuery",
+      "hostSendsQuery",
+      "sourceReads",
+      "pageHearsQuery",
+      "readAnswers",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pluginSearch.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/searchRules.ts",
+        ' && !id.slice(pluginId.length + 1).includes("/")',
+        "",
+      ],
+    ],
+    property: "noResultOpensAnotherPluginsPage",
+    steps: ["hostSendsQuery", "pageHearsQuery", "sourceNamesAnotherPlugin", "hostReceives"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        'return now.generation === startedOn ? null : "incompatible";',
+        "return null;",
+      ],
+    ],
+    property: "noFrameFromAnotherRelease",
+    steps: ["startWatch", "replaceRelease", "serverEmitsFrame"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "if (!now.available) return now.code;",
+        "if (!now.available) return null;",
+      ],
+    ],
+    property: "noFrameWithoutGrant",
+    steps: ["startWatch", "withdrawRelease", "serverEmitsFrame"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "if (!mount.feature.canOperate) return false;",
+        "",
+      ],
+    ],
+    property: "noCommandWithoutOperate",
+    steps: ["loseOperate", "pageCommands"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "return ownedBy(mount.contributionId, identity.pluginId);",
+        "return true;",
+      ],
+    ],
+    property: "noCallToAnotherPlugin",
+    steps: ["pageCallsAnotherPlugin"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        'mount.surface === "navigation.page" || mount.surface === "workspace.panel";',
+        'mount.surface === "navigation.page";',
+      ],
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        ': mount.surface === "view" || mount.surface === "settings.page";',
+        ': mount.surface !== "search.source";',
+      ],
+    ],
+    property: "noCallToAnotherPlugin",
+    steps: ["openAsWorkspacePanel", "pageCallsAnotherPlugin"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "return null;",
+        "return true;",
+      ],
+    ],
+    property: "noCommandAsAnotherRelease",
+    steps: ["stripCommandsAsAnotherPlugin"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/featureBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
+        "return (mount.feature.config?.featurePlugins ?? []).some(",
+        "return [{ pluginId: identity.pluginId, releaseId: identity.releaseId }].some(",
+      ],
+    ],
+    property: "noCommandAsAnotherRelease",
+    steps: ["pageCommandsAsOldRelease"],
+  },
+  {
     model: "apps/server/src/orchestration-v2/wakeDelivery.tla.ts",
     edits: [["apps/server/src/orchestration-v2/wakeDelivery.ts", 'delivery === "text" || ', ""]],
     property: "sourceIsReleased",
@@ -35,6 +412,85 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [["apps/server/src/orchestration-v2/wakeDelivery.ts", " || run.session !== source", ""]],
     property: "sourceIsReleased",
     steps: ["finishWork", 'dispatchWake("new")', "endRun(TRUE)"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'if (tag === "mounted" || tag === "failed") return "settled";',
+        'if (tag !== "") return "settled";',
+      ],
+    ],
+    property: "spinnerAlwaysEnds",
+    steps: ["olderPage", "pageSaysReady", "pageReceivesMount"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'if (tag === "ready" && load === "settled") return "waiting";',
+        "",
+      ],
+    ],
+    property: "spinnerAlwaysEnds",
+    steps: [
+      "pageSaysReady",
+      "pageReceivesMount",
+      "pageMounts",
+      "pageReloadsItself(TRUE)",
+      "pageSaysReady",
+      "pageReceivesMount",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'return load !== "timedOut";',
+        "return true;",
+      ],
+    ],
+    property: "timedOutLoadStaysFailed",
+    steps: ["deadlinePasses", "pageSaysReady"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'return load === "waiting";',
+        "return false;",
+      ],
+    ],
+    property: "spinnerAlwaysEnds",
+    steps: ["olderServer"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'return tag === "mount" ? { _tag: "failed", reason: "incompatible" } : null;',
+        "return null;",
+      ],
+    ],
+    property: "unreadableMountFailsAtOnce",
+    steps: ["newerPhone", "pageSaysReady", "pageReceivesMount"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/pageHandshake.ts",
+        'if (tag === "mounted" || tag === "failed") return "settled";',
+        'if (tag === "mounted") return "settled";',
+      ],
+    ],
+    property: "webViewFailureKeepsItsReason",
+    steps: ["webViewFails", "deadlinePasses"],
   },
   {
     model: "tla/device-listing.tla.ts",
@@ -278,7 +734,7 @@ export const guards: ReadonlyArray<Guard> = [
     model: "tla/linked-items-arrangement.tla.ts",
     edits: [
       [
-        "apps/web/src/components/pullRequest/linkedItemsOrder.ts",
+        "packages/client-runtime/src/pluginRuntime/linkedItemsOrder.ts",
         "(chainRanks.get(left.chainKey) ?? 0) - (chainRanks.get(right.chainKey) ?? 0)",
         "rank(idOf(left)) - rank(idOf(right))",
       ],
@@ -1785,6 +2241,664 @@ export const guards: ReadonlyArray<Guard> = [
     ],
     property: "marketingHasDocs",
     steps: ["buildMarketing"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsPage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsPageRules.ts",
+        '  if (!permitted) return { ok: false, code: "forbidden" };\n',
+        "",
+      ],
+    ],
+    property: "noWriteWithoutGrant",
+    steps: ["revoke", "setOnEnvironmentPage"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsPage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsPageRules.ts",
+        'if (typeof canonical !== "object") return stored === canonical;',
+        'if (typeof canonical !== "object") return true;',
+      ],
+    ],
+    property: "everyConfirmedWriteWasKept",
+    steps: ["setOnEnvironmentPage", "serverDrops"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsPage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsPageRules.ts",
+        "const key = extensionSettingKey(pageId, field.id, projectId);",
+        "const key = extensionSettingKey(pageId, field.id, null);",
+      ],
+    ],
+    property: "projectPageLeavesTheEnvironment",
+    steps: ["setOnProjectPage", "serverKeeps"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsPage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsPageRules.ts",
+        "for (const id of projectId ? [projectId, null] : [null])",
+        "for (const id of projectId ? [null, projectId] : [null])",
+      ],
+    ],
+    property: "pagesShowWhatApplies",
+    steps: ["setOnProjectPage", "otherClientSavesEnvironment", "serverKeeps"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsPage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/featureScopeRules.ts",
+        '    owner.projectId !== null && "projectId" in scope && scope.projectId === owner.projectId;',
+        '    owner.projectId !== null || "projectId" in scope;',
+      ],
+    ],
+    property: "noReadOutsideThePagesScope",
+    steps: ["environmentPageReadsAProject"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsPage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsPageRules.ts",
+        ' && !pageId.slice(pluginId.length + 1).includes("/")',
+        "",
+      ],
+    ],
+    property: "opensOnlyItsOwnPluginsPages",
+    steps: ["pageOpensAnotherPluginsPage"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/requestLedger.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/requestLedger.ts",
+        "entry.page === request.page && ",
+        "",
+      ],
+    ],
+    property: "answersReachTheirOwnPage",
+    steps: ["pageRequests", "pageReloads", "pageRequests", "handlerSettles(0)"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/requestLedger.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/requestLedger.ts",
+        "entry.page !== request.page || ",
+        "",
+      ],
+    ],
+    property: "pendingRequestStaysOwed",
+    steps: ["pageRequests", "pageReloads", "pageRequests", "handlerSettles(0)"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/requestLedger.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/requestLedger.ts",
+        "page: ledger.page + 1, open: []",
+        "page: ledger.page + 1, open: ledger.open",
+      ],
+    ],
+    property: "ownRequestIsNeverRefused",
+    steps: ["pageRequests", "pageReloads", "pageRequests"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/requestLedger.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/requestLedger.ts",
+        "page: ledger.page + 1,",
+        "page: ledger.page,",
+      ],
+    ],
+    property: "answersReachTheirOwnPage",
+    steps: ["pageRequests", "pageReloads", "pageRequests", "handlerSettles(0)"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "state.canEdit && revisionCurrent(state, expectedRevision)",
+        "state.canEdit",
+      ],
+    ],
+    property: "keepsWhatTheUserTyped",
+    steps: ["start", "userTypes", "pageEdits"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "(state: NativeComposerState) => state.compactionAvailable;",
+        "(_state: NativeComposerState) => true;",
+      ],
+    ],
+    property: "compactsOnlyWhenIdle",
+    steps: ["start", "threadGoesBusy", "pageCompacts"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "(model) => model.instanceId === choice.instanceId && model.model === choice.model,",
+        "() => true,",
+      ],
+    ],
+    property: "choosesOnlyListedModels",
+    steps: ["start", "pageChoosesModel(FALSE)"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "  if (request.implementsPlanId !== undefined && request.implementsPlanId !== state.proposedPlanId)\n    return null;\n",
+        "",
+      ],
+    ],
+    property: "implementsOnlyTheActivePlan",
+    steps: ["start", "threadProposesAgain", "pageImplementsPlan(FALSE)"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "if (request.newThread !== undefined && !state.canStartNewThread) return null;",
+        "",
+      ],
+    ],
+    property: "opensThreadsOnlyInItsProject",
+    steps: ["start", "projectRemoved", "pageOpensThread"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        '(input.preference || input.interactionMode === "plan")',
+        "true",
+      ],
+    ],
+    property: "entersPlanOnlyWhenOptedIn",
+    steps: ["start", "pageEntersPlan"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "if (settled || composer === null) return false;",
+        "if (composer === null) return false;",
+      ],
+    ],
+    property: "noEditAfterResult",
+    steps: ["start", "pageReports", "pageEdits"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/commandRun.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "export const takesCommandResult = (settled: boolean) => !settled;",
+        "export const takesCommandResult = (_settled: boolean) => true;",
+      ],
+    ],
+    property: "reportsOnce",
+    steps: ["start", "pageReports", "pageReports"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        '  if (input.selection === "loading") return true;\n',
+        "",
+      ],
+    ],
+    property: "neverSendsUnchecked",
+    steps: ["pluginHasHooks", "userSends"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        'if (answer === "failed" || answer === "timeout")',
+        'if (answer === "timeout")',
+      ],
+    ],
+    property: "failsClosed",
+    steps: ["userSends", "pageFails"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        "export const takesIntentAnswer = (settled: boolean) => !settled;",
+        "export const takesIntentAnswer = (_settled: boolean) => true;",
+      ],
+    ],
+    property: "sendsOnce",
+    steps: ["userSends", "pageAllows", "pageAllows"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        "release.pluginId === hook.pluginId && release.releaseId === hook.releaseId,",
+        "false,",
+      ],
+    ],
+    property: "neverSendsUnchecked",
+    steps: ["pluginHasHooks", "selectionLoads", "userSends"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerIntent.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/intentRules.ts",
+        " && input.textNow === input.textAtSend",
+        "",
+      ],
+    ],
+    property: "neverSendsAStaleDraft",
+    steps: ["userSends", "userTypes", "pageAllows"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerContext.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        'input.answer === "prepared" && input.live',
+        "input.live",
+      ],
+    ],
+    property: "neverSendsUnprepared",
+    steps: ["userSends", "pageRefuses"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerContext.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        " &&\n        live.generation === pin.generation,",
+        ",",
+      ],
+    ],
+    property: "neverSendsAfterAReload",
+    steps: ["userSends", "releaseReloads", "pagePrepares"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerContext.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        "  preparedFrom === draftNow;",
+        "  preparedFrom.length >= 0 && draftNow.length >= 0;",
+      ],
+    ],
+    property: "receiptsMatchTheDraft",
+    steps: ["userSends", "userEditsContext", "pagePrepares"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerContext.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        "export const takesContextAnswer = (settled: boolean) => !settled;",
+        "export const takesContextAnswer = (_settled: boolean) => true;",
+      ],
+    ],
+    property: "sendsOnce",
+    steps: ["userSends", "pagePrepares", "pagePrepares"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        '    case "composer.replaceText":\n      return composer.canEdit;',
+        '    case "composer.replaceText":\n      return true;',
+      ],
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "state.canEdit && revisionCurrent(state, expectedRevision)",
+        "revisionCurrent(state, expectedRevision)",
+      ],
+    ],
+    property: "neverEditsALockedDraft",
+    steps: ["draftLocks", "pageEdits"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "  return sectionOffers(readNow(), action);",
+        "  return readNow() !== undefined;",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["clientSends", "accessRevoked", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "return body.canRetry && plugin.startup?.status",
+        "return plugin.startup?.status",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["accessRevoked", "clientSends", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        " && plugin.startup.canRetry;",
+        ";",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["pluginNeedsRestart", "clientSends", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginCatalog/startup.ts",
+        "canRetry: plugin.startup.canRetry",
+        "canRetry: true",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["pluginNeedsRestart", "clientSends", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginCatalog/startup.ts",
+        "canRetry: input.canRetry",
+        "canRetry: true",
+      ],
+    ],
+    property: "retriesOnlyWithAccessAndAfterAFailure",
+    steps: ["accessRevoked", "clientSends", "pageAsksRetry", "clientHandles", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "  if (gate.asking || gate.declined.has(promptKey(action))) return false;",
+        "  if (gate.declined.has(promptKey(action))) return false;",
+      ],
+    ],
+    property: "asksOneQuestionAtATime",
+    steps: ["clientSends", "pageAsksRetry", "clientHandles", "pageAsksRetry", "clientHandles"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/settingsSection.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "  if (gate.asking || gate.declined.has(promptKey(action))) return false;",
+        "  if (gate.asking) return false;",
+      ],
+    ],
+    property: "neverAsksAgainAfterDecline",
+    steps: [
+      "clientSends",
+      "pageAsksRetry",
+      "clientHandles",
+      "pageAsksRetry",
+      "userDeclines",
+      "clientHandles",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginCatalog/pluginAccounts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/settingsSectionRules.ts",
+        "(body.active && !body.needsSetup && body.connectable.some(named))",
+        "body.connectable.some(named)",
+      ],
+    ],
+    property: "opensOnlyAccountsItMayConnect",
+    steps: ["clientSends", "pageAsksToConnect", "clientHandles"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginCatalog/pluginAccounts.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginCatalog/accountsRules.ts",
+        "  const connectable = canChange\n",
+        "  const connectable = true\n",
+      ],
+    ],
+    property: "opensOnlyAccountsItMayConnect",
+    steps: [
+      "accessRevoked",
+      "optionsFinished",
+      "clientSends",
+      "pageAsksToConnect",
+      "clientHandles",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginCatalog/peekabooAccess.tla.ts",
+    edits: [
+      ["packages/client-runtime/src/pluginCatalog/peekabooAccessRules.ts", "    canGrant &&\n", ""],
+    ],
+    property: "widensOnlyWithGrantAndPlugin",
+    steps: ["grantRevoked", "screenReads", "userEnables"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginCatalog/peekabooAccess.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginCatalog/peekabooAccessRules.ts",
+        '    plugin !== "disabled"\n',
+        "    true\n",
+      ],
+    ],
+    property: "widensOnlyWithGrantAndPlugin",
+    steps: ["pluginDisabled", "screenReads", "userEnables"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        '    case "composer.openModelPicker":\n      return composer.canEdit;',
+        '    case "composer.openModelPicker":\n      return true;',
+      ],
+    ],
+    property: "neverChangesALockedDraft",
+    steps: ["draftLocks", "pageOpensModelPicker"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        '    case "composer.runContextAction":\n      return composer.canEdit;',
+        '    case "composer.runContextAction":\n      return true;',
+      ],
+    ],
+    property: "neverChangesALockedDraft",
+    steps: ["draftLocks", "pageRunsContextAction"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/contextPick.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/contextRules.ts",
+        "input.draftKeyAtStart === input.draftKeyNow && ",
+        "",
+      ],
+    ],
+    property: "neverInsertsIntoAMovedOrLockedDraft",
+    steps: ["pickStarts", "userSwitchesDraft", "pickLands"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/contextPick.tla.ts",
+    edits: [
+      ["packages/client-runtime/src/pluginRuntime/contextRules.ts", " && input.canEditNow", ""],
+    ],
+    property: "neverInsertsIntoAMovedOrLockedDraft",
+    steps: ["pickStarts", "draftLocks", "pickLands"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/draftThumbnails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/hostThumbnails.ts",
+        "input.draftKeyAtStart === input.draftKeyNow && ",
+        "",
+      ],
+    ],
+    property: "neverKeepsAStaleThumbnail",
+    steps: ["renderStarts", "userSwitchesDraft", "renderFinishes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/draftThumbnails.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/hostThumbnails.ts",
+        " && input.attachedNow.includes(input.attachmentId)",
+        "",
+      ],
+    ],
+    property: "neverKeepsAStaleThumbnail",
+    steps: ["renderStarts", "userRemovesImage", "renderFinishes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/sheetPresentation.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "export const sheetMayOpen = (showing: boolean) => !showing;",
+        "export const sheetMayOpen = (showing: boolean) => true || showing;",
+      ],
+    ],
+    property: "opensOnceForAnOpenComposer",
+    steps: ["asksForSheet", "frame", "asksForSheet"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/sheetPresentation.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/commandRules.ts",
+        "input.stillOpening && (!input.hadEditor || input.hasEditor)",
+        "input.stillOpening && input.hasEditor",
+      ],
+    ],
+    property: "opensOnceForAnOpenComposer",
+    steps: ["pageDrawsComposer", "asksForSheet", "frame"],
+  },
+  {
+    model: "packages/client-runtime/src/storageCleanup.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/storageCleanupRules.ts",
+        "  state.canRun && state.hasRules && !state.running;",
+        "  state.hasRules && !state.running;",
+      ],
+    ],
+    property: "runsOnlyWhenAllowedAndAlone",
+    steps: ["accessRevoked", "userPresses", "userConfirms"],
+  },
+  {
+    model: "packages/client-runtime/src/storageCleanup.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/storageCleanupRules.ts",
+        "  state.canRun && state.hasRules && !state.running;",
+        "  state.canRun && state.hasRules;",
+      ],
+    ],
+    property: "runsOnlyWhenAllowedAndAlone",
+    steps: ["userPresses", "userConfirms", "userPresses", "userConfirms"],
+  },
+  {
+    model: "packages/client-runtime/src/worktreeLayout.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/worktreeLayoutRules.ts",
+        " && check.current === check.shown;",
+        ";",
+      ],
+    ],
+    property: "approvesOnlyWhatTheUserRead",
+    steps: ["userPressesApprove", "fileChanges", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/worktreeLayout.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/worktreeLayoutRules.ts",
+        "  check.canApprove && !check.denied && check.current",
+        "  !check.denied && check.current",
+      ],
+    ],
+    property: "approvesOnlyWhatTheUserRead",
+    steps: ["accessRevoked", "userPressesApprove", "userAgrees"],
+  },
+  {
+    model: "packages/client-runtime/src/projectActions.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/projectActionsRules.ts",
+        "    : saved !== undefined && JSON.stringify(saved) === JSON.stringify(input.opened);",
+        "    : saved !== undefined;",
+      ],
+    ],
+    property: "neverOverwritesAnotherSave",
+    steps: ["userOpensEditor", "otherClientSaves", "userSaves"],
+  },
+  {
+    model: "packages/client-runtime/src/projectActions.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/projectActionsRules.ts",
+        "  if (!input.canWrite) return false;\n",
+        "",
+      ],
+    ],
+    property: "neverOverwritesAnotherSave",
+    steps: ["accessRevoked", "userOpensEditor", "userSaves"],
+  },
+  {
+    model: "packages/client-runtime/src/snoozePresets.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/snoozePresetRules.ts",
+        "  if (index === -1) return null;",
+        "  if (index === -1) return next === null ? current : [...current, next];",
+      ],
+    ],
+    property: "neverBringsBackARemovedOption",
+    steps: ["userOpensOption", "otherDeviceRemovesIt", "userChangesIt"],
   },
 ];
 

@@ -56,6 +56,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { useHasThreadDetailsPlugins } from "../thread/ThreadDetailsScreen.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
@@ -192,7 +193,22 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     environmentId === null ? NO_CONNECTION_PHASE : shownConnectionPhaseAtom(environmentId),
   );
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
-  const pluginActions = useThreadPluginActions("thread-actions", environmentId, project);
+  const threadPluginActions = useThreadPluginActions("thread-actions", environmentId, project);
+  const hasThreadDetails = useHasThreadDetailsPlugins(environmentId);
+  // A draft's details: its project owns the plugin views until the thread exists.
+  const pluginActions =
+    hasThreadDetails && environmentId !== null && project !== null
+      ? [
+          {
+            id: "thread-details",
+            title: m(msg("Thread details")),
+            icon: "info.circle",
+            onPress: () =>
+              navigation.push("DraftThreadDetails", { environmentId, projectId: project.id }),
+          },
+          ...threadPluginActions,
+        ]
+      : threadPluginActions;
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.

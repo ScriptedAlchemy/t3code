@@ -38,6 +38,7 @@ import { m as mNow } from "../i18n/messages.ts";
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import { followOutboxSends } from "./composerDraftVersions.ts";
 import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
@@ -106,6 +107,11 @@ export const threadOutboxAtom = Atom.make<ReadonlyArray<QueuedNewChat>>([]).pipe
   Atom.withLabel("nitro:thread-outbox"),
 );
 
+// The drafts' histories hear of each new chat the outbox holds; the outbox stays the only sender.
+followOutboxSends((listener) =>
+  appAtomRegistry.subscribe(threadOutboxAtom, listener, { immediate: true }),
+);
+
 /** Chats waiting out a retry backoff after a transient failure, or held while a delete is confirmed. */
 type MessageIdSet = Readonly<Partial<Record<MessageId, true>>>;
 const retryingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
@@ -116,7 +122,7 @@ function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean) {
   appAtomRegistry.set(atom, on ? { ...rest, [messageId]: true } : rest);
 }
 
-const environmentReadyAtom = Atom.family((environmentId: EnvironmentId) =>
+export const environmentReadyAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const connected = get(workspaceConnections.environmentsAtom).some(
       (environment) =>

@@ -45,6 +45,7 @@ import { CatalogPicker } from "./CatalogPicker";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "../read-aloud/playback";
 import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 export function ReadAloudSection() {
   const gt = useGT();
@@ -269,7 +270,7 @@ export function ReadAloudSection() {
     );
   };
   return (
-    <>
+    <SettingsSectionViews sectionId="read-aloud-section" environmentId={settings.environmentId}>
       <ListSection
         title={gt`Read aloud`}
         footer={gt`Hosted providers receive response text through your selected environment, use API billing, and share keys with dictation. A local model runs on that environment. Playback stops when you leave the thread.`}
@@ -664,6 +665,6 @@ export function ReadAloudSection() {
           </ScrollView>
         </Sheet>
       )}
-    </>
+    </SettingsSectionViews>
   );
 }

@@ -3,9 +3,18 @@ import {
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
-  type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts/keybindings";
+import {
+  buildKeybindingRows as sharedBuildKeybindingRows,
+  commandLabel as sharedCommandLabel,
+  keybindingConflictLabels as sharedKeybindingConflictLabels,
+  KEYBINDING_SOURCE_LABELS,
+  parseWhenExpressionDraft as sharedParseWhenExpressionDraft,
+  shortcutToKeybindingParts,
+  whenAstToExpression,
+  type KeybindingRow,
+} from "@t3tools/client-runtime/keybinding-settings";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -13,12 +22,10 @@ import {
   ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
   normalizeEventKey,
-  parseKeybindingShortcut,
-  parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 import { foldSearchText } from "@t3tools/shared/path";
-import { mSource, msg, type Msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import {
@@ -31,6 +38,17 @@ import {
 import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
+
+export {
+  groupKeybindingRows,
+  KEYBINDING_GROUP_ORDER,
+  KEYBINDING_SOURCE_LABELS,
+  shortcutToKeybindingInput,
+  whenAstToExpression,
+  type KeybindingGroup,
+  type KeybindingRow,
+  type KeybindingSource,
+} from "@t3tools/client-runtime/keybinding-settings";
 
 // Rank every usage command; mixing rank and alphabetical comparisons makes order input-dependent.
 const usageCommandOrder = new Map<KeybindingCommand, number>(
@@ -53,23 +71,6 @@ function compareCommands(
   return key(leftRank === undefined ? left : firstUsageCommand).localeCompare(
     key(rightRank === undefined ? right : firstUsageCommand),
   );
-}
-
-export type KeybindingSource = "Default" | "Custom" | "Project";
-
-export interface KeybindingRow {
-  readonly id: string;
-  readonly command: KeybindingCommand;
-  readonly key: string;
-  readonly when: string;
-  readonly source: KeybindingSource;
-  readonly isUnassigned: boolean;
-  readonly defaultKey: string | null;
-  readonly defaultWhen: string;
-  /** Null for a command that has no shortcut at all. */
-  readonly binding: ResolvedKeybindingRule | null;
-  readonly conflicts: ReadonlyArray<string>;
-  readonly previewLabels: ReadonlyArray<string>;
 }
 
 export type WhenVariableOption = string;
@@ -97,35 +98,6 @@ export const DEFAULT_WHEN_VARIABLE =
   ) ?? "terminalFocus";
 const KNOWN_WHEN_VARIABLES = new Set(DEFAULT_WHEN_VARIABLES);
 
-function shortcutToKeybindingParts(shortcut: KeybindingShortcut): ReadonlyArray<string> {
-  const parts: string[] = [];
-  if (shortcut.modKey) parts.push("mod");
-  if (shortcut.metaKey) parts.push("meta");
-  if (shortcut.ctrlKey) parts.push("ctrl");
-  if (shortcut.altKey) parts.push("alt");
-  if (shortcut.shiftKey) parts.push("shift");
-  parts.push(shortcut.key === " " ? "space" : shortcut.key === "escape" ? "esc" : shortcut.key);
-  return parts;
-}
-
-export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string {
-  return shortcutToKeybindingParts(shortcut).join("+");
-}
-
-export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
-  if (!node) return "";
-  switch (node.type) {
-    case "identifier":
-      return node.name;
-    case "not":
-      return `!${wrapWhenExpression(node.node)}`;
-    case "and":
-      return `${wrapWhenExpression(node.left)} && ${wrapWhenExpression(node.right)}`;
-    case "or":
-      return `${wrapWhenExpression(node.left)} || ${wrapWhenExpression(node.right)}`;
-  }
-}
-
 export function whenNodeRemoveLabel(
   node: KeybindingWhenNode,
   depth: number,
@@ -138,103 +110,11 @@ export function whenNodeRemoveLabel(
   return resolve(msg("Remove group and its conditions"));
 }
 
-function wrapWhenExpression(node: KeybindingWhenNode): string {
-  if (node.type === "identifier" || node.type === "not") return whenAstToExpression(node);
-  return `(${whenAstToExpression(node)})`;
-}
-
 export function parseWhenExpressionDraft(
   expression: string,
   resolve: MessageResolver = mSource,
 ): { ok: true; value: KeybindingWhenNode | undefined } | { ok: false; message: string } {
-  const trimmed = expression.trim();
-  if (trimmed.length === 0) return { ok: true, value: undefined };
-
-  const ast = parseKeybindingWhenExpression(trimmed);
-  if (!ast) {
-    return {
-      ok: false,
-      message: resolve(msg("Use variables with !, &&, ||, and parentheses.")),
-    };
-  }
-
-  return { ok: true, value: ast };
-}
-
-export const KEYBINDING_SOURCE_LABELS = {
-  Custom: msg({ context: "keybinding source badge" })`Custom`,
-  Project: msg({ context: "keybinding source badge" })`Project`,
-};
-
-function sourceForBinding(binding: ResolvedKeybindingRule): KeybindingSource {
-  if (String(binding.command).startsWith("script.")) {
-    const source: KeybindingSource = "Project";
-    return source;
-  }
-
-  const bindingKey = shortcutToKeybindingInput(binding.shortcut);
-  const bindingWhen = whenAstToExpression(binding.whenAst);
-  const isDefault = DEFAULT_RESOLVED_KEYBINDINGS.some(
-    (entry) =>
-      entry.command === binding.command &&
-      shortcutToKeybindingInput(entry.shortcut) === bindingKey &&
-      whenAstToExpression(entry.whenAst) === bindingWhen,
-  );
-
-  const source: KeybindingSource = isDefault ? "Default" : "Custom";
-  return source;
-}
-
-function defaultBindingForBinding(
-  binding: ResolvedKeybindingRule,
-  keybindings: ResolvedKeybindingsConfig,
-): ResolvedKeybindingRule | undefined {
-  const bindingKey = shortcutToKeybindingInput(binding.shortcut);
-  const bindingWhen = whenAstToExpression(binding.whenAst);
-  const isBound = (entry: ResolvedKeybindingRule) =>
-    keybindings.some(
-      (other) =>
-        other.command === entry.command &&
-        shortcutToKeybindingInput(other.shortcut) === shortcutToKeybindingInput(entry.shortcut) &&
-        [whenAstToExpression(entry.whenAst), "false"].includes(whenAstToExpression(other.whenAst)),
-    );
-  // An edited row does not record which default it replaced; a default the command still has,
-  // or that is unassigned, cannot be it.
-  const findDefault = (matches: (entry: ResolvedKeybindingRule) => boolean) =>
-    DEFAULT_RESOLVED_KEYBINDINGS.find((entry) => matches(entry) && !isBound(entry)) ??
-    DEFAULT_RESOLVED_KEYBINDINGS.find(matches);
-
-  return (
-    DEFAULT_RESOLVED_KEYBINDINGS.find(
-      (entry) =>
-        entry.command === binding.command &&
-        shortcutToKeybindingInput(entry.shortcut) === bindingKey &&
-        whenAstToExpression(entry.whenAst) === bindingWhen,
-    ) ??
-    (bindingWhen === "false"
-      ? DEFAULT_RESOLVED_KEYBINDINGS.find(
-          (entry) =>
-            entry.command === binding.command &&
-            shortcutToKeybindingInput(entry.shortcut) === bindingKey,
-        )
-      : undefined) ??
-    findDefault(
-      (entry) =>
-        entry.command === binding.command && whenAstToExpression(entry.whenAst) === bindingWhen,
-    ) ??
-    findDefault((entry) => entry.command === binding.command)
-  );
-}
-
-function keybindingRowId(command: KeybindingCommand, key: string, when: string): string {
-  return `${command}\u0000${key}\u0000${when}`;
-}
-
-function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
-  if (leftWhen === "false" || rightWhen === "false") return false;
-  // An empty condition and "true" are both always active.
-  const always = (when: string) => when.length === 0 || when === "true";
-  return always(leftWhen) || always(rightWhen) || leftWhen === rightWhen;
+  return sharedParseWhenExpressionDraft(expression, resolve);
 }
 
 export function keybindingConflictLabels(
@@ -243,83 +123,7 @@ export function keybindingConflictLabels(
   platform = navigator.platform,
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<string> {
-  if (input.key.trim().length === 0) return [];
-  const shortcut = parseKeybindingShortcut(input.key);
-  if (!shortcut) return [];
-  // Compare resolved chords so mod+k and ctrl+k collide where mod is Ctrl.
-  const conflictKey = shortcutConflictKey(shortcut, platform);
-  const conflicts: Array<string> = [];
-  for (const candidate of rows) {
-    if (
-      candidate.id !== input.rowId &&
-      candidate.binding &&
-      shortcutConflictKey(candidate.binding.shortcut, platform) === conflictKey &&
-      conflictsWithWhen(candidate.when, input.when)
-    ) {
-      conflicts.push(commandLabel(candidate.command, resolve));
-    }
-  }
-  return [...new Set(conflicts)].toSorted();
-}
-
-export interface KeybindingGroup {
-  readonly id: string;
-  readonly title: string | Msg;
-  readonly rows: ReadonlyArray<KeybindingRow>;
-}
-
-const KEYBINDING_GROUPS = [
-  {
-    id: "navigation",
-    title: msg("Navigation"),
-    prefixes: [
-      "navigation",
-      "sidebar",
-      "rightPanel",
-      "commandPalette",
-      "filePicker",
-      "projectSearch",
-      "editor",
-    ],
-  },
-  { id: "threads", title: msg("Threads"), prefixes: ["thread", "chat", "pullRequest"] },
-  { id: "composer", title: msg("Composer"), prefixes: ["composer", "modelPicker"] },
-  { id: "terminal", title: msg("Terminal"), prefixes: ["terminal"] },
-  { id: "preview", title: msg("Preview & diff"), prefixes: ["preview", "diff"] },
-  {
-    id: "appearance",
-    title: msg("Appearance"),
-    prefixes: ["theme", "appearance", "themeEditor"],
-  },
-  { id: "scripts", title: msg("Project scripts"), prefixes: ["script"] },
-] as const;
-const OTHER_KEYBINDING_GROUP = {
-  id: "other",
-  title: msg({ context: "keybinding group" })`Other`,
-} as const;
-
-function keybindingGroupFor(command: KeybindingCommand): { id: string; title: string | Msg } {
-  const prefix = String(command).split(".")[0] ?? "";
-  return (
-    KEYBINDING_GROUPS.find((group) => (group.prefixes as ReadonlyArray<string>).includes(prefix)) ??
-    OTHER_KEYBINDING_GROUP
-  );
-}
-
-export function groupKeybindingRows(
-  rows: ReadonlyArray<KeybindingRow>,
-): ReadonlyArray<KeybindingGroup> {
-  const rowsByGroup = new Map<string, Array<KeybindingRow>>();
-  for (const row of rows) {
-    const group = keybindingGroupFor(row.command);
-    const bucket = rowsByGroup.get(group.id);
-    if (bucket) bucket.push(row);
-    else rowsByGroup.set(group.id, [row]);
-  }
-  return [...KEYBINDING_GROUPS, OTHER_KEYBINDING_GROUP].flatMap((group) => {
-    const groupRows = rowsByGroup.get(group.id);
-    return groupRows ? [{ id: group.id, title: group.title, rows: groupRows }] : [];
-  });
+  return sharedKeybindingConflictLabels(rows, input, isMacPlatform(platform), resolve);
 }
 
 export function buildKeybindingRows(
@@ -348,73 +152,12 @@ export function buildKeybindingRows(
       laterBindings.add(conditionKey);
     }
   }
-  const rowsById = new Map<string, KeybindingRow>();
-  for (const [index, binding] of keybindings.entries()) {
-    const defaultBinding = defaultBindingForBinding(binding, keybindings);
-    const key = shortcutToKeybindingInput(binding.shortcut);
-    const when = whenAstToExpression(binding.whenAst);
-    const id = keybindingRowId(binding.command, key, when);
-    rowsById.set(id, {
-      id,
-      command: binding.command,
-      key,
-      when,
-      source: sourceForBinding(binding),
-      isUnassigned:
-        when === "false" &&
-        defaultBinding !== undefined &&
-        key === shortcutToKeybindingInput(defaultBinding.shortcut),
-      defaultKey: defaultBinding ? shortcutToKeybindingInput(defaultBinding.shortcut) : null,
-      defaultWhen: whenAstToExpression(defaultBinding?.whenAst),
-      binding,
-      conflicts: [],
-      previewLabels: [...previewLabels[index]!],
-    });
-  }
-  // List commands with no shortcut so search finds them and they can be assigned in place.
-  const boundCommands = new Set(keybindings.map((binding) => binding.command));
-  for (const command of STATIC_KEYBINDING_COMMANDS) {
-    if (boundCommands.has(command)) continue;
-    const id = keybindingRowId(command, "", "");
-    rowsById.set(id, {
-      id,
-      command,
-      key: "",
-      when: "",
-      source: "Default",
-      isUnassigned: true,
-      defaultKey: null,
-      defaultWhen: "",
-      binding: null,
-      conflicts: [],
-      previewLabels: [],
-    });
-  }
-  const rows = [...rowsById.values()];
-
-  const rowsWithConflicts = rows.map((row) => {
-    const conflicts = keybindingConflictLabels(
-      rows,
-      {
-        rowId: row.id,
-        key: row.key,
-        when: row.when,
-      },
-      platform,
-      resolve,
-    );
-    return conflicts.length > 0
-      ? Object.assign({}, row, { conflicts: [...new Set(conflicts)].toSorted() })
-      : row;
+  return sharedBuildKeybindingRows(keybindings, {
+    useMetaForMod: isMacPlatform(platform),
+    resolve,
+    previewLabels: previewLabels.map((labels) => [...labels]),
+    compareCommands: (left, right) => compareCommands(left, right, (command) => command),
   });
-
-  rowsWithConflicts.sort((left, right) => {
-    const commandCompare = compareCommands(left.command, right.command, (command) => command);
-    if (commandCompare !== 0) return commandCompare;
-    return left.key.localeCompare(right.key);
-  });
-
-  return rowsWithConflicts;
 }
 
 // Queries often omit accents and labels can arrive decomposed, so "creer" and "cre\u0301er" match "Créer".
@@ -567,134 +310,11 @@ export function buildKeybindingCommandOptions(
   return [...commands].toSorted((left, right) => compareCommands(left, right, label));
 }
 
-const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
-  "workspace.focusNext": msg("Focus Next Workspace Area"),
-  "workspace.focusPrevious": msg("Focus Previous Workspace Area"),
-  "composer.sendAlternate": msg("Composer: Opposite Queue or Steer Action"),
-  "composer.sendBackground": msg("Composer: Start in Background"),
-  "composer.sendAndNewThread": msg("Composer: Send and Start New Thread"),
-  "composer.sendAndNextThread": msg("Composer: Send and Go to Next Thread"),
-  "composer.dictation": msg("Composer: Start or Finish Dictation"),
-  "thread.steerQueuedMessage": msg("Queue: Send First Queued Message"),
-  "thread.editQueuedMessage": msg("Queue: Edit Last Queued Message"),
-  "thread.copyReference": msg("Copy Link: Right Panel or Thread"),
-  "thread.recent.next": msg("Recent Threads: Next"),
-  "thread.recent.previous": msg("Recent Threads: Previous"),
-  "sidebar.toggle": msg("Sidebar: Toggle"),
-  "navigation.back": msg("Navigation: Back"),
-  "navigation.forward": msg("Navigation: Forward"),
-  "terminal.toggle": msg("Terminal: Toggle"),
-  "terminal.split": msg("Terminal: Split"),
-  "terminal.splitVertical": msg("Terminal: Split Vertical"),
-  "terminal.new": msg("Terminal: New"),
-  "terminal.close": msg("Terminal: Close"),
-  "terminal.previous": msg("Terminal: Previous"),
-  "terminal.next": msg("Terminal: Next"),
-  "rightPanel.toggle": msg("Right Panel: Toggle"),
-  "rightPanel.new": msg("Right Panel: New"),
-  "threadPanel.toggle": msg("Thread Panel: Toggle"),
-  "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
-  "rightPanel.close": msg("Right Panel: Close"),
-  "pullRequest.copyNumber": msg("Pull Request: Copy Number"),
-  "diff.toggle": msg("Diff: Toggle"),
-  "preview.toggle": msg("Preview: Toggle"),
-  "preview.refresh": msg("Preview: Refresh"),
-  "preview.zoomIn": msg("Preview: Zoom In"),
-  "preview.zoomOut": msg("Preview: Zoom Out"),
-  "preview.resetZoom": msg("Preview: Reset Zoom"),
-  "commandPalette.toggle": msg("Command Palette: Toggle"),
-  "filePicker.toggle": msg("File Picker: Toggle"),
-  "projectSearch.toggle": msg("Project Search: Toggle"),
-  "usage.open": msg("Usage: Toggle"),
-  "theme.select": msg("Theme: Select"),
-  "appearance.cycle": msg("Appearance: Cycle"),
-  "themeEditor.toggle": msg("Theme Editor: Toggle"),
-  "composer.stash": msg("Composer: Stash"),
-  "composer.host": msg("Composer: Host"),
-  "composer.cycleHost": msg("Composer: Cycle Host"),
-  "composer.effort": msg("Composer: Effort"),
-  "composer.increaseEffort": msg("Composer: Increase Effort"),
-  "composer.decreaseEffort": msg("Composer: Decrease Effort"),
-  "composer.mode": msg("Composer: Mode"),
-  "composer.workspace": msg("Composer: Workspace"),
-  "composer.previousWorktree": msg("Composer: Previous Worktree"),
-  "composer.branch": msg("Composer: Branch"),
-  "chat.new": msg("Chat: New"),
-  "chat.newLocal": msg("Chat: New Local"),
-  "chat.newWithoutProject": msg("Chat: New Without Project"),
-  "chat.find": msg("Chat: Find"),
-  "chat.citeSelection": msg("Chat: Cite Selection"),
-  "editor.openFavorite": msg("Editor: Open Favorite"),
-  "modelPicker.toggle": msg("Model Picker: Toggle"),
-  "modelPicker.previousProvider": msg("Model Picker: Previous Provider"),
-  "modelPicker.nextProvider": msg("Model Picker: Next Provider"),
-  "thread.stop": msg("Thread: Stop"),
-  "thread.previous": msg("Thread: Previous"),
-  "thread.next": msg("Thread: Next"),
-  "thread.previousTurn": msg("Thread: Previous Turn"),
-  "thread.nextTurn": msg("Thread: Next Turn"),
-  "thread.toggleRead": msg("Thread: Toggle Read/Unread"),
-  "thread.settle": msg("Thread: Settle"),
-  "thread.pin": msg("Thread: Pin"),
-  "thread.popout": msg("Thread: Pop Out into Window"),
-  "thread.regenerateTitle": msg("Thread: Regenerate Title"),
-  "thread.undo": msg("Thread: Undo"),
-};
-
-// Whole labels: search titles keep the encoded message, which cannot nest another one.
-const USAGE_COMMAND_LABELS: Record<
-  (typeof METRIC_OPTIONS)[number]["command"] | (typeof WINDOW_OPTIONS)[number]["command"],
-  string
-> = {
-  "usage.cost": msg("Usage: Cost"),
-  "usage.tokens": msg("Usage: Tokens"),
-  "usage.limits": msg("Usage: Limits"),
-  "usage.period.day": msg("Usage: Period: Past 24h"),
-  "usage.period.week": msg("Usage: Period: 7 days"),
-  "usage.period.month": msg("Usage: Period: 30 days"),
-  "usage.period.quarter": msg("Usage: Period: 90 days"),
-};
-
-const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
-  "view.reopenClosed": msg("Reopen Closed Tab"),
-  "preview.focusUrl": msg("Preview: Focus URL"),
-  "preview.find": msg("Preview: Find on Page"),
-  "projectFind.toggle": msg("Search Conversations and Symbols"),
-};
-
 export function commandLabel(
   command: KeybindingCommand,
   resolve: MessageResolver = mSource,
 ): string {
-  const label = COMMAND_LABELS[command];
-  if (label) return resolve(label);
-  const usageLabel = USAGE_COMMAND_LABELS[command as keyof typeof USAGE_COMMAND_LABELS];
-  if (usageLabel) return resolve(usageLabel);
-  const lateLabel = LATE_COMMAND_LABELS[command];
-  if (lateLabel) return resolve(lateLabel);
-  const raw = String(command);
-  if (raw.startsWith("thread.jump.")) {
-    return resolve(msg`Thread: Jump: ${{ n: raw.slice("thread.jump.".length) }}`);
-  }
-  if (raw.startsWith("modelPicker.jump.")) {
-    return resolve(msg`Model Picker: Jump: ${{ n: raw.slice("modelPicker.jump.".length) }}`);
-  }
-  if (raw.startsWith("script.") && raw.endsWith(".run")) {
-    return resolve(
-      msg`Run Script: ${{ name: titleCaseCommandSegment(raw.slice("script.".length, -".run".length)) }}`,
-    );
-  }
-  return raw.split(".").map(titleCaseCommandSegment).join(": ");
-}
-
-function titleCaseCommandSegment(segment: string): string {
-  const words: Array<string> = [];
-  for (const part of segment.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[-_\s]+/)) {
-    if (part.length > 0) {
-      words.push(part.slice(0, 1).toUpperCase() + part.slice(1));
-    }
-  }
-  return words.join(" ");
+  return sharedCommandLabel(command, resolve);
 }
 
 function recordedLayoutShortcutKey(

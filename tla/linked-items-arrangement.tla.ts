@@ -5,7 +5,7 @@
 import {
   orderStacks,
   withoutHidden,
-} from "../apps/web/src/components/pullRequest/linkedItemsOrder.ts";
+} from "../packages/client-runtime/src/pluginRuntime/linkedItemsOrder.ts";
 import {
   combineArrangements,
   type UiViewArrangement,

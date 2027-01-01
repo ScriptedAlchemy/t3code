@@ -15,6 +15,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { useSettingsSectionEnvironment } from "./components/SettingsSectionViews";
+import { KeybindingSettingsSections } from "./KeybindingSettingsSections";
+import { useEnvironments } from "../../state/environments";
 
 const SEND_MODIFIER = Platform.OS === "android" ? "Ctrl" : "Command";
 
@@ -36,6 +39,9 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
 ];
 
 export function SettingsKeyboardRouteScreen() {
+  const sectionChoice = useSettingsSectionEnvironment(
+    useEnvironments().environments.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
@@ -73,6 +79,8 @@ export function SettingsKeyboardRouteScreen() {
         <Text className="px-2 text-sm text-foreground-muted">
           <T>Applies to the composer when a hardware keyboard is connected.</T>
         </Text>
+        {sectionChoice.chooser}
+        <KeybindingSettingsSections environmentId={sectionChoice.environmentId} />
       </ScrollView>
     </SettingsScreen>
   );

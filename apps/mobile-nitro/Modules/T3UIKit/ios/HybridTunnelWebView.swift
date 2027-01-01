@@ -22,6 +22,12 @@ final class HybridTunnelWebView: HybridTunnelWebViewSpec {
   }
   var url = "" { didSet { if url != oldValue { view.load(url) } } }
   var topInset: Double = 0 { didSet { view.setTopInset(CGFloat(topInset)) } }
+  var navigationPolicy = TunnelNavigationPolicy(deniedOrigins: [], blocksAll: true) {
+    didSet {
+      view.setNavigationPolicy(
+        deniedOrigins: navigationPolicy.deniedOrigins, blocksAll: navigationPolicy.blocksAll)
+    }
+  }
 
   func loadUrl(url: String) throws { view.navigate(url) }
   func goBack() throws { view.goBack() }
@@ -46,6 +52,10 @@ final class HybridTunnelWebView: HybridTunnelWebViewSpec {
 
   func setOnPageScroll(listener: (any Callback<(Double), Void>)?) throws {
     view.onPageScroll = listener
+  }
+
+  func setOnNavigationBlocked(listener: (any Callback<(String), Void>)?) throws {
+    view.onNavigationBlocked = listener
   }
 }
 
@@ -84,6 +94,12 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
   var onNavigationChange: (any Callback<(TunnelNavigation), Void>)?
   var onLoadError: (any Callback<(TunnelLoadError), Void>)?
   var onPageScroll: (any Callback<(Double), Void>)?
+  var onNavigationBlocked: (any Callback<(String), Void>)?
+
+  /// Refuses every navigation until JavaScript sends the environment's rules.
+  private let policy = T3NavigationPolicy()
+  /// A load asked for before the rules arrived, and whether it was forced (`navigate`).
+  private var heldLoad: (url: String, forced: Bool)?
 
   private var webView: WKWebView?
   private var proxyPort: UInt16?
@@ -174,7 +190,27 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
     }
   }
 
+  func setNavigationPolicy(deniedOrigins: [String], blocksAll: Bool) {
+    policy.update(deniedOrigins: deniedOrigins, blocksAll: blocksAll)
+    guard let held = heldLoad else { return }
+    heldLoad = nil
+    if held.forced { navigate(held.url) } else { load(held.url) }
+  }
+
+  /// Whether `url` may load; a refused one is reported instead.
+  private func allows(_ url: URL) -> Bool {
+    let shown = T3Loopback.shown(url)
+    guard policy.refuses(shown) else { return true }
+    onNavigationBlocked?.callAndForget(shown.absoluteString)
+    return false
+  }
+
   func load(_ url: String) {
+    guard policy.known else {
+      heldLoad = (url, false)
+      return
+    }
+    if let parsed = URL(string: url), !allows(parsed) { return }
     guard let webView else {
       pendingUrl = url
       return
@@ -189,6 +225,11 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
 
   /// Opens `url`, even when it is the address already showing.
   func navigate(_ url: String) {
+    guard policy.known else {
+      heldLoad = (url, true)
+      return
+    }
+    if let parsed = URL(string: url), !allows(parsed) { return }
     guard let webView else {
       pendingUrl = url
       return
@@ -295,6 +336,8 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
   ) {
     let url = navigationAction.request.url
+    // The environment's deny rules hold in every frame, for links, forms, scripts and history.
+    if let url, !allows(url) { return decisionHandler(.cancel) }
     guard let url, navigationAction.targetFrame?.isMainFrame ?? true,
       T3Loopback.standIn(url) != url
     else { return decisionHandler(.allow) }
@@ -309,6 +352,14 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     failedUrl = nil
+  }
+
+  /// A redirect is not a new navigation action, so its target is checked here.
+  func webView(
+    _ webView: WKWebView,
+    didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!
+  ) {
+    if let url = webView.url, !allows(url) { webView.stopLoading() }
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

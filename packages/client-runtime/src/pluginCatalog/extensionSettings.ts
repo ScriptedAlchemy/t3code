@@ -3,10 +3,15 @@ import type { PluginSettingField } from "@t3tools/contracts/pluginScreens";
 import type { ExtensionSettingValue } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 
-/** The host owns these keys, so a plugin cannot read or overwrite another plugin's values. */
-export function extensionSettingKey(pageId: string, fieldId: string, projectId: ProjectId | null) {
-  return JSON.stringify([pageId, fieldId, projectId]);
-}
+import {
+  extensionSettingKey,
+  planSettingWrite,
+  resolveSetting,
+  settingStored,
+  type SettingWrite,
+} from "../pluginRuntime/settingsPageRules.ts";
+
+export { extensionSettingKey };
 
 export function acceptsPluginSetting(
   field: PluginSettingField,
@@ -31,15 +36,26 @@ export function resolvePluginSetting(
   projectId: ProjectId | null,
   saved: Readonly<Record<string, ExtensionSettingValue>>,
 ) {
-  for (const id of projectId ? [projectId, null] : [null]) {
-    const source = id ? ("project" as const) : ("environment" as const);
-    if (!field.scopes.includes(source)) continue;
-    const value = saved[extensionSettingKey(pageId, field.id, id)];
-    if (acceptsPluginSetting(field, value))
-      return Object.freeze({
-        value: typeof value === "object" ? Object.freeze({ ...value }) : value,
-        source,
-      });
-  }
-  return Object.freeze({ value: field.default, source: "default" as const });
+  return resolveSetting(pageId, field, projectId, saved, acceptsPluginSetting);
+}
+
+/**
+ * The patch that saves one field a settings page declares, or null when the field, its scope or the
+ * value is refused. Web and the mobile plugin runtime write through it, so both refuse alike.
+ */
+export function pluginSettingWrite(
+  pageId: string,
+  field: PluginSettingField | undefined,
+  projectId: ProjectId | null,
+  value: unknown,
+) {
+  return planSettingWrite(pageId, field, projectId, value, acceptsPluginSetting);
+}
+
+/** Whether the settings the server answered with hold exactly what the write asked for. */
+export function pluginSettingStored(
+  write: SettingWrite,
+  saved: Readonly<Record<string, ExtensionSettingValue>>,
+): boolean {
+  return settingStored(write, saved);
 }

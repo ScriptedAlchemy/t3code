@@ -9,6 +9,7 @@ import {
   createTimedWords,
   isAppleWebKit,
   readAloudButtonAction,
+  readySystemVoice,
   type SpeechPlayback,
   type SpokenWord,
 } from "./readAloud.ts";
@@ -761,6 +762,27 @@ it("keeps reading for the reply's host when a reading jumps to another place", a
   await playing();
   expect(spoken).toEqual(["Intro.\nOpen C:\\work\\a.ts:3 now.", "Open C:\\work\\a.ts:3 now."]);
   controller.stop();
+});
+
+it("waits for the system engine to start and falls back from a voice the device lost", async () => {
+  const start = deferred<boolean>();
+  const engine = {
+    available: () => start.promise,
+    voices: async () => [{ identifier: "kept" }],
+  };
+  let chosen: string | null | undefined;
+  const voice = readySystemVoice("", engine).then((value) => (chosen = value));
+  await Promise.resolve();
+  expect(chosen).toBeUndefined();
+  start.resolve(true);
+  await voice;
+  expect(chosen).toBe("");
+
+  await expect(readySystemVoice("kept", engine)).resolves.toBe("kept");
+  await expect(readySystemVoice("gone", engine)).resolves.toBe("");
+  await expect(
+    readySystemVoice("kept", { ...engine, available: async () => false }),
+  ).resolves.toBeNull();
 });
 
 it("scales Apple system speech rates above 1x and detects Apple WebKit user agents", () => {

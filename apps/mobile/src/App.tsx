@@ -26,6 +26,8 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
+import { PluginDraftHistories } from "./features/plugins/PluginDraftHistories";
+import { APP_ROOT } from "./features/plugins/runtimeRoutes";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
 import * as Dialog from "./components/ui/Dialog";
 import { useAuth } from "@clerk/expo";
@@ -479,6 +481,7 @@ function AppContent() {
                 <ThreadArrangementHost />
                 <AccountSheetHost />
                 <ProjectChipIconRasterizer />
+                <PluginDraftHistories placement={APP_ROOT} />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
             <OverlayPortalHost />

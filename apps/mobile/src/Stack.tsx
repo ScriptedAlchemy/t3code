@@ -21,7 +21,7 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
-import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
+import { FILE_PATH_LINK_PARAM, PLUGIN_PAGE_LINK, PLUGIN_SHEET_LINK } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
 import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
@@ -35,6 +35,11 @@ import {
   PullRequestRouteScreen,
   PullRequestFileRouteScreen,
 } from "./features/pull-requests/PullRequestRouteScreen";
+import { PluginSearchScreen } from "./features/plugins/PluginSearchScreen";
+import { SEARCH_SHEET_OPTIONS } from "./features/plugins/searchResultOpening";
+import { WorkspacePanelsScreen } from "./features/plugins/WorkspacePanelsScreen";
+import { WorkspaceRevisionScreen } from "./features/plugins/WorkspaceRevisionScreen";
+import { PullRequestCodeViewRouteScreen } from "./features/pull-requests/PullRequestCodeViewRouteScreen";
 import { PullRequestFilesSheet } from "./features/pull-requests/PullRequestFiles";
 import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestReviewSheet";
 import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
@@ -54,6 +59,7 @@ import {
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { CodeIndexScreen } from "./features/files/CodeIndexScreen";
+import { FilePreviewActionsRouteScreen } from "./features/files/FilePreviewActionsRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
@@ -73,6 +79,7 @@ import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
+import { DraftThreadDetailsSheet, ThreadDetailsSheet } from "./features/threads/ThreadDetailsSheet";
 import { ExternalHistoryRouteScreen } from "./features/external-history/ExternalHistoryRouteScreen";
 import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
@@ -152,6 +159,7 @@ import { SettingsTextGeneratorModelsRouteScreen } from "./features/settings/Sett
 import { SettingsTextGeneratorRouteScreen } from "./features/settings/SettingsTextGeneratorRouteScreen";
 import { SettingsUsageSourceRouteScreen } from "./features/settings/SettingsUsageSourceRouteScreen";
 import { SettingsPluginRouteScreen } from "./features/settings/SettingsPluginRouteScreen";
+import { SettingsPluginPageRouteScreen } from "./features/settings/SettingsPluginPageRouteScreen";
 import { SettingsPluginScreenRouteScreen } from "./features/settings/SettingsPluginScreenRouteScreen";
 import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
@@ -284,9 +292,7 @@ const THREAD_SETTINGS_ROUTE = {
   sheetExpandsWhenScrolledToEdge: false,
 };
 
-// Search sheets push on Android like the branch picker; a formSheet there leaves the list's
-// header peeking above it once the keyboard opens.
-const SEARCH_SHEET_ROUTE = sheetRoute({ detent: 0.75, android: "card", itemStyle: "editor" });
+const SEARCH_SHEET_ROUTE = sheetRoute(SEARCH_SHEET_OPTIONS);
 
 const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({
@@ -370,6 +376,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsPluginScreen: createNativeStackScreen({
     screen: SettingsPluginScreenRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsPluginPage: createNativeStackScreen({
+    screen: SettingsPluginPageRouteScreen,
     options: settingsPage(),
   }),
   SettingsSkillsLibraryIssues: createNativeStackScreen({
@@ -708,12 +718,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
   screens: {
     NativePluginPage: createNativeStackScreen({
       screen: NativePluginRouteScreen,
-      linking: "extensions/:pluginId/:pageId",
+      linking: PLUGIN_PAGE_LINK,
       options: pageRoute(),
     }),
     NativePluginSheet: createNativeStackScreen({
       screen: NativePluginRouteScreen,
-      linking: "extension-sheets/:pluginId/:pageId",
+      linking: PLUGIN_SHEET_LINK,
       options: sheetRoute({ detent: 0.75, android: "card" }),
     }),
     ...(__DEV__
@@ -752,6 +762,22 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     PullRequestFile: createNativeStackScreen({
       screen: PullRequestFileRouteScreen,
+      options: pageRoute(),
+    }),
+    PullRequestCodeView: createNativeStackScreen({
+      screen: PullRequestCodeViewRouteScreen,
+      options: pageRoute(),
+    }),
+    PluginSearch: createNativeStackScreen({
+      screen: PluginSearchScreen,
+      options: SEARCH_SHEET_ROUTE,
+    }),
+    WorkspacePanels: createNativeStackScreen({
+      screen: WorkspacePanelsScreen,
+      options: pageRoute(),
+    }),
+    WorkspaceRevision: createNativeStackScreen({
+      screen: WorkspaceRevisionScreen,
       options: pageRoute(),
     }),
     PullRequestFiles: createNativeStackScreen({
@@ -928,6 +954,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
       linking: `${THREAD_LINKING_PREFIX}/files/${FILE_PATH_LINK_PARAM}`,
       options: pageRoute(),
     }),
+    FilePreviewActions: createNativeStackScreen({
+      screen: FilePreviewActionsRouteScreen,
+      options: pageRoute(),
+    }),
     ThreadMcpApp: createNativeStackScreen({
       screen: McpAppFullscreenScreen,
       linking: `${THREAD_LINKING_PREFIX}/apps/:itemId`,
@@ -1000,6 +1030,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadPullRequests: createNativeStackScreen({
       screen: ThreadPullRequestsSheet,
       linking: `${THREAD_LINKING_PREFIX}/pull-requests`,
+      options: sheetRoute({ detent: 0.55 }),
+    }),
+    ThreadDetails: createNativeStackScreen({
+      screen: ThreadDetailsSheet,
+      linking: `${THREAD_LINKING_PREFIX}/details`,
+      options: sheetRoute({ detent: 0.55 }),
+    }),
+    // A draft has no server thread to link to.
+    DraftThreadDetails: createNativeStackScreen({
+      screen: DraftThreadDetailsSheet,
       options: sheetRoute({ detent: 0.55 }),
     }),
     GitCommit: createNativeStackScreen({

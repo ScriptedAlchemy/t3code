@@ -39,6 +39,7 @@ import {
   isListedSettledThread,
   settledShelfFrontier,
   unloadedOlderSettledCount,
+  unloadedOlderSettledCounts,
   wantedOlderSettledPages,
   type OlderSettled,
   type OlderSettledPages,
@@ -139,6 +140,32 @@ it("counts older threads the client does not hold, once", () => {
       ],
     }),
   ).toBe(18);
+});
+
+it("counts each environment's unloaded older threads apart", () => {
+  const loadedEnvironment = EnvironmentId.make("env-loaded");
+  // The server counts none of these, so they are extra local rows, never unloaded ones elsewhere.
+  const surplus = ["x-old", "y-old"].map((id) => ({
+    source: row(id, { settledDay: 10 }),
+    environmentId: loadedEnvironment,
+  }));
+  const olderSettled = (id: EnvironmentId): OlderSettled | null =>
+    id === loadedEnvironment ? { ...older, counts: new Map([[project, 0]]) } : older;
+  const scopes = [
+    { environmentId, projectIds: null },
+    { environmentId: loadedEnvironment, projectIds: null },
+  ];
+  const own = unloadedOlderSettledCount({
+    olderSettled,
+    scopes: [{ environmentId, projectIds: null }],
+    threads: [],
+  });
+  expect(own).toBeGreaterThan(0);
+  const counts = unloadedOlderSettledCounts({ olderSettled, scopes, threads: surplus });
+  // Only the environment with unloaded threads is listed; the loaded one is absent.
+  expect([...counts]).toEqual([[environmentId, own]]);
+  // The total no longer lets one environment's surplus hide another's history.
+  expect(unloadedOlderSettledCount({ olderSettled, scopes, threads: surplus })).toBe(own);
 });
 
 describe("wantedOlderSettledPages", () => {

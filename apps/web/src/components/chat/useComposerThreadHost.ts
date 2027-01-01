@@ -16,7 +16,8 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { activeProposedPlan } from "@t3tools/client-runtime/pluginRuntime/commandTurns";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import { truncate } from "@t3tools/shared/String";
 import { useNavigate } from "@tanstack/react-router";
@@ -37,20 +38,8 @@ import { formatOutgoingPrompt } from "../ChatView.logic";
 import { draftSendState } from "./chatViewSend";
 import type { useThreadLifecycle } from "./useThreadLifecycle";
 
-/** The newest run's plan while nothing has implemented it. */
-function selectProposedPlan(structure: ThreadStructure | null) {
-  if (structure === null) return null;
-  const ordinals = new Map(structure.runs.map((run) => [run.id, run.ordinal]));
-  const plan = structure.plans
-    .filter((candidate) => candidate.kind === "proposed_plan")
-    .toSorted(
-      (left, right) =>
-        (ordinals.get(left.runId!) ?? -1) - (ordinals.get(right.runId!) ?? -1) ||
-        left.id.localeCompare(right.id),
-    )
-    .at(-1);
-  return plan?.status === "active" ? plan : null;
-}
+/** The newest run's plan while nothing has implemented it; both mobile clients use the same rule. */
+const selectProposedPlan = activeProposedPlan;
 
 interface ComposerThreadHostInput {
   readonly environmentId: EnvironmentId;

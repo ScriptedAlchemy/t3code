@@ -82,6 +82,15 @@ export function takeCachedAndroidNotificationPath(
  */
 export const FILE_PATH_LINK_PARAM = ":path(.+)";
 
+/**
+ * Plugin page links. The plugin ID may arrive encoded as one segment (`a%2Fb`, as `nativePagePath`
+ * writes it) or with its slashes left in (`a/b`, as the web `/extensions/$` route writes it). Local
+ * IDs never hold a slash, so the last segment is always the page and every segment before it is
+ * the plugin.
+ */
+export const PLUGIN_PAGE_LINK = "extensions/:pluginId(.+)/:pageId";
+export const PLUGIN_SHEET_LINK = "extension-sheets/:pluginId(.+)/:pageId";
+
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(
   state: PartialState<NavigationState> | undefined,

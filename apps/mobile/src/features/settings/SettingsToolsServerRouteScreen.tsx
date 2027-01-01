@@ -57,6 +57,10 @@ import { pushSettingsPage } from "./settings-navigation";
 import { useAddedServerSignIn } from "./SettingsToolsRouteScreen";
 import { runToolWrite, toolCommands, useTools } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
+import {
+  SettingsSectionViews,
+  useSettingsSectionEnvironment,
+} from "./components/SettingsSectionViews";
 
 /** One MCP server: how each environment runs it, and what can be done with it there. */
 export function SettingsToolsServerRouteScreen({
@@ -135,6 +139,10 @@ function ServerSections(props: {
   readonly onOpenServer: (key: string) => void;
   readonly onRemoved: () => void;
 }) {
+  // With several environments, the user chooses whose plugin views the agents' section shows.
+  const sectionChoice = useSettingsSectionEnvironment(
+    props.environments.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
   const gt = useGT();
   const m = useMessages();
   const openDetail = useOpenWorkspaceDetail();
@@ -378,28 +386,34 @@ function ServerSections(props: {
           ))}
         </SettingsSection>
       ) : null}
+      {sectionChoice.chooser}
       {agents.length > 0 ? (
-        <SettingsSection
-          separated
-          title={gt`Found in your agents`}
-          footer={toolAgentsCopy(row, projectSelected)
-            .map((line) => m(line))
-            .join("\n")}
+        <SettingsSectionViews
+          sectionId="agent-mcp-servers"
+          environmentId={sectionChoice.environmentId}
         >
-          {agents.map((agent) => (
-            <MatrixListRow
-              key={agent.driver}
-              leading={<ProviderIcon provider={agent.driver} size={22} />}
-              title={agent.label}
-              note={
-                agent.unsupported
-                  ? { tone: "muted", text: gt`Uses SSE, which T3 Code doesn't support.` }
-                  : null
-              }
-              {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
-            />
-          ))}
-        </SettingsSection>
+          <SettingsSection
+            separated
+            title={gt`Found in your agents`}
+            footer={toolAgentsCopy(row, projectSelected)
+              .map((line) => m(line))
+              .join("\n")}
+          >
+            {agents.map((agent) => (
+              <MatrixListRow
+                key={agent.driver}
+                leading={<ProviderIcon provider={agent.driver} size={22} />}
+                title={agent.label}
+                note={
+                  agent.unsupported
+                    ? { tone: "muted", text: gt`Uses SSE, which T3 Code doesn't support.` }
+                    : null
+                }
+                {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
+              />
+            ))}
+          </SettingsSection>
+        </SettingsSectionViews>
       ) : null}
       {removal.cells.length > 0 ? (
         <SettingsSection>

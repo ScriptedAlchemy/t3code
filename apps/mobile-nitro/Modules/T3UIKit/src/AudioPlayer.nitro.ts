@@ -20,6 +20,11 @@ export declare class AudioPlayer extends HybridObject {
   play(): void;
   pause(): void;
   seek(seconds: number): void;
+  /**
+   * Playback speed, 1 being normal. Kept across `load`, applied whenever the player plays, and
+   * never starts playback itself. A rate that is not finite and positive is ignored.
+   */
+  setRate(rate: number): void;
   release(): void;
   setOnStatus(listener: ((status: AudioPlayerStatus) => void) | undefined): void;
 }

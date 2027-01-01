@@ -72,13 +72,48 @@ export interface UiViewData {
   readonly "settings.section": { readonly sectionId: string };
 }
 
+/**
+ * A plugin's own saved choices for its views, such as a sort order or filters. The host keeps them
+ * apart per plugin and environment and keeps them across launches on every client, including
+ * mobile, where a plugin's page has no lasting browser storage. A plugin reads and writes only its
+ * own keys; values must be JSON. A write the host refuses (too large, or not JSON) is dropped.
+ */
+export interface UiViewPreferences {
+  /** The saved value, or undefined when nothing is saved under the key. */
+  readonly get: (key: string) => unknown;
+  /** Saves a value; undefined removes the key. */
+  readonly set: (key: string, value: unknown) => void;
+}
+
 export interface UiViewProps<K extends UiViewName> {
   readonly surface: K;
   readonly scope: UiViewScope;
   readonly data: UiViewData[K];
   /** The app's language, as a BCP 47 tag. The host always sets it. */
   readonly locale?: string;
+  /** This plugin's saved choices, when the host keeps them. Older hosts leave it unset. */
+  readonly preferences?: UiViewPreferences;
 }
+
+/** For the host: each plugin's saved view choices in a scope, or undefined where it keeps none. */
+export type UiViewPreferencesSource = (
+  pluginId: string,
+  scope: UiViewScope,
+) => UiViewPreferences | undefined;
+
+const ViewPreferencesContext = createContext<UiViewPreferencesSource | null>(null);
+
+/** For the host: provides every view below it its plugin's saved choices. */
+export const UiViewPreferencesProvider = ViewPreferencesContext.Provider;
+
+const withPreferences = <P extends UiViewProps<UiViewName>>(
+  props: P,
+  source: UiViewPreferencesSource | null,
+  pluginId: string,
+): P => {
+  const preferences = source?.(pluginId, props.scope);
+  return preferences === undefined ? props : { ...props, preferences };
+};
 
 export interface UiViewOriginalProps<K extends UiViewName> {
   readonly arrangement?: UiViewData[K] extends { readonly items: unknown }
@@ -184,13 +219,14 @@ function ViewOriginal({ arrangement }: { readonly arrangement?: UiViewArrangemen
 }
 
 function ViewStep({ frame }: { readonly frame: ViewFrame }): ReactNode {
+  const preferences = useContext(ViewPreferencesContext);
   const view = frame.steps[frame.index];
   if (!view) return frame.host;
   // The registry selected this entry for the exact surface.
   const content = createElement(
     view.Component as ComponentType<UiViewCompositionProps<UiViewName>>,
     {
-      ...frame.props,
+      ...withPreferences(frame.props, preferences, view.pluginId),
       Original: ViewOriginal,
     },
   );
@@ -227,6 +263,7 @@ export function UiViewSurface<K extends UiViewName>(props: {
     props.registry.getSnapshot,
     props.registry.getSnapshot,
   );
+  const preferences = useContext(ViewPreferencesContext);
   const views = snapshot.views.filter(
     (view) =>
       view.surface === props.surface &&
@@ -271,7 +308,7 @@ export function UiViewSurface<K extends UiViewName>(props: {
       if (view.kind !== "view.contribution") return [];
       const content = createElement(
         view.Component as ComponentType<UiViewProps<UiViewName>>,
-        viewProps,
+        withPreferences(viewProps, preferences, view.pluginId),
       );
       return createElement(
         ViewBoundary,

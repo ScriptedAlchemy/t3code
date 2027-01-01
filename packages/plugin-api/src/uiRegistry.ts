@@ -141,6 +141,8 @@ export interface ComposerUiRegistrySnapshot {
   readonly views: ReadonlyArray<RegisteredUiView>;
   readonly searchSources: ReadonlyArray<RegisteredSearchSource>;
   readonly draftHistory: ComposerDraftHistory | null;
+  /** The release whose history `draftHistory` is, so a host can check it still runs that one. */
+  readonly draftHistoryOwner: { readonly pluginId: string; readonly releaseId: string } | null;
   readonly contextCodecs: ReadonlyArray<RegisteredContextCodec>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
@@ -319,6 +321,7 @@ export function createComposerUiRegistry(
     const views: RegisteredUiView[] = [];
     const searchSources: RegisteredSearchSource[] = [];
     let draftHistory: ComposerDraftHistory | null = null;
+    let draftHistoryOwner: { readonly pluginId: string; readonly releaseId: string } | null = null;
     const contextCodecs: RegisteredContextCodec[] = [];
     const browserToolbar: RegisteredBrowserComponent[] = [];
     const browserMenu: RegisteredBrowserComponent[] = [];
@@ -423,6 +426,8 @@ export function createComposerUiRegistry(
           sidebarCollections.push(
             Object.freeze({
               id: entry.id,
+              pluginId: owner.pluginId,
+              releaseId: owner.releaseId,
               fields: entry.declaration.fields,
               select: contribution.select,
             }),
@@ -435,7 +440,10 @@ export function createComposerUiRegistry(
         continue;
       }
       if (contribution.kind === "composer.drafts") {
-        draftHistory ??= contribution.history;
+        if (draftHistory === null) {
+          draftHistory = contribution.history;
+          draftHistoryOwner = { pluginId: owner.pluginId, releaseId: owner.releaseId };
+        }
         continue;
       }
       if (contribution.kind === "composer.context.codec") {
@@ -544,6 +552,7 @@ export function createComposerUiRegistry(
       views: Object.freeze(views),
       searchSources: Object.freeze(searchSources),
       draftHistory,
+      draftHistoryOwner,
       contextCodecs: Object.freeze(contextCodecs),
       decorators: Object.freeze(decorators),
       replacement,

@@ -11,10 +11,14 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   filterSkillsLibraryIssues,
+  reconcileSkillsLibrary,
+  skillsLibraryCanSwitch,
   skillsLibraryIssues,
   skillsLibraryIssueSummary,
+  skillsLibraryNeedsRefresh,
   type SkillsLibraryIssue,
 } from "@t3tools/client-runtime/skills-library-issues";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { useState } from "react";
 import { Platform, View } from "react-native";
 
@@ -58,37 +62,47 @@ function LibraryControls({ environment }: { readonly environment: SettingsTarget
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const failed = (result: AtomCommandResult<unknown, unknown>) => {
-    if (result._tag === "Success") return false;
-    if (!isAtomCommandInterrupted(result)) {
-      const cause = squashAtomCommandFailure(result);
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-    return true;
+  const canSwitch = skillsLibraryCanSwitch({
+    canWrite,
+    canRefresh,
+    managed: isManagedSettingPath(environment.serverConfig.managedPolicy, "skillsLibraryEnabled"),
+  });
+  const outcome = (result: AtomCommandResult<unknown, unknown>) => {
+    if (result._tag === "Success" || isAtomCommandInterrupted(result))
+      return { _tag: "Success" as const };
+    const cause = squashAtomCommandFailure(result);
+    return {
+      _tag: "Failure" as const,
+      problem: cause instanceof Error ? cause.message : String(cause),
+    };
   };
   const refresh = (next?: boolean) => {
-    if (pending || !canRefresh || (next !== undefined && !canWrite)) return;
+    if (pending || !canRefresh || (next !== undefined && !canSwitch)) return;
     setPending(true);
     setError(null);
-    const reconcile = async () => {
-      if (
-        next !== undefined &&
-        failed(
-          await updateSettings({ environmentId, input: { patch: { skillsLibraryEnabled: next } } }),
-        )
-      )
-        return;
-      const result = await refreshLibrary({ environmentId, input: {} });
-      if (!failed(result)) status.refresh();
-    };
-    return reconcile()
+    return reconcileSkillsLibrary({
+      ...(next === undefined ? {} : { next }),
+      save: async (skillsLibraryEnabled) =>
+        outcome(
+          await updateSettings({ environmentId, input: { patch: { skillsLibraryEnabled } } }),
+        ),
+      refresh: async () => outcome(await refreshLibrary({ environmentId, input: {} })),
+    })
+      .then((problem) => {
+        setError(problem);
+        status.refresh();
+      })
       .catch((cause: unknown) => {
         setError(cause instanceof Error ? cause.message : String(cause));
       })
       .finally(() => setPending(false));
   };
   const failure = error ?? status.error;
-  const needsRefresh = enabled || failure !== null || (status.data?.linked.length ?? 0) > 0;
+  const needsRefresh = skillsLibraryNeedsRefresh({
+    enabled,
+    failed: failure !== null,
+    status: status.data ?? null,
+  });
   const issueSummary = status.data ? skillsLibraryIssueSummary(status.data, messages) : null;
   return (
     <>
@@ -97,7 +111,7 @@ function LibraryControls({ environment }: { readonly environment: SettingsTarget
         label={gt`Skills library`}
         subtitle={gt`Share skills across providers and accounts. Off restores separate skill folders.`}
         value={enabled}
-        disabled={pending || !canWrite || !canRefresh}
+        disabled={pending || !canSwitch}
         onValueChange={(next) => void refresh(next)}
       />
       {needsRefresh && canRefresh ? (

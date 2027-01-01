@@ -1237,7 +1237,7 @@ function RightPanelTab(
           render={
             <button
               type="button"
-              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
+              className="cursor-pointer relative flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted pointer-coarse:z-10 pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2"
               aria-label={audio === "muted" ? gt`Unmute ${{ title }}` : gt`Mute ${{ title }}`}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
@@ -1294,7 +1294,9 @@ function RightPanelTab(
                   onStartRename(surface.id);
                 }
               }}
-              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
+              // A fingertip needs 44 px: on touch the whole tab takes taps across that height, and
+              // the tab's close and audio controls sit above it with their own areas.
+              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-11 pointer-coarse:after:-translate-y-1/2"
               aria-pressed={props.active || props.selected}
               aria-label={
                 tabActivityState === null

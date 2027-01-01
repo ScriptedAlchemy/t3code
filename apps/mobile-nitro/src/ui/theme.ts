@@ -302,6 +302,11 @@ function getAppearance() {
   return observedAppearance ?? Appearance.getColorScheme();
 }
 
+/** Whether the app draws light or dark right now. */
+export function useAppearance(): "light" | "dark" {
+  return useSyncExternalStore(subscribeAppearance, getAppearance) === "dark" ? "dark" : "light";
+}
+
 /** The chosen color theme for the current appearance, like apps/mobile's per-appearance themes. */
 export function useTheme(): Theme {
   const appearance =

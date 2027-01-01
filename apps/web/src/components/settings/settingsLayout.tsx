@@ -47,6 +47,8 @@ import {
   type SettingInheritanceState,
   type SettingOverridingProject,
 } from "./SettingInheritance";
+import { settingsSectionOwner } from "./settingsSectionOwner";
+import { useSessionlessSettings } from "./SessionlessSettings";
 
 const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
 const EMPTY_MANAGED_PATHS: readonly string[] = [];
@@ -243,6 +245,8 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
+  // Without a session the page around the section places its plugin views.
+  const sessionless = useSessionlessSettings();
 
   return (
     <section
@@ -276,7 +280,7 @@ export function SettingsSection({
         </div>
       )}
       <SettingsGroup data-settings-scroll-target={hideTitle ? "" : undefined} variant={variant}>
-        {sectionProps.id ? (
+        {sectionProps.id && !sessionless ? (
           <SettingsSectionViews sectionId={sectionProps.id}>{children}</SettingsSectionViews>
         ) : (
           children
@@ -294,15 +298,9 @@ export function SettingsSectionViews({
   readonly sectionId: string;
   readonly children: ReactNode;
 }) {
-  const context = useOptionalSettingsScope();
-  const target =
-    context && !context.deviceOnly && context.targets.length === 1 ? context.targets[0] : null;
+  const owner = settingsSectionOwner(useOptionalSettingsScope());
   return (
-    <HostViewSurface
-      surface="settings.section"
-      owner={target ? { environmentId: target.environmentId, projectId: target.projectId } : null}
-      data={{ sectionId }}
-    >
+    <HostViewSurface surface="settings.section" owner={owner} data={{ sectionId }}>
       {children}
     </HostViewSurface>
   );
@@ -357,24 +355,7 @@ function projectOverrides(
   });
 }
 
-export function SettingsRow({
-  title,
-  description,
-  status,
-  resetAction,
-  onResetOverride,
-  control,
-  serverScoped = false,
-  devicePreference = false,
-  settingKeys = EMPTY_SETTING_KEYS,
-  managedPaths = EMPTY_MANAGED_PATHS,
-  settingField,
-  mixed: mixedOverride,
-  managed,
-  children,
-  className,
-  ...rowProps
-}: Omit<ComponentPropsWithoutRef<"div">, "title"> & {
+type SettingsRowProps = Omit<ComponentPropsWithoutRef<"div">, "title"> & {
   title: ReactNode;
   description?: ReactNode;
   status?: ReactNode;
@@ -393,7 +374,162 @@ export function SettingsRow({
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
   managed?: string | undefined;
   children?: ReactNode;
+};
+
+/** A settings row: what it sets, its scope and reset markers, and its control. */
+export function SettingsRow(props: SettingsRowProps) {
+  return useSessionlessSettings() ? (
+    <SessionlessSettingsRow {...props} />
+  ) : (
+    <ScopedSettingsRow {...props} />
+  );
+}
+
+/** A row drawn without a session: no scope, inheritance or lock of its own to read. */
+function SessionlessSettingsRow({
+  title,
+  description,
+  status,
+  resetAction,
+  control,
+  children,
+  className,
+  // A sessionless row reads no settings, scope or policy; its client decides what it allows.
+  onResetOverride: _onResetOverride,
+  serverScoped: _serverScoped,
+  devicePreference: _devicePreference,
+  settingKeys: _settingKeys,
+  managedPaths: _managedPaths,
+  settingField: _settingField,
+  mixed: _mixed,
+  managed: _managed,
+  ...rowProps
+}: SettingsRowProps) {
+  const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const titleId = useId();
+  return (
+    <SettingsRowLayout
+      {...rowProps}
+      targetRef={targetRef}
+      titleId={titleId}
+      title={title}
+      description={description}
+      status={status}
+      reset={resetAction}
+      inheritance={null}
+      quietInheritance={false}
+      control={control}
+      unavailable={false}
+      className={className}
+    >
+      {children}
+    </SettingsRowLayout>
+  );
+}
+
+function SettingsRowLayout({
+  targetRef,
+  titleId,
+  title,
+  description,
+  status,
+  reset,
+  inheritance,
+  quietInheritance,
+  control,
+  unavailable,
+  children,
+  className,
+  ...rowProps
+}: Omit<ComponentPropsWithoutRef<"div">, "title"> & {
+  readonly targetRef: (target: HTMLDivElement | null) => void;
+  readonly titleId: string;
+  readonly title: ReactNode;
+  readonly description?: ReactNode;
+  readonly status?: ReactNode;
+  readonly reset: ReactNode;
+  readonly inheritance: ReactNode;
+  readonly quietInheritance: boolean;
+  readonly control?: ReactNode;
+  readonly unavailable: boolean;
 }) {
+  return (
+    <div
+      {...rowProps}
+      ref={targetRef}
+      tabIndex={rowProps.tabIndex ?? -1}
+      data-slot="settings-row"
+      className={cn(
+        "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
+        children ? "pt-3 pb-1" : "py-3",
+        className,
+      )}
+    >
+      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex min-h-5 items-center gap-1.5">
+            <h3 id={titleId} className="min-w-0 text-sm font-medium text-foreground">
+              {title}
+            </h3>
+            {reset ? (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+                {reset}
+              </span>
+            ) : null}
+            {inheritance ? (
+              <span
+                className={cn(
+                  "inline-flex h-5 w-5 shrink-0 items-center justify-center",
+                  quietInheritance &&
+                    "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
+                )}
+              >
+                {inheritance}
+              </span>
+            ) : null}
+          </div>
+          {description ? (
+            <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
+              {description}
+            </p>
+          ) : null}
+          {status ? <div className="pt-0.5 text-xs text-muted-foreground">{status}</div> : null}
+        </div>
+        {control ? (
+          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+            {control}
+          </div>
+        ) : null}
+      </div>
+      {unavailable && children ? (
+        <div inert className="opacity-50">
+          {children}
+        </div>
+      ) : (
+        children
+      )}
+    </div>
+  );
+}
+
+function ScopedSettingsRow({
+  title,
+  description,
+  status,
+  resetAction,
+  onResetOverride,
+  control,
+  serverScoped = false,
+  devicePreference = false,
+  settingKeys = EMPTY_SETTING_KEYS,
+  managedPaths = EMPTY_MANAGED_PATHS,
+  settingField,
+  mixed: mixedOverride,
+  managed,
+  children,
+  className,
+  ...rowProps
+}: SettingsRowProps) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
   const titleId = useId();
@@ -531,68 +667,27 @@ export function SettingsRow({
           : {})}
       />
     ) : null;
-  const renderedStatus = status;
-
   return (
-    <div
+    <SettingsRowLayout
       {...rowProps}
-      ref={targetRef}
-      tabIndex={rowProps.tabIndex ?? -1}
-      data-slot="settings-row"
-      className={cn(
-        "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
-        children ? "pt-3 pb-1" : "py-3",
-        className,
-      )}
+      targetRef={targetRef}
+      titleId={titleId}
+      title={title}
+      description={description}
+      status={status}
+      reset={renderedReset}
+      inheritance={renderedInheritance}
+      // Values set right here explain nothing new, so their marker waits for hover or focus.
+      quietInheritance={
+        (inheritance.state === "default" || inheritance.state === "environment") &&
+        overridingProjects.length === 0
+      }
+      control={renderedControl}
+      unavailable={unavailable}
+      className={className}
     >
-      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5">
-            <h3 id={titleId} className="min-w-0 text-sm font-medium text-foreground">
-              {title}
-            </h3>
-            {renderedReset ? (
-              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-                {renderedReset}
-              </span>
-            ) : null}
-            {renderedInheritance ? (
-              <span
-                className={cn(
-                  "inline-flex h-5 w-5 shrink-0 items-center justify-center",
-                  // Values set right here explain nothing new, so their marker waits for hover or focus.
-                  (inheritance.state === "default" || inheritance.state === "environment") &&
-                    overridingProjects.length === 0 &&
-                    "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
-                )}
-              >
-                {renderedInheritance}
-              </span>
-            ) : null}
-          </div>
-          {description ? (
-            <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
-              {description}
-            </p>
-          ) : null}
-          {renderedStatus ? (
-            <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
-          ) : null}
-        </div>
-        {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
-            {renderedControl}
-          </div>
-        ) : null}
-      </div>
-      {unavailable && children ? (
-        <div inert className="opacity-50">
-          {children}
-        </div>
-      ) : (
-        children
-      )}
-    </div>
+      {children}
+    </SettingsRowLayout>
   );
 }
 

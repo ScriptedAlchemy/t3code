@@ -50,6 +50,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
+import { DeviceSettingsSection } from "./DeviceSettingsSection.tsx";
 import {
   type SettingsTarget,
   SettingsFilterBar,
@@ -67,6 +68,9 @@ import {
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+import { SnoozePresets } from "./SnoozePresets.tsx";
+import { StorageCleanup } from "./StorageCleanup.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -460,6 +464,21 @@ export function ServerSettingsScreen() {
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId ?? ""}`)
     .join(",");
+  // Plugin views bind to one environment or project, as web's settings sections do; with several
+  // selected, the user chooses whose views show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    targets.map((target) => ({
+      environmentId: target.environment.environmentId,
+      label: target.environment.label,
+      projectId: target.projectId,
+    })),
+    // Storage cleanup and snooze are drawn natively, so every selected environment is one to choose.
+    { drawsNatively: page === "maintenance" || page === "threads" },
+  );
+  const sectionScope = {
+    environmentId: sectionChoice.environmentId,
+    projectId: sectionChoice.projectId,
+  };
 
   const [pendingWrites, setPendingWrites] = useState(0);
   const [pendingTargets, setPendingTargets] = useState<
@@ -735,6 +754,7 @@ export function ServerSettingsScreen() {
           </GroupedSection>
         ) : null}
 
+        {sectionChoice.chooser}
         {page === "threads" ? (
           <>
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
@@ -781,13 +801,46 @@ export function ServerSettingsScreen() {
                 )}
               </GroupedSection>
             )}
-            <GroupedSection title={m(msg("Preview browser"))}>
-              {toggle(
-                "enableAgentBrowserAccess",
-                m(msg("Agent browser access")),
-                m(msg("Allow agents to use the in-app preview browser.")),
-              )}
-            </GroupedSection>
+            <SettingsSectionViews sectionId="browser-agent-access" {...sectionScope}>
+              <GroupedSection title={m(msg("Preview browser"))}>
+                {toggle(
+                  "enableAgentBrowserAccess",
+                  m(msg("Agent browser access")),
+                  m(msg("Allow agents to use the in-app preview browser.")),
+                )}
+              </GroupedSection>
+            </SettingsSectionViews>
+            <SettingsSectionViews sectionId="devices" {...sectionScope}>
+              <DeviceSettingsSection
+                environmentId={sectionScope.environmentId}
+                targets={[
+                  ...new Map(
+                    targets.map(({ environment }) => [
+                      environment.environmentId,
+                      {
+                        environmentId: environment.environmentId,
+                        label: environment.label,
+                        connected: true,
+                        canWrite: readEnvironmentScope(
+                          environment.environmentId,
+                          AuthSettingsWriteScope,
+                        ),
+                        hubEnabled: environment.serverConfig.settings.enableDeviceSupport,
+                      },
+                    ]),
+                  ).values(),
+                ]}
+                projectScope={projectSelected}
+                hubEnabled={uniform("enableDeviceSupport")}
+                agentAccessEnabled={uniform("enableAgentDeviceAccess")}
+                managed={{
+                  hub: managed("enableDeviceSupport") !== undefined,
+                  agent: managed("enableAgentDeviceAccess") !== undefined,
+                }}
+                writeProjectAgentAccess={(enabled) => write({ enableAgentDeviceAccess: enabled })}
+              />
+            </SettingsSectionViews>
+            <SnoozePresets key="snooze" environmentId={sectionChoice.environmentId} />
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
@@ -876,56 +929,59 @@ export function ServerSettingsScreen() {
         ) : null}
 
         {rememberedApprovals.length > 0 ? (
-          <GroupedSection>
-            <GroupedRow
-              icon="wrench.and.screwdriver"
-              title={m(T3_TOOLS_TITLE)}
-              detail={m(alwaysAllowedCount(rememberedApprovals.length))}
-              accessory={
-                <Icon
-                  name={approvalsOpen ? "chevron.down" : "chevron.right"}
-                  size={14}
-                  color={theme.chevron}
-                />
-              }
-              onPress={() => setApprovalsOpen(!approvalsOpen)}
-            />
-            {approvalsOpen
-              ? rememberedApprovals.map((entry) => {
-                  const { approval, environmentId, detail } = entry;
-                  return (
-                    <GroupedRow
-                      key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
-                      title={approval.tool}
-                      subtitle={detail}
-                      accessory={
-                        <Button
-                          label={m(msg("Revoke"))}
-                          tone="secondary"
-                          disabled={
-                            pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
-                          }
-                          onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
-                        />
-                      }
-                    />
-                  );
-                })
-              : null}
-            {approvalsOpen ? (
+          <SettingsSectionViews sectionId="remembered-tool-approvals" {...sectionScope}>
+            <GroupedSection>
               <GroupedRow
-                title={m(msg("Reset all"))}
-                tint={theme.danger}
-                disabled={
-                  pending ||
-                  !rememberedApprovals.every(({ environmentId }) =>
-                    readEnvironmentScope(environmentId, AuthSettingsWriteScope),
-                  )
+                icon="wrench.and.screwdriver"
+                title={m(T3_TOOLS_TITLE)}
+                detail={m(alwaysAllowedCount(rememberedApprovals.length))}
+                accessory={
+                  <Icon
+                    name={approvalsOpen ? "chevron.down" : "chevron.right"}
+                    size={14}
+                    color={theme.chevron}
+                  />
                 }
-                onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
+                onPress={() => setApprovalsOpen(!approvalsOpen)}
               />
-            ) : null}
-          </GroupedSection>
+              {approvalsOpen
+                ? rememberedApprovals.map((entry) => {
+                    const { approval, environmentId, detail } = entry;
+                    return (
+                      <GroupedRow
+                        key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
+                        title={approval.tool}
+                        subtitle={detail}
+                        accessory={
+                          <Button
+                            label={m(msg("Revoke"))}
+                            tone="secondary"
+                            disabled={
+                              pending ||
+                              !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+                            }
+                            onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
+                          />
+                        }
+                      />
+                    );
+                  })
+                : null}
+              {approvalsOpen ? (
+                <GroupedRow
+                  title={m(msg("Reset all"))}
+                  tint={theme.danger}
+                  disabled={
+                    pending ||
+                    !rememberedApprovals.every(({ environmentId }) =>
+                      readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                    )
+                  }
+                  onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
+                />
+              ) : null}
+            </GroupedSection>
+          </SettingsSectionViews>
         ) : null}
 
         {page === "source-control" ? (
@@ -965,38 +1021,48 @@ export function ServerSettingsScreen() {
 
         {page === "worktrees" ? (
           <>
-            <GroupedSection title={m(msg("New worktrees"))}>
-              {toggle(
-                "newWorktreesStartFromOrigin",
-                m(msg("Start from remote")),
-                m(
-                  msg(
-                    "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
+            <SettingsSectionViews sectionId="worktree-creation" {...sectionScope}>
+              <GroupedSection title={m(msg("New worktrees"))}>
+                {toggle(
+                  "newWorktreesStartFromOrigin",
+                  m(msg("Start from remote")),
+                  m(
+                    msg(
+                      "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
+                    ),
                   ),
-                ),
+                )}
+              </GroupedSection>
+              {choices(
+                "worktreeSubmodules",
+                m(msg("Worktree submodules")),
+                SUBMODULE_CHOICES,
+                true,
               )}
-            </GroupedSection>
-            {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
-            <BranchNamingSettings
-              key={targetsKey}
-              mode={uniform("branchNamingMode")}
-              prefix={uniform("branchNamePrefix")}
-              instructions={uniform("branchNameInstructions")}
-              disabled={{
-                mode: disabledFor("branchNamingMode"),
-                prefix: disabledFor("branchNamePrefix"),
-                instructions: disabledFor("branchNameInstructions"),
-              }}
-              {...footerOf(
-                managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions"),
-              )}
-              onChange={write}
-            />
+            </SettingsSectionViews>
+            <SettingsSectionViews sectionId="worktree-branches" {...sectionScope}>
+              <BranchNamingSettings
+                key={targetsKey}
+                mode={uniform("branchNamingMode")}
+                prefix={uniform("branchNamePrefix")}
+                instructions={uniform("branchNameInstructions")}
+                disabled={{
+                  mode: disabledFor("branchNamingMode"),
+                  prefix: disabledFor("branchNamePrefix"),
+                  instructions: disabledFor("branchNameInstructions"),
+                }}
+                {...footerOf(
+                  managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions"),
+                )}
+                onChange={write}
+              />
+            </SettingsSectionViews>
           </>
         ) : null}
 
         {page === "maintenance" ? (
           <MaintenanceSections
+            sectionScope={sectionScope}
             projectSelected={projectSelected}
             toggle={toggle}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
@@ -1013,6 +1079,8 @@ export function ServerSettingsScreen() {
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
 function MaintenanceSections(props: {
+  /** The environment whose plugin views the page's sections show, as the page chose it. */
+  readonly sectionScope: { readonly environmentId: string | null };
   readonly projectSelected: boolean;
   readonly targets: ReadonlyArray<SettingsTarget>;
   readonly toggle: (
@@ -1035,11 +1103,27 @@ function MaintenanceSections(props: {
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {props.projectSelected ? null : (
-        <DatabaseStorageNotice
-          targets={props.targets.filter(
-            (target) => target.serverConfig.environment.capabilities.databaseStorage === true,
-          )}
-        />
+        <>
+          <SettingsSectionViews
+            sectionId="storage-database"
+            environmentId={props.sectionScope.environmentId}
+          >
+            <DatabaseStorageNotice
+              targets={props.targets.filter(
+                (target) => target.serverConfig.environment.capabilities.databaseStorage === true,
+              )}
+            />
+          </SettingsSectionViews>
+          <StorageCleanup
+            key="storage-cleanup"
+            environmentId={props.sectionScope.environmentId}
+            label={
+              props.targets.find(
+                (target) => target.environmentId === props.sectionScope.environmentId,
+              )?.label ?? ""
+            }
+          />
+        </>
       )}
       {props.projectSelected ? null : (
         <GroupedSection title={m(msg("Manage environments"))}>

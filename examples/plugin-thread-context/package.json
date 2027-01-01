@@ -7,6 +7,10 @@
       "types": "./src/contextSources.ts",
       "import": "./src/contextSources.ts"
     },
+    "./project-search-client": {
+      "types": "./src/projectSearchClient.tsx",
+      "import": "./src/projectSearchClient.tsx"
+    },
     "./project-search-metadata": {
       "types": "./src/projectSearchMetadata.ts",
       "import": "./src/projectSearchMetadata.ts"

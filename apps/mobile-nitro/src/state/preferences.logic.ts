@@ -15,6 +15,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import { DEFAULT_READ_ALOUD_SETTINGS, ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -313,10 +314,14 @@ const Preferences = Schema.Struct({
   streamingHapticsEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
   resizeImageAttachments: Schema.Boolean,
+  /** apps/mobile's and web's legacy plan mode: offers plan mode where the provider can plan. */
+  planModeEnabled: Schema.Boolean,
   /** Open a thread at its last user message instead of its end. */
   openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
+  /** apps/mobile's read-aloud settings: this device's speech provider, voice and speed. */
+  readAloud: ReadAloudSettings,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -378,11 +383,15 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
+  planModeEnabled: false,
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
+  readAloud: DEFAULT_READ_ALOUD_SETTINGS,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+// Decodes rather than checks, so settings saved before a field existed take its default.
+const decodeReadAloud = Schema.decodeUnknownOption(ReadAloudSettings);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Preferences));
 
 const schemaIsCache = new WeakMap<Schema.Top, (u: unknown) => boolean>();
@@ -651,6 +660,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.resizeImageAttachments,
       DEFAULT_PREFERENCES.resizeImageAttachments,
     ),
+    planModeEnabled: boolOr(record.planModeEnabled, DEFAULT_PREFERENCES.planModeEnabled),
     openThreadsAtLastUserMessage: boolOr(
       record.openThreadsAtLastUserMessage,
       DEFAULT_PREFERENCES.openThreadsAtLastUserMessage,
@@ -658,6 +668,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     usageLimitsShowUsed: boolOr(
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
+    ),
+    readAloud: Option.getOrElse(
+      decodeReadAloud(record.readAloud),
+      () => DEFAULT_PREFERENCES.readAloud,
     ),
   };
 }

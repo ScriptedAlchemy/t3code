@@ -7,6 +7,8 @@ import {
   toolRowNote,
   toolsLoading,
   type ToolsEnvironment,
+  splitProjectToolRows,
+  toolRowsNeedingAttention,
   unreadToolsEnvironments,
 } from "@t3tools/client-runtime/tools-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -29,6 +31,7 @@ import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { useTools, useToolsEnvironment } from "./tools.ts";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 export const TOOLS_TITLE = msg("Tools");
 
@@ -51,6 +54,22 @@ export function ToolsScreen() {
     navigation.push("ToolsServer", { serverKey, everywhere });
   const onAdded = useAddedServerSignIn(environments, open);
   const footer = [addLock, gatewayOffNote(online)].flatMap((line) => line ?? []);
+  // As web's Tools page: servers that need attention, each project's own, then the environment's.
+  const attention = toolRowsNeedingAttention(rows);
+  const { environmentRows, projects } = splitProjectToolRows(rows);
+  // With several environments online, the user chooses whose plugin views the sections show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    online.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
+  const soleEnvironment = sectionChoice.environmentId;
+  const matrix = {
+    environments: online,
+    renderIcon: (row: (typeof rows)[number]) => (
+      <McpServerIcon icon={row.icon} command={row.command} />
+    ),
+    note: (row: (typeof rows)[number]) => toolRowNote(row, online),
+    onOpen: (row: (typeof rows)[number]) => open(row.key),
+  };
   return (
     <View layout={{ flex: 1 }}>
       <SettingsFilterBar title={m(TOOLS_TITLE)} />
@@ -63,42 +82,66 @@ export function ToolsScreen() {
         {unreadToolsEnvironments(environments).length > 0 ? (
           <UnreadToolsSection key="unread" environments={environments} />
         ) : null}
-        {online.length === 0 ? null : (
-          <EnvironmentMatrix
-            key="servers"
-            rows={rows}
-            environments={online}
-            renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
-            note={(row) => toolRowNote(row, online)}
-            onOpen={(row) => open(row.key)}
-            {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
+        {sectionChoice.chooser}
+        {online.length === 0 || attention.length === 0 ? null : (
+          <SettingsSectionViews
+            key="attention"
+            sectionId="mcp-failures"
+            environmentId={soleEnvironment}
           >
-            {rows.length > 0 ? null : (
-              <MatrixListRow
-                key="empty"
-                dimmed
-                title={
-                  toolsLoading(online)
-                    ? m(msg("Checking your MCP servers…"))
-                    : m(msg("No MCP servers"))
-                }
+            <EnvironmentMatrix title={m(msg("Needs attention"))} rows={attention} {...matrix} />
+          </SettingsSectionViews>
+        )}
+        {online.length === 0
+          ? null
+          : projects.map((project) => (
+              <SettingsSectionViews
+                key={`project:${project.key}`}
+                sectionId={`project-mcp-servers-${project.checkout?.projectId ?? project.key}`}
+                environmentId={project.checkout?.environmentId ?? null}
+                projectId={project.checkout?.projectId ?? null}
+              >
+                <EnvironmentMatrix title={project.label} rows={project.rows} {...matrix} />
+              </SettingsSectionViews>
+            ))}
+        {online.length === 0 ? null : (
+          <SettingsSectionViews
+            key="servers"
+            sectionId="mcp-servers"
+            environmentId={soleEnvironment}
+          >
+            <EnvironmentMatrix
+              rows={environmentRows}
+              {...matrix}
+              {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
+            >
+              {rows.length > 0 ? null : (
+                <MatrixListRow
+                  key="empty"
+                  dimmed
+                  title={
+                    toolsLoading(online)
+                      ? m(msg("Checking your MCP servers…"))
+                      : m(msg("No MCP servers"))
+                  }
+                />
+              )}
+              <ActionRow
+                key="add"
+                icon="plus"
+                title={m(msg("Add server"))}
+                disabled={addable.length === 0}
+                onPress={() => {
+                  startMcpServerEditor({
+                    mode: { kind: "add" },
+                    environmentIds: addable.map(({ environmentId }) => environmentId),
+                    onAdded,
+                  });
+                  navigation.navigate("McpServer");
+                }}
               />
-            )}
-            <ActionRow
-              key="add"
-              icon="plus"
-              title={m(msg("Add server"))}
-              disabled={addable.length === 0}
-              onPress={() => {
-                startMcpServerEditor({
-                  mode: { kind: "add" },
-                  environmentIds: addable.map(({ environmentId }) => environmentId),
-                  onAdded,
-                });
-                navigation.navigate("McpServer");
-              }}
-            />
-          </EnvironmentMatrix>
+            </EnvironmentMatrix>
+          </SettingsSectionViews>
         )}
       </SettingsPage>
     </View>

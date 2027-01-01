@@ -82,7 +82,8 @@ import {
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { HostViewSurface, useRegisteredView } from "../plugins/HostViewSurface";
-import { linkedItemsViewData, useArrangedLinkedItems } from "./linkedItemsArrangement";
+import { linkedItemsViewData } from "@t3tools/client-runtime/pluginRuntime/linkedItems";
+import { useArrangedLinkedItems } from "./linkedItemsArrangement";
 import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
 import {
   PullRequestSpeedActions,
@@ -255,7 +256,7 @@ function LinkRowImpl({
                   }),
                 )
         }
-        className="flex min-w-0 flex-1"
+        className="flex min-w-0 flex-1 pointer-coarse:min-h-11 pointer-coarse:items-center"
         data-workspace-focus-default={focusDefault ? "" : undefined}
       >
         <PullRequestRowLines
@@ -415,13 +416,15 @@ function LinkRowImpl({
           "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
           // Hidden controls would intercept link taps on touch screens.
           "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
+          // Touch has no hover: the menu sits beside the link instead of over it.
+          "pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:self-center pointer-coarse:bg-transparent pointer-coarse:pl-1 pointer-coarse:opacity-100 pointer-coarse:[mask-image:none]",
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
           "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
           "group-has-[[data-pull-request-action-pending=true]]/pr-row:hidden",
           speedMode && hasQuickActions && "hidden",
         )}
       >
-        <span aria-hidden className="absolute inset-0 bg-accent/60" />
+        <span aria-hidden className="absolute inset-0 bg-accent/60 pointer-coarse:hidden" />
         <Menu
           open={menuOpen}
           onOpenChange={(open) => {
@@ -435,7 +438,8 @@ function LinkRowImpl({
                 variant="ghost"
                 size="icon-micro"
                 aria-label={gt`Actions for #${{ number: link.number }}`}
-                className="relative"
+                // A touch target needs 44 points; the hover menu stays compact on desktop.
+                className="relative pointer-coarse:size-11"
               >
                 <MoreHorizontalIcon className="size-3.5" />
               </Button>

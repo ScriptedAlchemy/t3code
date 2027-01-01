@@ -318,6 +318,50 @@ export function pluginProjectShortcuts(config: PluginScreenConfig, context: Plug
   );
 }
 
+export interface PluginSidebarScope {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly config: PluginScreenConfig;
+  /**
+   * The scoped project's pickable members on this environment, `null` for a scratch member, or
+   * `[null]` for the whole environment.
+   */
+  readonly members: ReadonlyArray<{
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot: string;
+  } | null>;
+}
+
+export type PluginSidebarEntry = PluginScreenEntry & { readonly subtitle: string };
+
+/**
+ * The sidebar screens every mobile client lists for a project or environment scope. A project
+ * screen names its checkout by folder only when one environment holds several members.
+ */
+export function pluginSidebarEntries(
+  scopes: ReadonlyArray<PluginSidebarScope>,
+): ReadonlyArray<PluginSidebarEntry> {
+  const entries = new Map<string, PluginSidebarEntry>();
+  for (const { environmentId, environmentLabel, config, members } of scopes) {
+    for (const member of members) {
+      const screens = pluginScreenEntries(config, "sidebar", {
+        environmentId,
+        projectId: member?.id ?? null,
+      });
+      for (const entry of screens) {
+        if (entries.has(entry.id)) continue;
+        const subtitle =
+          member && entry.target.projectId !== undefined
+            ? `${environmentLabel} · ${members.length > 1 ? member.workspaceRoot : member.title}`
+            : environmentLabel;
+        entries.set(entry.id, { ...entry, subtitle });
+      }
+    }
+  }
+  return [...entries.values()];
+}
+
 /** Phones share one menu for the thread's actions and its project's shortcuts. */
 export function pluginThreadMenuEntries(
   config: PluginScreenConfig,

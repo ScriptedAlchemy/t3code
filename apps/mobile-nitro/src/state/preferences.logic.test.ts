@@ -13,6 +13,8 @@ describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
+    // Plan mode stays an opt-in, as web's and apps/mobile's legacy setting is.
+    expect(DEFAULT_PREFERENCES.planModeEnabled).toBe(false);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
     expect(decodePreferences("{not json")).toEqual(DEFAULT_PREFERENCES);
@@ -30,6 +32,7 @@ describe("decodePreferences", () => {
           baseFontSize: 99,
           codeWordBreak: true,
           usageLimitsShowUsed: true,
+          planModeEnabled: true,
         }),
       ),
     ).toEqual({
@@ -41,7 +44,11 @@ describe("decodePreferences", () => {
       baseFontSize: 22,
       codeWordBreak: true,
       usageLimitsShowUsed: true,
+      planModeEnabled: true,
     });
+    expect(decodePreferences(JSON.stringify({ planModeEnabled: "yes" })).planModeEnabled).toBe(
+      false,
+    );
   });
 
   it("round-trips what it writes", () => {
@@ -157,10 +164,48 @@ describe("decodePreferences", () => {
       notificationsOnlyWhenNeeded: true,
       streamingHapticsEnabled: true,
       resizeImageAttachments: false,
+      planModeEnabled: true,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      readAloud: {
+        provider: "local",
+        environmentId: EnvironmentId.make("env-speech"),
+        model: "kokoro",
+        voice: "af_heart",
+        speed: 1.25,
+        language: "en",
+        skipCodeBlocks: false,
+        backgroundPlayback: false,
+      },
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
+  });
+
+  it("reads read-aloud settings as apps/mobile saves them", () => {
+    const saved = {
+      provider: "elevenlabs",
+      environmentId: "env-1",
+      model: "",
+      voice: "",
+      speed: 1.5,
+      language: "auto",
+      skipCodeBlocks: true,
+    };
+    // Settings saved before background playback existed take its default.
+    expect(decodePreferences(JSON.stringify({ readAloud: saved })).readAloud).toEqual({
+      ...saved,
+      backgroundPlayback: true,
+    });
+    // OpenAI's retired speech models turn read aloud off rather than failing.
+    expect(
+      decodePreferences(JSON.stringify({ readAloud: { ...saved, provider: "chatgpt" } })).readAloud
+        .provider,
+    ).toBe("off");
+    // A speed outside the range, or no settings at all, leaves read aloud at its defaults.
+    expect(
+      decodePreferences(JSON.stringify({ readAloud: { ...saved, speed: 3 } })).readAloud,
+    ).toEqual(DEFAULT_PREFERENCES.readAloud);
+    expect(DEFAULT_PREFERENCES.readAloud.provider).toBe("off");
   });
 });
 

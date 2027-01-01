@@ -102,6 +102,8 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
+import { ReadAloudSection } from "../read-aloud/ReadAloudSection.tsx";
+import { useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -717,6 +719,14 @@ function useGrantEnvironment() {
 }
 
 export function VoiceScreen() {
+  const sectionChoice = useSettingsSectionEnvironment(
+    [...useAtomValue(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, { entry }]) => ({
+        environmentId,
+        label: entry.target.label,
+      }),
+    ),
+  );
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
@@ -882,6 +892,8 @@ export function VoiceScreen() {
           onPress={() => navigation.push("VoiceAdvanced")}
         />
       </GroupedSection>
+      {sectionChoice.chooser}
+      <ReadAloudSection key="read-aloud" viewsEnvironmentId={sectionChoice.environmentId} />
     </SettingsPage>
   );
 }

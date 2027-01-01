@@ -24,6 +24,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -61,6 +62,14 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
 
 /** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
 export function LabsScreen() {
+  const sectionChoice = useSettingsSectionEnvironment(
+    [...useAtomValue(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, { entry }]) => ({
+        environmentId,
+        label: entry.target.label,
+      }),
+    ),
+  );
   const m = useMessages();
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
@@ -70,6 +79,7 @@ export function LabsScreen() {
     preferencesAtom,
     (prefs) => prefs.foldBackgroundUpdates,
   );
+  const planModeEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.planModeEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -197,6 +207,29 @@ export function LabsScreen() {
       {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
+      {sectionChoice.chooser}
+      <SettingsSectionViews
+        key="legacy-features"
+        sectionId="legacy-features"
+        environmentId={sectionChoice.environmentId}
+      >
+        <GroupedSection
+          key="legacy"
+          title={m(msg("Legacy"))}
+          footer={m(
+            msg(
+              "Let plugin commands switch a thread into plan mode where its model can plan. Off keeps build mode.",
+            ),
+          )}
+        >
+          <ToggleRow
+            title={m(msg("Plan mode (legacy)"))}
+            value={planModeEnabled}
+            disabled={!preferencesLoaded}
+            onChange={(value) => void savePreferences({ planModeEnabled: value })}
+          />
+        </GroupedSection>
+      </SettingsSectionViews>
     </SettingsPage>
   );
 }

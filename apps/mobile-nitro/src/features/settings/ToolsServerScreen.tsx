@@ -59,6 +59,7 @@ import { MatrixListRow, type MatrixNote } from "./EnvironmentMatrix.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { runToolWrite, toolCommands, useTools } from "./tools.ts";
 import { UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";
+import { SettingsSectionViews, useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
 
 /** apps/mobile's server page: how each environment runs it, and what can be done with it there. */
 export function ToolsServerScreen() {
@@ -109,6 +110,10 @@ function ServerPage(props: {
   readonly onAdded: (name: string, environmentIds: ReadonlyArray<EnvironmentId>) => void;
   readonly onOpenServer: (key: string) => void;
 }) {
+  // With several environments, the user chooses whose plugin views the agents' section shows.
+  const sectionChoice = useSettingsSectionEnvironment(
+    props.environments.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -364,29 +369,35 @@ function ServerPage(props: {
           ))}
         </GroupedSection>
       ) : null}
+      {sectionChoice.chooser}
       {agents.length > 0 ? (
-        <GroupedSection
+        <SettingsSectionViews
           key="agents"
-          separated
-          title={m(msg("Found in your agents"))}
-          footer={toolAgentsCopy(row, projectSelected)
-            .map((line) => m(line))
-            .join("\n")}
+          sectionId="agent-mcp-servers"
+          environmentId={sectionChoice.environmentId}
         >
-          {agents.map((agent) => (
-            <MatrixListRow
-              key={agent.driver}
-              leading={<ProviderIcon driver={agent.driver} size={22} />}
-              title={agent.label}
-              note={
-                agent.unsupported
-                  ? { tone: "muted", text: msg("Uses SSE, which T3 Code doesn't support.") }
-                  : null
-              }
-              {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
-            />
-          ))}
-        </GroupedSection>
+          <GroupedSection
+            separated
+            title={m(msg("Found in your agents"))}
+            footer={toolAgentsCopy(row, projectSelected)
+              .map((line) => m(line))
+              .join("\n")}
+          >
+            {agents.map((agent) => (
+              <MatrixListRow
+                key={agent.driver}
+                leading={<ProviderIcon driver={agent.driver} size={22} />}
+                title={agent.label}
+                note={
+                  agent.unsupported
+                    ? { tone: "muted", text: msg("Uses SSE, which T3 Code doesn't support.") }
+                    : null
+                }
+                {...(single ? {} : { value: m(toolAgentWhere(agent)) })}
+              />
+            ))}
+          </GroupedSection>
+        </SettingsSectionViews>
       ) : null}
       {removal.cells.length > 0 ? (
         <GroupedSection key="remove">

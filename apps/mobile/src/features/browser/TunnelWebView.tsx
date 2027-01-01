@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { requireNativeModule, requireNativeView } from "expo";
 import { useRef, type Ref } from "react";
+import type { TunnelNavigationRules } from "@t3tools/client-runtime/pluginRuntime/browser";
 import {
   Platform,
   StyleSheet,
@@ -53,6 +54,8 @@ const NativeTunnelWebView = requireNativeView<
       }>,
     ) => void;
     readonly onPageScroll: (event: NativeSyntheticEvent<{ y: number }>) => void;
+    readonly navigationPolicy: TunnelNavigationRules;
+    readonly onNavigationBlocked: (event: NativeSyntheticEvent<{ url: string }>) => void;
   }
 >("T3PreviewTunnel");
 
@@ -66,6 +69,8 @@ export function TunnelWebView({
   onScrollDirection,
   onAccess,
   topInset,
+  navigation,
+  onNavigationBlocked,
   ...props
 }: ViewProps & {
   readonly environmentId: EnvironmentId;
@@ -94,6 +99,10 @@ export function TunnelWebView({
   readonly topInset?: number;
   /** Reported every few dozen points the page scrolls; "up" also at the top. */
   readonly onScrollDirection?: (direction: "up" | "down") => void;
+  /** The environment's deny rules; the view loads nothing until it has them. */
+  readonly navigation: TunnelNavigationRules;
+  /** A load, link, redirect or frame those rules refused. */
+  readonly onNavigationBlocked: (url: string) => void;
 }) {
   const scrollY = useRef(0);
   // Styling goes on a plain View: a native view from `requireNativeView` ignores className.
@@ -104,6 +113,8 @@ export function TunnelWebView({
         ref={ref}
         environmentId={environmentId}
         url={url}
+        navigationPolicy={navigation}
+        onNavigationBlocked={({ nativeEvent }) => onNavigationBlocked(nativeEvent.url)}
         {...(Platform.OS === "ios" ? { topInset: topInset ?? 0 } : {})}
         onAccessRequest={({ nativeEvent }) => {
           void readPreviewTunnelUrl(environmentId).then((tunnelUrl) => {

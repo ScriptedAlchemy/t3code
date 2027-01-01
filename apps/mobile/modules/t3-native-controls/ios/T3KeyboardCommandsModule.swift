@@ -27,7 +27,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   public override var inputView: UIView? { shortcutInputView }
 
   public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if action == #selector(openCommandPalette) || action == #selector(paletteNext) || action == #selector(palettePrevious) || action == #selector(paletteDismiss),
+    if action == #selector(openCommandPalette) || action == #selector(paletteNext) || action == #selector(palettePrevious) || action == #selector(paletteDismiss) || action == #selector(runPluginShortcut(_:)),
        let input = window?.t3FirstResponder as? UITextInput,
        input.markedTextRange != nil {
       return false
@@ -70,6 +70,18 @@ public final class T3KeyboardCommandsView: ExpoView {
           title: "Go to Thread \(index)"
         )
       }
+    }
+    commands += enabledCommands.sorted().compactMap { identifier in
+      guard let shortcut = t3PluginShortcut(identifier) else { return nil }
+      let command = UIKeyCommand(
+        title: "",
+        image: nil,
+        action: #selector(runPluginShortcut(_:)),
+        input: shortcut.input,
+        modifierFlags: shortcut.modifiers,
+        propertyList: identifier)
+      command.wantsPriorityOverSystemBehavior = true
+      return command
     }
     return commands
   }
@@ -165,6 +177,11 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func copyThreadReference() { emit("copyThreadReference") }
   @objc private func handleToggleSidebar() { emit("toggleSidebar") }
   @objc private func cycleHost() { emit("cycleHost") }
+  @objc private func runPluginShortcut(_ sender: UIKeyCommand) {
+    guard let identifier = sender.propertyList as? String, enabledCommands.contains(identifier)
+    else { return }
+    emit(identifier)
+  }
 
   private func jumpModifierChanged(_ held: Bool) {
     if held, !enabledCommands.contains("thread.jump.1") { return }
@@ -183,6 +200,27 @@ public final class T3KeyboardCommandsView: ExpoView {
       self.becomeFirstResponder()
     }
   }
+}
+
+/// A declared plugin shortcut, named as client-runtime's `pluginRuntime/shortcuts.ts` names it:
+/// `plugin.shortcut.<key>.<shift><alt>`, a lowercase letter or digit held with ⌘. The client only
+/// sends shortcuts it may bind, so built-in and text editing keys never arrive here.
+func t3PluginShortcut(_ identifier: String) -> (input: String, modifiers: UIKeyModifierFlags)? {
+  let prefix = "plugin.shortcut."
+  guard identifier.hasPrefix(prefix) else { return nil }
+  let parts = Array(identifier.dropFirst(prefix.count))
+  guard parts.count == 4, parts[1] == ".", let key = parts.first, key.isASCII,
+    key.isLowercase || key.isNumber
+  else { return nil }
+  var modifiers: UIKeyModifierFlags = .command
+  for (flag, modifier) in [(parts[2], UIKeyModifierFlags.shift), (parts[3], .alternate)] {
+    switch flag {
+    case "1": modifiers.insert(modifier)
+    case "0": break
+    default: return nil
+    }
+  }
+  return (String(key), modifiers)
 }
 
 private extension UIView {

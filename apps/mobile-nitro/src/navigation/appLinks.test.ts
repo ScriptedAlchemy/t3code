@@ -264,3 +264,38 @@ describe("threadDeepLinkOnScreen", () => {
     expect(threadDeepLinkOnScreen([home])).toBeUndefined();
   });
 });
+
+describe("plugin page links", () => {
+  const page = {
+    pluginId: "tracedecay/workspace",
+    pageId: "squad",
+    environmentId: "env",
+    projectId: "p",
+    resultKey: "agent:1",
+  };
+  it("opens apps/mobile's encoded form and the web route's form alike", () => {
+    expect(
+      parseAppLink(
+        "t3code://extensions/tracedecay%2Fworkspace/squad?environmentId=env&projectId=p&resultKey=agent%3A1",
+      ),
+    ).toEqual({ kind: "plugin-page", page });
+    expect(
+      parseAppLink(
+        "https://app.t3.codes/extensions/tracedecay/workspace/squad?environmentId=env&projectId=p&resultKey=agent:1",
+      ),
+    ).toEqual({ kind: "plugin-page", page });
+  });
+  it("opens apps/mobile's native sheet links at the same paired page", () => {
+    expect(
+      parseAppLink(
+        "t3code://extension-sheets/tracedecay%2Fworkspace/squad?environmentId=env&projectId=p&resultKey=agent%3A1",
+      ),
+    ).toEqual({ kind: "plugin-page", page });
+    expect(parseAppLink("t3code://extension-sheets/tracedecay%2Fworkspace/squad")).toBeNull();
+  });
+  it("refuses a page without an environment or with a malformed ID", () => {
+    expect(parseAppLink("t3code://extensions/tracedecay%2Fworkspace/squad")).toBeNull();
+    expect(parseAppLink("t3code://extensions/squad?environmentId=env")).toBeNull();
+    expect(parseAppLink("t3code://extensions/a%2Fb/c%2Fd?environmentId=env")).toBeNull();
+  });
+});

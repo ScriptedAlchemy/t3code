@@ -316,7 +316,7 @@ function workspaceDiffTarget(
   };
 }
 
-function WorkspaceDiffContent({
+export function WorkspaceDiffContent({
   item,
   pending,
   ...props
@@ -419,7 +419,7 @@ function StreamingCommandResource(
   );
 }
 
-function CommandSnapshot(
+export function CommandSnapshot(
   props: WorkspaceResourceViewProps & {
     readonly label: string;
     readonly text: string | null;
@@ -529,7 +529,11 @@ const MAX_ACCESS_REFRESHES = 3;
 type WorkspaceFrameStatus = "connecting" | "live" | "disconnected" | "unavailable";
 
 interface WorkspaceFrameEvents {
-  readonly onFrame: () => void;
+  /**
+   * The source painted a frame. A source that relays frames the host holds names it, so a capture
+   * of exactly this frame can be attached by that name instead of its pixels.
+   */
+  readonly onFrame: (frameRef?: string) => void;
   readonly onStatus: (status: WorkspaceFrameStatus) => void;
   /** The transport refused its access; the view decides whether `refresh` may run again. */
   readonly onUnauthorized: (refresh: () => void) => void;
@@ -716,10 +720,18 @@ function useRenderedVisibility(element: HTMLElement | null): boolean {
   return element !== null && visibility.intersecting && visibility.documentVisible;
 }
 
-function encodeFrame(canvas: HTMLCanvasElement): Promise<Blob | null> {
+/**
+ * Encodes what the canvas shows now. `toBlob` copies the bitmap when called, so the frame name read
+ * in the same step names exactly the pixels encoded, even if a later frame paints before it resolves.
+ */
+function encodeFrame(
+  canvas: HTMLCanvasElement,
+  painted: { readonly ref: string | null },
+): Promise<{ readonly blob: Blob; readonly frameRef: string | null } | null> {
   return new Promise((resolve) => {
+    const frameRef = painted.ref;
     try {
-      canvas.toBlob(resolve, "image/png");
+      canvas.toBlob((blob) => resolve(blob ? { blob, frameRef } : null), "image/png");
     } catch {
       // A frame drawn from an opaque cross-origin image can be shown but not read back.
       resolve(null);
@@ -756,6 +768,9 @@ export function WorkspaceFrameView(
   } | null>(null);
   const [resource] = useState(props.resource);
   const [refreshes] = useState({ count: 0 });
+  // The name of the frame the canvas shows, set whenever a frame paints, even one that lands after
+  // the transport stopped, so the canvas and its name never disagree.
+  const [painted] = useState<{ ref: string | null }>({ ref: null });
   const live = props.live === true;
   const running = canReadScreens && visible && (live || frame === null);
   // A source is rebuilt every render; only a new source key means a different transport.
@@ -775,7 +790,8 @@ export function WorkspaceFrameView(
     if (!running) return;
     let active = true;
     const stop = source(canvas, {
-      onFrame: () => {
+      onFrame: (frameRef) => {
+        painted.ref = frameRef ?? null;
         if (!active) return;
         refreshes.count = 0;
         setStatus("live");
@@ -799,7 +815,7 @@ export function WorkspaceFrameView(
       active = false;
       stop();
     };
-  }, [running, canvas, source, refreshes, recordFrame]);
+  }, [running, canvas, source, refreshes, recordFrame, painted]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- encodes the held frame into the host capture owner and revokes it when the frame, permission or connection changes
   useLayoutEffect(() => {
     if (live || running || frame === null || !connection || !canCapture || !canReadScreens) {
@@ -808,15 +824,19 @@ export function WorkspaceFrameView(
     }
     let current = true;
     let captured: ReturnType<typeof captures.capture> = null;
-    void encodeFrame(canvas).then((blob) => {
+    void encodeFrame(canvas, painted).then((encoded) => {
       if (!current) return;
-      captured = blob
+      captured = encoded
         ? captures.capture({
             id: randomUUID(),
             resource,
             label: frame.label,
             text: "",
-            image: { blob, capturedAt: frame.capturedAt },
+            image: {
+              blob: encoded.blob,
+              capturedAt: frame.capturedAt,
+              ...(encoded.frameRef === null ? {} : { frameRef: encoded.frameRef }),
+            },
             connection,
             isCurrent: () => current,
           })
@@ -838,6 +858,7 @@ export function WorkspaceFrameView(
     canReadScreens,
     captures,
     canvas,
+    painted,
     resource,
     notify,
   ]);
@@ -962,7 +983,7 @@ function DeviceResource(
   );
 }
 
-function ResourceNotice(props: { readonly children: ReactNode }) {
+export function ResourceNotice(props: { readonly children: ReactNode }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col items-start justify-center gap-3 overflow-auto p-4 text-sm text-muted-foreground">
       {props.children}

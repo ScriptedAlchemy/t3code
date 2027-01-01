@@ -2,7 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { UiViewSurface, type UiViewData, type UiViewName } from "@t3tools/plugin-api/ui";
+import {
+  UiViewPreferencesProvider,
+  UiViewSurface,
+  type UiViewData,
+  type UiViewName,
+} from "@t3tools/plugin-api/ui";
 import { useLocale } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -11,6 +16,7 @@ import { useUiComposition, useUiCompositionValue } from "~/federation/uiComposit
 import { useQuietThreadShellSelector } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
+import { localViewPreferences } from "./hostViewPreferences";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
 /** A thread resolves its own project; settings and other non-thread owners name it directly. */
@@ -79,20 +85,22 @@ export function ScopedHostView<K extends UiViewName>(
   const locale = useLocale();
   const config = useAtomValue(serverEnvironment.configValueAtom(scope.environmentId));
   return (
-    <UiViewSurface
-      {...props}
-      locale={locale}
-      registry={registry}
-      allowView={(view) => workspaceRuntimeRequestGeneration(config, scope, view) !== null}
-      renderView={(view, children) => (
-        <HostFeatureClientProvider
-          pluginId={view.pluginId}
-          key={JSON.stringify([scope, workspaceRuntimeRequestGeneration(config, scope, view)])}
-          scope={scope}
-        >
-          {children}
-        </HostFeatureClientProvider>
-      )}
-    />
+    <UiViewPreferencesProvider value={localViewPreferences}>
+      <UiViewSurface
+        {...props}
+        locale={locale}
+        registry={registry}
+        allowView={(view) => workspaceRuntimeRequestGeneration(config, scope, view) !== null}
+        renderView={(view, children) => (
+          <HostFeatureClientProvider
+            pluginId={view.pluginId}
+            key={JSON.stringify([scope, workspaceRuntimeRequestGeneration(config, scope, view)])}
+            scope={scope}
+          >
+            {children}
+          </HostFeatureClientProvider>
+        )}
+      />
+    </UiViewPreferencesProvider>
   );
 }

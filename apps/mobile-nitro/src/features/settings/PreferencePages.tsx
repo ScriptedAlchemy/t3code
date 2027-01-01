@@ -16,6 +16,9 @@ import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/prefer
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
 import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { KeybindingSettingsSections } from "./KeybindingSettingsSections.tsx";
+import { useSettingsSectionEnvironment } from "./SettingsSectionViews.tsx";
+import { environmentPresentations } from "../../state/environments.ts";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -42,6 +45,14 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
 
 /** apps/mobile's Keyboard page. The composer reads `composerEnterBehavior` from preferences. */
 export function KeyboardScreen() {
+  const sectionChoice = useSettingsSectionEnvironment(
+    [...useAtomValue(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, { entry }]) => ({
+        environmentId,
+        label: entry.target.label,
+      }),
+    ),
+  );
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
   return (
@@ -74,6 +85,8 @@ export function KeyboardScreen() {
         <GroupedRow title={m(msg("Copy PR link or thread"))} detail="⇧⌘C" />
         <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
       </GroupedSection>
+      {sectionChoice.chooser}
+      <KeybindingSettingsSections environmentId={sectionChoice.environmentId} />
     </SettingsPage>
   );
 }

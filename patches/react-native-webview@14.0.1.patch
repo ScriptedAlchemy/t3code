@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247e8ef8550 100644
+index 80c6803..ea99a04 100644
 --- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 @@ -9,6 +9,7 @@ import android.view.Menu;
@@ -10,7 +10,99 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
  import android.webkit.JavascriptInterface;
  import android.webkit.ValueCallback;
  import android.webkit.WebChromeClient;
-@@ -122,14 +123,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -31,6 +32,10 @@ import com.facebook.react.bridge.ReactApplicationContext;
+ import com.facebook.react.bridge.WritableMap;
+ import com.facebook.react.bridge.WritableNativeArray;
+ import com.facebook.react.bridge.WritableNativeMap;
++import com.facebook.react.uimanager.PixelUtil;
++import com.facebook.react.uimanager.PointerEvents;
++import com.facebook.react.uimanager.ReactCompoundView;
++import com.facebook.react.uimanager.ReactPointerEventsView;
+ import com.facebook.react.uimanager.ThemedReactContext;
+ import com.facebook.react.uimanager.UIManagerHelper;
+ import com.facebook.react.uimanager.events.ContentSizeChangeEvent;
+@@ -48,7 +53,8 @@ import java.util.List;
+ import java.util.Map;
+ import java.util.Set;
+ 
+-public class RNCWebView extends WebView implements LifecycleEventListener {
++public class RNCWebView extends WebView
++        implements LifecycleEventListener, ReactPointerEventsView, ReactCompoundView {
+     protected @Nullable
+     String injectedJS;
+     protected @Nullable
+@@ -77,6 +83,10 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+     private OnScrollDispatchHelper mOnScrollDispatchHelper;
+     protected boolean hasScrollEvent = false;
+     protected boolean nestedScrollEnabled = false;
++    // x, y, width and height per rect, in dp. With touch regions on, touches elsewhere fall through.
++    private float[] touchRegions = new float[0];
++    private boolean touchRegionsEnabled = false;
++    private boolean passingTouchThrough = false;
+     protected ProgressChangedFilter progressChangedFilter;
+ 
+     /**
+@@ -103,6 +113,59 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+         this.hasScrollEvent = hasScrollEvent;
+     }
+ 
++    public void setTouchRegions(float[] regions) {
++        this.touchRegions = regions;
++    }
++
++    public void setTouchRegionsEnabled(boolean enabled) {
++        this.touchRegionsEnabled = enabled;
++    }
++
++    public boolean isTouchRegionsEnabled() {
++        return touchRegionsEnabled;
++    }
++
++    private boolean touchRegionsContain(float pixelX, float pixelY) {
++        float x = PixelUtil.toDIPFromPixel(pixelX);
++        float y = PixelUtil.toDIPFromPixel(pixelY);
++        float[] regions = touchRegions;
++        for (int index = 0; index + 3 < regions.length; index += 4) {
++            if (x >= regions[index] && x < regions[index] + regions[index + 2]
++                    && y >= regions[index + 1] && y < regions[index + 1] + regions[index + 3]) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    // React Native's touch targeting asks this before any native dispatch: outside the regions the
++    // web view is not a target, so the views behind receive the touch.
++    @Override
++    public PointerEvents getPointerEvents() {
++        return touchRegionsEnabled ? PointerEvents.BOX_NONE : PointerEvents.AUTO;
++    }
++
++    @Override
++    public int reactTagForTouch(float touchX, float touchY) {
++        if (touchRegionsEnabled && !touchRegionsContain(touchX, touchY)) {
++            return getId();
++        }
++        return RNCWebViewWrapper.getReactTagFromWebView(this);
++    }
++
++    // Native dispatch: a gesture that starts outside the regions goes to the views behind entirely.
++    @Override
++    public boolean dispatchTouchEvent(MotionEvent event) {
++        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++            passingTouchThrough =
++                    touchRegionsEnabled && !touchRegionsContain(event.getX(), event.getY());
++        }
++        if (passingTouchThrough) {
++            return false;
++        }
++        return super.dispatchTouchEvent(event);
++    }
++
+     public void setNestedScrollEnabled(boolean nestedScrollEnabled) {
+         this.nestedScrollEnabled = nestedScrollEnabled;
+     }
+@@ -122,14 +185,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          cleanupCallbacksAndDestroy();
      }
  
@@ -69,3 +161,287 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b..6732f09 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -659,6 +659,15 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+         }
+     }
+ 
++    fun setTouchRegions(viewWrapper: RNCWebViewWrapper, value: ReadableArray?) {
++        val regions = FloatArray(value?.size() ?: 0) { index -> value!!.getDouble(index).toFloat() }
++        viewWrapper.webView.setTouchRegions(regions)
++    }
++
++    fun setTouchRegionsEnabled(viewWrapper: RNCWebViewWrapper, value: Boolean) {
++        viewWrapper.webView.setTouchRegionsEnabled(value)
++    }
++
+     fun setNestedScrollEnabled(viewWrapper: RNCWebViewWrapper, value: Boolean) {
+         val view = viewWrapper.webView
+         view.nestedScrollEnabled = value
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewWrapper.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewWrapper.kt
+index 9f9d6f3..add6383 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewWrapper.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewWrapper.kt
+@@ -5,6 +5,8 @@ import android.graphics.Color
+ import android.view.View
+ import android.webkit.WebView
+ import android.widget.FrameLayout
++import com.facebook.react.uimanager.PointerEvents
++import com.facebook.react.uimanager.ReactPointerEventsView
+ 
+ /**
+  * A [FrameLayout] container to hold the [RNCWebView].
+@@ -12,7 +14,8 @@ import android.widget.FrameLayout
+  * [com.facebook.react.views.view.ReactViewGroup] clips the canvas.
+  * The WebView will then create an empty offscreen surface and NPE.
+  */
+-class RNCWebViewWrapper(context: Context, webView: RNCWebView) : FrameLayout(context) {
++class RNCWebViewWrapper(context: Context, webView: RNCWebView) :
++  FrameLayout(context), ReactPointerEventsView {
+   init {
+     // We make the WebView as transparent on top of the container,
+     // and let React Native sets background color for the container.
+@@ -22,6 +25,10 @@ class RNCWebViewWrapper(context: Context, webView: RNCWebView) : FrameLayout(con
+ 
+   val webView: RNCWebView = getChildAt(0) as RNCWebView
+ 
++  /** With touch regions, only the web view's regions take touches; the wrapper never does. */
++  override val pointerEvents: PointerEvents
++    get() = if (webView.isTouchRegionsEnabled) PointerEvents.BOX_NONE else PointerEvents.AUTO
++
+   companion object {
+     /**
+      * A helper to get react tag id by given WebView
+diff --git a/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+index fa8efb8..ac2ee62 100644
+--- a/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
++++ b/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+@@ -254,6 +254,18 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+         mRNCWebViewManagerImpl.setMixedContentMode(view, value);
+     }
+ 
++    @Override
++    @ReactProp(name = "touchRegions")
++    public void setTouchRegions(RNCWebViewWrapper view, @Nullable ReadableArray value) {
++        mRNCWebViewManagerImpl.setTouchRegions(view, value);
++    }
++
++    @Override
++    @ReactProp(name = "touchRegionsEnabled")
++    public void setTouchRegionsEnabled(RNCWebViewWrapper view, boolean value) {
++        mRNCWebViewManagerImpl.setTouchRegionsEnabled(view, value);
++    }
++
+     @Override
+     @ReactProp(name = "nestedScrollEnabled")
+     public void setNestedScrollEnabled(RNCWebViewWrapper view, boolean value) {
+diff --git a/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+index 974337f..7e4b493 100644
+--- a/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
++++ b/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+@@ -204,6 +204,16 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper> {
+         mRNCWebViewManagerImpl.setMixedContentMode(view, value);
+     }
+ 
++    @ReactProp(name = "touchRegions")
++    public void setTouchRegions(RNCWebViewWrapper view, @Nullable ReadableArray value) {
++        mRNCWebViewManagerImpl.setTouchRegions(view, value);
++    }
++
++    @ReactProp(name = "touchRegionsEnabled")
++    public void setTouchRegionsEnabled(RNCWebViewWrapper view, boolean value) {
++        mRNCWebViewManagerImpl.setTouchRegionsEnabled(view, value);
++    }
++
+     @ReactProp(name = "nestedScrollEnabled")
+     public void setNestedScrollEnabled(RNCWebViewWrapper view, boolean value) {
+         mRNCWebViewManagerImpl.setNestedScrollEnabled(view, value);
+diff --git a/apple/RNCWebView.mm b/apple/RNCWebView.mm
+index 2be7877..156b880 100644
+--- a/apple/RNCWebView.mm
++++ b/apple/RNCWebView.mm
+@@ -344,6 +344,7 @@ static inline std::string nullSafeStringWithLength(id value) {
+ #endif
+ #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 140500 /* iOS 14.5 */
+     REMAP_WEBVIEW_PROP(textInteractionEnabled)
++    REMAP_WEBVIEW_PROP(touchRegionsEnabled)
+ #endif
+ 
+ #if !TARGET_OS_OSX
+@@ -415,6 +416,13 @@ static inline std::string nullSafeStringWithLength(id value) {
+         }
+         [_view setMenuItems:newMenuItems];
+     }
++    if (oldViewProps.touchRegions != newViewProps.touchRegions) {
++        NSMutableArray<NSNumber *> *touchRegions = [NSMutableArray array];
++        for (const auto &value: newViewProps.touchRegions) {
++            [touchRegions addObject:@(value)];
++        }
++        [_view setTouchRegions:touchRegions];
++    }
+     if(oldViewProps.suppressMenuItems != newViewProps.suppressMenuItems) {
+         NSMutableArray *suppressMenuItems = [NSMutableArray array];
+ 
+@@ -520,6 +528,15 @@ static inline std::string nullSafeStringWithLength(id value) {
+     [super updateProps:props oldProps:oldProps];
+ }
+ 
++#if !TARGET_OS_OSX
++// The component view would otherwise take a touch its web view let fall through.
++- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
++{
++    UIView *hit = [super hitTest:point withEvent:event];
++    return hit == self && _view.touchRegionsEnabled ? nil : hit;
++}
++#endif // !TARGET_OS_OSX
++
+ - (void)handleCommand:(nonnull const NSString *)commandName args:(nonnull const NSArray *)args {
+     RCTRNCWebViewHandleCommand(self, commandName, args);
+ }
+diff --git a/apple/RNCWebViewImpl.h b/apple/RNCWebViewImpl.h
+index 1f637c1..87e77c0 100644
+--- a/apple/RNCWebViewImpl.h
++++ b/apple/RNCWebViewImpl.h
+@@ -130,6 +130,10 @@ shouldStartLoadForRequest:(NSMutableDictionary<NSString *, id> *)request
+ 
+ #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 140500 /* iOS 14.5 */
+ @property (nonatomic, assign) BOOL textInteractionEnabled;
++/// x, y, width and height per rect. With touchRegionsEnabled, touches elsewhere fall through.
++@property (nonatomic, copy) NSArray<NSNumber *> *touchRegions;
++@property (nonatomic, assign) BOOL touchRegionsEnabled;
++- (BOOL)touchRegionsContainPoint:(CGPoint)point;
+ #endif
+ 
+ #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 150000 /* iOS 15 */
+diff --git a/apple/RNCWebViewImpl.m b/apple/RNCWebViewImpl.m
+index 3890426..eb06cf7 100644
+--- a/apple/RNCWebViewImpl.m
++++ b/apple/RNCWebViewImpl.m
+@@ -130,6 +130,7 @@ RCTAutoInsetsProtocol>
+ 
+ @implementation RNCWebViewImpl
+ {
++  NSArray<NSNumber *> *_touchRegions;
+ #if !TARGET_OS_OSX
+   UIColor * _savedBackgroundColor;
+ #else
+@@ -154,6 +155,40 @@ RCTAutoInsetsProtocol>
+ #endif
+ }
+ 
++- (void)setTouchRegions:(NSArray<NSNumber *> *)touchRegions
++{
++  _touchRegions = [touchRegions copy];
++}
++
++- (NSArray<NSNumber *> *)touchRegions
++{
++  return _touchRegions;
++}
++
++- (BOOL)touchRegionsContainPoint:(CGPoint)point
++{
++  NSArray<NSNumber *> *regions = _touchRegions;
++  for (NSUInteger index = 0; index + 3 < regions.count; index += 4) {
++    CGRect rect = CGRectMake(regions[index].doubleValue, regions[index + 1].doubleValue,
++                             regions[index + 2].doubleValue, regions[index + 3].doubleValue);
++    if (CGRectContainsPoint(rect, point)) {
++      return YES;
++    }
++  }
++  return NO;
++}
++
++#if !TARGET_OS_OSX
++// Outside the host's regions the touch belongs to the views behind, as if the web view were absent.
++- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
++{
++  if (_touchRegionsEnabled && ![self touchRegionsContainPoint:point]) {
++    return nil;
++  }
++  return [super hitTest:point withEvent:event];
++}
++#endif // !TARGET_OS_OSX
++
+ - (instancetype)initWithFrame:(CGRect)frame
+ {
+   if ((self = [super initWithFrame:frame])) {
+diff --git a/apple/RNCWebViewManager.mm b/apple/RNCWebViewManager.mm
+index a510ffd..4ea573f 100644
+--- a/apple/RNCWebViewManager.mm
++++ b/apple/RNCWebViewManager.mm
+@@ -98,6 +98,8 @@ RCT_EXPORT_VIEW_PROPERTY(limitsNavigationsToAppBoundDomains, BOOL)
+ 
+ #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 140500 /* iOS 14.5 */
+ RCT_EXPORT_VIEW_PROPERTY(textInteractionEnabled, BOOL)
++RCT_EXPORT_VIEW_PROPERTY(touchRegions, NSArray)
++RCT_EXPORT_VIEW_PROPERTY(touchRegionsEnabled, BOOL)
+ #endif
+ 
+ #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 150000 /* iOS 15 */
+diff --git a/src/RNCWebViewNativeComponent.ts b/src/RNCWebViewNativeComponent.ts
+index ca3af15..0b4ecd9 100644
+--- a/src/RNCWebViewNativeComponent.ts
++++ b/src/RNCWebViewNativeComponent.ts
+@@ -215,6 +215,9 @@ export interface NativeProps extends ViewProps {
+   scrollEnabled?: WithDefault<boolean, true>;
+   sharedCookiesEnabled?: boolean;
+   textInteractionEnabled?: WithDefault<boolean, true>;
++  /** x, y, width and height per rect, in points. With touchRegionsEnabled, other touches pass to views behind. */
++  touchRegions?: ReadonlyArray<Double>;
++  touchRegionsEnabled?: WithDefault<boolean, false>;
+   useSharedProcessPool?: WithDefault<boolean, true>;
+   onContentProcessDidTerminate?: DirectEventHandler<WebViewNativeEvent>;
+   onCustomMenuSelection?: DirectEventHandler<WebViewCustomMenuSelectionEvent>;
+diff --git a/src/WebView.android.tsx b/src/WebView.android.tsx
+index 15e9dee..490662a 100644
+--- a/src/WebView.android.tsx
++++ b/src/WebView.android.tsx
+@@ -297,7 +297,10 @@ const WebViewComponent = forwardRef<unknown, AndroidWebViewProps>(
+     );
+ 
+     return (
+-      <View style={webViewContainerStyle}>
++      <View
++        style={webViewContainerStyle}
++        pointerEvents={otherProps.touchRegionsEnabled ? 'box-none' : undefined}
++      >
+         {webView}
+         {otherView}
+       </View>
+diff --git a/src/WebView.ios.tsx b/src/WebView.ios.tsx
+index 970acb0..b9c3457 100644
+--- a/src/WebView.ios.tsx
++++ b/src/WebView.ios.tsx
+@@ -247,7 +247,10 @@ const WebViewComponent = forwardRef<unknown, IOSWebViewProps>(
+     );
+ 
+     return (
+-      <View style={webViewContainerStyle}>
++      <View
++        style={webViewContainerStyle}
++        pointerEvents={otherProps.touchRegionsEnabled ? 'box-none' : undefined}
++      >
+         {webView}
+         {otherView}
+       </View>
+diff --git a/src/WebViewTypes.ts b/src/WebViewTypes.ts
+index 4e7247f..7007a58 100644
+--- a/src/WebViewTypes.ts
++++ b/src/WebViewTypes.ts
+@@ -1172,6 +1172,12 @@ export interface AndroidWebViewProps extends WebViewSharedProps {
+ }
+ 
+ export interface WebViewSharedProps extends ViewProps {
++  /**
++   * x, y, width and height of each rect, in points, where the web view takes touches while
++   * `touchRegionsEnabled` is set. Other touches, and accessibility focus, reach the views behind.
++   */
++  touchRegions?: ReadonlyArray<number>;
++  touchRegionsEnabled?: boolean;
+   /**
+    * Loads static html or a uri (with optional headers) in the WebView.
+    */

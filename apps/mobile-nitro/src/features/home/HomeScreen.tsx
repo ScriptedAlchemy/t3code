@@ -166,6 +166,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
+import { useSidebarCollection } from "./useSidebarCollection.tsx";
 import { useProjectPluginActions } from "./projectPluginActions.ts";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -206,6 +207,7 @@ import {
   type ThreadRowContext,
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
+import { PluginRowFrame, usePluginRows } from "../plugins/PluginRows.tsx";
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -253,12 +255,14 @@ type Rows = {
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
+    readonly countKnown: boolean;
     readonly expanded: boolean;
     readonly onToggle: () => void;
     readonly sidebarPane: boolean;
   };
   showMore: {
     readonly hiddenCount: number;
+    readonly countKnown: boolean;
     readonly state: "loading" | "failed" | undefined;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
@@ -274,13 +278,28 @@ const SHELF_PREFERENCE = {
   settled: "threadListSettledShelfExpanded",
 } as const;
 
+/** A thread row under its plugin views, with the web sidebar's data in the thread's own scope. */
+function PluginThreadRow(props: { readonly data: ThreadRowData }) {
+  const { thread } = props.data.item.item;
+  return (
+    <PluginRowFrame
+      id={`${thread.environmentId}:${thread.id}`}
+      environmentId={thread.environmentId}
+      scope={{ projectId: thread.projectId, threadId: thread.id }}
+      data={{ title: thread.title, active: props.data.context.selected }}
+    >
+      <ThreadListRow {...props.data} />
+    </PluginRowFrame>
+  );
+}
+
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
-  thread: ({ item }) => <ThreadListRow {...item.data} />,
-  threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
-  threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
+  thread: ({ item }) => <PluginThreadRow data={item.data} />,
+  threadGroup: ({ item }) => <PluginThreadRow data={item.data} />,
+  threadSlim: ({ item }) => <PluginThreadRow data={item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
       task={item.data.task}
@@ -301,6 +320,7 @@ const chatRenderers: ListRenderers<Rows> = {
     <ShelfHeader
       kind={item.data.kind}
       count={item.data.count}
+      countKnown={item.data.countKnown}
       expanded={item.data.expanded}
       onToggle={item.data.onToggle}
       sidebarPane={item.data.sidebarPane}
@@ -309,6 +329,7 @@ const chatRenderers: ListRenderers<Rows> = {
   showMore: ({ item }) => (
     <ShowMoreRow
       hiddenCount={item.data.hiddenCount}
+      countKnown={item.data.countKnown}
       state={item.data.state}
       onPress={item.data.onPress}
       sidebarPane={item.data.sidebarPane}
@@ -438,10 +459,12 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
+    left.data.countKnown === right.data.countKnown &&
     left.data.expanded === right.data.expanded &&
     left.data.sidebarPane === right.data.sidebarPane,
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.countKnown === right.data.countKnown &&
     left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
@@ -676,6 +699,10 @@ function ChatsContent() {
   );
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
+  const pluginRows = usePluginRows({
+    environmentIds: [...new Set(threads.map((thread) => thread.environmentId))].sort(),
+    views: ["sidebar.thread"],
+  });
   const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
     inSidebar && selectedSplitDetail?.name === "NewChat" && draft !== null
       ? `${draft.environmentId}:${draft.threadId}`
@@ -995,8 +1022,8 @@ function ChatsContent() {
     // A search lists only matches, so the shelf would page forever; loaded pages stay.
     visibleCount: searchQuery.length === 0 ? settledVisibleCount : 0,
   });
-  const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
-  const unloadedSettledCount = useMemo(
+  const { isListed: isListedSettled, unloadedCounts: countUnloadedSettled } = olderSettledShelf;
+  const unloadedSettledCounts = useMemo(
     () =>
       countUnloadedSettled(
         threads.filter(
@@ -1011,6 +1038,19 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
+  const unloadedSettledCount = [...unloadedSettledCounts.values()].reduce(
+    (total, count) => total + count,
+    0,
+  );
+  const { collection, pages: collectionPages } = useSidebarCollection({
+    threads: threads.filter((thread) => thread.archivedAt === null),
+    environmentIds:
+      environmentFilter === "all"
+        ? [...new Set(threads.map((thread) => thread.environmentId))].sort()
+        : [environmentFilter],
+    protectedKeys: [openSplitThreadKey, selectedThreadKey].filter((key) => key !== null),
+    unloadedSettledCounts,
+  });
   const layout = useMemo(
     () =>
       buildThreadListItems({
@@ -1037,6 +1077,7 @@ function ChatsContent() {
         toggledGroupKeys,
         isListedSettled,
         unloadedSettledCount,
+        collection,
       }),
     [
       pendingOrder,
@@ -1059,6 +1100,7 @@ function ChatsContent() {
       toggledGroupKeys,
       isListedSettled,
       unloadedSettledCount,
+      collection,
     ],
   );
   const olderSettledFailed = useOlderSettledShelfGrowth(
@@ -1095,6 +1137,7 @@ function ChatsContent() {
         settledCount: layout.settledCount,
         settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+        settledCountKnown: layout.settledCountKnown,
         snoozeLabelNow,
         moveAvailability,
         groupHeadings: layout.groupHeadings,
@@ -1481,9 +1524,17 @@ function ChatsContent() {
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
+        onScroll={pluginRows.onScroll}
       />
     ),
-    [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
+    [
+      rows,
+      renderers,
+      horizontalInsets.left,
+      horizontalInsets.right,
+      listBottomPadding,
+      pluginRows.onScroll,
+    ],
   );
 
   const hasAnyThreads =
@@ -1504,6 +1555,7 @@ function ChatsContent() {
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;
+  const settledCountKnown = layout.settledCountKnown;
 
   // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
   // hands rows known at mount to the list in the commit that mounts it; the list applies them in
@@ -1626,6 +1678,7 @@ function ChatsContent() {
           data: {
             kind,
             count: entry.count,
+            countKnown: entry.type === "list-settled-shelf" ? entry.countKnown : true,
             expanded: entry.expanded,
             onToggle: () => toggleShelf(kind),
             sidebarPane: inSidebar,
@@ -1645,6 +1698,7 @@ function ChatsContent() {
         key: "show-more",
         data: {
           hiddenCount: hiddenSettledCount,
+          countKnown: settledCountKnown,
           state: olderSettledState,
           onPress: showMoreSettled,
           sidebarPane: inSidebar,
@@ -1709,6 +1763,7 @@ function ChatsContent() {
     emptyDetail,
     settledShelfExpanded,
     hiddenSettledCount,
+    settledCountKnown,
     olderSettledState,
     showMoreSettled,
     rows,
@@ -1882,6 +1937,7 @@ function ChatsContent() {
   return (
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
       {focused ? null : <HiddenInboxObserver searching={searching} />}
+      {collectionPages}
       <NavigationBar
         title={{
           text: "T3 Code",
@@ -1910,7 +1966,10 @@ function ChatsContent() {
         railCompose
       />
       {hasAnyThreads ? (
-        chatsList
+        <View layout={{ flex: 1 }}>
+          {pluginRows.wrap(chatsList)}
+          {pluginRows.overlay}
+        </View>
       ) : (
         <HomeEmptyState
           title={emptyState.title}

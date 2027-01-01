@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { pluginChanges, pluginSourceFacts } from "@t3tools/client-runtime/pluginCatalog/actions";
 import { pluginWithModelRoles } from "@t3tools/client-runtime/pluginCatalog/modelRoles";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
@@ -19,19 +20,14 @@ import type {
 import { readProviderPreparationSelection } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useGT, useMessages, Var } from "gt-react";
-import {
-  ChevronRightIcon,
-  ExternalLinkIcon,
-  PlusIcon,
-  RotateCwIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+import { ExternalLinkIcon, PlusIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { looksLikeAnotherName } from "@t3tools/shared/displayText";
 import { ensureLocalApi } from "~/localApi";
 
 import { useUiCompositionValue } from "../../federation/uiComposition";
+import { ACCOUNT_LINK_CLASSNAME, AccountChevron, PluginAccountsSection } from "./PluginAccounts";
+import { hasPlaces, PluginPlaces } from "./PluginPlaces";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -298,6 +294,7 @@ function PluginSummary({
   const homepage = pluginHomepage(plugin.homepage);
   const busy = api.pending !== null;
   const locked = catalog.overridden[plugin.kind];
+  const changes = pluginChanges(plugin);
   const installing = api.pending === installKey(plugin);
   const from = installed?.source;
   const facts = [
@@ -335,7 +332,7 @@ function PluginSummary({
         </div>
         {api.canChange ? (
           <div className="flex items-center gap-2">
-            {installed ? (
+            {changes.includes("uninstall") ? (
               <>
                 <Button
                   size="sm"
@@ -350,13 +347,13 @@ function PluginSummary({
                   variant="outline"
                   disabled={locked}
                   {...waitWhile(busy, () =>
-                    installed.enabled ? actions.disable(plugin) : actions.enable(plugin),
+                    changes.includes("disable") ? actions.disable(plugin) : actions.enable(plugin),
                   )}
                 >
-                  {installed.enabled ? gt`Disable` : gt`Enable`}
+                  {changes.includes("disable") ? gt`Disable` : gt`Enable`}
                 </Button>
               </>
-            ) : available && available.problem === undefined ? (
+            ) : changes.includes("install") ? (
               <Button
                 size="sm"
                 disabled={locked}
@@ -377,7 +374,11 @@ function PluginSummary({
           environmentLabel={environmentLabel}
           busy={busy}
           disabled={locked}
-          onAllow={api.canChange ? () => actions.allowAccounts(plugin) : undefined}
+          onAllow={
+            api.canChange && changes.includes("allowAccounts")
+              ? () => actions.allowAccounts(plugin)
+              : undefined
+          }
         />
       ) : null}
       {!installed && available?.problem ? (
@@ -412,7 +413,10 @@ function PluginSummary({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={locked || available.problem !== undefined}
+                disabled={
+                  locked ||
+                  !changes.some((change) => change === "update" || change === "replaceFiles")
+                }
                 {...waitWhile(busy, () => actions.update(plugin))}
               >
                 {installing
@@ -460,29 +464,20 @@ type RequestSource = NonNullable<PluginCatalogEntry["accountRequest"]>["previous
 
 /** A registry chooses its own name, so the address comes first and names are only what it says. */
 function SourceFacts({
-  source: { origin, publisher, url },
+  source,
   registry,
 }: {
   readonly source: NonNullable<RequestSource>;
   readonly registry?: string | undefined;
 }) {
-  const gt = useGT();
+  const m = useMessages();
   return (
     <div>
-      {url ? (
-        <p className="font-medium">{url}</p>
-      ) : origin === "local" ? (
-        <p>{gt`Installed from a local copy.`}</p>
-      ) : origin === "unknown" ? (
-        <p>{gt`T3 Code cannot tell where this copy came from.`}</p>
-      ) : null}
-      {publisher ? <p>{gt`Publisher: ${{ publisher }}`}</p> : null}
-      {registry ? <p>{gt`Name of the registry: ${{ registry }}`}</p> : null}
-      {[publisher, registry].some((name) => name && looksLikeAnotherName(name)) ? (
-        <p className="font-medium">
-          {gt`A name here uses letters from another alphabet that look like others. Check the address.`}
+      {pluginSourceFacts(source, registry).map((line) => (
+        <p key={m(line.text)} className={line.strong ? "font-medium" : undefined}>
+          {m(line.text)}
         </p>
-      ) : null}
+      ))}
     </div>
   );
 }
@@ -611,7 +606,7 @@ function InstalledPluginOptions(
           </AlertAction>
         </Alert>
       ) : null}
-      {enabled ? <PluginPlaces {...places} /> : null}
+      {enabled ? <PluginPlaces {...places} openedFrom="desktop" /> : null}
       {hostSetting === "externalHistory" ? <ExternalHistorySettings /> : null}
       {hostSetting === "modelEvaluations" ? <ModelEvaluationSettings /> : null}
       {hostSetting === "skillsLibrary" ? <SkillsLibrarySettings /> : null}
@@ -796,33 +791,6 @@ function usePluginPlaces(pluginId: string) {
   return { panels, inComposer };
 }
 
-type Places = ReturnType<typeof usePluginPlaces>;
-
-const hasPlaces = ({ panels, inComposer }: Places) => panels.length > 0 || inComposer;
-
-function PluginPlaces(places: Places) {
-  const gt = useGT();
-  const { panels, inComposer } = places;
-  if (!hasPlaces(places)) return null;
-  return (
-    <SettingsSection id="plugin-places" title={gt`Where to find it`}>
-      {panels.map((panel) => (
-        <SettingsRow
-          key={panel.id}
-          title={panel.title}
-          description={gt`A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.`}
-        />
-      ))}
-      {inComposer ? (
-        <SettingsRow
-          title={gt`Message editor`}
-          description={gt`Adds controls below the text you write in a thread.`}
-        />
-      ) : null}
-    </SettingsSection>
-  );
-}
-
 /** The settings pages a plugin declares, and the access T3 Code keeps for Peekaboo. */
 function PluginOptions({
   pluginId,
@@ -896,7 +864,6 @@ function ProviderPluginOptions({
   readonly restartRequired: boolean;
   readonly actions: PluginActions;
 }) {
-  const gt = useGT();
   const navigate = useNavigate();
   const { pluginId } = plugin;
   // Its options come from the running plugin, and one that waits does not run.
@@ -979,14 +946,16 @@ function ProviderPluginOptions({
           active={plugin.installed.enabled}
         />
       )}
-      <SettingsSection
-        id="plugin-accounts"
-        title={gt`Accounts`}
-        description={
-          addsProvider
-            ? gt`You add and change these accounts in Providers.`
-            : gt`Each account chooses its own connection in Providers.`
-        }
+      <PluginAccountsSection
+        state={{
+          addsProvider,
+          active,
+          canChange: settingsApi.canChange,
+          needsSetup,
+          restartRequired,
+          hasConnectable: connectable.length > 0,
+          accounts: plugin.usedBy,
+        }}
         headerAction={
           connectable.length > 0 && !needsSetup && active ? (
             <Menu>
@@ -1027,43 +996,19 @@ function ProviderPluginOptions({
             </Button>
           ) : null
         }
-      >
-        {plugin.usedBy.length === 0 ? (
-          <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-            {!active || !settingsApi.canChange ? (
-              <T>No accounts use this plugin.</T>
-            ) : needsSetup ? (
-              <T>Finish the options above first, then connect an account.</T>
-            ) : restartRequired && connectable.length === 0 ? (
-              <T>You can connect accounts after the restart.</T>
-            ) : (
-              <T>No accounts use this plugin yet.</T>
-            )}
-          </p>
-        ) : (
-          plugin.usedBy.map(({ instanceId, name }) => (
-            <SettingsRow
-              key={instanceId}
-              className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
-              title={
-                <Link
-                  to="/settings/providers"
-                  search={accountSearch(instanceId)}
-                  hash={selectionOf(instanceId) === undefined ? "" : "provider-preparation"}
-                  hashScrollIntoView={false}
-                  className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
-                >
-                  {name}
-                  <ChevronRightIcon
-                    aria-hidden
-                    className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
-                  />
-                </Link>
-              }
-            />
-          ))
+        renderAccount={({ instanceId, name }) => (
+          <Link
+            to="/settings/providers"
+            search={accountSearch(instanceId)}
+            hash={selectionOf(instanceId) === undefined ? "" : "provider-preparation"}
+            hashScrollIntoView={false}
+            className={ACCOUNT_LINK_CLASSNAME}
+          >
+            {name}
+            <AccountChevron />
+          </Link>
         )}
-      </SettingsSection>
+      />
     </>
   );
 }

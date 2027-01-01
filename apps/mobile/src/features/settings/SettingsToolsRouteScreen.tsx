@@ -6,6 +6,8 @@ import {
   toolRowNote,
   toolsLoading,
   type ToolsEnvironment,
+  splitProjectToolRows,
+  toolRowsNeedingAttention,
 } from "@t3tools/client-runtime/tools-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
@@ -27,6 +29,10 @@ import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
 import { useTools, useToolsEnvironment } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
+import {
+  SettingsSectionViews,
+  useSettingsSectionEnvironment,
+} from "./components/SettingsSectionViews";
 
 /**
  * Settings → Tools: every MCP server once, with its state on each environment. A server's page
@@ -51,6 +57,22 @@ export function SettingsToolsRouteScreen() {
   const open = (serverKey: string, everywhere = false) =>
     pushSettingsPage(navigation, "SettingsToolsServer", { serverKey, everywhere });
   const signIn = useAddedServerSignIn(environments, form !== null, open);
+  // As web's Tools page: servers that need attention, each project's own, then the environment's.
+  const attention = toolRowsNeedingAttention(rows);
+  const { environmentRows, projects } = splitProjectToolRows(rows);
+  // With several environments online, the user chooses whose plugin views the sections show.
+  const sectionChoice = useSettingsSectionEnvironment(
+    online.map(({ environmentId, label }) => ({ environmentId, label })),
+  );
+  const soleEnvironment = sectionChoice.environmentId;
+  const matrix = {
+    environments: online,
+    renderIcon: (row: (typeof rows)[number]) => (
+      <McpServerIcon icon={row.icon} command={row.command} />
+    ),
+    note: (row: (typeof rows)[number]) => toolRowNote(row, online),
+    onOpen: (row: (typeof rows)[number]) => open(row.key),
+  };
   return (
     <SettingsScreen title={gt`Tools`} menus={[environmentMenu]}>
       <ScrollView
@@ -67,41 +89,58 @@ export function SettingsToolsRouteScreen() {
         ) : (
           <>
             <UnreadToolsSection environments={environments} />
-            <EnvironmentMatrix
-              rows={rows}
-              environments={online}
-              renderIcon={(row) => <McpServerIcon icon={row.icon} command={row.command} />}
-              note={(row) => toolRowNote(row, online)}
-              onOpen={(row) => open(row.key)}
-              {...(footer.length === 0 ? {} : { footer: footer.map((line) => m(line)).join("\n") })}
-            >
-              {rows.length > 0 ? null : toolsLoading(online) ? (
-                <View
-                  accessibilityRole="progressbar"
-                  className="min-h-14 flex-row items-center gap-3 px-4 py-3"
-                >
-                  <AppActivityIndicator size="small" />
-                  <Text textRole="body" className="flex-1 text-foreground-muted">
-                    {gt`Checking your MCP servers…`}
+            {sectionChoice.chooser}
+            {attention.length > 0 ? (
+              <SettingsSectionViews sectionId="mcp-failures" environmentId={soleEnvironment}>
+                <EnvironmentMatrix title={gt`Needs attention`} rows={attention} {...matrix} />
+              </SettingsSectionViews>
+            ) : null}
+            {projects.map((project) => (
+              <SettingsSectionViews
+                key={project.key}
+                sectionId={`project-mcp-servers-${project.checkout?.projectId ?? project.key}`}
+                environmentId={project.checkout?.environmentId ?? null}
+                projectId={project.checkout?.projectId ?? null}
+              >
+                <EnvironmentMatrix title={project.label} rows={project.rows} {...matrix} />
+              </SettingsSectionViews>
+            ))}
+            <SettingsSectionViews sectionId="mcp-servers" environmentId={soleEnvironment}>
+              <EnvironmentMatrix
+                rows={environmentRows}
+                {...matrix}
+                {...(footer.length === 0
+                  ? {}
+                  : { footer: footer.map((line) => m(line)).join("\n") })}
+              >
+                {rows.length > 0 ? null : toolsLoading(online) ? (
+                  <View
+                    accessibilityRole="progressbar"
+                    className="min-h-14 flex-row items-center gap-3 px-4 py-3"
+                  >
+                    <AppActivityIndicator size="small" />
+                    <Text textRole="body" className="flex-1 text-foreground-muted">
+                      {gt`Checking your MCP servers…`}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text textRole="body" className="px-4 py-3 text-foreground-muted">
+                    {gt`No MCP servers`}
                   </Text>
-                </View>
-              ) : (
-                <Text textRole="body" className="px-4 py-3 text-foreground-muted">
-                  {gt`No MCP servers`}
-                </Text>
-              )}
-              <ListActionRow
-                icon="plus"
-                label={gt`Add server`}
-                disabled={addable.length === 0}
-                onPress={() =>
-                  setForm({
-                    mode: { kind: "add" },
-                    environmentIds: addable.map(({ environmentId }) => environmentId),
-                  })
-                }
-              />
-            </EnvironmentMatrix>
+                )}
+                <ListActionRow
+                  icon="plus"
+                  label={gt`Add server`}
+                  disabled={addable.length === 0}
+                  onPress={() =>
+                    setForm({
+                      mode: { kind: "add" },
+                      environmentIds: addable.map(({ environmentId }) => environmentId),
+                    })
+                  }
+                />
+              </EnvironmentMatrix>
+            </SettingsSectionViews>
           </>
         )}
       </ScrollView>

@@ -1,5 +1,7 @@
 import type { CodeIndexRoute } from "@t3tools/client-runtime/projectCode";
 import type { PluginScreenRoute } from "@t3tools/client-runtime/pluginCatalog/screens";
+import type { FileViewSurface } from "@t3tools/client-runtime/pluginRuntime/viewPlacements";
+import type { PluginSearchScope } from "@t3tools/client-runtime/pluginRuntime/search";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
@@ -65,6 +67,7 @@ export type AddProjectRoutes = {
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
   PluginView: SettingsRoutes["PluginView"];
+  PluginSettingsPage: SettingsRoutes["PluginSettingsPage"];
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
@@ -89,6 +92,30 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly number: number;
     readonly title: string;
     readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
+  };
+  /** A project's plugin workspace panels, each run by the plugin runtime. */
+  PluginWorkspacePanels: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: string;
+    readonly threadId?: string;
+  };
+  /** A reviewed revision a workspace panel opened, verified and shown read-only. */
+  PluginWorkspaceRevision: { readonly revisionId: string };
+  /** The plugins' own search in a project or thread, run by the plugin runtime. */
+  PluginSearch: PluginSearchScope & { readonly environmentId: EnvironmentId };
+  /** A plugin's code view, such as PR Lens, over the pull request's changes. */
+  PullRequestCodeView: DetailRoutes["PullRequest"] & {
+    readonly contributionId: string;
+    readonly contributionTitle: string;
+  };
+  /** A plugin's web navigation page, drawn by the server's plugin runtime (`extensions/...` links). */
+  PluginPage: {
+    readonly pluginId: string;
+    readonly pageId: string;
+    readonly environmentId: string;
+    readonly projectId?: string;
+    readonly threadId?: string;
+    readonly resultKey?: string;
   };
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
   PullRequestFiles: DetailRoutes["PullRequest"];
@@ -210,6 +237,18 @@ export type DetailRoutes = AddProjectRoutes & {
     /** A 1-based line the source opens at, selected, as a markdown file link names it. */
     readonly line?: number;
   };
+  /** A plugin's actions for a saved workspace file, such as TraceDecay's callers and tests. */
+  FilePreviewActions: DetailRoutes["ThreadFile"] & { readonly contributionTitle: string } & (
+      | {
+          /** The file surface the contribution belongs to: the preview or its actions. */
+          readonly view: FileViewSurface;
+          readonly contributionId: string;
+          readonly pluginId: string;
+          readonly releaseId: string;
+        }
+      /** Every action, inside the views that wrap or replace them, as web's actions strip. */
+      | { readonly view: "file.preview.actions"; readonly composed: true }
+    );
   /** A file attached to one of the thread's messages. */
   ThreadAttachment: {
     readonly environmentId: EnvironmentId;
@@ -257,6 +296,10 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** A thread's details and the plugin views placed on them. */
+  ThreadDetails: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** A new chat's details; its project owns the plugin views until the thread exists. */
+  DraftThreadDetails: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadWorkspace: {
@@ -413,8 +456,18 @@ export type SettingsRoutes = {
     /** The registry of this listing, when two list the same plugin. */
     readonly source?: string;
   };
+  /** apps/mobile's SettingsSkillsLibraryIssues. */
+  SkillsLibraryIssues: { readonly environmentId: EnvironmentId };
   /** A screen the plugin declares. */
   PluginView: PluginScreenRoute;
+  /** A plugin's own settings page, as web draws it; `projectId` is null for the environment. */
+  PluginSettingsPage: {
+    readonly environmentId: EnvironmentId;
+    readonly pluginId: string;
+    readonly contributionId: string;
+    readonly title: string;
+    readonly projectId: ProjectId | null;
+  };
   Tools: undefined;
   /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
   ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };

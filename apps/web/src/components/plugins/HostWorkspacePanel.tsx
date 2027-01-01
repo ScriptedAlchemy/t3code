@@ -5,6 +5,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { workspaceObservationAttachment } from "@t3tools/client-runtime/pluginRuntime/workspacePanel";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import {
   AuthFilesystemReadScope,
@@ -27,7 +28,6 @@ import {
   useWorkspacePanels,
   type ActivityScope,
   type WorkspaceActionResult,
-  type WorkspaceActionButtonProps,
   type WorkspaceObservation,
   type WorkspacePanelProps,
   type WorkspaceResource,
@@ -65,7 +65,6 @@ import { workspaceActivityAtom } from "~/state/workspaceActivity";
 import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { whenSideThreadShown } from "../chat/sideThreadShown";
-import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { pluginControls } from "./PluginControls";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
@@ -75,6 +74,7 @@ import { followedFile } from "./useFollowWorkspacePanel";
 import { createWorkspaceSourceAction, openSourceAcrossProjects } from "./workspaceSource";
 import { supersedePendingSource, WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
+import { useWorkspaceLabels, WorkspaceActionButton } from "./workspacePanelParts";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { isThreadConnected } from "./requestDecision";
 import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
@@ -111,10 +111,6 @@ function startRuntimeRequestNavigation(key: string) {
   return { controller, finish };
 }
 
-function WorkspaceActionButton(props: WorkspaceActionButtonProps) {
-  return <Button variant="outline" size="sm" {...props} />;
-}
-
 function PanelUnavailable() {
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-sm text-muted-foreground">
@@ -133,6 +129,7 @@ function WorkspacePanelInstance(props: {
   readonly connection: object | null;
 }) {
   const gt = useGT();
+  const labels = useWorkspaceLabels();
   const view = useOwnerWindow();
   // A renderer cannot follow its canvas into another window's document.
   const presentation = usePluginPresentation(
@@ -571,9 +568,13 @@ function WorkspacePanelInstance(props: {
         }
         return { status: "completed" };
       }
-      const suffix = capture.truncated ? gt`Excerpt` : gt`Context`;
-      const name = `${observation.resource.kind}-${suffix}-${capture.observation.id}.txt`;
-      const body = `${capture.observation.label}\n${capture.observation.resource.environmentId} / ${capture.observation.resource.threadId}\n\n${capture.text}`;
+      const { name, body } = workspaceObservationAttachment({
+        id: capture.observation.id,
+        label: capture.observation.label,
+        resource: observation.resource,
+        text: capture.text,
+        suffix: capture.truncated ? gt`Excerpt` : gt`Context`,
+      });
       const file = new File([body], name, { type: "text/plain" });
       const id = ChatAttachmentId.make(randomUUID());
       const added = useComposerDraftStore.getState().addFiles(
@@ -792,29 +793,7 @@ function WorkspacePanelInstance(props: {
       canOpenResource,
       openSource,
     },
-    labels: {
-      agents: gt`Agents`,
-      activity: gt`Activity`,
-      follow: gt`Follow`,
-      following: gt`Following`,
-      pause: gt`Pause`,
-      paused: gt`Paused`,
-      resume: gt`Resume`,
-      pin: gt`Pin`,
-      pinned: gt`Pinned`,
-      unpin: gt`Unpin`,
-      attach: gt`Attach context`,
-      attached: gt`Attached to draft`,
-      attachUnavailable: gt`Context attachment unavailable`,
-      open: gt`Open`,
-      loading: gt`Loading…`,
-      unavailable: gt`Unavailable`,
-      disconnected: gt`Disconnected`,
-      waiting: gt`Waiting for activity`,
-      noTarget: gt`This activity has no resource to display`,
-      truncated: gt`Showing recent activity`,
-      newActivity: gt`New activity`,
-    },
+    labels,
   };
   // Retained panel props must stop exposing signals as soon as the owner changes.
   Object.defineProperties(panelProps, {

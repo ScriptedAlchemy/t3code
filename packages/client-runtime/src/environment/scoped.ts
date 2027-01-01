@@ -7,6 +7,12 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 
+/**
+ * Stands in for an environment where a hook must subscribe before one is chosen. No environment has
+ * this id, so its atoms stay empty; an empty id would fail the brand and throw during render.
+ */
+export const NO_ENVIRONMENT_ID: EnvironmentIdType = EnvironmentId.make("t3-no-environment");
+
 export function scopeProjectRef(
   environmentId: EnvironmentIdType,
   projectId: ProjectIdType,

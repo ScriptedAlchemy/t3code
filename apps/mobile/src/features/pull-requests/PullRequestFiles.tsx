@@ -29,6 +29,7 @@ import {
   type PullRequestDiffParams,
   type PullRequestParams,
 } from "./usePullRequestDiff";
+import { PullRequestCodeViewEntries } from "./PullRequestCodeViewEntries";
 import { usePullRequestFileFilter } from "./usePullRequestFileFilter";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
@@ -376,6 +377,7 @@ export function usePullRequestFilesSection(params: PullRequestParams) {
     refresh: diff.refresh,
     header: (
       <>
+        <PullRequestCodeViewEntries params={params} />
         <PullRequestReadStatus pending={false} error={diff.error} terminology={files.terminology} />
         {loading ? (
           <View

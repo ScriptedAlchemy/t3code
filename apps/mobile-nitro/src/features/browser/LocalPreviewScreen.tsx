@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import {
+  blockedAddressDetail,
+  previewAddress,
+  tunnelNavigationRules,
+} from "@t3tools/client-runtime/pluginRuntime/browser";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -17,6 +21,7 @@ import {
   TunnelWebView,
   type TunnelWebViewRef,
 } from "../../ui/TunnelWebView.tsx";
+import { usePluginRuntimeSelection } from "../plugins/usePluginRuntimeContributions.ts";
 import { alert } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { localPreviewUrlForDevice } from "./browserTabs.ts";
@@ -58,13 +63,21 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
   const current = (!failed && page?.url) || requested;
 
+  // The environment's deny rules apply before this device loads anything, as on desktop.
+  const selection = usePluginRuntimeSelection(environmentId);
+  const initialBlocked =
+    selection.status === "read" && initialUrl !== "" && selection.navigation.denies(initialUrl);
+  const firstUrl = selection.status === "read" && !initialBlocked ? initialUrl : "";
+  const lastBlocked = useRef<string | null>(null);
   const open = (value: string) => {
-    const normalized = normalizedOrNull(value);
-    const next = normalized === null ? null : forDevice(normalized);
-    if (next === null) {
+    const address = previewAddress(value, selection.navigation);
+    const next = address.status === "open" ? forDevice(address.url) : null;
+    if (next === null || next === "") {
       alert(
         resolveNow(msg("Could not open this address")),
-        resolveNow(msg("Enter an http or https URL.")),
+        address.status === "blocked"
+          ? resolveNow(blockedAddressDetail(selection.navigation))
+          : resolveNow(msg("Enter an http or https URL.")),
       );
       return;
     }
@@ -78,43 +91,48 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   };
   const pageColor = failed || tunnelOff || unsupported !== null ? null : page?.pageColor || null;
 
-  const notice = tunnelOff
+  const notice = initialBlocked
     ? {
-        title: m(msg`${{ environment: environmentLabel }} doesn't share its localhost`),
-        detail: m(
-          msg(
-            "The preview tunnel is off there, so its local servers only open in the streamed browser.",
-          ),
-        ),
+        title: m(msg("Could not open this address")),
+        detail: m(blockedAddressDetail(selection.navigation)),
       }
-    : unsupported !== null
+    : tunnelOff
       ? {
-          title: m(msg("This device can't open localhost pages")),
+          title: m(msg`${{ environment: environmentLabel }} doesn't share its localhost`),
           detail: m(
-            msg`${{ reason: unsupported }} You can still use the streamed browser for this tab.`,
+            msg(
+              "The preview tunnel is off there, so its local servers only open in the streamed browser.",
+            ),
           ),
         }
-      : failed
+      : unsupported !== null
         ? {
-            title: outdated
-              ? m(msg`Update T3 Code on ${{ environment: environmentLabel }}`)
-              : disconnected
-                ? m(msg`Not connected to ${{ environment: environmentLabel }}`)
-                : m(msg`Can't reach ${{ host: hostOf(current) }}`),
-            detail: outdated
-              ? m(
-                  msg`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`,
-                )
-              : disconnected
-                ? m(
-                    msg`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`,
-                  )
-                : m(
-                    msg`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`,
-                  ),
-            retry: true,
+            title: m(msg("This device can't open localhost pages")),
+            detail: m(
+              msg`${{ reason: unsupported }} You can still use the streamed browser for this tab.`,
+            ),
           }
-        : null;
+        : failed
+          ? {
+              title: outdated
+                ? m(msg`Update T3 Code on ${{ environment: environmentLabel }}`)
+                : disconnected
+                  ? m(msg`Not connected to ${{ environment: environmentLabel }}`)
+                  : m(msg`Can't reach ${{ host: hostOf(current) }}`),
+              detail: outdated
+                ? m(
+                    msg`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`,
+                  )
+                : disconnected
+                  ? m(
+                      msg`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`,
+                    )
+                  : m(
+                      msg`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`,
+                    ),
+              retry: true,
+            }
+          : null;
 
   const { ink, scheme } = browserInk(pageColor || theme.sheet);
 
@@ -148,7 +166,17 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
         ref={webView}
         layout={{ flex: 1 }}
         environmentId={environmentId}
-        url={initialUrl}
+        url={firstUrl}
+        navigation={tunnelNavigationRules(selection.navigation)}
+        onNavigationBlocked={(blockedUrl) => {
+          // A page can hit the same blocked address from many frames; say so once.
+          if (lastBlocked.current === blockedUrl) return;
+          lastBlocked.current = blockedUrl;
+          alert(
+            resolveNow(msg("Could not open this address")),
+            resolveNow(blockedAddressDetail(selection.navigation)),
+          );
+        }}
         onNavigationChange={(next) => {
           if (next.loading) setFailed(false);
           setPage(next);
@@ -228,12 +256,4 @@ function hostOf(value: string): string {
 // A route URL that is not a web address opens the preview empty, ready for one to be typed.
 function forDevice(url: string): string {
   return localPreviewUrlForDevice(url) ?? "";
-}
-
-function normalizedOrNull(value: string): string | null {
-  try {
-    return normalizePreviewUrl(value);
-  } catch {
-    return null;
-  }
 }

@@ -37,6 +37,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { eraseThreadRewindCopies } from "../../state/rewindCopies.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -48,6 +49,7 @@ import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
 
 const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
@@ -163,6 +165,8 @@ async function runThreadAction(
   });
   if (result._tag === "Success") {
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
+    if (action === "delete")
+      eraseThreadRewindCopies({ environmentId: thread.environmentId, threadId: thread.id });
     return true;
   }
   const failure = squashAtomCommandFailure(result);
@@ -360,75 +364,80 @@ export function ArchiveScreen() {
   const nowMs = useNowMinuteMs();
 
   return (
-    <View layout={{ flex: 1 }}>
-      <NavigationBar
-        itemStyle="standard"
-        search={{ placeholder: m(msg("Search archived threads")), onChange: setQuery }}
-        filters={menu}
-      />
-      <SettingsPage
-        lazy
-        gap={0}
-        refreshControl={{ refreshing: archive.isLoading && groups.length > 0, onRefresh: refresh }}
-      >
-        {archive.error === null ? null : (
-          <View key="error" layout={{ paddingBottom: SETTINGS_SECTION_GAP }}>
-            <GroupedSection title={m(msg("Could not load every archive"))}>
-              <GroupedRow title={archive.error} tint={theme.danger} />
-              <GroupedRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
-            </GroupedSection>
-          </View>
-        )}
-        {groups.length === 0 ? (
-          archive.isLoading ? (
-            <Note key="loading">{m(msg("Loading archive..."))}</Note>
-          ) : (
-            <View key="empty" layout={{ alignItems: "center", gap: 6, paddingTop: 48 }}>
-              <Text fontSize={17} fontWeight="semibold" color={theme.foreground}>
-                {filtered ? m(msg("No matching threads")) : m(msg("No archived threads"))}
-              </Text>
-              <Text fontSize={15} color={theme.secondary}>
-                {filtered
-                  ? m(msg("Try another search or environment."))
-                  : m(msg("Threads you archive will appear here."))}
-              </Text>
+    <SettingsSectionViews sectionId="archive" environmentId={activeEnvironmentId} fill>
+      <View layout={{ flex: 1 }}>
+        <NavigationBar
+          itemStyle="standard"
+          search={{ placeholder: m(msg("Search archived threads")), onChange: setQuery }}
+          filters={menu}
+        />
+        <SettingsPage
+          lazy
+          gap={0}
+          refreshControl={{
+            refreshing: archive.isLoading && groups.length > 0,
+            onRefresh: refresh,
+          }}
+        >
+          {archive.error === null ? null : (
+            <View key="error" layout={{ paddingBottom: SETTINGS_SECTION_GAP }}>
+              <GroupedSection title={m(msg("Could not load every archive"))}>
+                <GroupedRow title={archive.error} tint={theme.danger} />
+                <GroupedRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
+              </GroupedSection>
             </View>
-          )
-        ) : (
-          groups.map((group) => {
-            const environmentLabel = labels.get(group.project.environmentId);
-            // One List cell per row, so a large archive only mounts the rows on screen.
-            return (
-              <Fragment key={group.key}>
-                <Text
-                  key="title"
-                  fontSize={size("footnote")}
-                  fontWeight="medium"
-                  color={theme.muted}
-                  layout={{
-                    paddingLeft: Platform.OS === "android" ? 16 : rem(0.5),
-                    paddingBottom: rem(0.5),
-                  }}
-                >
-                  {environmentLabel === undefined
-                    ? group.project.title
-                    : `${group.project.title} · ${environmentLabel}`}
+          )}
+          {groups.length === 0 ? (
+            archive.isLoading ? (
+              <Note key="loading">{m(msg("Loading archive..."))}</Note>
+            ) : (
+              <View key="empty" layout={{ alignItems: "center", gap: 6, paddingTop: 48 }}>
+                <Text fontSize={17} fontWeight="semibold" color={theme.foreground}>
+                  {filtered ? m(msg("No matching threads")) : m(msg("No archived threads"))}
                 </Text>
-                {group.threads.map((thread, index) => (
-                  <ArchivedThreadRow
-                    key={`${thread.environmentId}:${thread.id}`}
-                    thread={thread}
-                    environmentLabel={environmentLabel}
-                    first={index === 0}
-                    last={index === group.threads.length - 1}
-                    nowMs={nowMs}
-                  />
-                ))}
-              </Fragment>
-            );
-          })
-        )}
-      </SettingsPage>
-    </View>
+                <Text fontSize={15} color={theme.secondary}>
+                  {filtered
+                    ? m(msg("Try another search or environment."))
+                    : m(msg("Threads you archive will appear here."))}
+                </Text>
+              </View>
+            )
+          ) : (
+            groups.map((group) => {
+              const environmentLabel = labels.get(group.project.environmentId);
+              // One List cell per row, so a large archive only mounts the rows on screen.
+              return (
+                <Fragment key={group.key}>
+                  <Text
+                    key="title"
+                    fontSize={size("footnote")}
+                    fontWeight="medium"
+                    color={theme.muted}
+                    layout={{
+                      paddingLeft: Platform.OS === "android" ? 16 : rem(0.5),
+                      paddingBottom: rem(0.5),
+                    }}
+                  >
+                    {environmentLabel === undefined
+                      ? group.project.title
+                      : `${group.project.title} · ${environmentLabel}`}
+                  </Text>
+                  {group.threads.map((thread, index) => (
+                    <ArchivedThreadRow
+                      key={`${thread.environmentId}:${thread.id}`}
+                      thread={thread}
+                      environmentLabel={environmentLabel}
+                      first={index === 0}
+                      last={index === group.threads.length - 1}
+                      nowMs={nowMs}
+                    />
+                  ))}
+                </Fragment>
+              );
+            })
+          )}
+        </SettingsPage>
+      </View>
+    </SettingsSectionViews>
   );
 }

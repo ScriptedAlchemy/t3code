@@ -1,0 +1,75 @@
+import type { PluginCapabilityServices } from "@t3tools/client-runtime/pluginRuntime/capabilities";
+import {
+  createViewPreferenceStore,
+  latestTextSaver,
+  type ViewPreferenceSnapshot,
+} from "@t3tools/client-runtime/pluginRuntime/viewPreferences";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useMemo, useSyncExternalStore } from "react";
+
+import { writeFileAtomically } from "../../lib/atomic-file";
+
+const DIRECTORY = "plugins";
+const FILE = "view-preferences.json";
+const SAVE_DELAY_MS = 250;
+
+async function preferencesFile() {
+  const { Directory, File, Paths } = await import("expo-file-system");
+  const directory = new Directory(Paths.document, DIRECTORY);
+  directory.create({ idempotent: true, intermediates: true });
+  return new File(directory, FILE);
+}
+
+/**
+ * Each plugin's saved view choices on this device, apart per environment and plugin. The plugin's
+ * page has no lasting storage of its own (its web view keeps none), so the app keeps them here.
+ */
+export const viewPreferenceStore = createViewPreferenceStore({
+  load: async () => {
+    const file = await preferencesFile();
+    return file.exists ? await file.text() : null;
+  },
+  // A plugin may save as the user types, so the file is written once typing pauses, one write at
+  // a time so an older write never lands last.
+  save: latestTextSaver(
+    (text) =>
+      preferencesFile()
+        .then((file) => writeFileAtomically(file, text))
+        .catch((error: unknown) =>
+          console.warn("[plugin-view-preferences] could not save view choices", error),
+        ),
+    SAVE_DELAY_MS,
+  ),
+});
+
+/** Forgets what plugins saved for an environment removed from this device. */
+export async function clearViewPreferencesEnvironment(environmentId: EnvironmentId) {
+  await viewPreferenceStore.ready;
+  viewPreferenceStore.eraseEnvironment(environmentId);
+}
+
+/**
+ * The saved choices of a host view's admitted plugins in an environment, and the store their page
+ * saves through. Only the plugins the mount admits are read; the views capability admits the writes.
+ */
+export function useViewPreferences(
+  environmentId: string | null,
+  admitted: ReadonlyArray<{ readonly pluginId: string }>,
+): {
+  readonly snapshot: ViewPreferenceSnapshot;
+  readonly services: PluginCapabilityServices;
+} {
+  const pluginIds = admitted.map(({ pluginId }) => pluginId).sort();
+  const json = useSyncExternalStore(viewPreferenceStore.subscribe, () =>
+    environmentId === null
+      ? "{}"
+      : JSON.stringify(viewPreferenceStore.snapshot(environmentId, pluginIds)),
+  );
+  return useMemo(
+    () => ({
+      snapshot: JSON.parse(json) as ViewPreferenceSnapshot,
+      services: { views: { preferences: viewPreferenceStore } },
+    }),
+    [json],
+  );
+}

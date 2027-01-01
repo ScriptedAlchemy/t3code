@@ -30,6 +30,7 @@ import {
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
+import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
 export function PluginGenerationSettings(props: {
   readonly targets: readonly ScopedMobileSettingsTarget[];
@@ -142,54 +143,65 @@ function PluginGenerationSection(props: {
     m,
   );
   return (
-    <SettingsSection
-      title={props.detail ? gt`Model use` : pluginId}
-      problem={props.problem ?? undefined}
+    <SettingsSectionViews
+      sectionId="plugin-models"
+      environmentId={
+        props.detail && environments.length === 1
+          ? environments[0]!.environment.environmentId
+          : null
+      }
     >
-      <SettingsSwitchRow
-        icon="bolt.circle"
-        label={gt`Call a model in the background`}
-        subtitle={
-          props.projectSelected
-            ? gt`Environment-wide setting. Select All projects to change it.`
-            : undefined
-        }
-        value={enabled}
-        disabled={disabled}
-        onValueChange={(value) => update({ enabled: value })}
-      />
-      <SettingsRow
-        icon="chart.bar.xaxis"
-        label={gt`Daily call limit`}
-        value={dailyCallLimit === null ? gt`Mixed` : String(dailyCallLimit)}
-        onPress={() => setChoosingLimit(!choosingLimit)}
-      />
-      {choosingLimit
-        ? pluginDailyLimitOptions(dailyCallLimit === null ? [] : [dailyCallLimit]).map((limit) => (
-            <SettingsChoiceRow
-              key={limit}
-              label={String(limit)}
-              selected={limit === dailyCallLimit}
-              separated
-              disabled={disabled}
-              onPress={() => update({ dailyCallLimit: limit })}
-            />
-          ))
-        : null}
-      {paused === null ? null : (
-        <Text className="px-4 pb-3 text-sm font-t3-medium text-foreground">
-          {props.detail ? gt`Paused for all plugins.` : paused}
-        </Text>
-      )}
-      {environments.map((target) => (
-        <PluginUsage
-          key={target.environment.environmentId}
-          pluginId={pluginId}
-          target={target}
-          showLabel={environments.length > 1}
+      <SettingsSection
+        title={props.detail ? gt`Model use` : pluginId}
+        problem={props.problem ?? undefined}
+      >
+        <SettingsSwitchRow
+          icon="bolt.circle"
+          label={gt`Call a model in the background`}
+          subtitle={
+            props.projectSelected
+              ? gt`Environment-wide setting. Select All projects to change it.`
+              : undefined
+          }
+          value={enabled}
+          disabled={disabled}
+          onValueChange={(value) => update({ enabled: value })}
         />
-      ))}
-    </SettingsSection>
+        <SettingsRow
+          icon="chart.bar.xaxis"
+          label={gt`Daily call limit`}
+          value={dailyCallLimit === null ? gt`Mixed` : String(dailyCallLimit)}
+          onPress={() => setChoosingLimit(!choosingLimit)}
+        />
+        {choosingLimit
+          ? pluginDailyLimitOptions(dailyCallLimit === null ? [] : [dailyCallLimit]).map(
+              (limit) => (
+                <SettingsChoiceRow
+                  key={limit}
+                  label={String(limit)}
+                  selected={limit === dailyCallLimit}
+                  separated
+                  disabled={disabled}
+                  onPress={() => update({ dailyCallLimit: limit })}
+                />
+              ),
+            )
+          : null}
+        {paused === null ? null : (
+          <Text className="px-4 pb-3 text-sm font-t3-medium text-foreground">
+            {props.detail ? gt`Paused for all plugins.` : paused}
+          </Text>
+        )}
+        {environments.map((target) => (
+          <PluginUsage
+            key={target.environment.environmentId}
+            pluginId={pluginId}
+            target={target}
+            showLabel={environments.length > 1}
+          />
+        ))}
+      </SettingsSection>
+    </SettingsSectionViews>
   );
 }
 

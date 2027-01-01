@@ -2042,6 +2042,39 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
   );
 
+  it.effect("offers a retry again when its caller goes away mid-claim", () =>
+    Effect.gen(function* () {
+      const checking = yield* Deferred.make<void>();
+      let hold = false;
+      let attempts = 0;
+      const runtime = yield* build(
+        fixture({
+          activate: Effect.suspend(() =>
+            ++attempts === 1 ? Effect.die("Fixture failure") : Effect.succeed([readContext]),
+          ),
+        }),
+      ).pipe(
+        Effect.provideService(FeatureSelectionCheck, () =>
+          Effect.suspend(() =>
+            hold
+              ? Deferred.succeed(checking, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.succeed(true),
+          ),
+        ),
+      );
+      yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
+      hold = true;
+      const abandoned = yield* Effect.forkChild(runtime.retry(release.pluginId));
+      yield* Deferred.await(checking);
+      yield* Fiber.interrupt(abandoned);
+      expect(runtime.catalog[0]?.startup).toMatchObject({ status: "failed", canRetry: true });
+      hold = false;
+      expect(yield* runtime.retry(release.pluginId)).toBe("started");
+      yield* catalogWhere(runtime, ({ available }) => available);
+      expect(attempts).toBe(2);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("does not activate after the host closes during a state migration", () =>
     Effect.gen(function* () {
       const stateStore = yield* FeatureStateStore.FeatureStateStore;

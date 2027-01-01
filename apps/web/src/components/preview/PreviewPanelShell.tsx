@@ -234,7 +234,8 @@ function PreviewPanelShellFrame(
           )}
           style={
             collapsible && !maximized
-              ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` }
+              ? // A saved width wider than a compact screen would push the panel off its left edge.
+                { width: `calc(min(var(${RESIZABLE_WIDTH_PROPERTY}), 100vw) - 1px)` }
               : undefined
           }
         >

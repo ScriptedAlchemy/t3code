@@ -3,18 +3,28 @@ import {
   DEFAULT_SNOOZE_PRESETS,
   MAX_SNOOZE_PRESET_MINUTES,
   MAX_SNOOZE_PRESETS,
-  SnoozePresetDay,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
 import {
   resolveSnoozePreset,
   resolveSnoozePresets,
-  snoozePresetId,
 } from "@t3tools/client-runtime/state/thread-settled";
 import * as Equal from "effect/Equal";
-import * as Schema from "effect/Schema";
-import { msg, T, useGT, useLocale, useMessages, Var, plural, type Msg } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
+
+import {
+  type DurationUnit,
+  type KindMemory,
+  nextCandidate,
+  sameSnoozePresets,
+  splitMinutes,
+  UNIT_LABELS,
+  UNIT_MINUTES,
+  WHEN_VALUES,
+  whenLabel,
+  withWhen,
+} from "@t3tools/client-runtime/snooze-presets";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -42,106 +52,6 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-
-const UNIT_MINUTES = { minutes: 1, hours: 60, days: 24 * 60 } as const;
-type DurationUnit = keyof typeof UNIT_MINUTES;
-const UNIT_LABELS: Record<DurationUnit, (values: { count: number }) => string | Msg> = {
-  minutes: ({ count }: { count: number }) =>
-    msg`${plural({ count }, { one: "minute", other: "minutes" })}`,
-  hours: ({ count }: { count: number }) =>
-    msg`${plural({ count }, { one: "hour", other: "hours" })}`,
-  days: ({ count }: { count: number }) =>
-    msg({
-      context: "after In, as in: In 2 days",
-    })`${plural({ count }, { one: "day", other: "days" })}`,
-};
-
-const WHEN_LABELS: Record<"after" | "today" | "tomorrow", string | Msg> = {
-  after: msg({ context: "snooze for a duration, as in: In 2 hours" })`In`,
-  today: msg("Today"),
-  tomorrow: msg("Tomorrow"),
-};
-// 2024-01-01 was a Monday.
-const WEEKDAY_DATES: Record<Exclude<SnoozePresetDay, "today" | "tomorrow">, Date> = {
-  monday: new Date(Date.UTC(2024, 0, 1)),
-  tuesday: new Date(Date.UTC(2024, 0, 2)),
-  wednesday: new Date(Date.UTC(2024, 0, 3)),
-  thursday: new Date(Date.UTC(2024, 0, 4)),
-  friday: new Date(Date.UTC(2024, 0, 5)),
-  saturday: new Date(Date.UTC(2024, 0, 6)),
-  sunday: new Date(Date.UTC(2024, 0, 7)),
-};
-
-function whenLabel(
-  value: "after" | SnoozePresetDay,
-  resolve: (message: string | Msg) => string,
-  locale: string,
-): string {
-  if (value === "after" || value === "today" || value === "tomorrow") {
-    return resolve(WHEN_LABELS[value]);
-  }
-  const name = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(
-    WEEKDAY_DATES[value],
-  );
-  return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
-}
-const WHEN_VALUES = ["after", ...SnoozePresetDay.literals] as const;
-
-// Offered in order when adding, skipping any already in the list.
-const ADD_CANDIDATES: ReadonlyArray<SnoozePresetSetting> = [
-  ...DEFAULT_SNOOZE_PRESETS,
-  { kind: "after", minutes: 30 },
-  { kind: "at", day: "saturday", time: "09:00" },
-  { kind: "after", minutes: 24 * 60 },
-];
-
-function splitMinutes(minutes: number): { amount: number; unit: DurationUnit } {
-  if (minutes % UNIT_MINUTES.days === 0)
-    return { amount: minutes / UNIT_MINUTES.days, unit: "days" };
-  if (minutes % UNIT_MINUTES.hours === 0) {
-    return { amount: minutes / UNIT_MINUTES.hours, unit: "hours" };
-  }
-  return { amount: minutes, unit: "minutes" };
-}
-
-function nextCandidate(presets: ReadonlyArray<SnoozePresetSetting>): SnoozePresetSetting {
-  const used = new Set(presets.map(snoozePresetId));
-  return (
-    ADD_CANDIDATES.find((candidate) => !used.has(snoozePresetId(candidate))) ?? {
-      kind: "after",
-      minutes: 60,
-    }
-  );
-}
-
-// Row order is only display order, so it does not make a list differ from the defaults.
-export function sameSnoozePresets(
-  left: ReadonlyArray<SnoozePresetSetting>,
-  right: ReadonlyArray<SnoozePresetSetting>,
-) {
-  const ids = (presets: ReadonlyArray<SnoozePresetSetting>) =>
-    presets.map(snoozePresetId).toSorted();
-  return Equal.equals(ids(left), ids(right));
-}
-
-const isSnoozePresetDay = Schema.is(SnoozePresetDay);
-
-interface KindMemory {
-  readonly minutes: number;
-  readonly time: string;
-}
-
-function withWhen(
-  preset: SnoozePresetSetting,
-  when: string,
-  memory: KindMemory,
-): SnoozePresetSetting | null {
-  if (when === "after") {
-    return preset.kind === "after" ? preset : { kind: "after", minutes: memory.minutes };
-  }
-  if (!isSnoozePresetDay(when)) return null;
-  return { kind: "at", day: when, time: preset.kind === "at" ? preset.time : memory.time };
-}
 
 /**
  * Edits the snooze menu's options. Rows sort by wake time like the menu, but only when focus
@@ -511,3 +421,5 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
     </div>
   );
 }
+
+export { sameSnoozePresets };

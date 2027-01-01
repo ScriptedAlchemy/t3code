@@ -1,3 +1,4 @@
+import { useThreadRewind } from "./useThreadRewind.ts";
 import { PluginPreviewScreen } from "../previews/PluginPreviewScreen.tsx";
 import { usePluginPreviewSessionCount } from "../../state/pluginPreviews.ts";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
@@ -182,6 +183,9 @@ import { codeIndexLabels, supportsCodeIndex } from "@t3tools/client-runtime/proj
 import { projectCode } from "../../state/projectCode.ts";
 import type { MenuItem as ThreadMenuItem } from "../../ui/NavigationBar.tsx";
 import { useThreadPluginActions } from "./useThreadPluginActions.ts";
+import { PluginRowScope, ScopedPluginRowFrame, usePluginRows } from "../plugins/PluginRows.tsx";
+import { usePluginSearchAction } from "../plugins/usePluginSearchAction.ts";
+import { useWorkspacePanelsAction } from "../plugins/useWorkspacePanelsAction.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
@@ -200,6 +204,7 @@ import {
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
+import { useHasThreadDetailsPlugins } from "./ThreadDetailsScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import {
   showThreadHostPressureNote,
@@ -231,6 +236,8 @@ import {
   type TimelineRow,
 } from "./Timeline.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
+import { ReadAloudBar } from "../read-aloud/ReadAloudBar.tsx";
+import { stopReadingInThread } from "../read-aloud/playback.ts";
 import {
   syncWorktreeSetupDetails,
   useWorktreeSetup,
@@ -295,8 +302,27 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   lifecycle: { readonly threadRef: ScopedThreadRef; readonly lifecycle: ThreadLifecycle };
 };
 
+/** A message row under its plugin views, with the web timeline's data in its thread's scope. */
+function PluginTimelineEntry(props: { readonly row: TimelineRow }) {
+  const { entry } = props.row;
+  if (entry.type !== "message") return <TimelineEntry row={props.row} />;
+  return (
+    <ScopedPluginRowFrame
+      id={entry.message.id}
+      data={{
+        messageId: entry.message.id,
+        role: entry.message.role,
+        text: entry.message.text,
+        streaming: entry.message.streaming,
+      }}
+    >
+      <TimelineEntry row={props.row} />
+    </ScopedPluginRowFrame>
+  );
+}
+
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
-  <TimelineEntry row={item.data} />
+  <PluginTimelineEntry row={item.data} />
 );
 
 const sameEntryRow = (
@@ -511,6 +537,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   useAtomMount(threadStreamHaptics(threadRef));
+  const readAloudKey = scopedThreadKey(threadRef);
+  // Leaving the thread stops reading a reply it started, as apps/mobile does. A preview reads nothing.
+  useEffect(
+    () => (inspectorPreview === undefined ? () => stopReadingInThread(readAloudKey) : undefined),
+    [inspectorPreview, readAloudKey],
+  );
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
@@ -726,6 +758,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
+  const hasThreadDetails = useHasThreadDetailsPlugins(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
   const hasSubagents = useThreadHasSubagents(threadRef);
@@ -821,6 +854,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
   const pluginActions = useThreadPluginActions("thread-actions", environmentId, project);
+  const pluginSearch = usePluginSearchAction(environmentId, projectId, threadId);
+  const workspacePanels = useWorkspacePanelsAction(environmentId, projectId, threadId);
   const hasIndex = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     supportsCodeIndex,
@@ -836,6 +871,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     });
   }
   moreItems.push(...pluginActions);
+  if (pluginSearch) moreItems.push(pluginSearch);
+  if (workspacePanels) moreItems.push(workspacePanels);
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
@@ -872,6 +909,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               msg`${plural({ count: linkedPullRequests }, { other: part`${{ count: linkedPullRequests }} linked` })}`,
             ),
             onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+    ...(hasThreadDetails
+      ? [
+          {
+            id: "thread-details",
+            title: m(msg("Thread details")),
+            icon: "info.circle",
+            onPress: () => navigation.push("ThreadDetails", threadRef),
           },
         ]
       : []),
@@ -1376,6 +1423,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <ThreadPolicyRecoveryNotice threadRef={threadRef} projectId={projectId} />
         )}
         <ChildThreadApprovals threadRef={threadRef} />
+        <ReadAloudBar threadKey={readAloudKey} />
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1424,6 +1472,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       missingWorkspace,
       openThreadReview,
       projectId,
+      readAloudKey,
       runControls.queuedCount,
       shell,
       sideChatsShown,
@@ -1651,6 +1700,14 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
   const { environmentId, threadId } = threadRef;
+  const pluginRows = usePluginRows({
+    environmentIds: [environmentId],
+    views: ["timeline.message", "timeline.actions"],
+  });
+  const pluginScope = useMemo(
+    () => ({ environmentId, projectId: projection?.thread.projectId ?? null, threadId }),
+    [environmentId, projection?.thread.projectId, threadId],
+  );
   const theme = useTheme();
   const m = useMessages();
   const locale = useLocale();
@@ -2237,9 +2294,25 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const quoteLocked = useComposerQuoteLocked(threadRef);
   const canQuote = canQuoteBase && !quoteLocked;
 
+  const threadRewind = useThreadRewind(threadRef);
+  // The rows' action reads the latest rewind, which knows whether a turn has started meanwhile.
+  const startRewind = useRef(threadRewind.rewind);
+  // Keeps the memoized row action on the latest thread state.
+  useLayoutEffect(() => {
+    startRewind.current = threadRewind.rewind;
+  });
+  const rewind = useMemo(
+    () => ({
+      targets: threadRewind.targets,
+      rewindingMessageId: threadRewind.rewindingMessageId,
+      start: (messageId: MessageId) => void startRewind.current(messageId),
+    }),
+    [threadRewind.targets, threadRewind.rewindingMessageId],
+  );
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
+      rewind,
       workspaceRoot: cwd,
       canQuote,
       canQuoteBase,
@@ -2282,7 +2355,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      openAgents,
+      rewind,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(
@@ -2304,9 +2387,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           bottom: 12,
         }}
         layout={{ flex: 1 }}
+        onScroll={pluginRows.onScroll}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight, pluginRows.onScroll],
   );
 
   const showEmptyPlaceholder =
@@ -2322,7 +2406,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      {timeline}
+      <PluginRowScope value={pluginScope}>{pluginRows.wrap(timeline)}</PluginRowScope>
+      {pluginRows.overlay}
       {loadError !== null && pendingEntry === null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}

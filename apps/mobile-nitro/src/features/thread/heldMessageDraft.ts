@@ -13,7 +13,7 @@ import {
  * it. `copies` are its attachments in order; only the ones the draft lacks are used.
  */
 export function heldMessageDraftContent<Attachment extends { readonly id: string }>(
-  message: RestorableHeldMessage,
+  message: Pick<RestorableHeldMessage, "approvalId" | "text" | "context" | "attachments">,
   copies: ReadonlyArray<Attachment>,
   draft: {
     readonly text: string;

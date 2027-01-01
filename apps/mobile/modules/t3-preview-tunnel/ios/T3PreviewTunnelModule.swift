@@ -10,7 +10,9 @@ public final class T3PreviewTunnelModule: Module {
     }
 
     View(T3TunnelWebView.self) {
-      Events("onAccessRequest", "onNavigationChange", "onLoadError", "onPageScroll")
+      Events(
+        "onAccessRequest", "onNavigationChange", "onLoadError", "onPageScroll",
+        "onNavigationBlocked")
 
       Prop("environmentId") { (view: T3TunnelWebView, environmentId: String) in
         view.setEnvironment(environmentId)
@@ -22,6 +24,10 @@ public final class T3PreviewTunnelModule: Module {
 
       Prop("url") { (view: T3TunnelWebView, url: String) in
         view.load(url)
+      }
+
+      Prop("navigationPolicy") { (view: T3TunnelWebView, policy: T3NavigationPolicyRecord) in
+        view.setNavigationPolicy(deniedOrigins: policy.deniedOrigins, blocksAll: policy.blocksAll)
       }
 
       AsyncFunction("loadUrl") { (view: T3TunnelWebView, url: String) in
@@ -41,6 +47,12 @@ public final class T3PreviewTunnelModule: Module {
       }.runOnQueue(.main)
     }
   }
+}
+
+/// The environment's browser deny rules, as `T3NavigationPolicy` applies them.
+struct T3NavigationPolicyRecord: Record {
+  @Field var deniedOrigins: [String] = []
+  @Field var blocksAll: Bool = true
 }
 
 /// Pending asks for a tunnel URL. JavaScript owns the environment's credentials and the route in

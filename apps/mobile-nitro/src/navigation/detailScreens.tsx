@@ -8,6 +8,7 @@ import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx
 import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
+import { FilePreviewActionsScreen } from "../features/files/FilePreviewActionsScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { CodeIndexScreen } from "../features/files/CodeIndexScreen.tsx";
@@ -24,6 +25,10 @@ import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositori
 import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
 import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
+import { PluginSearchScreen } from "../features/plugins/PluginSearchScreen.tsx";
+import { WorkspacePanelsScreen } from "../features/plugins/WorkspacePanelsScreen.tsx";
+import { WorkspaceRevisionScreen } from "../features/plugins/WorkspaceRevisionScreen.tsx";
+import { PullRequestCodeViewScreen } from "../features/pull-requests/PullRequestCodeViewScreen.tsx";
 import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
 import { PullRequestDiscussionScreen } from "../features/pull-requests/PullRequestDiscussionScreen.tsx";
 import { PullRequestEditScreen } from "../features/pull-requests/PullRequestEditScreen.tsx";
@@ -51,14 +56,23 @@ import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundW
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
+import { PluginSettingsPageScreen } from "../features/settings/PluginSettingsPageScreen.tsx";
 import { PluginViewScreen } from "../features/settings/PluginViewScreen.tsx";
+import { PluginPageScreen } from "../features/plugins/PluginPageScreen.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
+import {
+  DraftThreadDetailsScreen,
+  ThreadDetailsScreen,
+} from "../features/thread/ThreadDetailsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import { WrappedScreen } from "../features/wrapped/WrappedScreen.tsx";
+import type { ReactElement } from "react";
+
+import type { PLUGIN_RUNTIME_PLACEMENTS } from "../features/plugins/runtimeRoutes.ts";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
@@ -70,20 +84,154 @@ function StandaloneWorkflowsScreen() {
 }
 const DetailStack = createStackNavigator<DetailRoutes>();
 
+type PluginRuntimeDetailRoute = Extract<
+  (typeof PLUGIN_RUNTIME_PLACEMENTS)[keyof typeof PLUGIN_RUNTIME_PLACEMENTS][number],
+  keyof DetailRoutes
+>;
+
+/**
+ * Registers every detail route a plugin runtime placement names. A placement whose route has no
+ * registration here fails type checking, and each entry registers the route it is keyed by.
+ */
+const PLUGIN_RUNTIME_SCREENS: {
+  readonly [R in PluginRuntimeDetailRoute]: (name: R, m: MessageResolver) => ReactElement;
+} = {
+  PullRequestCodeView: (name) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PullRequestCodeViewScreen}
+      options={({ route }) => ({ title: route.params.contributionTitle })}
+    />
+  ),
+  ThreadPullRequests: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={ThreadPullRequestsScreen}
+      options={{ title: m(msg("Linked pull requests")) }}
+    />
+  ),
+  ThreadDetails: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={ThreadDetailsScreen}
+      options={{ title: m(msg("Thread details")) }}
+    />
+  ),
+  DraftThreadDetails: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={DraftThreadDetailsScreen}
+      options={{ title: m(msg("Thread details")) }}
+    />
+  ),
+  ThreadFile: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={ThreadFileScreen}
+      options={({ route }) => ({
+        title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
+      })}
+    />
+  ),
+  FilePreviewActions: (name) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={FilePreviewActionsScreen}
+      options={({ route }) => ({ title: route.params.contributionTitle })}
+    />
+  ),
+  PluginSettingsPage: (name) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PluginSettingsPageScreen}
+      options={({ route }) => ({ title: route.params.title })}
+    />
+  ),
+  PluginPage: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PluginPageScreen}
+      getId={({ params }) => JSON.stringify(params)}
+      options={{ title: m(msg("Plugin")) }}
+    />
+  ),
+  Thread: (name) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={ThreadScreen}
+      getId={({ params }) => `${params.environmentId}:${params.threadId}`}
+      options={({ route }) => ({ title: route.params.title })}
+    />
+  ),
+  NewChat: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={NewChatScreen}
+      getId={() => "new-chat"}
+      options={{ title: m(msg("New thread")) }}
+    />
+  ),
+  PluginWorkspacePanels: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={WorkspacePanelsScreen}
+      options={{ title: m(msg("Workspace panels")) }}
+    />
+  ),
+  PluginSearch: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PluginSearchScreen}
+      options={{ title: m(msg("Search plugins")) }}
+    />
+  ),
+  ThreadBrowserPreview: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={BrowserPreviewScreen}
+      options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
+    />
+  ),
+};
+
+function pluginRuntimeScreens(m: MessageResolver) {
+  return (Object.keys(PLUGIN_RUNTIME_SCREENS) as PluginRuntimeDetailRoute[]).map((name) =>
+    (
+      PLUGIN_RUNTIME_SCREENS[name] as (
+        name: PluginRuntimeDetailRoute,
+        m: MessageResolver,
+      ) => ReactElement
+    )(name, m),
+  );
+}
+
 /** Shared detail screens pushed onto any tab stack (Chats, PRs, Issues, and Settings overflow). */
 export function detailScreens(m: MessageResolver) {
   return (
     <>
+      {pluginRuntimeScreens(m)}
+      <DetailStack.Screen
+        name="PluginWorkspaceRevision"
+        component={WorkspaceRevisionScreen}
+        options={{ title: m(msg("Revision")) }}
+      />
       <DetailStack.Screen
         name="PluginView"
         component={PluginViewScreen}
         options={{ title: m(msg("Plugin")) }}
-      />
-      <DetailStack.Screen
-        name="NewChat"
-        component={NewChatScreen}
-        getId={() => "new-chat"}
-        options={{ title: m(msg("New thread")) }}
       />
       <DetailStack.Screen
         name="NewChatBranch"
@@ -112,12 +260,6 @@ export function detailScreens(m: MessageResolver) {
         options={{ title: m(msg("Wrapped 2026")) }}
       />
       {addProjectScreens(m)}
-      <DetailStack.Screen
-        name="Thread"
-        component={ThreadScreen}
-        getId={({ params }) => `${params.environmentId}:${params.threadId}`}
-        options={({ route }) => ({ title: route.params.title })}
-      />
       <DetailStack.Screen
         name="PullRequest"
         component={PullRequestScreen}
@@ -214,11 +356,6 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
-        name="ThreadBrowserPreview"
-        component={BrowserPreviewScreen}
-        options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
-      />
-      <DetailStack.Screen
         name="ThreadPluginPreview"
         component={PluginPreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Preview sessions`) }}
@@ -247,13 +384,6 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadFiles"
         component={ThreadFilesScreen}
         options={{ title: m(msg("Files")) }}
-      />
-      <DetailStack.Screen
-        name="ThreadFile"
-        component={ThreadFileScreen}
-        options={({ route }) => ({
-          title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
-        })}
       />
       <DetailStack.Screen
         name="ThreadAttachment"
@@ -317,11 +447,6 @@ export function detailScreens(m: MessageResolver) {
         name="WorkflowStep"
         component={WorkflowStepScreen}
         options={({ route }) => ({ title: route.params.title })}
-      />
-      <DetailStack.Screen
-        name="ThreadPullRequests"
-        component={ThreadPullRequestsScreen}
-        options={{ title: m(msg("Linked pull requests")) }}
       />
       <DetailStack.Screen
         name="ThreadGuestShare"

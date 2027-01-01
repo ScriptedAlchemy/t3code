@@ -102,6 +102,10 @@
       "types": "./src/uiRelease.ts",
       "import": "./src/uiRelease.ts"
     },
+    "./ui-collections": {
+      "types": "./src/uiCollections.ts",
+      "import": "./src/uiCollections.ts"
+    },
     "./ui-registry": {
       "types": "./src/uiRegistry.ts",
       "import": "./src/uiRegistry.ts"
@@ -194,6 +198,11 @@
     "./feature-preview": {
       "types": "./src/featurePreview.ts",
       "import": "./src/featurePreview.ts"
+    },
+    "./surface-parity": {
+      "types": "./src/surfaceParity.ts",
+      "import": "./src/surfaceParity.ts",
+      "default": "./src/surfaceParity.ts"
     }
   },
   "scripts": {

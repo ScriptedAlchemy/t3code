@@ -1,7 +1,7 @@
 import { Navigate, useLocation, useRouter } from "@tanstack/react-router";
 import {
-  acceptsPluginSetting,
-  extensionSettingKey,
+  pluginSettingStored,
+  pluginSettingWrite,
   resolvePluginSetting,
 } from "@t3tools/client-runtime/pluginCatalog/extensionSettings";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -150,20 +150,9 @@ function SettingsPageBody({
 
   const write = async (fieldId: string, value: ExtensionSettingValue | null) => {
     const field = page.fields.find((entry) => entry.id === fieldId);
-    if (
-      !target ||
-      !isCurrent() ||
-      !field ||
-      !field.scopes.includes(projectId ? "project" : "environment") ||
-      (value !== null && !acceptsPluginSetting(field, value))
-    )
-      return false;
-    const key = extensionSettingKey(page.id, fieldId, projectId);
-    const canonical =
-      value !== null && typeof value === "object"
-        ? { provider: value.provider, reference: value.reference }
-        : value;
-    const patch = { extensionSettings: { [key]: canonical } };
+    const planned = pluginSettingWrite(page.id, field, projectId, value);
+    if (!target || !isCurrent() || !planned) return false;
+    const { patch } = planned;
     if (
       !requiredScopesForServerSettingsPatch(patch).every((scope) =>
         readEnvironmentScope(target.environmentId, scope),
@@ -171,14 +160,8 @@ function SettingsPageBody({
     )
       return false;
     const result = await persist({ environmentId: target.environmentId, input: { patch } });
-    if (result._tag !== "Success") return false;
-    const stored = result.value.extensionSettings[key];
-    if (canonical === null) return stored === undefined;
-    if (typeof canonical !== "object") return stored === canonical;
     return (
-      typeof stored === "object" &&
-      stored.provider === canonical.provider &&
-      stored.reference === canonical.reference
+      result._tag === "Success" && pluginSettingStored(planned, result.value.extensionSettings)
     );
   };
 

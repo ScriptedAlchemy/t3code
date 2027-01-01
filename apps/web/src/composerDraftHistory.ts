@@ -119,6 +119,9 @@ const nativeDraftHistory: ComposerDraftHistory = {
   },
 };
 
+/** The host's own history, whose database keeps the rewind copies whichever history is selected. */
+export const hostDraftHistory = (): ComposerDraftHistory => nativeDraftHistory;
+
 export const draftHistory = () =>
   getUiComposition().getSnapshot().draftHistory ?? nativeDraftHistory;
 

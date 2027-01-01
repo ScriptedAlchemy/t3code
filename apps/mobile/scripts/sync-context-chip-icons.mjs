@@ -33,6 +33,7 @@ if (!skillSvg) {
 }
 
 const lucideIcons = [
+  "book-open",
   "bot",
   "circle-dashed",
   "film",

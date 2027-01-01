@@ -40,6 +40,9 @@ export interface SidebarCollectionContribution {
 
 export interface SidebarCollectionPolicy {
   readonly id: string;
+  /** The release that registered it, so a host can run only releases it admits. */
+  readonly pluginId?: string;
+  readonly releaseId?: string;
   readonly fields: ReadonlyArray<SidebarCollectionField>;
   readonly select: SidebarCollectionContribution["select"];
 }
@@ -123,17 +126,34 @@ export function selectSidebarCollection(
   });
 }
 
-/** Applies a policy's partial order within one host section before that section is paginated. */
+/**
+ * Applies a policy's partial order within one host section before that section is paginated.
+ * With `scopeOf`, each scope that ranks any of these rows reorders only its own rows, in the places
+ * they already hold; rows of a scope that ranks none keep their place. A client that asks each
+ * environment's server separately passes its environment, so one server never moves another's rows.
+ */
 export function orderSidebarCollection<T>(
   rows: ReadonlyArray<T>,
   orderedKeys: ReadonlyArray<string>,
   keyOf: (row: T) => string,
+  scopeOf?: (row: T) => string,
 ): ReadonlyArray<T> {
   if (orderedKeys.length === 0) return rows;
   const rank = new Map(orderedKeys.map((key, index) => [key, index]));
-  return rows.toSorted(
-    (left, right) =>
-      (rank.get(keyOf(left)) ?? orderedKeys.length) -
-      (rank.get(keyOf(right)) ?? orderedKeys.length),
-  );
+  const byRank = (left: T, right: T) =>
+    (rank.get(keyOf(left)) ?? orderedKeys.length) - (rank.get(keyOf(right)) ?? orderedKeys.length);
+  // Hermes, which runs both mobile apps, has no Array#toSorted.
+  if (scopeOf === undefined) return [...rows].sort(byRank);
+  const ranked = new Set(rows.filter((row) => rank.has(keyOf(row))).map(scopeOf));
+  if (ranked.size === 0) return rows;
+  const queues = new Map<string, { readonly rows: ReadonlyArray<T>; next: number }>();
+  for (const scope of ranked)
+    queues.set(scope, {
+      rows: rows.filter((row) => scopeOf(row) === scope).sort(byRank),
+      next: 0,
+    });
+  return rows.map((row) => {
+    const queue = queues.get(scopeOf(row));
+    return queue === undefined ? row : (queue.rows[queue.next++] ?? row);
+  });
 }

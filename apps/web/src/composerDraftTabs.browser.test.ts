@@ -127,6 +127,9 @@ describe("a message sent in one real tab", () => {
 
   it("leaves what a sleeping tab typed itself, which that tab may send", async () => {
     const { a, b } = await openTwo("Fix the build");
+    // Keep A on the original version even if B's autosave arrives before B sleeps, or A would
+    // send B's words.
+    await a.openMenu();
     await b.type("Fix the build and the tests");
     await b.act("freeze");
     await a.send();

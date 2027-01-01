@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
 import {
+  findCatalogPlugin,
+  PEEKABOO_PLUGIN_ID,
+  pluginFacts,
+} from "@t3tools/client-runtime/pluginCatalog";
+import {
+  accountRequestDisclosure,
   type PluginAction,
+  pluginActionKey,
   pluginActions,
   pluginCodeSearch,
   pluginNotes,
@@ -19,12 +25,19 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { PeekabooAccess } from "./PeekabooAccess.tsx";
+import { PluginAccounts } from "./PluginAccounts.tsx";
+import { PluginComposerParts } from "./PluginComposerParts.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
-import { pluginActionKey, usePlugins } from "./plugins.ts";
+import { usePlugins } from "./plugins.ts";
 import { PluginModelUse } from "./PluginGenerationSettings.tsx";
 import { PluginModelRoles } from "./PluginModelRoles.tsx";
 import { PluginOptions } from "./PluginOptions.tsx";
+import { PluginToolApprovals } from "./PluginToolApprovals.tsx";
 import { RestartingSection, RestartSection } from "./PluginsScreen.tsx";
+import { SettingsSectionViews } from "./SettingsSectionViews.tsx";
+import { usePluginPlacesBody } from "./usePluginPlacesBody.ts";
+import { usePluginsStartupBody } from "./usePluginsStartupBody.ts";
 
 /** apps/mobile's plugin page: one plugin on one environment. */
 export function PluginScreen() {
@@ -38,6 +51,8 @@ export function PluginScreen() {
     ) ?? m(msg("Environment"));
   const plugins = usePlugins(environmentId, label);
   const { catalog, pending } = plugins;
+  const startup = usePluginsStartupBody(environmentId, catalog, pluginId);
+  const places = usePluginPlacesBody(environmentId, pluginId);
   const theme = useTheme();
   const plugin = catalog && findCatalogPlugin(catalog, pluginId, source);
   // Keeps the title while the page slides away after Uninstall.
@@ -47,9 +62,9 @@ export function PluginScreen() {
   const code = catalog && plugin ? pluginCodeSearch(catalog, plugin) : null;
   const perform = (action: PluginAction) => {
     if (!catalog || !plugin) return;
-    void plugins.perform(action, catalog, plugin, () => {
+    void plugins.perform(action, catalog, plugin).then((done) => {
       // Files installed by hand are listed nowhere once they are gone.
-      if (action === "uninstall" && !plugin.available && navigation.isFocused())
+      if (done && action === "uninstall" && !plugin.available && navigation.isFocused())
         navigation.goBack();
     });
   };
@@ -90,11 +105,18 @@ export function PluginScreen() {
             {pluginNotes(catalog, plugin, label).map((note) => {
               const text = m(note.text);
               return (
-                <Note key={text} tone="danger">
+                <Note key={text} tone={note.tone}>
                   {text}
                 </Note>
               );
             })}
+            {plugin.accountRequest ? (
+              <Note key="account-request" tone="warning">
+                {accountRequestDisclosure(plugin.accountRequest, label)
+                  .map((line) => m(line.text))
+                  .join("\n")}
+              </Note>
+            ) : null}
             {catalog.restartRequired ? (
               <RestartSection
                 key="restart"
@@ -142,6 +164,29 @@ export function PluginScreen() {
                     onPress={() => perform("update")}
                   />
                 ) : null}
+                {actions.includes("replaceFiles") ? (
+                  <ActionRow
+                    key="replace-files"
+                    icon="exclamationmark.triangle"
+                    title={m(msg("Review"))}
+                    busyTitle={m(msg("Updating…"))}
+                    busy={isPending("replaceFiles")}
+                    spinner
+                    disabled={pending !== null}
+                    onPress={() => perform("replaceFiles")}
+                  />
+                ) : null}
+                {actions.includes("allowAccounts") ? (
+                  <ActionRow
+                    key="allow-accounts"
+                    icon="checkmark.circle"
+                    title={m(msg("Allow accounts"))}
+                    busy={isPending("allowAccounts")}
+                    spinner
+                    disabled={pending !== null}
+                    onPress={() => perform("allowAccounts")}
+                  />
+                ) : null}
                 {actions.includes("install") ? (
                   <ActionRow
                     key="install"
@@ -156,29 +201,40 @@ export function PluginScreen() {
                 ) : null}
               </GroupedSection>
             )}
+            <SettingsSectionViews
+              key="startup"
+              sectionId="plugins-startup"
+              environmentId={environmentId}
+              body={startup}
+            />
             {code ? (
-              <GroupedSection
+              <SettingsSectionViews
                 key="intelligence"
-                title={m(msg("Project intelligence"))}
-                footer={
-                  code.overridden
-                    ? m(msg("An environment variable controls this setting."))
-                    : m(
-                        msg(
-                          "Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.",
-                        ),
-                      )
-                }
+                sectionId="plugin-intelligence"
+                environmentId={environmentId}
               >
-                <ToggleRow
-                  title={m(msg("Code search in drafts and threads"))}
-                  value={code.selected}
-                  disabled={!plugins.canChange || pending !== null || code.disabled}
-                  onChange={(selected) =>
-                    perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+                <GroupedSection
+                  title={m(msg("Project intelligence"))}
+                  footer={
+                    code.overridden
+                      ? m(msg("An environment variable controls this setting."))
+                      : m(
+                          msg(
+                            "Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.",
+                          ),
+                        )
                   }
-                />
-              </GroupedSection>
+                >
+                  <ToggleRow
+                    title={m(msg("Code search in drafts and threads"))}
+                    value={code.selected}
+                    disabled={!plugins.canChange || pending !== null || code.disabled}
+                    onChange={(selected) =>
+                      perform(selected ? "selectCodeSearch" : "clearCodeSearch")
+                    }
+                  />
+                </GroupedSection>
+              </SettingsSectionViews>
             ) : null}
             {plugin.installed ? (
               <PluginModelUse
@@ -195,7 +251,44 @@ export function PluginScreen() {
               />
             ) : null}
             {plugin.installed ? (
-              <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
+              <>
+                <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
+                {plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+                  <PeekabooAccess
+                    key="peekaboo-access"
+                    environmentId={environmentId}
+                    label={label}
+                    plugin={plugin.installed.enabled ? "enabled" : "disabled"}
+                  />
+                ) : null}
+                {plugin.kind === "provider" ? (
+                  <PluginAccounts
+                    key="plugin-accounts"
+                    environmentId={environmentId}
+                    plugin={plugin}
+                    restartRequired={catalog.restartRequired}
+                  />
+                ) : null}
+                <PluginComposerParts
+                  key="plugin-composer-editor"
+                  environmentId={environmentId}
+                  plugin={plugin}
+                  plugins={plugins}
+                />
+                <SettingsSectionViews
+                  key="plugin-places"
+                  sectionId="plugin-places"
+                  environmentId={environmentId}
+                  body={plugin.installed.enabled ? places : null}
+                />
+                {plugin.kind === "feature" ? (
+                  <PluginToolApprovals
+                    key="plugin-tool-approvals"
+                    environmentId={environmentId}
+                    pluginId={plugin.pluginId}
+                  />
+                ) : null}
+              </>
             ) : null}
             {actions.includes("uninstall") ? (
               <GroupedSection key="remove">

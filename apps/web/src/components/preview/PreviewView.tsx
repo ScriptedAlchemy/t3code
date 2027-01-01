@@ -91,10 +91,8 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
-import {
-  BrowserExtensionSurface,
-  PreviewNavigationBlockedMessage,
-} from "./BrowserExtensionSurface";
+import { BrowserExtensionSurface } from "./BrowserExtensionSurface";
+import { PreviewNavigationBlockedMessage } from "./browserExtensionParts";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";

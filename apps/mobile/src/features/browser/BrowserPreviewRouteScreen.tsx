@@ -2,11 +2,16 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
+import {
+  blockedAddressDetail,
+  previewAddress,
+} from "@t3tools/client-runtime/pluginRuntime/browser";
+import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -20,6 +25,7 @@ import { useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
+import { BrowserExtensionsPanel, useBrowserExtensionReleases } from "./BrowserExtensions";
 import { BrowserTabMenu } from "./BrowserTabMenu";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs";
 import {
@@ -92,7 +98,21 @@ function BrowserPreviewScreen({
   const [selectedTabId, setSelectedTabId] = useState(initialTabId);
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
   const [streaming, setStreaming] = useState(false);
-  const [canControl, setCanControl] = useState(false);
+  const [control, setControl] = useState<PreviewStreamControl | null>(null);
+  const canControl = control?.controller === "you";
+  const controlRef = useRef(control);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- plugin actions read the stream's control when they run, after this render committed it
+  useLayoutEffect(() => {
+    controlRef.current = control;
+  }, [control]);
+  // One handle for the life of the screen: plugin actions keep to the stream they started on.
+  const [pluginStream] = useState(() => ({
+    control: () => controlRef.current,
+    navigate: (url: string) => streamRef.current?.command({ type: "navigate", url }),
+    reload: () => streamRef.current?.command({ type: "reload" }),
+  }));
+  const extensions = useBrowserExtensionReleases(environmentId);
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
@@ -142,13 +162,15 @@ function BrowserPreviewScreen({
           onBack: () => command({ type: "history", delta: -1 }),
           onReload: () => command({ type: "reload" }),
           onSubmit: (value) => {
-            const url = normalizedOrNull(value);
-            if (url === null)
+            const address = previewAddress(value, extensions.navigation);
+            if (address.status === "open") command({ type: "navigate", url: address.url });
+            else
               Dialog.alert(
                 resolveMessage(msg("Could not open this address")),
-                resolveMessage(msg("Enter an http or https URL.")),
+                address.status === "blocked"
+                  ? resolveMessage(blockedAddressDetail(extensions.navigation))
+                  : resolveMessage(msg("Enter an http or https URL.")),
               );
-            else command({ type: "navigate", url });
           },
           trailing: (
             <>
@@ -183,6 +205,13 @@ function BrowserPreviewScreen({
                   />
                 </Menu>
               ) : null}
+              {extensions.admitted.length > 0 ? (
+                <ControlPill
+                  icon="puzzlepiece.extension"
+                  accessibilityLabel={gt`Extensions`}
+                  onPress={() => setExtensionsOpen((open) => !open)}
+                />
+              ) : null}
               {tab ? (
                 <BrowserTabMenu
                   environmentId={environmentId}
@@ -196,43 +225,51 @@ function BrowserPreviewScreen({
           ),
         }}
       >
-        {({ onScrollDirection }) =>
-          tab ? (
-            live ? (
-              <PreviewStreamWebView
-                key={`stream:${tab.tabId}`}
-                environmentId={environmentId}
-                threadId={threadId}
-                tabId={tab.tabId}
-                pdfUri={pdfUri}
-                ref={streamRef}
-                interactive
-                background={themeVariables["--color-sheet-solid"]}
-                onPictureInPicture={onPictureInPicture}
-                onStreamingChange={setStreaming}
-                onScrollDirection={onScrollDirection}
-                onControl={(control) => setCanControl(control?.controller === "you")}
-              />
+        {({ onScrollDirection }) => (
+          <>
+            {tab && extensionsOpen && extensions.admitted.length > 0 ? (
+              <View style={{ height: "40%" }}>
+                <BrowserExtensionsPanel
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  releases={extensions}
+                  tab={tab}
+                  streaming={streaming}
+                  control={control}
+                  visible={live}
+                  stream={() => (streamRef.current === null ? null : pluginStream)}
+                />
+              </View>
+            ) : null}
+            {tab ? (
+              live ? (
+                <PreviewStreamWebView
+                  key={`stream:${tab.tabId}`}
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  tabId={tab.tabId}
+                  pdfUri={pdfUri}
+                  ref={streamRef}
+                  interactive
+                  background={themeVariables["--color-sheet-solid"]}
+                  onPictureInPicture={onPictureInPicture}
+                  onStreamingChange={setStreaming}
+                  onScrollDirection={onScrollDirection}
+                  onControl={setControl}
+                />
+              ) : (
+                <View className="flex-1" />
+              )
             ) : (
-              <View className="flex-1" />
-            )
-          ) : (
-            <View className="flex-1 items-center justify-center">
-              {focused && foreground ? (
-                <AppActivityIndicator color={themeVariables["--color-icon"]} />
-              ) : null}
-            </View>
-          )
-        }
+              <View className="flex-1 items-center justify-center">
+                {focused && foreground ? (
+                  <AppActivityIndicator color={themeVariables["--color-icon"]} />
+                ) : null}
+              </View>
+            )}
+          </>
+        )}
       </BrowserChrome>
     </SafeAreaView>
   );
-}
-
-function normalizedOrNull(value: string): string | null {
-  try {
-    return normalizePreviewUrl(value);
-  } catch {
-    return null;
-  }
 }

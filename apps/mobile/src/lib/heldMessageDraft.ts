@@ -15,7 +15,7 @@ import type { DraftComposerAttachment } from "./composerImages";
  * of it. `copies` are its attachments in order; only the ones the draft lacks are used.
  */
 export function heldMessageDraftContent(
-  message: RestorableHeldMessage,
+  message: Pick<RestorableHeldMessage, "approvalId" | "text" | "context" | "attachments">,
   copies: ReadonlyArray<DraftComposerAttachment>,
   draft: {
     readonly text: string;
