@@ -1,8 +1,4 @@
-import type {
-  PluginScreenItem,
-  PluginScreenParameters,
-  PluginScreenPresentation,
-} from "@t3tools/contracts/pluginScreens";
+import type { PluginScreenItem, PluginScreenPresentation } from "@t3tools/contracts/pluginScreens";
 import {
   ActivityIcon,
   CheckIcon,
@@ -22,6 +18,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 
+export type PluginScreenLink = Extract<PluginScreenItem, { readonly kind: "link" }>;
 type PresentableItem = Extract<PluginScreenItem, { readonly kind: "text" | "link" }>;
 
 const icons = {
@@ -69,10 +66,7 @@ export function PluginPresentedItem({
 }: {
   readonly item: PresentableItem;
   readonly presentation: PluginScreenPresentation;
-  readonly onLink: (screen: {
-    readonly screenId: string;
-    readonly parameters: PluginScreenParameters;
-  }) => void;
+  readonly onLink: (link: PluginScreenLink) => void;
 }) {
   const id = useId();
   const title = item.kind === "link" ? item.label : item.text;
@@ -147,7 +141,7 @@ export function PluginPresentedItem({
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-more`}
       className="flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      onClick={() => onLink({ screenId: item.screenId, parameters: item.parameters ?? {} })}
+      onClick={() => onLink(item)}
     >
       {content}
       <ChevronRightIcon aria-hidden className="size-4 shrink-0 self-center text-muted-foreground" />
