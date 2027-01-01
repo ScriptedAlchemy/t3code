@@ -853,9 +853,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ]
       : []),
   ];
-  const pluginActions = useThreadPluginActions("thread-actions", environmentId, project);
   const pluginSearch = usePluginSearchAction(environmentId, projectId, threadId);
   const workspacePanels = useWorkspacePanelsAction(environmentId, projectId, threadId);
+  const pluginActions = useThreadPluginActions(
+    "thread-actions",
+    environmentId,
+    project,
+    workspacePanels.panelOf,
+  );
   const hasIndex = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     supportsCodeIndex,
@@ -872,7 +877,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   }
   moreItems.push(...pluginActions);
   if (pluginSearch) moreItems.push(pluginSearch);
-  if (workspacePanels) moreItems.push(workspacePanels);
+  if (workspacePanels.menuItem) moreItems.push(workspacePanels.menuItem);
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [

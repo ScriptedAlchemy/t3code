@@ -17,6 +17,7 @@ import {
   FeatureCommandParams,
   FeatureInvokeParams,
   FeatureWatchParams,
+  RuntimeId as Id,
 } from "./featureBridge.ts";
 import { HOST_DRAFT_ATTACHMENTS_MAX, isHostThumbnail } from "./hostThumbnails.ts";
 import {
@@ -46,7 +47,6 @@ const PLUGIN_RUNTIME_MESSAGE_LIMIT = 2 * 1024 * 1024;
 export const SIDEBAR_COLLECTION_MAX_THREADS = 2000;
 export const SIDEBAR_COLLECTION_MAX_TITLE = 256;
 
-const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
 const Path = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
 const Oid = Schema.NullOr(Schema.String.check(Schema.isMaxLength(64)));
 

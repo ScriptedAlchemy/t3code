@@ -1,12 +1,11 @@
 import * as Schema from "effect/Schema";
 
-import { FeatureBridgeContext } from "./featureBridge.ts";
+import { FeatureBridgeContext, RuntimeId as Id } from "./featureBridge.ts";
 
 /**
  * Wire shapes for a workspace panel in the runtime page. They mirror `@t3tools/plugin-api/activity`
  * and stay inside the bounds `derivePluginActivity` and the entry merge already keep.
  */
-const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
 const Text = Schema.String.check(Schema.isMaxLength(256));
 const Location = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
 const Line = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
@@ -15,7 +14,7 @@ const Line = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 export const WorkspacePanelScope = Schema.Struct({
   environmentId: Id,
   projectId: Id,
-  threadId: Schema.String.check(Schema.isMaxLength(256)),
+  threadId: Schema.Union([Id, Schema.Literal("")]),
 });
 
 const resource = <F extends Schema.Struct.Fields>(fields: F) =>
