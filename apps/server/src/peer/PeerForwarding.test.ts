@@ -740,13 +740,17 @@ const makeLaptop = (options?: {
           ),
           Effect.provideService(McpSchema.McpServerClient, mcpClient),
         );
-    const callAsClient = (name: string, args: Record<string, unknown>) =>
+    const callAsClient = (
+      name: string,
+      args: Record<string, unknown>,
+      access: AuthMcpClientAccess = "read-only",
+    ) =>
       server.callTool({ name, arguments: args }).pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           ...scopeOf("outside-client"),
           requestNamespace: "client:session-1",
           thread: undefined,
-          client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
+          client: { sessionId: "session-1", label: "claude.ai", access },
         }),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
@@ -1439,6 +1443,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
         threadId: launched?.threadId,
         replay: expect.stringContaining("Nothing new"),
       });
+      expect(first.structuredContent).not.toHaveProperty("next");
 
       // An escalation past the caller's own modes is refused here.
       const escalated = yield* launch("thread:laptop-plan", {
@@ -1457,6 +1462,28 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(1);
+
+      // An outside client here has no thread to wake, so it is told how to follow the run there.
+      const outside = yield* a.callAsClient(
+        "t3_thread_launch",
+        {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Run the suite there",
+          modelSelection: codex,
+          message: "Run the suite.",
+        },
+        "full-access",
+      );
+      const { threadId, runId, next } = outside.structuredContent as Record<string, string>;
+      expect(next).toContain(
+        JSON.stringify({
+          environmentId: box.environmentId,
+          threadId,
+          runId,
+          untilDelegatedWorkSettled: true,
+        }),
+      );
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

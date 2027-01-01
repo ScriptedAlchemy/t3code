@@ -8,15 +8,18 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
+  isCompactionCommandMessage,
   isMovedThreadId,
   linkOriginIsFenced,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpImportedSender,
   type OrchestratorMcpThreadImportInput,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
@@ -240,6 +243,8 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
   }
   return reports;
 };
+
+type MoveDestination = Pick<OrchestrationV2ThreadHandoff, "environmentId" | "label">;
 
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
@@ -537,10 +542,79 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /** Who sent a prompt the user did not type, as `destination` can name them. */
+  const senderFor = Effect.fnUntraced(function* (
+    item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+    destination: MoveDestination,
+    titles: Map<ThreadId, string>,
+  ) {
+    const { createdBy, creationSource, scheduledTaskId, senderThreadId } = item;
+    if (createdBy === "user" && scheduledTaskId === undefined) return undefined;
+    let from = item.linkedSender;
+    if (from === undefined && senderThreadId !== undefined) {
+      let title = titles.get(senderThreadId);
+      if (title === undefined) {
+        // Only a label: clients show a generic name without it.
+        const shell = yield* threads
+          .getThreadShell(senderThreadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        title = shell?.title ?? "";
+        titles.set(senderThreadId, title);
+      }
+      from = { environmentId: hereId, threadId: senderThreadId, title };
+    }
+    const sender: OrchestratorMcpImportedSender = {
+      createdBy,
+      creationSource,
+      ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+      ...(from === undefined
+        ? {}
+        : from.environmentId === destination.environmentId
+          ? { senderThreadId: from.threadId }
+          : { linkedSender: { ...from, receiverLabel: destination.label } }),
+    };
+    return sender;
+  });
+
+  /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
+  const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
+    threadId: ThreadId,
+    destination: MoveDestination,
+  ) {
+    const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
+    const titles = new Map<ThreadId, string>();
+    const history = yield* ContextHandoffService.readThreadHistoryMessages(projections, threadId);
+    for (const item of history.toReversed()) {
+      if (newestFirst.length === 2_000) break;
+      if ((item.type === "assistant_message" && item.streaming) || item.text.trim() === "")
+        continue;
+      // An import has no marker, so a cut prompt moves as the reason it was not sent again.
+      const cut = item.type === "user_message" && !canReplayPrompt(item);
+      const context =
+        item.type === "user_message" && !cut ? importableContext(item.context) : undefined;
+      const sender =
+        item.type === "user_message" && !cut
+          ? yield* senderFor(item, destination, titles)
+          : undefined;
+      newestFirst.push({
+        role: item.type === "user_message" && !cut ? "user" : "assistant",
+        text: cut ? unattendedPromptNotice(item.text, "startup") : item.text.slice(0, 200_000),
+        createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+        ...(context ? { context } : {}),
+        ...(sender ? { sender } : {}),
+      });
+    }
+    return newestFirst;
+  });
+
   /** Picks the messages a move carries. Without context, its room goes to older messages. */
-  const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
-    ContextHandoffService.readThreadHistoryMessages(projections, threadId).pipe(
-      Effect.zipWith(DateTime.now, (history, now) => (withContext: boolean) => {
+  const conversation = (
+    threadId: ThreadId,
+    destination: MoveDestination,
+    reports: ReadonlyArray<string>,
+  ) =>
+    shownMessages(threadId, destination).pipe(
+      Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
         const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
           role: "assistant",
           text,
@@ -549,36 +623,37 @@ const make = Effect.gen(function* () {
         const sizeOf = (message: OrchestratorMcpImportedMessage) =>
           Buffer.byteLength(JSON.stringify(message)) + 1;
         let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+        // Automated prompts can fill a move by themselves. Hold room for the instructions the
+        // agent's history protects there: the first and the last the user typed.
+        const held = new Set<OrchestratorMcpImportedMessage>();
+        if (items.some((item) => item.sender !== undefined)) {
+          const typed = (item: OrchestratorMcpImportedMessage) =>
+            item.role === "user" && item.sender === undefined && !isCompactionCommandMessage(item);
+          for (const item of [items.find(typed), items.findLast(typed)]) {
+            if (item === undefined || held.has(item)) continue;
+            held.add(item);
+            const { context: _context, ...textOnly } = item;
+            room -= sizeOf(textOnly);
+          }
+        }
+        let slots = 2_000 - chunks.length - held.size;
+        let full = false;
         // Newest first, so recent context outlasts old messages. The cap keeps it from
         // taking the whole conversation's place.
         let contextRoom = 2 * 1024 * 1024;
         const messages: Array<OrchestratorMcpImportedMessage> = [];
-        for (const message of history.toReversed()) {
-          if (messages.length + chunks.length === 2_000) break;
-          if (
-            (message.type === "assistant_message" && message.streaming) ||
-            message.text.trim() === ""
-          )
-            continue;
-          // An import has no marker, so a cut prompt moves as the reason it was not sent again.
-          const cut = message.type === "user_message" && !canReplayPrompt(message);
-          const textOnly: OrchestratorMcpImportedMessage = {
-            role: message.type === "user_message" && !cut ? "user" : "assistant",
-            text: cut
-              ? unattendedPromptNotice(message.text, "startup")
-              : message.text.slice(0, 200_000),
-            createdAt: DateTime.formatIso(message.startedAt ?? message.updatedAt),
-          };
+        for (const item of items) {
+          if (full && !held.has(item)) continue;
+          const { context, ...textOnly } = item;
           const textBytes = sizeOf(textOnly);
-          if (textBytes > room) break;
-          room -= textBytes;
-          const context =
-            withContext && message.type === "user_message" && !cut
-              ? importableContext(message.context)
-              : undefined;
-          const item = context === undefined ? textOnly : { ...textOnly, context };
-          const contextBytes = sizeOf(item) - textBytes;
-          if (contextBytes > Math.min(room, contextRoom)) {
+          if (!held.has(item)) {
+            full = slots === 0 || textBytes > room;
+            if (full) continue;
+            slots -= 1;
+            room -= textBytes;
+          }
+          const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
+          if (!withContext || contextBytes > Math.min(room, contextRoom)) {
             messages.push(textOnly);
             continue;
           }
@@ -876,7 +951,11 @@ const make = Effect.gen(function* () {
             : "";
       const promptWith = (notice: string) =>
         continuation.slice(0, 120_000 - notice.length) + notice;
-      const messagesToMove = yield* conversation(threadId, subagentReports(subagents, extras));
+      const messagesToMove = yield* conversation(
+        threadId,
+        handoff,
+        subagentReports(subagents, extras),
+      );
       const importArgs = {
         source: {
           environmentId: hereId,

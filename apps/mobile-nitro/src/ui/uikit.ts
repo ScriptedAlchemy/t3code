@@ -310,7 +310,7 @@ export function showToast(input: {
   };
 }
 
-export function hideToast(): void {
+function hideToast(): void {
   toastToken += 1;
   native ??= new T3UIKit();
   native.hideToast();
