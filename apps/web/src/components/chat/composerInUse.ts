@@ -17,6 +17,7 @@ export function isComposerInUse(): boolean {
     isComposing ||
     Date.now() - lastInputAt < 1_000 ||
     Date.now() - lastDragAt < 500 ||
-    document.querySelector('[role="menu"], [role="listbox"]') !== null
+    document.querySelector(':is([role="menu"], [role="listbox"]):not([aria-hidden="true"] *)') !==
+      null
   );
 }

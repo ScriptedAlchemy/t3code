@@ -31,7 +31,7 @@ import {
 } from "../ChatView.logic";
 import { isTransportConnectionErrorMessage } from "@t3tools/client-runtime/errors";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -2207,16 +2207,13 @@ export function useComposerSend(input: ComposerSendInput) {
         endSavedSend(messageIdForSend, "done");
         if (taken && sentDraftThreadRef && draftId) openStartedThread(draftId, sentDraftThreadRef);
         confirmOperatorSend?.();
-        if (isSkillReloadCommand(trimmed)) {
-          void refreshProviders({
-            environmentId,
-            input: {
-              instanceId: ctxSelectedModelSelection.instanceId,
-              cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
-              fresh: true,
-            },
-          });
-        }
+        const skillRefresh = skillReloadRefresh({
+          prompt: trimmed,
+          environmentId,
+          instanceId: ctxSelectedModelSelection.instanceId,
+          cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
+        });
+        if (skillRefresh) void refreshProviders(skillRefresh);
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(
             scopeThreadRef(environmentId, threadIdForSend),

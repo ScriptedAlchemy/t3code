@@ -21,7 +21,7 @@ export function SelectRow(props: {
         label={label}
         value={value}
         wrap
-        chevron="down"
+        chevron="menu"
         disabled={props.disabled === true}
         menu={
           <MenuOverlay

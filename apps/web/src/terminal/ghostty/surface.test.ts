@@ -259,6 +259,7 @@ describe("GhosttyTerminalSurface visibility", () => {
         }
       },
     );
+    Object.assign(window, { ResizeObserver });
     const snapshot = rs.spyOn(GhosttyTerminalCore.prototype, "snapshot");
     const onData = rs.fn<(data: string) => void>();
 
