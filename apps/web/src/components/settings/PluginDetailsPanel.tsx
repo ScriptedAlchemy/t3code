@@ -45,7 +45,10 @@ import { ExternalHistorySettings } from "./ContextSettings";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
 import { readCodexSetupMode } from "@t3tools/client-runtime/provider-instance-settings";
-import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
+import {
+  NativeInputAccessSettings,
+  type NativeInputPluginState,
+} from "./NativeInputAccessSettings";
 import { PluginModelUse } from "./PluginGenerationSettings";
 import { HostDrawnSettingsPage, PluginScreens } from "./PluginScreens";
 import { PluginModelRoles } from "./PluginModelRoles";
@@ -75,7 +78,6 @@ import {
   declaredAgentTools,
   getsNoUpdates,
   isOfficialPlugin,
-  PEEKABOO_PLUGIN_ID,
   pluginDisplayText,
   pluginHomepage,
   pluginOrigin,
@@ -227,9 +229,9 @@ function PluginDetails(props: ScopedProps) {
           busy={api.pending !== null}
           disabled={!api.canChange || catalog.overridden[plugin.kind]}
         />
-      ) : pluginId === PEEKABOO_PLUGIN_ID ? (
+      ) : runsNativeInput(props.environment, pluginId) ? (
         // Access outlives the plugin, so it can still be turned off here.
-        <PluginOptions {...props} pluginState="absent" />
+        <PluginOptions {...props} pluginState="absent" title={plugin.title} />
       ) : null}
       {!plugin.installed && !plugin.available?.problem && api.canChange ? (
         <BeforeInstalling environmentLabel={label} />
@@ -579,7 +581,7 @@ function InstalledPluginOptions(
     footers.length > 0 ||
     tools.length > 0 ||
     intelligence.length > 0 ||
-    plugin.pluginId === PEEKABOO_PLUGIN_ID;
+    plugin.nativeInput === true;
   return (
     <>
       {mismatch && !catalog.restartRequired ? (
@@ -734,7 +736,12 @@ function InstalledPluginOptions(
         />
       ) : null}
       <PluginScreens environment={environment} pluginId={plugin.pluginId} />
-      <PluginOptions {...props} pluginState={enabled ? "enabled" : "disabled"} />
+      <PluginOptions
+        {...props}
+        pluginState={enabled ? "enabled" : "disabled"}
+        title={plugin.title}
+        nativeInput={plugin.nativeInput === true}
+      />
       {settingsPages
         // This app draws a page itself while it has not loaded the plugin's own.
         .filter((page) => !pages.some(({ id }) => id === page.id))
@@ -762,10 +769,10 @@ function InstalledPluginOptions(
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           {enabled ? (
             <T>If this plugin has more options, they appear here after the restart.</T>
-          ) : plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+          ) : plugin.nativeInput ? (
             <T>
-              Disabling Peekaboo also turned off its access. After you enable the plugin and
-              restart, turn access on again.
+              Disabling <Var>{plugin.title}</Var> also turned off Computer Use access. After you
+              enable the plugin and restart, turn access on again.
             </T>
           ) : (
             <T>Enable this plugin to change its options. Your saved options are kept.</T>
@@ -791,7 +798,16 @@ function usePluginPlaces(pluginId: string) {
   return { panels, inComposer };
 }
 
-/** The settings pages a plugin declares, and the access T3 Code keeps for Peekaboo. */
+/** Whether the server still runs a release of this plugin that declares native input. */
+const runsNativeInput = ({ serverConfig }: EnvironmentPresentation, pluginId: string) =>
+  serverConfig?.featurePlugins?.some(
+    (entry) => entry.pluginId === pluginId && entry.nativeInput === true,
+  ) === true;
+
+/**
+ * The settings pages a plugin declares, and the Computer Use access T3 Code keeps for a plugin
+ * whose installed or running release declares native input.
+ */
 function PluginOptions({
   pluginId,
   page: targetPage,
@@ -800,13 +816,24 @@ function PluginOptions({
   resultKey,
   environment,
   pluginState,
-}: ScopedProps & { readonly pluginState?: PeekabooPluginState }) {
+  title,
+  nativeInput,
+}: ScopedProps & {
+  readonly pluginState?: NativeInputPluginState;
+  /** What the catalog calls the plugin. */
+  readonly title?: string;
+  /** The installed release declares native input. */
+  readonly nativeInput?: boolean;
+}) {
   const present =
     pluginState === undefined
       ? environment.serverConfig?.featurePlugins?.some((entry) => entry.pluginId === pluginId)
       : pluginState !== "absent";
   const pages = useSettingsPages().filter((page) => present && page.pluginId === pluginId);
-  const peekaboo = useToolsSettingsEnvironments().get("peekaboo-access");
+  const offersAccess = useToolsSettingsEnvironments().get("native-input-access");
+  const running = environment.serverConfig?.featurePlugins?.find(
+    (entry) => entry.pluginId === pluginId,
+  );
   return (
     <>
       {targetPage !== undefined &&
@@ -835,10 +862,13 @@ function PluginOptions({
           </section>
         );
       })}
-      {pluginId === PEEKABOO_PLUGIN_ID && peekaboo?.includes(environment.environmentId) ? (
-        <PeekabooAccessSettings
+      {(nativeInput || running?.nativeInput) &&
+      offersAccess?.includes(environment.environmentId) ? (
+        <NativeInputAccessSettings
           environmentId={environment.environmentId}
           environmentLabel={environment.label}
+          pluginId={pluginId}
+          title={title ?? running?.title ?? pluginId}
           plugin={pluginState}
         />
       ) : null}

@@ -4,6 +4,7 @@ import {
   NativePreviewFailure,
 } from "@t3tools/contracts/pluginPreview";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import type { FeatureContextImplementation } from "@t3tools/plugin-api/feature-context";
 import {
   defineFeatureCommand,
   type FeatureDomainDeclaration,
@@ -11,9 +12,11 @@ import {
 import { FeatureProjectStorageError } from "@t3tools/plugin-api/feature-project-storage";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-// The companion checks compare these offline tool declarations with the pinned releases.
+// A stand-in for a plugin that declares native input, for host tests and evals. No shipped
+// plugin has these names: a real one brings its own tools, title and instructions the same way.
 const read = {
   version: "1",
   scope: "thread",
@@ -23,19 +26,19 @@ const read = {
 const choice = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128));
 const apps = defineFeatureOperation({
   ...read,
-  localId: "peekaboo_apps",
+  localId: "mac_apps",
   input: Schema.Struct({}),
   output: Schema.Array(Schema.Struct({ appId: choice, name: Schema.String })),
 });
 const windows = defineFeatureOperation({
   ...read,
-  localId: "peekaboo_windows",
+  localId: "mac_windows",
   input: Schema.Struct({ appId: choice }),
   output: Schema.Array(Schema.Struct({ windowId: choice, title: Schema.String })),
 });
 const observe = defineFeatureOperation({
   ...read,
-  localId: "peekaboo_observe",
+  localId: "mac_observe",
   input: Schema.Union([
     Schema.Struct({ windowId: choice, handle: Schema.optionalKey(Schema.Never) }),
     Schema.Struct({ handle: PluginPreviewHandle, windowId: Schema.optionalKey(Schema.Never) }),
@@ -44,51 +47,78 @@ const observe = defineFeatureOperation({
 });
 const stop = defineFeatureOperation({
   ...read,
-  localId: "peekaboo_stop",
+  localId: "mac_stop",
   input: PluginPreviewHandle,
   output: Schema.Struct({ stopped: Schema.Boolean }),
 });
 
-export const peekabooOperations = [apps, windows, observe, stop] as const;
+export const nativeInputOperations = [apps, windows, observe, stop] as const;
 
 const tool = (localId: string, title: string, description: string) =>
   ({ localId, title, description, operationId: localId, access: "read" }) as const;
-export const peekabooRelease = {
+const preview = { localId: "window", version: "1", title: "Mac Windows" } as const;
+/**
+ * What the stand-in tells the agent about itself. A plugin adds standing instructions as feature
+ * context, which reaches every provider with the turn. The host adds none for any plugin.
+ */
+export const nativeInputInstructions = {
+  declaration: {
+    localId: "instructions",
+    version: 1,
+    order: 0,
+    policy: "optional",
+    maxTokens: 256,
+    phases: ["start"],
+  },
+  collect: () =>
+    Effect.succeed([
+      {
+        localId: "tools",
+        sourceId: "release",
+        sourceRevision: "mac-windows-v1",
+        text: "Only for explicit Mac app UI requests, find T3 tools by suffix mac_apps, mac_windows, mac_observe and mac_stop.",
+      },
+    ]),
+  revalidate: () => Effect.succeed(true),
+} as const satisfies FeatureContextImplementation;
+export const nativeInputRelease = {
   format: 29,
   ...featureHostCompatibility,
-  pluginId: "t3/peekaboo",
-  releaseId: "peekaboo-v6",
-  operations: peekabooOperations.map(({ localId, version, scope, access }) => ({
+  pluginId: "example/mac-windows",
+  releaseId: "mac-windows-v1",
+  operations: nativeInputOperations.map(({ localId, version, scope, access }) => ({
     localId,
     version,
     scope,
     access,
   })),
-  previews: [{ localId: "window", version: "1", title: "Peekaboo" }],
+  previews: [preview],
+  nativeInput: { preview: preview.localId, stop: stop.localId },
+  contexts: [nativeInputInstructions.declaration],
   contributions: [],
   tools: [
     tool(
       apps.localId,
       "List Mac apps",
-      "Start here for an explicit Mac app UI request using the installed Peekaboo Computer Use companion on this execution Mac. Never use it for ordinary coding or CLI work. Use the returned appId with peekaboo_windows. If unavailable, report the failure and do not switch backends.",
+      "Start here for an explicit Mac app UI request using the installed Mac Windows Computer Use companion on this execution Mac. Never use it for ordinary coding or CLI work. Use the returned appId with mac_windows. If unavailable, report the failure and do not switch backends.",
     ),
     tool(
       windows.localId,
       "List Mac windows",
-      "List windows of the exact appId from peekaboo_apps. Choose only the requested window. Ask if ambiguous. Pass its single-use windowId to peekaboo_observe.",
+      "List windows of the exact appId from mac_apps. Choose only the requested window. Ask if ambiguous. Pass its single-use windowId to mac_observe.",
     ),
     {
       ...tool(
         observe.localId,
         "Observe a Mac window",
-        "Select the requested window with windowId from peekaboo_windows, or refresh with the returned handle. Use t3_feature_preview_click once with handle.sessionId, handle.incarnation and observation.mediaId. Divide image pixels by geometry.pixelScale for window-local points. Observe again to verify the effect. Never retry uncertain input. End with peekaboo_stop.",
+        "Select the requested window with windowId from mac_windows, or refresh with the returned handle. Use t3_feature_preview_click once with handle.sessionId, handle.incarnation and observation.mediaId. Divide image pixels by geometry.pixelScale for window-local points. Observe again to verify the effect. Never retry uncertain input. End with mac_stop.",
       ),
       resultMedia: "preview-observation",
     },
     tool(
       stop.localId,
-      "Stop Peekaboo",
-      "End this thread's Peekaboo session and invalidate input. Pass the sessionId and incarnation from the observation handle. Do not reopen after Stop without a new request.",
+      "Stop Mac Windows",
+      "End this thread's Mac Windows session and invalidate input. Pass the sessionId and incarnation from the observation handle. Do not reopen after Stop without a new request.",
     ),
   ],
   artifacts: { node: { entry: "node/mf-manifest.json", expose: "./feature" } },

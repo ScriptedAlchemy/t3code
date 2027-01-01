@@ -90,8 +90,6 @@
         "src/**/*.raw.{js,mjs,cjs}!",
         "scripts/cli.ts",
         "scripts/check-feature-preview-runtime.ts",
-        "scripts/check-peekaboo-companion.ts",
-        "scripts/check-peekaboo-window.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/seed-feature-scoring-smoke.ts",
         "scripts/update-test-shard-weights.ts",

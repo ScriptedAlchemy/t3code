@@ -54,7 +54,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
 import { declaredAgentTools } from "./FeatureAgentTools.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
-import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import { nativeInputOf } from "./NativeInput.ts";
 import { holdPluginChangeLock } from "./pluginChangeLock.ts";
 import * as PluginRegistries from "./PluginRegistries.ts";
 import * as ProviderPluginSource from "./ProviderPluginSource.ts";
@@ -102,6 +102,8 @@ interface Installed {
 }
 
 const fail = (problem: string) => new ProviderInstallationError({ problem });
+const declaresNativeInput = (release: InstalledFeatureRelease | undefined) =>
+  release !== undefined && nativeInputOf(release) !== undefined;
 const unknownSelection = "unreadable" as const;
 
 // Re-enabling a local plugin can re-encode its embedded selection in a different key order.
@@ -277,7 +279,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     requests: ReadonlyArray<AccountRequest>,
     now: typeof saved,
   ) => {
-    // Enabling Peekaboo again does not revive the native runtime stopped by disabling it.
+    // Enabling a native input plugin again does not revive the runtime stopped by disabling it.
     return (
       (!overridden.provider && selectionKey(now.provider) !== loaded.provider) ||
       // Allowed since this server started without it, or not allowed any more while it still runs.
@@ -289,7 +291,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ) !== loaded.intelligence ||
           canonicalizeJson(now.companions) !== loaded.companions ||
           (running.companionDisabled?.() === true &&
-            plugins.some(({ pluginId, enabled }) => pluginId === PEEKABOO_PLUGIN_ID && enabled))))
+            plugins.some(({ feature, enabled }) => enabled && declaresNativeInput(feature)))))
     );
   };
 
@@ -540,6 +542,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         hasSettings: (plugin.provider?.preparations ?? []).some(
           (preparation) => "settings" in preparation && preparation.settings !== undefined,
         ),
+        ...(declaresNativeInput(plugin.feature) ? { nativeInput: true as const } : {}),
         ...intelligence(plugin),
         ...(plugin.editors.length > 0
           ? {

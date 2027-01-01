@@ -1,32 +1,35 @@
-// Peekaboo's native controls widen Computer Use access only for a connection that may: one with
+// A plugin page's native controls widen Computer Use access only for a connection that may: one with
 // native input, while the plugin can keep the grant and no restriction waits to save, on the Mac
 // and grant the user saw. Grants, the plugin and the server's status change between the read the
-// screen shows and the press; peekabooAccessRules.ts decides at the press.
-import type { PeekabooAccessInput, PeekabooAccessStatus } from "@t3tools/contracts/peekabooAccess";
+// screen shows and the press; nativeInputAccessRules.ts decides at the press.
+import type {
+  NativeInputAccessAction,
+  NativeInputAccessStatus,
+} from "@t3tools/contracts/nativeInputAccess";
 
-import { peekabooMaySend, type PeekabooPluginState } from "./peekabooAccessRules.ts";
+import { nativeInputMaySend, type NativeInputPluginState } from "./nativeInputAccessRules.ts";
 
 const host = { environmentId: "env", id: "a".repeat(64), name: "h" };
 const other = { ...host, id: "b".repeat(64) };
 
 /** This connection holds native input now. */
 let canGrant = true;
-let plugin: PeekabooPluginState = "enabled";
+let plugin: NativeInputPluginState = "enabled";
 /** The Mac the server runs threads on now, and the grant it holds. */
 let serverHost = host;
 let granted = false;
 /** The status the screen last read, which a press is checked against. */
-let read: PeekabooAccessStatus | undefined = undefined;
+let read: NativeInputAccessStatus | undefined = undefined;
 /** The client sent a widening it could not justify at the press. */
 let wrongWiden = false;
 
-const statusNow = (): PeekabooAccessStatus =>
+const statusNow = (): NativeInputAccessStatus =>
   ({
     executionHost: serverHost,
     companion: "installed",
     access: granted ? { id: "g", level: "observe", grantedAt: "2026-12-31T00:00:00.000Z" } : null,
     os: { state: "ready" },
-  }) as unknown as PeekabooAccessStatus;
+  }) as unknown as NativeInputAccessStatus;
 
 export const grantRevoked = () => {
   canGrant = false;
@@ -54,8 +57,8 @@ export const screenReads = () => {
   read = statusNow();
 };
 
-function press(input: PeekabooAccessInput) {
-  if (!peekabooMaySend(input, { canManage: true, canGrant, status: read, plugin })) return;
+function press(input: NativeInputAccessAction) {
+  if (!nativeInputMaySend(input, { canManage: true, canGrant, status: read, plugin })) return;
   if (!canGrant || plugin !== "enabled") wrongWiden = true;
 }
 

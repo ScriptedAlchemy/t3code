@@ -127,7 +127,7 @@ import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./plugins/PluginCatalog.ts";
-import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
+import * as NativeInputAccess from "./plugins/NativeInputAccess.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as RetiredInference from "./retiredInference.ts";
@@ -1019,7 +1019,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(
       Layer.unwrap(
         Effect.map(
-          Effect.all([ServerConfig.ServerConfig, PeekabooAccess.PeekabooAccess]),
+          Effect.all([ServerConfig.ServerConfig, NativeInputAccess.NativeInputAccess]),
           ([{ stateDir, providerActivation, featureActivation }, access]) =>
             PluginCatalog.layer(stateDir, {
               companionDisabled: access.companionDisabled,
@@ -1116,7 +1116,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(FeatureHostLayers.layerEvents.pipe(Layer.provide(layerPersistence))),
-  Layer.provideMerge(PeekabooAccess.layer),
+  Layer.provideMerge(NativeInputAccess.layer),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(

@@ -15,7 +15,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
-import { PeekabooAccessInput } from "./peekabooAccess.ts";
+import { NativeInputAccessInput } from "./nativeInputAccess.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -54,7 +54,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverRestart]: AuthTerminalOperateScope,
   [WS_METHODS.serverReadPluginSettings]: AuthProvidersManageScope,
   [WS_METHODS.serverChangePluginSettings]: AuthProvidersManageScope,
-  [WS_METHODS.serverManagePeekabooAccess]: AuthSettingsWriteScope,
+  [WS_METHODS.serverManageNativeInputAccess]: AuthSettingsWriteScope,
   // Refreshing moves skill folders in the host's harness homes, as the switch does.
   [WS_METHODS.serverRefreshSkillsLibrary]: AuthSettingsWriteScope,
   // The agent's commands can read the stored key, as they can read what a sent message names.
@@ -153,7 +153,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
-const decodePeekabooAccess = Schema.decodeUnknownSync(PeekabooAccessInput);
+const decodeNativeInputAccess = Schema.decodeUnknownSync(NativeInputAccessInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -182,9 +182,9 @@ export function clientRpcRequiredScopes(
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
   }
-  // Granting Peekaboo input takes holding native input, as handing out any access does.
-  if (method === WS_METHODS.serverManagePeekabooAccess && input !== undefined) {
-    const payload = decodePeekabooAccess(input);
+  // Granting a plugin native input takes holding native input, as handing out any access does.
+  if (method === WS_METHODS.serverManageNativeInputAccess && input !== undefined) {
+    const payload = decodeNativeInputAccess(input);
     if (payload.action === "enable" || (payload.action === "set-level" && payload.level === "full"))
       return [AuthSettingsWriteScope, AuthNativeInputScope];
   }

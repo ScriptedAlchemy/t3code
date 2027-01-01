@@ -35,6 +35,7 @@ import { stableId } from "./DomainPlanner.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { FeaturePrincipal } from "./FeatureRuntime.ts";
 import { sameAdmittedThread } from "./featureWorkerReadAdmission.ts";
+import { nativeInputTitle } from "./NativeInput.ts";
 
 export interface FeatureToolBinding extends FeaturePluginIdentity {
   readonly name: string;
@@ -48,6 +49,11 @@ export interface FeatureToolBinding extends FeaturePluginIdentity {
   readonly input: Schema.Codec<unknown, unknown>;
   readonly output: Schema.Codec<unknown, unknown>;
   readonly isCurrent: () => boolean;
+  /**
+   * Set on every tool of a plugin whose release declares native input. `stop` is true for the
+   * tool that ends its session, and `title` is what the user sees the plugin called.
+   */
+  readonly nativeInput?: { readonly stop: boolean; readonly title: string };
 }
 
 export type FeaturePeerAccess =
@@ -124,6 +130,7 @@ export function compileFeatureTools(
   const providerName = (name: string) => name.replaceAll("-", "_");
   const names = new Set(registered.map(({ name }) => providerName(name)));
   const tools: FeatureToolBinding[] = [];
+  const { nativeInput } = release;
   for (const declaration of release.tools ?? []) {
     const name = featureToolName(release.pluginId, declaration.localId);
     if (names.has(providerName(name)))
@@ -162,6 +169,12 @@ export function compileFeatureTools(
         input: definition.input,
         output: definition.output,
         isCurrent,
+        ...(nativeInput && {
+          nativeInput: Object.freeze({
+            stop: declaration.access === "read" && declaration.operationId === nativeInput.stop,
+            title: nativeInputTitle(release) ?? release.pluginId,
+          }),
+        }),
       }),
     );
   }

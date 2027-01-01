@@ -189,9 +189,19 @@ const INSTALLED_SHAPES: Record<string, Shape> = {
       "tools",
     ],
   },
-  "peekaboo-v3": {
+  // A companion that declares native input and brings its own instructions as feature context.
+  "native-input-companion": {
     format: 29,
-    fields: ["contributions", "effectVersion", "operations", "previews", "reactVersion", "tools"],
+    fields: [
+      "contexts",
+      "contributions",
+      "effectVersion",
+      "nativeInput",
+      "operations",
+      "previews",
+      "reactVersion",
+      "tools",
+    ],
   },
   "skills-library-v1": {
     format: 29,
@@ -260,6 +270,7 @@ const OBJECT_FIELDS = new Set([
   "skillPack",
   "modelEvaluation",
   "historySearch",
+  "nativeInput",
 ]);
 
 function releaseOf(

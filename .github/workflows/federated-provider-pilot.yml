@@ -77,7 +77,6 @@ on:
       - apps/server/src/orchestration-v2/EffectOutbox.ts
       - apps/server/scripts/check-feature-index-runtime.ts
       - apps/server/src/processRunner*
-      - apps/server/scripts/check-peekaboo-companion.ts
       - apps/server/src/mcp/McpInvocationContext.ts
       - apps/server/src/mcp/McpSessionRegistry.ts
       - apps/server/src/orchestration-v2/ProviderSessionManager.ts
@@ -327,10 +326,7 @@ jobs:
           cases=mcp-tool-use/cases/federated-features.ndjson
           node mcp-tool-use/run.ts --cases "$cases" --dry-run > /dev/null
           node mcp-tool-use/run.ts --cases "$cases" --model gpt-6.3-astra --dry-run > /dev/null
-          node mcp-tool-use/run.ts --cases mcp-tool-use/cases/peekaboo.ndjson --model gpt-6.3-astra --dry-run > /dev/null
-
-      - name: Verify the installed Peekaboo companion with an isolated CLI fixture
-        run: node apps/server/scripts/check-peekaboo-companion.ts
+          node mcp-tool-use/run.ts --cases mcp-tool-use/cases/native-input.ndjson --model gpt-6.3-astra --dry-run > /dev/null
 
       - name: Stage the complete browser artifact subtree
         run: pnpm --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture run stage:federation
@@ -601,8 +597,8 @@ jobs:
           pnpm --filter @t3tools/plugin-thread-context run build:preview
           node apps/server/scripts/check-feature-preview-runtime.ts
           # The opt-in exact-window path, against a disposable fake CLI: no Mac, display or permission.
-          T3_PEEKABOO_PROOF_FAKE_CLI=1 node apps/server/scripts/check-feature-preview-runtime.ts
-          T3_PEEKABOO_PROOF_FAKE_CLI=1 T3_PEEKABOO_PROOF_CLICK_AT=12,16 node apps/server/scripts/check-feature-preview-runtime.ts
+          T3_WINDOW_PROOF_FAKE_CLI=1 node apps/server/scripts/check-feature-preview-runtime.ts
+          T3_WINDOW_PROOF_FAKE_CLI=1 T3_WINDOW_PROOF_CLICK_AT=12,16 node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Verify the emitted Node thread policy across SQLite reopens
         timeout-minutes: 3

@@ -6,7 +6,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { layerProjectService } from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { layerEvents } from "../plugins/FeatureHostLayers.ts";
-import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
+import * as NativeInputAccess from "../plugins/NativeInputAccess.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -21,8 +21,8 @@ export const layerProjectOffline = layerProjectService.pipe(
   // Deleting a thread also erases what plugins keep for it, as it does on a running server.
   Layer.provide(
     layerEvents.pipe(
-      // Removing a project never controls the Mac, so this grants no Peekaboo access.
-      Layer.provide(PeekabooAccess.layerTest(undefined)),
+      // Removing a project never controls the Mac, so this grants no native input access.
+      Layer.provide(NativeInputAccess.layerTest(undefined)),
       Layer.provide(ServerEnvironment.layerIdentity),
     ),
   ),

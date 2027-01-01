@@ -432,6 +432,8 @@ export const ServerFeaturePlugin = Schema.Struct({
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
   modelRoles: Schema.optionalKey(Schema.Array(PluginModelRole)),
   skillPack: Schema.optionalKey(PluginSkillPack),
+  /** This release declares native input, so the host keeps this Mac's access for it. */
+  nativeInput: Schema.optionalKey(Schema.Literal(true)),
   /** Drawn by the host even where the plugin's UI cannot run. */
   settingsPages: Schema.optionalKey(Schema.Array(PluginSettingsPageFields)),
   screens: Schema.optionalKey(Schema.Array(PluginScreenDeclaration)),

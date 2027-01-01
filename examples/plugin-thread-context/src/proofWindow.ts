@@ -9,16 +9,16 @@ import { runOwnedCommand } from "@t3tools/plugin-api/owned-command";
 import * as Schema from "effect/Schema";
 
 /**
- * One exact window of one process. The standalone preflight and the opt-in emitted proof both
- * select it through this module, so neither can drift from the other's bounds.
+ * One exact window of one process, selected by the opt-in emitted proof through a window CLI whose
+ * replies this module checks strictly. CI scripts that CLI with proofCliFake.ts.
  */
-export interface PeekabooWindow {
+export interface ProofWindow {
   readonly executable: string;
   readonly pid: string;
   readonly windowId: string;
 }
 
-export interface PeekabooOptions {
+export interface ProofCliOptions {
   readonly signal?: AbortSignal;
   /** Tests substitute the host OS to exercise a fake executable off macOS. */
   readonly platform?: string;
@@ -26,31 +26,30 @@ export interface PeekabooOptions {
 
 const failures = {
   "invalid-selection":
-    "Peekaboo requires an absolute executable path, a numeric PID and a numeric window ID, set together.",
-  "unsupported-host": "Peekaboo window capture requires a macOS execution host.",
-  "window-lost": "Peekaboo could not verify the selected process and window.",
+    "The proof needs an absolute executable path, a numeric PID and a numeric window ID, set together.",
+  "unsupported-host": "Window capture requires a macOS execution host.",
+  "window-lost": "The proof could not verify the selected process and window.",
   "capture-failed":
-    "Peekaboo could not capture the selected window. Check window ownership and Screen Recording permission.",
+    "The proof could not capture the selected window. Check window ownership and Screen Recording permission.",
   "invalid-image": "The captured image failed T3's preview image validation.",
   "invalid-point": "Provide one integer window-local x,y point inside the observed window.",
   "input-uncertain":
-    "Peekaboo click outcome is uncertain. Inspect the test window before another action.",
+    "The click outcome is uncertain. Inspect the test window before another action.",
   "reobserve-failed":
     "The click outcome is uncertain because re-observation failed. Inspect the test window.",
 } as const;
-export type PeekabooWindowFailure = keyof typeof failures;
+export type ProofWindowFailure = keyof typeof failures;
 
 /** The message is fixed text: it never carries CLI output, paths or the executable. */
-export class PeekabooWindowError extends Schema.TaggedError<PeekabooWindowError>()(
-  "PeekabooWindowError",
-  { reason: Schema.Literals(Object.keys(failures) as [PeekabooWindowFailure]) },
-) {
+export class ProofWindowError extends Schema.TaggedError<ProofWindowError>()("ProofWindowError", {
+  reason: Schema.Literals(Object.keys(failures) as [ProofWindowFailure]),
+}) {
   override get message() {
     return failures[this.reason];
   }
 }
 
-export interface PeekabooCapture {
+export interface ProofWindowCapture {
   readonly bytes: Uint8Array;
   readonly contentType: "image/png";
   readonly width: number;
@@ -71,9 +70,9 @@ const MAX_PIXELS = 33_554_432;
 const identifier = /^[1-9][0-9]{0,9}$/;
 const point = /^(0|[1-9][0-9]{0,4}),(0|[1-9][0-9]{0,4})$/;
 
-export function peekabooPoint(at: string) {
+export function proofPoint(at: string) {
   const match = point.exec(at);
-  if (match === null) throw new PeekabooWindowError({ reason: "invalid-point" });
+  if (match === null) throw new ProofWindowError({ reason: "invalid-point" });
   return { x: Number(match[1]), y: Number(match[2]) };
 }
 
@@ -81,11 +80,11 @@ export function peekabooPoint(at: string) {
  * Selects the window all at once or not at all. Absent input means "not configured"; any partial
  * or malformed input fails closed instead of falling back to the synthetic default.
  */
-export function peekabooWindow(input: {
+export function proofWindow(input: {
   readonly executable?: string | undefined;
   readonly pid?: string | undefined;
   readonly windowId?: string | undefined;
-}): PeekabooWindow | undefined {
+}): ProofWindow | undefined {
   const { executable, pid, windowId } = input;
   if (executable === undefined && pid === undefined && windowId === undefined) return undefined;
   if (
@@ -100,7 +99,7 @@ export function peekabooWindow(input: {
     Number(pid) > MAX_IDENTIFIER ||
     Number(windowId) > MAX_IDENTIFIER
   )
-    throw new PeekabooWindowError({ reason: "invalid-selection" });
+    throw new ProofWindowError({ reason: "invalid-selection" });
   return { executable, pid, windowId };
 }
 
@@ -111,7 +110,7 @@ const logicalRect = Schema.Tuple([pair, pair]);
 const coordinates = Schema.Struct({ x: finite, y: finite });
 const snapshotId = Schema.String.check(Schema.isPattern(/^ps1_[0-9a-f]{32}$/));
 const processStart = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,19}$/));
-export const PeekabooClickReceipt = Schema.fromJsonString(
+export const ProofClickReceipt = Schema.fromJsonString(
   Schema.Struct({
     snapshotId,
     processStart: Schema.optionalKey(processStart),
@@ -142,7 +141,7 @@ const targetEvidence = Schema.Struct({
 });
 
 function verifyTarget(
-  selected: PeekabooWindow,
+  selected: ProofWindow,
   { target_receipt: receipt, target_identity: identity }: typeof targetEvidence.Type,
   expectedStart?: string,
 ) {
@@ -153,7 +152,7 @@ function verifyTarget(
     (numeric <= 0 ||
       (decimal === undefined ? !Number.isSafeInteger(numeric) : numeric !== Number(decimal)))
   )
-    throw new PeekabooWindowError({ reason: "window-lost" });
+    throw new ProofWindowError({ reason: "window-lost" });
 
   let start = expectedStart;
   for (const target of [receipt, identity]) {
@@ -162,12 +161,12 @@ function verifyTarget(
       String(target.pid) !== selected.pid ||
       (target.window_id !== undefined && String(target.window_id) !== selected.windowId)
     )
-      throw new PeekabooWindowError({ reason: "window-lost" });
+      throw new ProofWindowError({ reason: "window-lost" });
     const reported =
       target.process_start_identity_decimal ??
       (target === receipt && numeric !== undefined ? String(numeric) : undefined);
     if (reported !== undefined && start !== undefined && reported !== start)
-      throw new PeekabooWindowError({ reason: "window-lost" });
+      throw new ProofWindowError({ reason: "window-lost" });
     start ??= reported;
   }
   return start;
@@ -336,10 +335,10 @@ const clickOutput = Schema.fromJsonString(
 );
 
 function verifyClick(
-  selected: PeekabooWindow,
+  selected: ProofWindow,
   output: typeof clickOutput.Type,
   local: typeof coordinates.Type,
-  { origin, logicalSize }: Pick<PeekabooCapture["geometry"], "origin" | "logicalSize">,
+  { origin, logicalSize }: Pick<ProofWindowCapture["geometry"], "origin" | "logicalSize">,
   expectedStart?: string,
 ) {
   const { data } = output;
@@ -364,7 +363,7 @@ function verifyClick(
     inputs.some((p) => p && (p.x !== local.x || p.y !== local.y)) ||
     resolved.some((p) => p && (p.x !== origin.x + local.x || p.y !== origin.y + local.y))
   )
-    throw new PeekabooWindowError({ reason: "input-uncertain" });
+    throw new ProofWindowError({ reason: "input-uncertain" });
   return verifyTarget(selected, output, expectedStart);
 }
 
@@ -377,11 +376,7 @@ const childEnvironment = () => ({
 
 // Settles only after the command is gone, so an aborted or timed-out run never outlives the
 // caller's cleanup.
-const run = (
-  window: PeekabooWindow,
-  args: ReadonlyArray<string>,
-  signal: AbortSignal | undefined,
-) =>
+const run = (window: ProofWindow, args: ReadonlyArray<string>, signal: AbortSignal | undefined) =>
   runOwnedCommand(window.executable, [...args, "--json"], {
     env: childEnvironment(),
     timeoutMs: 15_000,
@@ -392,12 +387,12 @@ const run = (
 function decode<S extends Schema.Top>(
   schema: S,
   stdout: string,
-  reason: PeekabooWindowFailure,
+  reason: ProofWindowFailure,
 ): S["Type"] {
   try {
     return Schema.decodeUnknownSync(schema as never)(stdout);
   } catch {
-    throw new PeekabooWindowError({ reason });
+    throw new ProofWindowError({ reason });
   }
 }
 
@@ -510,7 +505,7 @@ async function readBounded(file: string): Promise<Buffer> {
 
 /** Exact selection: the PID must list this window once, and nothing else is ever targeted. */
 async function selectWindow(
-  selected: PeekabooWindow,
+  selected: ProofWindow,
   signal: AbortSignal | undefined,
   expectedStart?: string,
 ) {
@@ -522,37 +517,37 @@ async function selectWindow(
       "window-lost",
     );
   } catch {
-    throw new PeekabooWindowError({ reason: "window-lost" });
+    throw new ProofWindowError({ reason: "window-lost" });
   }
   const matches = listed.data.windows.filter(
     (candidate) => String(candidate.window_id) === selected.windowId,
   );
   if (String(listed.data.target_application_info.pid) !== selected.pid || matches.length !== 1)
-    throw new PeekabooWindowError({ reason: "window-lost" });
+    throw new ProofWindowError({ reason: "window-lost" });
   return verifyTarget(selected, listed, expectedStart);
 }
 
 /** One bounded capture of the selected window. It never retries. */
-export async function capturePeekabooWindow(
-  input: PeekabooWindow,
-  options: PeekabooOptions = {},
-): Promise<PeekabooCapture> {
-  return (await capturePeekabooObservation(input, options)).capture;
+export async function captureProofWindow(
+  input: ProofWindow,
+  options: ProofCliOptions = {},
+): Promise<ProofWindowCapture> {
+  return (await captureProofObservation(input, options)).capture;
 }
 
-export async function capturePeekabooObservation(
-  input: PeekabooWindow,
-  options: PeekabooOptions,
+export async function captureProofObservation(
+  input: ProofWindow,
+  options: ProofCliOptions,
   expectedStart?: string,
 ) {
-  const selected = peekabooWindow(input);
-  if (selected === undefined) throw new PeekabooWindowError({ reason: "invalid-selection" });
+  const selected = proofWindow(input);
+  if (selected === undefined) throw new ProofWindowError({ reason: "invalid-selection" });
   // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone native proof checks the OS that will spawn the CLI.
   if ((options.platform ?? NodeOS.platform()) !== "darwin")
-    throw new PeekabooWindowError({ reason: "unsupported-host" });
+    throw new ProofWindowError({ reason: "unsupported-host" });
   const listedStart = await selectWindow(selected, options.signal, expectedStart);
 
-  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-peekaboo-"));
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-window-proof-"));
   try {
     const file = NodePath.join(directory, "window.png");
     let output: typeof seeOutput.Type;
@@ -578,7 +573,7 @@ export async function capturePeekabooObservation(
         "capture-failed",
       );
     } catch {
-      throw new PeekabooWindowError({ reason: "capture-failed" });
+      throw new ProofWindowError({ reason: "capture-failed" });
     }
     const [saved] = output.data.files;
     const start = verifyTarget(selected, output, listedStart);
@@ -601,13 +596,13 @@ export async function capturePeekabooObservation(
       Math.abs(width * scale - pixels.width) > Number.EPSILON * pixels.width ||
       Math.abs(height * scale - pixels.height) > Number.EPSILON * pixels.height
     )
-      throw new PeekabooWindowError({ reason: "invalid-image" });
+      throw new ProofWindowError({ reason: "invalid-image" });
     const bytes = await readBounded(file).catch(() => {
-      throw new PeekabooWindowError({ reason: "invalid-image" });
+      throw new ProofWindowError({ reason: "invalid-image" });
     });
     if (!decodesAsPng(bytes, pixels.width, pixels.height))
-      throw new PeekabooWindowError({ reason: "invalid-image" });
-    const capture: PeekabooCapture = {
+      throw new ProofWindowError({ reason: "invalid-image" });
+    const capture: ProofWindowCapture = {
       bytes: Uint8Array.from(bytes),
       contentType: "image/png",
       width: pixels.width,
@@ -633,15 +628,15 @@ export async function capturePeekabooObservation(
   }
 }
 
-export async function clickObservedPeekabooWindow(
-  selected: PeekabooWindow,
-  observation: typeof PeekabooClickReceipt.Type,
-  { x, y }: ReturnType<typeof peekabooPoint>,
-  options: PeekabooOptions = {},
+export async function clickObservedProofWindow(
+  selected: ProofWindow,
+  observation: typeof ProofClickReceipt.Type,
+  { x, y }: ReturnType<typeof proofPoint>,
+  options: ProofCliOptions = {},
 ) {
   const { width, height } = observation.logicalSize;
   if (!point.test(`${x},${y}`) || x >= width || y >= height)
-    throw new PeekabooWindowError({ reason: "invalid-point" });
+    throw new ProofWindowError({ reason: "invalid-point" });
   try {
     const output = decode(
       clickOutput,
@@ -665,22 +660,22 @@ export async function clickObservedPeekabooWindow(
     const start = verifyClick(selected, output, { x, y }, observation, observation.processStart);
     return { effect: output.effect, start };
   } catch {
-    throw new PeekabooWindowError({ reason: "input-uncertain" });
+    throw new ProofWindowError({ reason: "input-uncertain" });
   }
 }
 
-export async function clickPeekabooWindow(
-  input: PeekabooWindow,
+export async function clickProofWindow(
+  input: ProofWindow,
   at: string,
-  options: PeekabooOptions = {},
+  options: ProofCliOptions = {},
 ) {
-  const point = peekabooPoint(at);
-  const { capture: before, receipt, selected } = await capturePeekabooObservation(input, options);
-  const clicked = await clickObservedPeekabooWindow(selected, receipt, point, options);
+  const point = proofPoint(at);
+  const { capture: before, receipt, selected } = await captureProofObservation(input, options);
+  const clicked = await clickObservedProofWindow(selected, receipt, point, options);
   try {
-    const { capture: after } = await capturePeekabooObservation(selected, options, clicked.start);
+    const { capture: after } = await captureProofObservation(selected, options, clicked.start);
     return { before, after, effect: clicked.effect };
   } catch {
-    throw new PeekabooWindowError({ reason: "reobserve-failed" });
+    throw new ProofWindowError({ reason: "reobserve-failed" });
   }
 }

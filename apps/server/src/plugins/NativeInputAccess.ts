@@ -1,11 +1,12 @@
 import { EnvironmentId, IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import {
-  PeekabooAccessError,
-  PeekabooAccessLevel,
-  PeekabooExecutionHostId,
-  type PeekabooAccessInput,
-  type PeekabooAccessStatus,
-} from "@t3tools/contracts/peekabooAccess";
+  NativeInputAccessError,
+  NativeInputAccessLevel,
+  NativeInputExecutionHostId,
+  type NativeInputAccessAction,
+  type NativeInputAccessInput,
+  type NativeInputAccessStatus,
+} from "@t3tools/contracts/nativeInputAccess";
 import {
   type FeatureInstallation,
   featureInstallationRoot,
@@ -30,59 +31,59 @@ import * as ProcessRunner from "../processRunner.ts";
 import type * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { BeforeChange } from "./PluginCatalog.ts";
-import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID, peekabooSelection } from "./Peekaboo.ts";
+import { NATIVE_INPUT_ACCESS_FILE, nativeInputOf, nativeInputSelection } from "./NativeInput.ts";
 import { holdFeatureSelectionLock } from "./pluginChangeLock.ts";
 
 /** One user's consent on one execution Mac. Every change issues a new id. */
-export interface PeekabooGrant {
+export interface NativeInputGrant {
   readonly id: string;
-  readonly level: PeekabooAccessLevel;
+  readonly level: NativeInputAccessLevel;
   readonly grantedAt: string;
 }
 
-type LevelChange = Extract<PeekabooAccessInput, { action: "set-level" }>;
-type ExecutionHost = NonNullable<PeekabooAccessStatus["executionHost"]>;
+type LevelChange = Extract<NativeInputAccessAction, { action: "set-level" }>;
+type ExecutionHost = NonNullable<NativeInputAccessStatus["executionHost"]>;
 
 const SavedGrant = Schema.fromJsonString(
   Schema.Struct({
     version: Schema.Literal(1),
     environmentId: EnvironmentId,
-    executionHost: PeekabooExecutionHostId,
+    executionHost: NativeInputExecutionHostId,
     id: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(64)),
-    level: PeekabooAccessLevel,
+    level: NativeInputAccessLevel,
     grantedAt: IsoDateTime,
   }),
 );
 const decodeSaved = Schema.decodeUnknownEffect(SavedGrant);
 const encodeSaved = Schema.encodeEffect(SavedGrant);
 
-export class PeekabooAccess extends Context.Service<
-  PeekabooAccess,
+export class NativeInputAccess extends Context.Service<
+  NativeInputAccess,
   {
-    /** The saved grant, read at each use. Undefined denies every Peekaboo operation but Stop. */
-    readonly current: () => PeekabooGrant | undefined;
+    /** The saved grant, read at each use. Undefined denies every native input operation but Stop. */
+    readonly current: () => NativeInputGrant | undefined;
     /** Null where no Mac and OS user can hold a grant. */
     readonly executionHost: Effect.Effect<ExecutionHost | null>;
     readonly enable: (
       confirmed: Pick<ExecutionHost, "environmentId" | "id">,
       retire: Effect.Effect<void>,
-    ) => Effect.Effect<PeekabooGrant, PeekabooAccessError>;
-    readonly pendingRestriction: () => PeekabooAccessStatus["pendingRestriction"];
+    ) => Effect.Effect<NativeInputGrant, NativeInputAccessError>;
+    readonly pendingRestriction: () => NativeInputAccessStatus["pendingRestriction"];
     readonly companionDisabled: () => boolean;
     readonly disableCompanion: (
       retire: Effect.Effect<void>,
-    ) => Effect.Effect<void, PeekabooAccessError>;
+    ) => Effect.Effect<void, NativeInputAccessError>;
     readonly setLevel: (
       input: LevelChange,
       retire: Effect.Effect<void>,
-    ) => Effect.Effect<PeekabooGrant, PeekabooAccessError>;
-    readonly revoke: (retire: Effect.Effect<void>) => Effect.Effect<void, PeekabooAccessError>;
+    ) => Effect.Effect<NativeInputGrant, NativeInputAccessError>;
+    readonly revoke: (retire: Effect.Effect<void>) => Effect.Effect<void, NativeInputAccessError>;
     /** Follows an uninstall from the command line, which only reaches the saved grant. */
     readonly revokeIfForgotten: (
       retire: Effect.Effect<void>,
-    ) => Effect.Effect<void, PeekabooAccessError>;
+    ) => Effect.Effect<void, NativeInputAccessError>;
   }
->()("t3/plugins/PeekabooAccess") {}
+>()("t3/plugins/NativeInputAccess") {}
 
 const LOCK_PATIENCE_MS = 5_000;
 const IOPLATFORM_UUID = /"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]{36})"/;
@@ -99,7 +100,7 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const userId = yield* HostProcess.UserId;
   const hostname = yield* HostProcess.Hostname;
-  const file = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+  const file = path.join(stateDir, NATIVE_INPUT_ACCESS_FILE);
   const pendingFile = file + ".pending";
   const activationFile = path.join(yield* featureInstallationRoot(stateDir), "activation.json");
   const serial = yield* Semaphore.make(1);
@@ -122,16 +123,16 @@ const make = Effect.gen(function* () {
       const id = yield* digest.digestHex(
         Digest.sha256,
         new TextEncoder().encode(
-          ["t3-peekaboo-access", environmentId, String(userId), uuid.toUpperCase()].join("\0"),
+          ["t3-native-input-access", environmentId, String(userId), uuid.toUpperCase()].join("\0"),
         ),
       );
       return { environmentId, id, name: hostname } satisfies ExecutionHost;
     }),
   );
 
-  const failure = (message: string) => new PeekabooAccessError({ message });
-  const save = Effect.fn("PeekabooAccess.save")(
-    function* (next: PeekabooGrant, host: ExecutionHost) {
+  const failure = (message: string) => new NativeInputAccessError({ message });
+  const save = Effect.fn("NativeInputAccess.save")(
+    function* (next: NativeInputGrant, host: ExecutionHost) {
       const text = yield* encodeSaved({
         version: 1,
         environmentId,
@@ -140,17 +141,17 @@ const make = Effect.gen(function* () {
       });
       const temp = yield* fs.makeTempFileScoped({
         directory: stateDir,
-        prefix: ".peekaboo-access-",
+        prefix: ".native-input-access-",
       });
       yield* fs.writeFileString(temp, text);
       yield* fs.rename(temp, file);
       savedId = next.id;
     },
     Effect.scoped,
-    Effect.tapError((error) => Effect.logWarning("Cannot save Peekaboo access", { error })),
+    Effect.tapError((error) => Effect.logWarning("Cannot save native input access", { error })),
   );
 
-  let grant: PeekabooGrant | undefined;
+  let grant: NativeInputGrant | undefined;
   // The grant this server last read from or wrote to the file. A failed save leaves it behind `grant`.
   let savedId: string | undefined;
   let disabled = false;
@@ -173,7 +174,7 @@ const make = Effect.gen(function* () {
     if (host !== null && savedEnvironment === environmentId && savedHost === host.id) {
       grant = rest;
       savedId = rest.id;
-    } else yield* Effect.logInfo("Ignoring Peekaboo access saved for another Mac or user.");
+    } else yield* Effect.logInfo("Ignoring native input access saved for another Mac or user.");
   }
 
   if (pending === "observe" && grant) grant = { ...grant, level: "observe" };
@@ -185,11 +186,13 @@ const make = Effect.gen(function* () {
   const requireHost = Effect.gen(function* () {
     const host = yield* executionHost;
     if (host === null)
-      return yield* failure("Peekaboo access needs a macOS execution host with a signed-in user.");
+      return yield* failure(
+        "Computer Use access needs a macOS execution host with a signed-in user.",
+      );
     return host;
   });
-  const issue = (level: PeekabooAccessLevel, grantedAt: string) =>
-    random.uuidV4().pipe(Effect.map((id): PeekabooGrant => ({ id, level, grantedAt })));
+  const issue = (level: NativeInputAccessLevel, grantedAt: string) =>
+    random.uuidV4().pipe(Effect.map((id): NativeInputGrant => ({ id, level, grantedAt })));
 
   // Restrictions take effect outside the write lock. They invalidate both queued requests and
   // a grant already being saved, even when the current level is still off or observe-only.
@@ -229,7 +232,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const grantFullAccess = Effect.fn("PeekabooAccess.grantFullAccess")(
+  const grantFullAccess = Effect.fn("NativeInputAccess.grantFullAccess")(
     function* (
       expected: number,
       host: ExecutionHost,
@@ -239,10 +242,10 @@ const make = Effect.gen(function* () {
       const raise = "selection" in basis ? undefined : basis;
       if (expected !== revision) return yield* changed();
       if (disabled)
-        return yield* failure("The Peekaboo companion is disabled. Enable it and restart first.");
-      if (pending) return yield* failure("Save the pending Peekaboo restriction first.");
+        return yield* failure("A Computer Use plugin is disabled. Enable it and restart first.");
+      if (pending) return yield* failure("Save the pending Computer Use restriction first.");
       if (raise) {
-        if (!grant) return yield* failure("Peekaboo access is off.");
+        if (!grant) return yield* failure("Computer Use access is off.");
         if (
           host.environmentId !== raise.environmentId ||
           host.id !== raise.executionHost ||
@@ -273,7 +276,7 @@ const make = Effect.gen(function* () {
         }),
       ).pipe(
         Effect.mapError(() =>
-          expected === revision ? failure("Could not save Peekaboo access.") : changed(),
+          expected === revision ? failure("Could not save Computer Use access.") : changed(),
         ),
       );
       if (expected !== revision) return yield* changed();
@@ -296,7 +299,7 @@ const make = Effect.gen(function* () {
     serial.withPermit,
   );
 
-  const enable = Effect.fn("PeekabooAccess.enable")(function* (
+  const enable = Effect.fn("NativeInputAccess.enable")(function* (
     confirmed: Pick<ExecutionHost, "environmentId" | "id">,
     retire: Effect.Effect<void>,
   ) {
@@ -321,9 +324,9 @@ const make = Effect.gen(function* () {
     Effect.map((exists) => !exists),
     Effect.orElseSucceed(() => true),
   );
-  const saveRestriction = Effect.fn("PeekabooAccess.saveRestriction")(function* (
+  const saveRestriction = Effect.fn("NativeInputAccess.saveRestriction")(function* (
     expected: number,
-    next: { grant: PeekabooGrant; host: ExecutionHost } | undefined,
+    next: { grant: NativeInputGrant; host: ExecutionHost } | undefined,
   ) {
     if (expected !== revision) return yield* changed();
     const marked = yield* fs
@@ -354,7 +357,9 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(() =>
           expected === revision
-            ? failure("Peekaboo is limited to observation now, but the change could not be saved.")
+            ? failure(
+                "Computer Use is limited to observation now, but the change could not be saved.",
+              )
             : changed(),
         ),
       );
@@ -365,17 +370,17 @@ const make = Effect.gen(function* () {
           expected === revision ? fs.remove(pendingFile, { force: true }) : Effect.void,
         ),
         Effect.mapError(() =>
-          failure("Peekaboo access is off now, but the change could not be saved."),
+          failure("Computer Use access is off now, but the change could not be saved."),
         ),
       );
     }
     if (expected !== revision) return yield* changed();
     pending = undefined;
-    if (forgotten) return yield* failure("Peekaboo access is off.");
+    if (forgotten) return yield* failure("Computer Use access is off.");
   }, serial.withPermit);
 
-  const restrict = Effect.fn("PeekabooAccess.restrict")(function* (
-    next: { grant: PeekabooGrant; host: ExecutionHost; expected: number } | undefined,
+  const restrict = Effect.fn("NativeInputAccess.restrict")(function* (
+    next: { grant: NativeInputGrant; host: ExecutionHost; expected: number } | undefined,
     retire: Effect.Effect<void>,
   ) {
     if (next && next.expected !== revision) return yield* changed();
@@ -387,16 +392,16 @@ const make = Effect.gen(function* () {
     yield* saveRestriction(expected, next);
   }, Effect.uninterruptible);
 
-  const revoke = Effect.fn("PeekabooAccess.revoke")(function* (retire: Effect.Effect<void>) {
+  const revoke = Effect.fn("NativeInputAccess.revoke")(function* (retire: Effect.Effect<void>) {
     yield* restrict(undefined, retire);
   });
-  const revokeIfForgotten = Effect.fn("PeekabooAccess.revokeIfForgotten")(function* (
+  const revokeIfForgotten = Effect.fn("NativeInputAccess.revokeIfForgotten")(function* (
     retire: Effect.Effect<void>,
   ) {
     if (grant && (yield* isForgotten)) yield* revoke(retire);
   });
 
-  const setLevel = Effect.fn("PeekabooAccess.setLevel")(function* (
+  const setLevel = Effect.fn("NativeInputAccess.setLevel")(function* (
     input: LevelChange,
     retire: Effect.Effect<void>,
   ) {
@@ -408,7 +413,7 @@ const make = Effect.gen(function* () {
     if (!grant) {
       // An observe-only request can supersede an enable, but cannot grant access from off.
       if (!pending) yield* restrict(undefined, retire);
-      return yield* failure("Peekaboo access is off.");
+      return yield* failure("Computer Use access is off.");
     }
     if (grant.level === "observe" && !pending && !savingFull) {
       revision++;
@@ -419,11 +424,11 @@ const make = Effect.gen(function* () {
     return next;
   });
 
-  return PeekabooAccess.of({
+  return NativeInputAccess.of({
     current: () => (disabled ? undefined : grant),
     pendingRestriction: () => pending,
     companionDisabled: () => disabled,
-    disableCompanion: Effect.fn("PeekabooAccess.disableCompanion")(function* (retire) {
+    disableCompanion: Effect.fn("NativeInputAccess.disableCompanion")(function* (retire) {
       disabled = true;
       yield* revoke(retire);
     }, Effect.uninterruptible),
@@ -435,21 +440,21 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(PeekabooAccess, make);
+export const layer = Layer.effect(NativeInputAccess, make);
 
 /** An unsaved grant for isolated hosts and tests. */
-export const layerTest = (level: PeekabooAccessLevel | undefined) =>
-  Layer.sync(PeekabooAccess, () => {
+export const layerTest = (level: NativeInputAccessLevel | undefined) =>
+  Layer.sync(NativeInputAccess, () => {
     let generation = 0;
-    const issue = (next: PeekabooAccessLevel): PeekabooGrant => ({
+    const issue = (next: NativeInputAccessLevel): NativeInputGrant => ({
       id: String(++generation),
       level: next,
       grantedAt: "2026-01-01T00:00:00.000Z",
     });
     let grant = level && issue(level);
     let disabled = false;
-    const set = Effect.fn("PeekabooAccess.set")(function* (
-      next: PeekabooAccessLevel,
+    const set = Effect.fn("NativeInputAccess.set")(function* (
+      next: NativeInputAccessLevel,
       retire: Effect.Effect<void>,
     ) {
       if (grant?.level === next) return grant;
@@ -457,29 +462,31 @@ export const layerTest = (level: PeekabooAccessLevel | undefined) =>
       yield* retire;
       return grant;
     });
-    return PeekabooAccess.of({
+    return NativeInputAccess.of({
       current: () => grant,
       pendingRestriction: () => undefined,
       companionDisabled: () => disabled,
-      disableCompanion: Effect.fn("PeekabooAccess.disableCompanion")(function* (retire) {
+      disableCompanion: Effect.fn("NativeInputAccess.disableCompanion")(function* (retire) {
         disabled = true;
         grant = undefined;
         yield* retire;
       }),
       executionHost: Effect.succeed(null),
-      enable: Effect.fn("PeekabooAccess.enable")(function* (_confirmed, retire) {
+      enable: Effect.fn("NativeInputAccess.enable")(function* (_confirmed, retire) {
         if (disabled)
-          return yield* new PeekabooAccessError({ message: "The Peekaboo companion is disabled." });
+          return yield* new NativeInputAccessError({
+            message: "A Computer Use plugin is disabled.",
+          });
         return yield* set(grant?.level ?? "full", retire);
       }),
-      setLevel: Effect.fn("PeekabooAccess.setLevel")(function* (
+      setLevel: Effect.fn("NativeInputAccess.setLevel")(function* (
         input: LevelChange,
         retire: Effect.Effect<void>,
       ) {
         return yield* set(input.level, retire);
       }),
-      revokeIfForgotten: Effect.fn("PeekabooAccess.revokeIfForgotten")(() => Effect.void),
-      revoke: Effect.fn("PeekabooAccess.revoke")(function* (retire) {
+      revokeIfForgotten: Effect.fn("NativeInputAccess.revokeIfForgotten")(() => Effect.void),
+      revoke: Effect.fn("NativeInputAccess.revoke")(function* (retire) {
         if (!grant) return;
         grant = undefined;
         yield* retire;
@@ -488,32 +495,33 @@ export const layerTest = (level: PeekabooAccessLevel | undefined) =>
   });
 
 /**
- * The Settings action. A change ends every Peekaboo session, so no earlier frame can authorize
- * input after revocation, even once access returns.
+ * The Settings action. The grant is the Mac's, so a change ends every native input session of every
+ * plugin, and no earlier frame can authorize input after revocation, even once access returns. The
+ * plugin state and macOS permissions in the answer are those of `input.pluginId`.
  */
-export const manage = Effect.fn("PeekabooAccess.manage")(function* (
-  input: PeekabooAccessInput,
+export const manage = Effect.fn("NativeInputAccess.manage")(function* (
+  input: NativeInputAccessInput,
   services: {
-    readonly access: PeekabooAccess["Service"];
+    readonly access: NativeInputAccess["Service"];
     readonly previews: FeaturePreviews.FeaturePreviews["Service"];
     readonly installed: FeatureInstallation | undefined;
   },
 ) {
   const { access, previews } = services;
-  const retire = previews.endPlugin(PEEKABOO_PLUGIN_ID);
+  const retire = previews.endNativeInput;
   if (input.action === "enable")
     yield* access.enable({ environmentId: input.environmentId, id: input.executionHost }, retire);
   else if (input.action === "set-level") yield* access.setLevel(input, retire);
   else if (input.action === "revoke") yield* access.revoke(retire);
-  const os = yield* previews.readiness(PEEKABOO_PLUGIN_ID).pipe(
-    Effect.map((grants): PeekabooAccessStatus["os"] => {
+  const os = yield* previews.readiness(input.pluginId).pipe(
+    Effect.map((grants): NativeInputAccessStatus["os"] => {
       const permissions = grants.flatMap((entry) => (entry.granted ? [] : [entry.permission]));
       return permissions.length === 0 ? { state: "ready" } : { state: "missing", permissions };
     }),
     Effect.catch((error) =>
       Effect.succeed({
         state: "unknown" as const,
-        reason: error.reason ?? "peekaboo-companion-unavailable",
+        reason: error.reason ?? "companion-unavailable",
       }),
     ),
   );
@@ -523,57 +531,87 @@ export const manage = Effect.fn("PeekabooAccess.manage")(function* (
     executionHost,
     companion: access.companionDisabled()
       ? "disabled"
-      : (peekabooSelection(services.installed) ?? "absent"),
+      : (nativeInputSelection(services.installed, input.pluginId) ?? "absent"),
     ...(pendingRestriction && { pendingRestriction }),
     access: access.current() ?? null,
     os,
-  } satisfies PeekabooAccessStatus;
+  } satisfies NativeInputAccessStatus;
+});
+
+interface Declarations {
+  readonly installed: FeatureInstallation | undefined;
+  readonly installer: Pick<FeaturePluginInstaller.FeaturePluginInstaller["Service"], "status">;
+}
+
+/**
+ * Whether a plugin declares native input, in the running installation or the saved selection. A
+ * selection that cannot be read counts as declaring it, so the change still turns access off.
+ */
+export const declaresNativeInput = Effect.fn("NativeInputAccess.declaresNativeInput")(function* (
+  pluginId: string,
+  { installed, installer }: Declarations,
+) {
+  const declares = (
+    plugins: ReadonlyArray<{ readonly release: Parameters<typeof nativeInputOf>[0] }>,
+  ) =>
+    plugins.some(
+      ({ release }) => release.pluginId === pluginId && nativeInputOf(release) !== undefined,
+    );
+  if (declares(installed?.selection.plugins ?? [])) return true;
+  return yield* installer.status("active", { checkCompanions: false }).pipe(
+    Effect.map((saved) => declares(saved?.plugins ?? [])),
+    Effect.orElseSucceed(() => true),
+  );
 });
 
 /** The same rule as `manageCompanions`, for changes that come through the plugin catalog. */
 export const beforePluginChange =
-  (services: {
-    readonly access: PeekabooAccess["Service"];
-    readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
-  }): BeforeChange =>
+  (
+    services: Declarations & {
+      readonly access: NativeInputAccess["Service"];
+      readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endNativeInput">;
+    },
+  ): BeforeChange =>
   (change, apply) => {
     const revoke = services.access
-      .disableCompanion(services.previews.endPlugin(PEEKABOO_PLUGIN_ID))
+      .disableCompanion(services.previews.endNativeInput)
       .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
-    return change.action === "rollback" ||
-      ((change.action === "disable" || change.action === "uninstall") &&
-        change.pluginId === PEEKABOO_PLUGIN_ID)
-      ? apply(revoke).pipe(Effect.uninterruptible)
-      : apply();
+    if (change.action === "rollback") return apply(revoke).pipe(Effect.uninterruptible);
+    if (change.action !== "disable" && change.action !== "uninstall") return apply();
+    return declaresNativeInput(change.pluginId, services).pipe(
+      Effect.flatMap((declares) =>
+        declares ? apply(revoke).pipe(Effect.uninterruptible) : apply(),
+      ),
+    );
   };
 
 /** Selection changes take effect on restart, but the old native runtime must stop now. */
-export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(function* (
+export const manageCompanions = Effect.fn("NativeInputAccess.manageCompanions")(function* (
   input: FeaturePluginInstaller.FeatureSelectionInput,
-  services: {
+  services: Omit<Declarations, "installer"> & {
     readonly installer: Pick<
       FeaturePluginInstaller.FeaturePluginInstaller["Service"],
-      "manageCompanions" | "overridden"
+      "manageCompanions" | "overridden" | "status"
     >;
-    readonly access: PeekabooAccess["Service"];
-    readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
+    readonly access: NativeInputAccess["Service"];
+    readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endNativeInput">;
   },
 ) {
   const { installer, access, previews } = services;
   if (
     (input.action === "disable" || input.action === "uninstall") &&
-    input.pluginId === PEEKABOO_PLUGIN_ID
+    (yield* declaresNativeInput(input.pluginId, services))
   ) {
     // The installer refuses this change, so the saved access must stay too.
     if (installer.overridden) return yield* installer.manageCompanions(input);
-    return yield* access.disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID)).pipe(
+    return yield* access.disableCompanion(previews.endNativeInput).pipe(
       Effect.andThen(() => installer.manageCompanions(input)),
       Effect.uninterruptible,
     );
   }
   if (input.action !== "rollback") return yield* installer.manageCompanions(input);
   const revoke = access
-    .disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID))
+    .disableCompanion(previews.endNativeInput)
     .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
   return yield* installer.manageCompanions(input, revoke).pipe(Effect.uninterruptible);
 });

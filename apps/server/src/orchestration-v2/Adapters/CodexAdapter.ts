@@ -180,11 +180,11 @@ import {
 } from "../../provider/CodexAudio.ts";
 import {
   buildCodexAdditionalContext,
-  PEEKABOO_INSTRUCTIONS,
+  NATIVE_INPUT_INSTRUCTIONS,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import { callsSessionPlugins } from "../../plugins/codexSessionDecisions.ts";
 import { codexPluginContext, CodexSessionPlugins } from "../../plugins/CodexSessionPlugins.ts";
-import { isComputerUseSkill } from "../../plugins/Peekaboo.ts";
+import { isComputerUseSkill } from "../../plugins/NativeInput.ts";
 import {
   codexMcpToolOfApproval,
   describeMcpElicitation,
@@ -2924,7 +2924,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
             // Codex reads its tools when a thread loads, so setup ends before initialization does.
-            if (callsSessionPlugins(Boolean((yield* mcpSessions.read(input.threadId))?.peekaboo))) {
+            if (
+              callsSessionPlugins(Boolean((yield* mcpSessions.read(input.threadId))?.nativeInput))
+            ) {
               yield* sessionPlugins.call(client, {
                 operation: "start",
                 homePath:
@@ -9779,13 +9781,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* reportStartupPhase();
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const pluginContext = mcpSession?.peekaboo
+            const pluginContext = mcpSession?.nativeInput
               ? {
                   t3_code_computer_use:
-                    mcpSession.peekaboo === "installed" &&
+                    mcpSession.nativeInput === "installed" &&
                     !mcpSession.tools?.disabledSkills.some(isComputerUseSkill)
-                      ? PEEKABOO_INSTRUCTIONS.selected
-                      : PEEKABOO_INSTRUCTIONS.unavailable,
+                      ? NATIVE_INPUT_INSTRUCTIONS.selected
+                      : NATIVE_INPUT_INSTRUCTIONS.unavailable,
                 }
               : codexPluginContext(
                   yield* sessionPlugins.call(client, {

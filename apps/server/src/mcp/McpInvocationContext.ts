@@ -30,9 +30,9 @@ const ALL_MCP_CAPABILITIES = [
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
 export interface McpThreadCaller {
-  readonly peekaboo?: "installed" | "unavailable";
+  readonly nativeInput?: "installed" | "unavailable";
   /** Viewer reads must neither keep the provider alive nor retain the MCP bearer. */
-  readonly peekabooSessionActive?: Effect.Effect<boolean>;
+  readonly nativeInputSessionActive?: Effect.Effect<boolean>;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
@@ -236,10 +236,10 @@ export class McpInvocationContext extends Context.Service<
   McpInvocationScope
 >()("t3/mcp/McpInvocationContext") {}
 
-export const hasPeekaboo = (): boolean => {
+export const hasNativeInput = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.thread?.peekaboo === "installed" && scope.client === undefined;
+  return scope?.thread?.nativeInput === "installed" && scope.client === undefined;
 };
 
 export const pendingUploadOwner = (scope: McpInvocationScope): string =>

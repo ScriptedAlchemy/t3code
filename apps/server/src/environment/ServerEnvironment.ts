@@ -276,7 +276,7 @@ export const make = Effect.gen(function* () {
       worktreesDirectory: true,
       fastWorktreeCheckout: true,
       // A Mac clones its cached checkout instead, which is about as fast.
-      ...(hostPlatform === "darwin" ? { peekabooAccess: true } : { createWorktreeAhead: true }),
+      ...(hostPlatform === "darwin" ? { nativeInputAccess: true } : { createWorktreeAhead: true }),
       threadAutoSettlementScope: true,
       threadRestartContinuation: true,
       projectSettingsOverrides: true,

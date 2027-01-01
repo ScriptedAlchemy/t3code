@@ -39,23 +39,22 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
-import * as PeekabooAccess from "./PeekabooAccess.ts";
+import * as NativeInputAccess from "./NativeInputAccess.ts";
 import { validPreviewImage } from "./previewImage.ts";
 
-export interface PeekabooRequest {
+export interface NativeInputRequest {
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly selectionScope: object;
   readonly cancelled: Deferred.Deferred<void>;
 }
-export interface PeekabooCaller {
-  readonly request: PeekabooRequest;
+export interface NativeInputCaller {
+  readonly request: NativeInputRequest;
   readonly sessionId: string;
   readonly isCurrent: Effect.Effect<boolean>;
 }
 interface Principal {
-  readonly peekabooSessionId?: string;
+  readonly nativeInputSessionId?: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly authorizeInput?: Effect.Effect<void, PluginPreviewError>;
 }
@@ -65,6 +64,11 @@ interface Registration {
   readonly generation: string;
   readonly implementation: FeaturePreviewImplementation;
   readonly isCurrent: () => boolean;
+  /**
+   * The preview a release names in `nativeInput`, on every preview of that plugin. Its sessions
+   * need the Mac's saved access and a user's request. Undefined for every other plugin.
+   */
+  readonly nativeInputPreview?: string | undefined;
 }
 interface Frame {
   readonly bytes: Uint8Array;
@@ -76,10 +80,10 @@ interface RetainedFrame extends Frame {
   references: number;
 }
 interface Session {
-  readonly peekaboo?: PeekabooCaller;
+  readonly nativeInput?: NativeInputCaller;
   snapshot: PluginPreviewSession;
   readonly registration: Registration;
-  /** The Peekaboo grant that admitted this session. Any later change retires it. */
+  /** The native input grant that admitted this session. Any later change retires it. */
   readonly grant: string | undefined;
   readonly cancelled: Deferred.Deferred<void>;
   frame: RetainedFrame | undefined;
@@ -116,11 +120,11 @@ export class FeaturePreviews extends Context.Service<
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
       commandType?: string,
     ) => Effect.Effect<void>;
-    readonly peekabooRequests: (
+    readonly nativeInputRequests: (
       threadId: ThreadId,
-    ) => ReadonlyMap<RunId, PeekabooRequest> | undefined;
+    ) => ReadonlyMap<RunId, NativeInputRequest> | undefined;
     readonly bind: (input: {
-      readonly peekaboo?: PeekabooCaller;
+      readonly nativeInput?: NativeInputCaller;
       readonly stopping?: boolean;
       readonly pluginId: string;
       readonly generation: string;
@@ -146,9 +150,9 @@ export class FeaturePreviews extends Context.Service<
       principal: Principal,
     ) => Effect.Effect<void, PluginPreviewError>;
     readonly stopThread: (threadId: ThreadId, deleted?: boolean) => Effect.Effect<void>;
-    /** End every session of one plugin, as when its access is revoked. */
-    readonly endPlugin: (pluginId: string) => Effect.Effect<void>;
-    /** Read a registered native preview's host grants. Never requests one. */
+    /** End every native input session of every plugin, as when the Mac's access changes. */
+    readonly endNativeInput: Effect.Effect<void>;
+    /** Read the host grants of one plugin's declared native preview. Never requests one. */
     readonly readiness: (
       pluginId: string,
     ) => Effect.Effect<PluginPreviewReadiness, PluginPreviewError>;
@@ -187,6 +191,8 @@ const failAs =
       Effect.mapError(() => new PluginPreviewError({ code })),
     );
 const keyOf = (pluginId: string, previewId: string) => pluginId + "\0" + previewId;
+const isNativePreview = ({ nativeInputPreview, implementation }: Registration) =>
+  nativeInputPreview === implementation.declaration.localId;
 const MAX_SESSIONS = 128;
 const MAX_CAPTURES = 16;
 const MAX_MEDIA_BYTES = 67_108_864;
@@ -201,13 +207,13 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const clock = yield* Clock.Clock;
   const ownerScope = yield* Scope.Scope;
-  const access = yield* PeekabooAccess.PeekabooAccess;
+  const access = yield* NativeInputAccess.NativeInputAccess;
   const snapshots = yield* SubscriptionRef.make<PluginPreviewSnapshot>({ sessions: [] });
   const registrations = new Map<string, Registration>();
   const sessions = new Map<string, Session>();
   // Grants exist only in this host. Copy on admission so a pending call cannot inherit a later request.
-  const requests = new Map<ThreadId, Map<RunId, PeekabooRequest>>();
-  const authorized = (caller: PeekabooCaller) =>
+  const requests = new Map<ThreadId, Map<RunId, NativeInputRequest>>();
+  const authorized = (caller: NativeInputCaller) =>
     requests.get(caller.request.threadId)?.get(caller.request.runId) === caller.request;
   const epochs = new Map<ThreadId, { epoch: number; binds: number }>();
   const epochOf = (threadId: ThreadId) => epochs.get(threadId)?.epoch ?? 0;
@@ -242,12 +248,12 @@ const make = Effect.gen(function* () {
     clearViewerFrame(session);
     for (const delivery of session.deliveries.keys()) clearDelivery(session, delivery);
   };
+  const native = ({ registration }: Session) => registration.nativeInputPreview !== undefined;
   const granted = (session: Session) =>
-    session.snapshot.pluginId !== PEEKABOO_PLUGIN_ID ||
-    (session.grant !== undefined && access.current()?.id === session.grant);
+    !native(session) || (session.grant !== undefined && access.current()?.id === session.grant);
   const current = (session: Session) =>
     session.snapshot.status === "active" &&
-    (!session.peekaboo || authorized(session.peekaboo)) &&
+    (!session.nativeInput || authorized(session.nativeInput)) &&
     granted(session) &&
     session.registration.isCurrent() &&
     registrations.get(keyOf(session.snapshot.pluginId, session.snapshot.previewId)) ===
@@ -290,7 +296,7 @@ const make = Effect.gen(function* () {
   // Checked when input is admitted and again immediately before native dispatch.
   const authorizeGrantedInput = (session: Session) =>
     Effect.suspend(() => {
-      if (session.snapshot.pluginId !== PEEKABOO_PLUGIN_ID) return Effect.void;
+      if (!native(session)) return Effect.void;
       if (!granted(session))
         return Effect.fail(new PluginPreviewError({ code: "forbidden", reason: "access-off" }));
       return access.current()?.level === "full"
@@ -306,7 +312,7 @@ const make = Effect.gen(function* () {
       ...session.snapshot,
       status,
       observation,
-      ...(session.peekaboo && { agentView: { click: null } }),
+      ...(session.nativeInput && { agentView: { click: null } }),
     });
   };
   const endSession = Effect.fn("FeaturePreviews.endSession")(function* (
@@ -337,7 +343,7 @@ const make = Effect.gen(function* () {
         code: session.snapshot.status === "ended" ? "ended" : "unavailable",
       });
     yield* validateScope(session.snapshot.scope);
-    if (session.peekaboo && !(yield* session.peekaboo.isCurrent))
+    if (session.nativeInput && !(yield* session.nativeInput.isCurrent))
       return yield* new PluginPreviewError({ code: "forbidden" });
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -345,7 +351,7 @@ const make = Effect.gen(function* () {
         if (
           purpose === "viewer" &&
           session.frame !== undefined &&
-          (session.peekaboo ||
+          (session.nativeInput ||
             clock.currentTimeMillisUnsafe() - session.capturedAt < CAPTURE_INTERVAL_MS)
         )
           return session.frame;
@@ -354,7 +360,7 @@ const make = Effect.gen(function* () {
           return purpose === "viewer" ? frame : yield* restore(capture(session, agent));
         }
         // A viewer must never start a second native capture or contend with an agent click.
-        if (session.peekaboo && purpose === "viewer")
+        if (session.nativeInput && purpose === "viewer")
           return yield* new PluginPreviewError({ code: "capture" });
         if (session.clicking) return yield* new PluginPreviewError({ code: "unavailable" });
         if (activeCaptures >= MAX_CAPTURES) return yield* new PluginPreviewError({ code: "limit" });
@@ -372,7 +378,7 @@ const make = Effect.gen(function* () {
                 purpose,
                 authorize: Effect.gen(function* () {
                   yield* validateScope(session.snapshot.scope);
-                  if (session.peekaboo && !(yield* session.peekaboo.isCurrent))
+                  if (session.nativeInput && !(yield* session.nativeInput.isCurrent))
                     return yield* new PluginPreviewError({ code: "forbidden" });
                   if (!current(session) || (agent && !agent.isLive()))
                     return yield* new PluginPreviewError({ code: "ended" });
@@ -396,7 +402,10 @@ const make = Effect.gen(function* () {
             const mediaId = yield* random.uuidV4();
             yield* validateScope(session.snapshot.scope);
             if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
-            if (session.peekaboo && (!(yield* session.peekaboo.isCurrent) || !current(session)))
+            if (
+              session.nativeInput &&
+              (!(yield* session.nativeInput.isCurrent) || !current(session))
+            )
               return yield* new PluginPreviewError({ code: "forbidden" });
             const observation: PluginPreviewObservation = Object.freeze({
               mediaId,
@@ -536,10 +545,9 @@ const make = Effect.gen(function* () {
       const epoch = record?.epoch ?? 0;
       if (record === undefined) epochs.set(threadId, { epoch, binds: 1 });
       else record.binds++;
-      const native = input.pluginId === PEEKABOO_PLUGIN_ID;
-      const caller = input.peekaboo;
-      const admittedRequest = () =>
-        !native ||
+      const caller = input.nativeInput;
+      const admittedRequest = (nativeInput: boolean) =>
+        !nativeInput ||
         (caller !== undefined && caller.request.threadId === threadId && authorized(caller));
       let live = true;
       const agent = {
@@ -564,9 +572,9 @@ const make = Effect.gen(function* () {
         if (
           session === undefined ||
           session.snapshot.incarnation !== handle.incarnation ||
-          !admittedRequest() ||
-          session.peekaboo?.request !== caller?.request ||
-          session.peekaboo?.sessionId !== caller?.sessionId ||
+          !admittedRequest(native(session)) ||
+          session.nativeInput?.request !== caller?.request ||
+          session.nativeInput?.sessionId !== caller?.sessionId ||
           session.snapshot.pluginId !== input.pluginId ||
           session.snapshot.generation !== input.generation ||
           session.snapshot.scope.environmentId !== input.scope.environmentId ||
@@ -586,12 +594,13 @@ const make = Effect.gen(function* () {
           if (!registration?.isCurrent() || registration.generation !== input.generation)
             return yield* new PluginPreviewError({ code: "unavailable" });
           if (epoch !== epochOf(threadId)) return yield* new PluginPreviewError({ code: "ended" });
-          const grant = input.pluginId === PEEKABOO_PLUGIN_ID ? access.current()?.id : undefined;
-          if (input.pluginId === PEEKABOO_PLUGIN_ID && grant === undefined)
+          const nativeInput = registration.nativeInputPreview !== undefined;
+          const grant = nativeInput ? access.current()?.id : undefined;
+          if (nativeInput && grant === undefined)
             return yield* new PluginPreviewError({ code: "forbidden", reason: "access-off" });
           const admitted = () =>
             live &&
-            admittedRequest() &&
+            admittedRequest(nativeInput) &&
             (grant === undefined || access.current()?.id === grant) &&
             registration.isCurrent() &&
             registrations.get(keyOf(input.pluginId, previewId)) === registration &&
@@ -604,8 +613,8 @@ const make = Effect.gen(function* () {
           for (const existing of sessions.values()) {
             if (
               existing.registration === registration &&
-              existing.peekaboo?.request === caller?.request &&
-              existing.peekaboo?.sessionId === caller?.sessionId &&
+              existing.nativeInput?.request === caller?.request &&
+              existing.nativeInput?.sessionId === caller?.sessionId &&
               existing.snapshot.scope.projectId === input.scope.projectId &&
               existing.snapshot.scope.threadId === input.scope.threadId &&
               existing.snapshot.target.sourceSessionId === resolved.sourceSessionId &&
@@ -651,7 +660,7 @@ const make = Effect.gen(function* () {
             ...(caller && { agentView: { click: null } }),
           });
           sessions.set(handle.sessionId, {
-            ...(caller && { peekaboo: caller }),
+            ...(caller && { nativeInput: caller }),
             snapshot,
             registration,
             grant,
@@ -669,9 +678,9 @@ const make = Effect.gen(function* () {
         }),
         end: Effect.fn("FeaturePreviews.end")(function* (handle) {
           const session = yield* owned(handle);
-          if (native && input.stopping) {
+          if (native(session) && input.stopping) {
             if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
-            return yield* stopSessions(threadId, false, "peekaboo");
+            return yield* stopSessions(threadId, false, "native-input");
           }
           yield* endSession(session, "ended");
           yield* publish();
@@ -691,7 +700,7 @@ const make = Effect.gen(function* () {
   const stopSessions = Effect.fn("FeaturePreviews.stopSessions")(function* (
     threadId: ThreadId,
     deleted: boolean,
-    target: "thread" | "peekaboo" | PeekabooRequest,
+    target: "thread" | "native-input" | NativeInputRequest,
   ) {
     if (target === "thread") bumpEpoch(threadId);
     const turns = requests.get(threadId);
@@ -702,9 +711,7 @@ const make = Effect.gen(function* () {
       (session) =>
         session.snapshot.scope.threadId === threadId &&
         (target === "thread" ||
-          (target === "peekaboo"
-            ? session.snapshot.pluginId === PEEKABOO_PLUGIN_ID
-            : session.peekaboo?.request === target)),
+          (target === "native-input" ? native(session) : session.nativeInput?.request === target)),
     );
     for (const session of affected) {
       clearFrames(session);
@@ -721,28 +728,23 @@ const make = Effect.gen(function* () {
     });
     if (affected.length > 0) yield* publish();
   });
-  // Revocation stops Peekaboo as Stop does, so later work needs a new user request.
-  const endPlugin = Effect.fn("FeaturePreviews.endPlugin")(function* (pluginId: string) {
-    const threads = new Set(
-      [...sessions.values()]
-        .filter((session) => session.snapshot.pluginId === pluginId)
-        .map((session) => session.snapshot.scope.threadId),
-    );
-    if (pluginId === PEEKABOO_PLUGIN_ID)
-      for (const threadId of requests.keys()) threads.add(threadId);
-    for (const threadId of threads) yield* stopSessions(threadId, false, "peekaboo");
-  });
+  // A change of access stops native input as Stop does, so later work needs a new user request.
+  const endNativeInput = Effect.gen(function* () {
+    const threads = new Set(requests.keys());
+    for (const session of sessions.values())
+      if (native(session)) threads.add(session.snapshot.scope.threadId);
+    for (const threadId of threads) yield* stopSessions(threadId, false, "native-input");
+  }).pipe(Effect.withSpan("FeaturePreviews.endNativeInput"));
   const readiness = Effect.fn("FeaturePreviews.readiness")(function* (pluginId: string) {
     const registration = [...registrations.values()].find(
-      (candidate) => candidate.pluginId === pluginId && candidate.isCurrent(),
+      (candidate) =>
+        candidate.pluginId === pluginId && isNativePreview(candidate) && candidate.isCurrent(),
     );
     const read = registration?.implementation.readiness;
     if (!registration || read === undefined)
       return yield* new PluginPreviewError({
         code: "unavailable",
-        ...(pluginId === PEEKABOO_PLUGIN_ID && {
-          reason: "peekaboo-companion-unavailable" as const,
-        }),
+        reason: "companion-unavailable",
       });
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external adapter's errors and value are normalized here.
     const result = yield* Effect.suspend(() => read).pipe(
@@ -750,7 +752,7 @@ const make = Effect.gen(function* () {
         duration: 10_000,
         orElse: () =>
           Effect.fail(
-            new PluginPreviewError({ code: "unavailable", reason: "peekaboo-bridge-unavailable" }),
+            new PluginPreviewError({ code: "unavailable", reason: "driver-unavailable" }),
           ),
       }),
       Effect.catchCause((cause) => Effect.fail(adapterFailure(cause, "capture"))),
@@ -758,7 +760,7 @@ const make = Effect.gen(function* () {
         decodeReadiness(value).pipe(
           Effect.tapError(() => Effect.logDebug("Preview readiness did not match its schema")),
           Effect.mapError(
-            () => new PluginPreviewError({ code: "capture", reason: "peekaboo-incompatible" }),
+            () => new PluginPreviewError({ code: "capture", reason: "driver-incompatible" }),
           ),
         ),
       ),
@@ -775,11 +777,12 @@ const make = Effect.gen(function* () {
     stopThread: Effect.fn("FeaturePreviews.stopThread")((threadId, deleted = false) =>
       stopSessions(threadId, deleted, "thread"),
     ),
-    endPlugin,
+    endNativeInput,
     readiness,
-    peekabooRequests: (threadId) => requests.get(threadId),
+    nativeInputRequests: (threadId) => requests.get(threadId),
     previewEvents: Effect.fn("FeaturePreviews.previewEvents")(function* (events, commandType) {
-      if (!registrations.has(keyOf(PEEKABOO_PLUGIN_ID, "window"))) return;
+      // Requests are admitted only while a plugin's declared native preview is registered.
+      if (![...registrations.values()].some(isNativePreview)) return;
       for (const { event } of events) {
         const threadId = event.threadId;
         if (event.type === "run.updated" && event.payload.completedAt !== null) {
@@ -858,13 +861,13 @@ const make = Effect.gen(function* () {
       const session = yield* lookup(input, principal, AuthNativeInputScope);
       const request = yield* decodeClick(input).pipe(failAs("invalid-input"));
       if (
-        session.snapshot.pluginId === PEEKABOO_PLUGIN_ID &&
-        (!session.peekaboo || principal.peekabooSessionId !== session.peekaboo.sessionId)
+        native(session) &&
+        (!session.nativeInput || principal.nativeInputSessionId !== session.nativeInput.sessionId)
       )
         return yield* new PluginPreviewError({ code: "forbidden" });
       yield* authorizeGrantedInput(session);
       yield* principal.authorizeInput ?? Effect.void;
-      if (session.peekaboo && !(yield* session.peekaboo.isCurrent))
+      if (session.nativeInput && !(yield* session.nativeInput.isCurrent))
         return yield* new PluginPreviewError({ code: "forbidden" });
       const observation = session.input;
       const click = session.registration.implementation.click;
@@ -886,13 +889,13 @@ const make = Effect.gen(function* () {
       }
       const receipt = observation.receipt;
       // Claim synchronously before yielding to adapter code. Reconnects and retries cannot reuse the frame.
-      if (!session.peekaboo) clearViewerFrame(session);
+      if (!session.nativeInput) clearViewerFrame(session);
       if (observation.delivery) clearDelivery(session, observation.delivery);
       session.input = undefined;
       session.clicking = true;
       const size = session.frame?.image.geometry?.logicalSize;
       const showTarget =
-        session.peekaboo && size && request.x < size.width && request.y < size.height;
+        session.nativeInput && size && request.x < size.width && request.y < size.height;
       if (showTarget) {
         session.snapshot = Object.freeze({
           ...session.snapshot,
@@ -910,7 +913,7 @@ const make = Effect.gen(function* () {
               yield* validateScope(session.snapshot.scope);
               yield* authorizeGrantedInput(session);
               yield* principal.authorizeInput ?? Effect.void;
-              if (session.peekaboo && !(yield* session.peekaboo.isCurrent))
+              if (session.nativeInput && !(yield* session.nativeInput.isCurrent))
                 return yield* new PluginPreviewError({ code: "forbidden" });
               if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
               if (expired())
@@ -944,9 +947,9 @@ const make = Effect.gen(function* () {
     }),
     stop: Effect.fn("FeaturePreviews.stop")(function* (input, principal) {
       const session = yield* lookup(input, principal, AuthPreviewOperateScope);
-      if (session.snapshot.pluginId === PEEKABOO_PLUGIN_ID) {
+      if (native(session)) {
         if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
-        return yield* stopSessions(session.snapshot.scope.threadId, false, "peekaboo");
+        return yield* stopSessions(session.snapshot.scope.threadId, false, "native-input");
       }
       bumpEpoch(session.snapshot.scope.threadId);
       yield* endSession(session, "ended");

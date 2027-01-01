@@ -56,7 +56,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { InstalledFeatures } from "../plugins/FeatureRuntime.ts";
-import { peekabooRelease } from "../../testkit/FeatureTools.ts";
+import { nativeInputRelease } from "../../testkit/FeatureTools.ts";
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
@@ -3137,14 +3137,14 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
   }),
 );
 
-it.effect("reuses Peekaboo credentials only while the selected skill is allowed", () =>
+it.effect("reuses native input credentials only while the selected skill is allowed", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const settings = ServerSettings.layerTest();
     const installed = {
       selection: {
         format: 1,
-        plugins: [{ enabled: true, release: peekabooRelease }],
+        plugins: [{ enabled: true, release: nativeInputRelease }],
       },
       unavailable: [],
       nodeFiles: new Map(),
@@ -3158,7 +3158,7 @@ it.effect("reuses Peekaboo credentials only while the selected skill is allowed"
       const registry = yield* McpSessionRegistry.McpSessionRegistry;
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const policy = yield* ServerSettings.ServerSettingsService;
-      const threadId = ThreadId.make("thread-peekaboo-policy");
+      const threadId = ThreadId.make("thread-native-input-policy");
       const providerSessionId = yield* idAllocator.allocate.providerSession({
         providerInstanceId: modelSelection.instanceId,
         threadId,
@@ -3173,9 +3173,9 @@ it.effect("reuses Peekaboo credentials only while the selected skill is allowed"
         const config = yield* sessions.read(threadId);
         assert.isDefined(config);
         const token = config!.authorizationHeader.slice(7);
-        assert.equal((yield* registry.resolve(token))?.thread.peekaboo, config!.peekaboo);
+        assert.equal((yield* registry.resolve(token))?.thread.nativeInput, config!.nativeInput);
         yield* manager.detach({ threadId, providerSessionId });
-        return { token, status: config!.peekaboo };
+        return { token, status: config!.nativeInput };
       });
       const first = yield* prepare();
       assert.equal(first.status, "installed");
@@ -3200,7 +3200,7 @@ it.effect("reuses Peekaboo credentials only while the selected skill is allowed"
         enableAgentBrowserAccess: false,
         projectOverride: false,
         settingsUnreadable: true,
-      }).pipe(Effect.provideService(InstalledFeatures, installed)))?.peekaboo,
+      }).pipe(Effect.provideService(InstalledFeatures, installed)))?.nativeInput,
       "unavailable",
     );
   }),

@@ -133,7 +133,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverChangePlugins]: "server",
   [WS_METHODS.serverReadPluginSettings]: "server",
   [WS_METHODS.serverChangePluginSettings]: "server",
-  [WS_METHODS.serverManagePeekabooAccess]: "server",
+  [WS_METHODS.serverManageNativeInputAccess]: "server",
   [WS_METHODS.serverGetTraceDiagnostics]: "server",
   [WS_METHODS.serverGetProcessDiagnostics]: "server",
   [WS_METHODS.serverGetHostResources]: "server",

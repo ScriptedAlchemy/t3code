@@ -86,7 +86,6 @@ it("requires a running host capability and keeps consent revocable until restart
     [active.pluginId, "externalHistory"],
     ["t3/model-evaluations", "modelEvaluations"],
     ["t3/skills-library", "skillsLibrary"],
-    ["t3/peekaboo", null],
     [plugin.pluginId, null],
   ] as const) {
     const entry = { ...plugin, pluginId };

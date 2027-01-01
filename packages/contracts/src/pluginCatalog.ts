@@ -88,6 +88,8 @@ export const PluginCatalogEntry = Schema.Struct({
   update: Schema.Literals(["none", "available", "digest-changed"]),
   usedBy: Schema.Array(Schema.Struct({ instanceId: ProviderInstanceId, name: Schema.String })),
   hasSettings: Schema.Boolean,
+  /** The installed release declares native input, so its page manages this Mac's access. */
+  nativeInput: Schema.optionalKey(Schema.Literal(true)),
   /** Installed declarations, including native reads this release can enrich after activation. */
   agentTools: Schema.optionalKey(
     Schema.Array(

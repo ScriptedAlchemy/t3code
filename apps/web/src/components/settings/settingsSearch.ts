@@ -2283,7 +2283,7 @@ interface ToolsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly environment: {
-      readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "peekabooAccess">;
+      readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "nativeInputAccess">;
     };
   } | null;
 }
@@ -2292,16 +2292,16 @@ export function getToolsSettingsEnvironments(
   environments: readonly ToolsEnvironment[],
   writable: ReadonlySet<EnvironmentId>,
 ) {
-  const peekaboo: EnvironmentId[] = [];
+  const nativeInput: EnvironmentId[] = [];
   const mcp: EnvironmentId[] = [];
   for (const { environmentId, connection, serverConfig } of environments) {
     if (connection.phase !== "connected" || !serverConfig) continue;
-    if (writable.has(environmentId) && serverConfig.environment.capabilities.peekabooAccess)
-      peekaboo.push(environmentId);
+    if (writable.has(environmentId) && serverConfig.environment.capabilities.nativeInputAccess)
+      nativeInput.push(environmentId);
     mcp.push(environmentId);
   }
   return new Map([
-    ["peekaboo-access", peekaboo],
+    ["native-input-access", nativeInput],
     ["mcp-servers", mcp],
   ]);
 }

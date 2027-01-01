@@ -569,10 +569,10 @@ export const guards: ReadonlyArray<Guard> = [
   {
     model: "tla/codex-session-plugins.tla.ts",
     edits: [
-      ["apps/server/src/plugins/codexSessionDecisions.ts", "return !peekaboo;", "return true;"],
+      ["apps/server/src/plugins/codexSessionDecisions.ts", "return !nativeInput;", "return true;"],
     ],
     property: "oneToolControlsTheMac",
-    steps: ["installPeekaboo", "startSession", "callPlugin", "pluginWrites"],
+    steps: ["installNativeInput", "startSession", "callPlugin", "pluginWrites"],
   },
   {
     model: "tla/codex-session-plugins.tla.ts",
@@ -2705,18 +2705,22 @@ export const guards: ReadonlyArray<Guard> = [
     ],
   },
   {
-    model: "packages/client-runtime/src/pluginCatalog/peekabooAccess.tla.ts",
+    model: "packages/client-runtime/src/pluginCatalog/nativeInputAccess.tla.ts",
     edits: [
-      ["packages/client-runtime/src/pluginCatalog/peekabooAccessRules.ts", "    canGrant &&\n", ""],
+      [
+        "packages/client-runtime/src/pluginCatalog/nativeInputAccessRules.ts",
+        "    canGrant &&\n",
+        "",
+      ],
     ],
     property: "widensOnlyWithGrantAndPlugin",
     steps: ["grantRevoked", "screenReads", "userEnables"],
   },
   {
-    model: "packages/client-runtime/src/pluginCatalog/peekabooAccess.tla.ts",
+    model: "packages/client-runtime/src/pluginCatalog/nativeInputAccess.tla.ts",
     edits: [
       [
-        "packages/client-runtime/src/pluginCatalog/peekabooAccessRules.ts",
+        "packages/client-runtime/src/pluginCatalog/nativeInputAccessRules.ts",
         '    plugin !== "disabled"\n',
         "    true\n",
       ],

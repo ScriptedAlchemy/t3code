@@ -58,7 +58,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
-import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
+import * as NativeInputAccess from "../plugins/NativeInputAccess.ts";
 import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
 import * as IntelligencePlugins from "../plugins/IntelligencePlugins.ts";
 import { featureSearchTerms, usesNativeQuery } from "../plugins/FeatureAgentTools.ts";
@@ -1777,7 +1777,7 @@ const registerFeatures = (
   runtime: ToolDispatch | undefined,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
   previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
-  access: Option.Option<PeekabooAccess.PeekabooAccess["Service"]>,
+  access: Option.Option<NativeInputAccess.NativeInputAccess["Service"]>,
   served?: () => ToolDispatch["tools"],
 ) => {
   if (!runtime) return Layer.empty;
@@ -1804,7 +1804,7 @@ export const layerFeatureToolkit = Layer.unwrap(
       Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime)),
       Option.getOrUndefined(yield* Effect.serviceOption(DomainCommit.DomainCommit)),
       Option.getOrUndefined(yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews)),
-      yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess),
+      yield* Effect.serviceOption(NativeInputAccess.NativeInputAccess),
     );
   }),
 );
@@ -1814,7 +1814,7 @@ export const layerInstalledFeatures = Layer.unwrap(
       yield* FeatureRuntime.FeatureRuntime;
     const commits = yield* DomainCommit.DomainCommit;
     const previews = yield* FeaturePreviews.FeaturePreviews;
-    const access = yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess);
+    const access = yield* Effect.serviceOption(NativeInputAccess.NativeInputAccess);
     const codePlugin = yield* IntelligencePlugins.codePlugin;
     const registered = new Set<string>();
     const registerNew = () => {

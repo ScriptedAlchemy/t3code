@@ -2199,16 +2199,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect(
-    "routes a selected Peekaboo companion through T3 MCP and never substitutes a native locator",
+    "routes a selected native input plugin through T3 MCP and never substitutes a native locator",
     () =>
       Effect.gen(function* () {
-        const scenario = "peekaboo";
+        const scenario = "native-input";
         const pluginCalls: Array<string> = [];
         const sessions = yield* McpProviderSessions.McpProviderSessions;
         const config = {
           environmentId: EnvironmentId.make("test"),
-          threadId: ThreadId.make("thread-peekaboo"),
-          providerSessionId: "provider-session-peekaboo",
+          threadId: ThreadId.make("thread-native-input"),
+          providerSessionId: "provider-session-native-input",
           providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
@@ -2216,7 +2216,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         };
         yield* sessions.set({
           ...config,
-          peekaboo: "installed",
+          nativeInput: "installed",
           tools: {
             servers: [
               {
@@ -2248,15 +2248,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           return params.additionalContext?.["t3_code_computer_use"]?.value ?? "";
         });
         const selected = yield* route();
-        assert.include(selected, "peekaboo_apps");
+        // The host states its policy and names no plugin or tool of one.
+        assert.include(selected, "a T3 Code plugin for Computer Use");
         assert.include(selected, "t3_feature_preview_click");
-        assert.include(selected, "peekaboo_stop");
+        assert.include(selected, "node_repl");
         assert.notInclude(selected, "SKILL.md");
         const start = controller.requests().find((r) => r.method === "thread/start");
         assert.include(JSON.stringify(start?.params), "custom.js");
         assert.include(JSON.stringify(start?.params), config.endpoint);
         assert.isFalse(controller.requests().some((r) => r.method === "config/batchWrite"));
-        yield* sessions.set({ ...config, peekaboo: "unavailable" });
+        yield* sessions.set({ ...config, nativeInput: "unavailable" });
         assert.include(yield* route(), "Computer Use is unavailable");
         assert.deepEqual(pluginCalls, []);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

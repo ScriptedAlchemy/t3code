@@ -7,6 +7,7 @@ import {
   AuthPreviewOperateScope,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { NativeInputAccessAction } from "@t3tools/contracts/nativeInputAccess";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import {
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
@@ -65,10 +66,19 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
-import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
-import * as PeekabooAccess from "./PeekabooAccess.ts";
-import { boot } from "./PeekabooAccess.testkit.ts";
-import { compileFeatureOperations, makeFeatureDispatch } from "./FeatureRuntime.ts";
+import * as NativeInputAccess from "./NativeInputAccess.ts";
+import {
+  boot,
+  nativeInputInstallation,
+  nativePluginId,
+  noSavedSelection,
+  secondNativePluginId,
+} from "./NativeInputAccess.testkit.ts";
+import {
+  compileFeatureOperations,
+  type FeaturePrincipal,
+  makeFeatureDispatch,
+} from "./FeatureRuntime.ts";
 import type { FeatureToolBinding, ToolDispatch } from "./FeatureToolDispatch.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");
@@ -151,7 +161,7 @@ function layer(
     id === threadId ? (thread as OrchestrationV2AppThread | null) : null,
   selectedEnvironment = environmentId,
   readAvailable = () => true,
-  access = PeekabooAccess.layerTest(undefined),
+  access = NativeInputAccess.layerTest(undefined),
 ) {
   return FeaturePreviews.layer.pipe(
     Layer.provideMerge(
@@ -230,15 +240,21 @@ const start = (
       activation,
     };
   });
+/** The Settings action, as the page of the plugin that declares native input sends it. */
+const manageAccess = (
+  input: NativeInputAccessAction,
+  services: Parameters<typeof NativeInputAccess.manage>[1],
+) => NativeInputAccess.manage({ ...input, pluginId: nativePluginId }, services);
 const snapshot = (registry: FeaturePreviews.FeaturePreviews["Service"]) =>
   registry.watch(environmentId, reader).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
-// Each committed user message admits one Peekaboo request.
-const peekabooRequest = Effect.fn("test.peekabooRequest")(function* (
+// Each committed user message admits one native input request.
+const nativeInputRequest = Effect.fn("test.nativeInputRequest")(function* (
   registry: FeaturePreviews.FeaturePreviews["Service"],
   ordinal: number,
   isCurrent = Effect.succeed(true),
   caller = { scope, sessionId: "agent" },
+  pluginId: string = nativePluginId,
 ) {
   const { threadId } = caller.scope;
   const run = makeRun(threadId, RunId.make("run:" + ordinal), now, { status: "running" });
@@ -255,11 +271,11 @@ const peekabooRequest = Effect.fn("test.peekabooRequest")(function* (
     ] as never,
     "message.dispatch",
   );
-  const admitted = registry.peekabooRequests(threadId)?.get(run.id);
-  if (!admitted) return yield* Effect.die("Expected an admitted Peekaboo request");
+  const admitted = registry.nativeInputRequests(threadId)?.get(run.id);
+  if (!admitted) return yield* Effect.die("Expected an admitted native input request");
   return yield* registry.bind({
-    peekaboo: { request: admitted, sessionId: caller.sessionId, isCurrent },
-    pluginId: PEEKABOO_PLUGIN_ID,
+    nativeInput: { request: admitted, sessionId: caller.sessionId, isCurrent },
+    pluginId,
     generation: "generation",
     scope: caller.scope,
     operationId: "op",
@@ -631,19 +647,20 @@ describe("shared feature preview sessions", () => {
     }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
-  it.effect("mirrors only the Peekaboo agent frame while a single-use click is pending", () =>
+  it.effect("mirrors only the native input agent frame while a single-use click is pending", () =>
     Effect.gen(function* () {
       const registry = yield* FeaturePreviews.FeaturePreviews;
       const entered = yield* Deferred.make<void>();
       const resume = yield* Deferred.make<void>();
       let captures = 0;
       yield* registry.register({
-        pluginId: PEEKABOO_PLUGIN_ID,
+        pluginId: nativePluginId,
+        nativeInputPreview: "window",
         releaseId: "v1",
         generation: "generation",
         isCurrent: () => true,
         implementation: {
-          declaration: { localId: "window", title: "Peekaboo", version: "1" },
+          declaration: { localId: "window", title: "Mac Windows", version: "1" },
           capture: ({ authorize }) =>
             Effect.gen(function* () {
               yield* authorize;
@@ -661,14 +678,14 @@ describe("shared feature preview sessions", () => {
             }),
         },
       });
-      const bound = yield* peekabooRequest(registry, 1);
+      const bound = yield* nativeInputRequest(registry, 1);
       const handle = yield* bound.open("window", target);
       const input = { ...handle, environmentId, threadId };
       expect((yield* Effect.flip(registry.frame(input, reader))).code).toBe("capture");
       const { observation } = yield* bound.observe(handle);
       yield* TestClock.adjust(2000);
       expect((yield* registry.frame(input, reader)).observation).toEqual(observation);
-      const principal = { scopes: [AuthNativeInputScope], peekabooSessionId: "agent" };
+      const principal = { scopes: [AuthNativeInputScope], nativeInputSessionId: "agent" };
       const request = { ...input, mediaId: observation.mediaId, x: 50, y: 75 };
       const pending = yield* Effect.forkChild(registry.click(request, principal));
       yield* Deferred.await(entered);
@@ -686,9 +703,358 @@ describe("shared feature preview sessions", () => {
       yield* registry.stop(input, operator);
       expect((yield* Effect.flip(registry.frame(input, reader))).code).toBe("ended");
     }).pipe(
-      Effect.provide(layer(undefined, undefined, undefined, PeekabooAccess.layerTest("full"))),
+      Effect.provide(layer(undefined, undefined, undefined, NativeInputAccess.layerTest("full"))),
       Effect.scoped,
     ),
+  );
+
+  it.effect(
+    "gates every plugin whose release declares native input, and no plugin that does not",
+    () =>
+      Effect.gen(function* () {
+        const access = yield* NativeInputAccess.NativeInputAccess;
+        const registry = yield* FeaturePreviews.FeaturePreviews;
+        const ordinaryId = "example/ordinary";
+        const declaring = [nativePluginId, secondNativePluginId];
+        // One preview each, alike in everything but what the release declares.
+        for (const pluginId of [...declaring, ordinaryId])
+          yield* registry.register({
+            pluginId,
+            ...(pluginId !== ordinaryId && { nativeInputPreview: "window" }),
+            releaseId: "v1",
+            generation: "generation",
+            isCurrent: () => true,
+            implementation: {
+              declaration: { localId: "window", title: "Mac Windows", version: "1" },
+              capture: ({ authorize }) => authorize.pipe(Effect.as(captured)),
+            },
+          });
+        const unasked = (pluginId: string) =>
+          registry.bind({ pluginId, generation: "generation", scope, operationId: "op" });
+        const viewed = (handle: { sessionId: string; incarnation: string }) =>
+          registry.frame({ ...handle, environmentId, threadId }, reader);
+
+        // Without the declaration a plugin opens its preview as any plugin does.
+        const ordinary = yield* unasked(ordinaryId);
+        const plain = yield* ordinary.open("window", target);
+        yield* ordinary.observe(plain);
+
+        const handles: Array<{ sessionId: string; incarnation: string }> = [];
+        for (const [index, pluginId] of declaring.entries()) {
+          // With it, a call that carries no request of the user opens nothing.
+          const refused = yield* Effect.flip((yield* unasked(pluginId)).open("window", target));
+          expect(refused.code).toBe("ended");
+          const bound = yield* nativeInputRequest(
+            registry,
+            index + 1,
+            undefined,
+            undefined,
+            pluginId,
+          );
+          const handle = yield* bound.open("window", target);
+          yield* bound.observe(handle);
+          yield* viewed(handle);
+          handles.push(handle);
+        }
+
+        // The access is the Mac's: turning it off ends both plugins' sessions and no other.
+        yield* access.revoke(registry.endNativeInput);
+        for (const handle of handles)
+          expect((yield* Effect.flip(viewed(handle))).code).toBe("ended");
+        yield* viewed(plain);
+        for (const pluginId of declaring)
+          expect(
+            yield* Effect.flip((yield* unasked(pluginId)).open("window", target)),
+          ).toMatchObject({ code: "forbidden", reason: "access-off" });
+        yield* (yield* unasked(ordinaryId)).open("window", target);
+      }).pipe(
+        Effect.provide(layer(undefined, undefined, undefined, NativeInputAccess.layerTest("full"))),
+        Effect.scoped,
+      ),
+  );
+
+  it.effect(
+    "runs operations of a plugin that declares native input only for an admitted request and the Mac's access",
+    () =>
+      Effect.gen(function* () {
+        const access = yield* NativeInputAccess.NativeInputAccess;
+        const registry = yield* FeaturePreviews.FeaturePreviews;
+        const activation = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(activation, Exit.void));
+        yield* registry.register({
+          pluginId: nativePluginId,
+          nativeInputPreview: "window",
+          releaseId: "v1",
+          generation: "generation",
+          isCurrent: () => true,
+          implementation: {
+            declaration: { localId: "window", title: "Mac Windows", version: "1" },
+            capture: () => Effect.succeed(captured),
+          },
+        });
+        const operation = (localId: string) =>
+          defineFeatureOperation({
+            localId,
+            version: "1",
+            scope: "thread",
+            access: "read",
+            input: Schema.Struct({}),
+            output: Schema.String,
+            error: Schema.String,
+          });
+        const operations = [operation("list"), operation("stop")];
+        const ordinaryId = "example/ordinary";
+        const declaring = [nativePluginId, secondNativePluginId];
+        const plugins = [...declaring, ordinaryId];
+        const dispatch = yield* makeFeatureDispatch(
+          new Map(
+            plugins.map((pluginId) => [
+              pluginId,
+              {
+                releaseId: "v1",
+                generation: "generation",
+                scope: activation,
+                operations: compileFeatureOperations(
+                  operations.map((each) =>
+                    implementFeatureOperation(each, () => Effect.succeed(each.localId)),
+                  ),
+                  {
+                    ...previewRelease,
+                    pluginId,
+                    operations: operations.map(({ localId }) => ({
+                      localId,
+                      version: "1",
+                      scope: "thread" as const,
+                      access: "read" as const,
+                    })),
+                  },
+                ),
+                queryWorker: undefined,
+                // The same operations everywhere. Only the declaration sets a plugin apart.
+                ...(pluginId !== ordinaryId && {
+                  nativeInput: { preview: "window", stop: "stop" },
+                }),
+              },
+            ]),
+          ),
+          () => false,
+          plugins.flatMap((pluginId) =>
+            operations.map(({ localId, input, output }): FeatureToolBinding => ({
+              ...previewTool(),
+              pluginId,
+              name: pluginId + ":" + localId,
+              declaration: {
+                localId,
+                operationId: localId,
+                title: localId,
+                description: localId,
+                access: "read",
+              },
+              input,
+              output,
+            })),
+          ),
+          { previews: registry },
+        );
+        const agent = { sessionId: "agent", ...reader };
+        const run = (pluginId: string, localId: string, principal: FeaturePrincipal = agent) =>
+          dispatch.invokeTool(
+            {
+              name: pluginId + ":" + localId,
+              environmentId,
+              threadId,
+              requestId: "request",
+              input: {},
+            },
+            principal,
+          );
+        const refused = (call: ReturnType<typeof run>) =>
+          Effect.map(Effect.flip(call), ({ code }) => code);
+
+        // A plugin that declares nothing runs as ever: no request, no access.
+        yield* run(ordinaryId, "list");
+        yield* run(ordinaryId, "stop");
+        for (const pluginId of declaring) {
+          expect(yield* refused(run(pluginId, "list"))).toBe("forbidden");
+          expect(yield* refused(run(pluginId, "stop"))).toBe("forbidden");
+        }
+
+        yield* nativeInputRequest(registry, 1);
+        const request = registry.nativeInputRequests(threadId)!.get(RunId.make("run:1"))!;
+        const asked = {
+          ...agent,
+          nativeInput: { request, sessionId: agent.sessionId, isCurrent: Effect.succeed(true) },
+        };
+        for (const pluginId of declaring) {
+          // The user asked, but access is off. Only the declared stop operation runs.
+          expect(yield* refused(run(pluginId, "list", asked))).toBe("forbidden");
+          yield* run(pluginId, "stop", asked);
+        }
+        yield* access.enable({ environmentId, id: "0".repeat(64) }, Effect.void);
+        for (const pluginId of declaring) yield* run(pluginId, "list", asked);
+        // The request belongs to one session of one thread.
+        expect(yield* refused(run(nativePluginId, "list", { ...asked, sessionId: "other" }))).toBe(
+          "forbidden",
+        );
+        yield* access.revoke(Effect.void);
+        expect(yield* refused(run(secondNativePluginId, "list", asked))).toBe("forbidden");
+        yield* run(ordinaryId, "list");
+      }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
+  it.effect(
+    "serves tools of a plugin that declares native input only to its thread's request, and names the plugin in refusals",
+    () => {
+      let runtimeMode: "full-access" | "approval-required" = "full-access";
+      let activeRunId = RunId.make("run:earlier");
+      return Effect.gen(function* () {
+        const access = yield* NativeInputAccess.NativeInputAccess;
+        const registry = yield* FeaturePreviews.FeaturePreviews;
+        yield* registry.register({
+          pluginId: nativePluginId,
+          nativeInputPreview: "window",
+          releaseId: "v1",
+          generation: "generation",
+          isCurrent: () => true,
+          implementation: {
+            declaration: { localId: "window", title: "Mac Windows", version: "1" },
+            capture: () => Effect.succeed(captured),
+          },
+        });
+        const tool = (
+          name: string,
+          pluginId: string,
+          nativeInput?: FeatureToolBinding["nativeInput"],
+        ): FeatureToolBinding => ({
+          ...previewTool(),
+          pluginId,
+          name,
+          declaration: {
+            localId: name,
+            operationId: name,
+            title: name,
+            description: name,
+            access: "read",
+          },
+          ...(nativeInput && { nativeInput }),
+        });
+        // What compileFeatureTools derives from a release that declares native input.
+        const declared = (stop: boolean, title = "Mac Windows") => ({ stop, title });
+        const invoked: string[] = [];
+        const { toolkit, handlers, content } = FeatureToolkit.make(
+          {
+            ...unusedDispatch([
+              tool("first_list", nativePluginId, declared(false)),
+              tool("first_stop", nativePluginId, declared(true)),
+              tool("second_list", secondNativePluginId, declared(false, "Other Windows")),
+              tool("ordinary_list", "example/ordinary"),
+            ]),
+            invokeTool: ({ name, requestId }) =>
+              Effect.sync(() => {
+                invoked.push(name);
+                return { requestId, value: {} };
+              }),
+          },
+          undefined,
+          registry,
+          access,
+        );
+        const mcp = yield* Layer.build(
+          McpHttpServer.toolkitRegistration(toolkit, handlers, { content }).pipe(
+            Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+            Layer.provide(SecureRandom.layerWebCrypto),
+            Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+              ...threads,
+              getThreadShell: (id) =>
+                Effect.sync(() => liveThreadShell(id, { runtimeMode, activeRunId })),
+            })),
+            Layer.provide(makeMcpTestBaseLayer({ name: "native-input-tools" })),
+          ),
+        );
+        const server = Context.get(mcp, McpServer.McpServer);
+        const session = (
+          nativeInput?: "installed" | "unavailable",
+        ): McpInvocationContext.McpInvocationScope => ({
+          environmentId,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+          requestNamespace: "native-input-test",
+          client: undefined,
+          isSessionCurrent: Effect.succeed(true),
+          thread: {
+            threadId,
+            providerSessionId: "provider-session",
+            providerInstanceId: thread.providerInstanceId,
+            ...(nativeInput && { nativeInput }),
+            ...(nativeInput === "installed" && {
+              nativeInputSessionActive: Effect.succeed(true),
+            }),
+          },
+        });
+        const clientInfo = { name: "native-input-test", version: "1" };
+        const client = McpSchema.McpServerClient.of({
+          clientId: 1,
+          protocolVersion: "2025-06-18",
+          clientCapabilities: {},
+          clientInfo,
+          initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+          getClient: Effect.die("This test does not send client requests"),
+        });
+        const call = (name: string, invocation = session("installed")) =>
+          server
+            .callTool({ name, arguments: { input: {} } })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+              Effect.provideService(McpSchema.McpServerClient, client),
+            );
+        const said = (result: McpSchema.CallToolResult) =>
+          result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+
+        // A plugin that declares nothing is served to every session, as before.
+        for (const invocation of [session(), session("unavailable"), session("installed")])
+          expect((yield* call("ordinary_list", invocation)).isError).toBeFalsy();
+        // One that declares it is hidden unless this thread's session may use native input.
+        for (const name of ["first_list", "first_stop", "second_list"]) {
+          yield* Effect.flip(call(name, session()));
+          yield* Effect.flip(call(name, session("unavailable")));
+          const outside = { sessionId: "client", label: "Outside", access: "full-access" as const };
+          yield* Effect.flip(call(name, { ...session("installed"), client: outside }));
+        }
+
+        // The running turn is not one the user started for this.
+        const stale = yield* call("first_list");
+        expect(stale.isError).toBe(true);
+        expect(said(stale)).toContain("Mac Windows requires a new user turn");
+        yield* nativeInputRequest(registry, 1);
+        activeRunId = RunId.make("run:1");
+
+        // The user asked, but access is off. The refusal names each plugin by its own title.
+        const off = yield* call("first_list");
+        expect(said(off)).toContain("Mac Windows access is off on this Mac");
+        expect(said(off)).toContain("Settings > Plugins > Mac Windows");
+        expect(said(yield* call("second_list"))).toContain("Settings > Plugins > Other Windows");
+        expect(invoked).toEqual(["ordinary_list", "ordinary_list", "ordinary_list"]);
+        // Stop needs no grant, so revoked access still has a way out.
+        expect((yield* call("first_stop")).isError).toBeFalsy();
+
+        yield* access.enable({ environmentId, id: "0".repeat(64) }, Effect.void);
+        expect((yield* call("first_list")).isError).toBeFalsy();
+        expect((yield* call("second_list")).isError).toBeFalsy();
+        runtimeMode = "approval-required";
+        expect(said(yield* call("second_list"))).toContain(
+          "Other Windows requires full-access/default permission",
+        );
+        expect((yield* call("first_stop")).isError).toBeFalsy();
+        expect((yield* call("ordinary_list", session())).isError).toBeFalsy();
+        expect(invoked.slice(3)).toEqual([
+          "first_stop",
+          "first_list",
+          "second_list",
+          "first_stop",
+          "ordinary_list",
+        ]);
+      }).pipe(Effect.provide(layer()), Effect.scoped);
+    },
   );
 
   it.effect("discards readiness when the preview is replaced during the read", () =>
@@ -699,12 +1065,13 @@ describe("shared feature preview sessions", () => {
       const started = yield* Deferred.make<void>();
       const resume = yield* Deferred.make<void>();
       const registration = {
-        pluginId: PEEKABOO_PLUGIN_ID,
+        pluginId: nativePluginId,
+        nativeInputPreview: "window",
         releaseId: "v1",
         generation: "generation",
         isCurrent: () => true,
         implementation: {
-          declaration: { localId: "window", title: "Peekaboo", version: "1" },
+          declaration: { localId: "window", title: "Mac Windows", version: "1" },
           capture: () => Effect.succeed(captured),
           readiness: Effect.gen(function* () {
             yield* Deferred.succeed(started, undefined);
@@ -714,7 +1081,7 @@ describe("shared feature preview sessions", () => {
         },
       } as const;
       yield* registry.register(registration).pipe(Scope.provide(activation));
-      const read = registry.readiness(PEEKABOO_PLUGIN_ID);
+      const read = registry.readiness(nativePluginId);
       const pending = yield* read.pipe(Effect.flip, Effect.forkChild);
       yield* Deferred.await(started);
       yield* Scope.close(activation, Exit.void);
@@ -726,10 +1093,10 @@ describe("shared feature preview sessions", () => {
   );
 
   it.effect(
-    "checks the saved Peekaboo grant at open, capture and final input, and retires frames on any change",
+    "checks the saved native input grant at open, capture and final input, and retires frames on any change",
     () =>
       Effect.gen(function* () {
-        const access = yield* PeekabooAccess.PeekabooAccess;
+        const access = yield* NativeInputAccess.NativeInputAccess;
         const registry = yield* FeaturePreviews.FeaturePreviews;
         let clicks = 0;
         let captures = 0;
@@ -739,12 +1106,13 @@ describe("shared feature preview sessions", () => {
         yield* Effect.addFinalizer(() => Scope.close(activation, Exit.void));
         yield* registry
           .register({
-            pluginId: PEEKABOO_PLUGIN_ID,
+            pluginId: nativePluginId,
+            nativeInputPreview: "window",
             releaseId: "v1",
             generation: "generation",
             isCurrent: () => true,
             implementation: {
-              declaration: { localId: "window", title: "Peekaboo", version: "1" },
+              declaration: { localId: "window", title: "Mac Windows", version: "1" },
               capture: ({ authorize }) =>
                 Effect.gen(function* () {
                   yield* during;
@@ -766,8 +1134,8 @@ describe("shared feature preview sessions", () => {
           })
           .pipe(Scope.provide(activation));
         let ordinal = 0;
-        const observe = Effect.fn("test.peekabooObserve")(function* () {
-          const bound = yield* peekabooRequest(
+        const observe = Effect.fn("test.nativeInputObserve")(function* () {
+          const bound = yield* nativeInputRequest(
             registry,
             ++ordinal,
             Effect.sync(() => callerLive),
@@ -776,9 +1144,9 @@ describe("shared feature preview sessions", () => {
           const { observation } = yield* bound.observe(handle);
           return { ...handle, environmentId, threadId, mediaId: observation.mediaId, x: 0, y: 0 };
         });
-        const principal = { scopes: [AuthNativeInputScope], peekabooSessionId: "agent" };
-        const services = { access, previews: registry, installed: undefined };
-        const enable = PeekabooAccess.manage(
+        const principal = { scopes: [AuthNativeInputScope], nativeInputSessionId: "agent" };
+        const services = { access, previews: registry, installed: nativeInputInstallation };
+        const enable = manageAccess(
           { action: "enable", environmentId, executionHost: "0".repeat(64) },
           services,
         );
@@ -800,10 +1168,7 @@ describe("shared feature preview sessions", () => {
         expect(clicks).toBe(1);
 
         // Observe only keeps capture and refuses input.
-        const restricted = yield* PeekabooAccess.manage(
-          { action: "set-level", level: "observe" },
-          services,
-        );
+        const restricted = yield* manageAccess({ action: "set-level", level: "observe" }, services);
         expect(restricted).toMatchObject({
           access: { level: "observe" },
           os: { state: "missing", permissions: ["accessibility"] },
@@ -814,7 +1179,7 @@ describe("shared feature preview sessions", () => {
         });
 
         // Revocation between native preflight and dispatch stops the click.
-        yield* PeekabooAccess.manage(
+        yield* manageAccess(
           {
             action: "set-level",
             level: "full",
@@ -825,10 +1190,7 @@ describe("shared feature preview sessions", () => {
           services,
         );
         const pending = yield* observe();
-        during = PeekabooAccess.manage({ action: "revoke" }, services).pipe(
-          Effect.asVoid,
-          Effect.orDie,
-        );
+        during = manageAccess({ action: "revoke" }, services).pipe(Effect.asVoid, Effect.orDie);
         yield* Effect.flip(registry.click(pending, principal));
         during = Effect.void;
         expect(clicks).toBe(1);
@@ -841,11 +1203,12 @@ describe("shared feature preview sessions", () => {
         expect(clicks).toBe(2);
 
         const outstanding = yield* observe();
-        yield* PeekabooAccess.manageCompanions(
-          { action: "disable", pluginId: PEEKABOO_PLUGIN_ID },
+        yield* NativeInputAccess.manageCompanions(
+          { action: "disable", pluginId: nativePluginId },
           {
             ...services,
             installer: {
+              ...noSavedSelection,
               overridden: false,
               manageCompanions: () =>
                 Effect.succeed({
@@ -857,7 +1220,7 @@ describe("shared feature preview sessions", () => {
             },
           },
         );
-        expect(registry.peekabooRequests(threadId)?.size ?? 0).toBe(0);
+        expect(registry.nativeInputRequests(threadId)?.size ?? 0).toBe(0);
         expect((yield* Effect.flip(registry.frame(outstanding, reader))).code).toBe("ended");
         yield* Effect.flip(registry.click(outstanding, principal));
         expect(yield* Effect.flip(observe())).toMatchObject({ reason: "access-off" });
@@ -889,7 +1252,7 @@ describe("shared feature preview sessions", () => {
             rename: (from, to) =>
               raising ? stall.pipe(Effect.andThen(fs.rename(from, to))) : fs.rename(from, to),
             writeFileString: (path, text, options) =>
-              blocked === "marker" && path.endsWith("peekaboo-access.json.pending")
+              blocked === "marker" && path.endsWith("native-input-access.json.pending")
                 ? stall.pipe(Effect.andThen(fs.writeFileString(path, text, options)))
                 : fs.writeFileString(path, text, options),
           }),
@@ -899,29 +1262,27 @@ describe("shared feature preview sessions", () => {
             undefined,
             environmentId,
             undefined,
-            Layer.succeed(PeekabooAccess.PeekabooAccess, access),
+            Layer.succeed(NativeInputAccess.NativeInputAccess, access),
           ),
         );
         const registry = Context.get(context, FeaturePreviews.FeaturePreviews);
-        const services = { access, previews: registry, installed: undefined };
+        const services = { access, previews: registry, installed: nativeInputInstallation };
         const host = (yield* access.executionHost)!;
-        yield* PeekabooAccess.manage(
-          { action: "enable", environmentId, executionHost: host.id },
-          services,
-        );
+        yield* manageAccess({ action: "enable", environmentId, executionHost: host.id }, services);
         if (blocked === "raise") {
-          yield* PeekabooAccess.manage({ action: "set-level", level: "observe" }, services);
+          yield* manageAccess({ action: "set-level", level: "observe" }, services);
         }
         const entered = yield* Deferred.make<void>();
         const resume = yield* Deferred.make<void>();
         let captures = 0;
         yield* registry.register({
-          pluginId: PEEKABOO_PLUGIN_ID,
+          pluginId: nativePluginId,
+          nativeInputPreview: "window",
           releaseId: "v1",
           generation: "generation",
           isCurrent: () => true,
           implementation: {
-            declaration: { localId: "window", title: "Peekaboo", version: "1" },
+            declaration: { localId: "window", title: "Mac Windows", version: "1" },
             capture: ({ authorize }) =>
               Effect.gen(function* () {
                 if (captures > 0) {
@@ -934,17 +1295,17 @@ describe("shared feature preview sessions", () => {
               }),
           },
         });
-        const bound = yield* peekabooRequest(registry, 1);
+        const bound = yield* nativeInputRequest(registry, 1);
         const handle = yield* bound.open("window", target);
         const { observation } = yield* bound.observe(handle);
-        const request = registry.peekabooRequests(threadId)!.get(RunId.make("run:1"))!;
+        const request = registry.nativeInputRequests(threadId)!.get(RunId.make("run:1"))!;
         const pending = yield* Effect.forkChild(Effect.result(bound.observe(handle)));
         yield* Deferred.await(entered);
         raising = blocked === "raise";
         const raise = raising
           ? yield* Effect.forkChild(
               Effect.result(
-                PeekabooAccess.manage(
+                manageAccess(
                   {
                     action: "set-level",
                     level: "full",
@@ -960,14 +1321,15 @@ describe("shared feature preview sessions", () => {
         if (raise) yield* Deferred.await(saving);
         const change =
           action === "revoke"
-            ? PeekabooAccess.manage({ action }, services).pipe(Effect.asVoid)
-            : PeekabooAccess.manageCompanions(
-                action === "disable" ? { action, pluginId: PEEKABOO_PLUGIN_ID } : { action },
+            ? manageAccess({ action }, services).pipe(Effect.asVoid)
+            : NativeInputAccess.manageCompanions(
+                action === "disable" ? { action, pluginId: nativePluginId } : { action },
                 {
                   ...services,
                   installer: {
+                    ...noSavedSelection,
                     overridden: false,
-                    // This selection drops Peekaboo, so the installer revokes before it saves.
+                    // This selection drops the plugin, so the installer revokes before it saves.
                     manageCompanions: (_input, revoke = Effect.void) =>
                       (blocked === "installer" ? stall : revoke).pipe(
                         Effect.as({
@@ -988,7 +1350,7 @@ describe("shared feature preview sessions", () => {
           expect((yield* Fiber.join(pending))._tag).toBe("Failure");
           expect(captures).toBe(1);
           expect(yield* Deferred.isDone(request.cancelled)).toBe(true);
-          expect(registry.peekabooRequests(threadId)).toBeUndefined();
+          expect(registry.nativeInputRequests(threadId)).toBeUndefined();
           expect((yield* snapshot(registry)).sessions[0]).toMatchObject({
             status: "ended",
             observation: null,
@@ -1000,7 +1362,7 @@ describe("shared feature preview sessions", () => {
               { ...frame, x: 0, y: 0 },
               {
                 scopes: [AuthNativeInputScope],
-                peekabooSessionId: "agent",
+                nativeInputSessionId: "agent",
               },
             ),
           );
@@ -1026,25 +1388,28 @@ describe("shared feature preview sessions", () => {
           baseDir: yield* fs.realPath(yield* fs.makeTempDirectoryScoped()),
         };
         // Each start reads only what the previous one saved.
-        const startHost = Effect.fn("test.startPeekabooHost")(function* (selected: typeof local) {
+        const startHost = Effect.fn("test.startNativeInputHost")(function* (
+          selected: typeof local,
+        ) {
           const access = yield* boot(selected.baseDir, { environmentId: selected.environmentId });
           const context = yield* Layer.build(
             layer(
               (id) => ({ ...thread, id }),
               selected.environmentId,
               undefined,
-              Layer.succeed(PeekabooAccess.PeekabooAccess, access),
+              Layer.succeed(NativeInputAccess.NativeInputAccess, access),
             ),
           );
           const registry = Context.get(context, FeaturePreviews.FeaturePreviews);
           let clicks = 0;
           yield* registry.register({
-            pluginId: PEEKABOO_PLUGIN_ID,
+            pluginId: nativePluginId,
+            nativeInputPreview: "window",
             releaseId: "v1",
             generation: "generation",
             isCurrent: () => true,
             implementation: {
-              declaration: { localId: "window", title: "Peekaboo", version: "1" },
+              declaration: { localId: "window", title: "Mac Windows", version: "1" },
               capture: ({ authorize }) => authorize.pipe(Effect.as(captured)),
               click: ({ authorize }) =>
                 authorize.pipe(
@@ -1063,7 +1428,7 @@ describe("shared feature preview sessions", () => {
               environmentId: selected.environmentId,
               threadId: ThreadId.make("thread:" + name),
             };
-            const bound = yield* peekabooRequest(registry, ++ordinal, undefined, {
+            const bound = yield* nativeInputRequest(registry, ++ordinal, undefined, {
               scope: callerScope,
               sessionId: name,
             });
@@ -1081,14 +1446,14 @@ describe("shared feature preview sessions", () => {
           return {
             registry,
             host: (yield* access.executionHost)!,
-            services: { access, previews: registry, installed: undefined },
+            services: { access, previews: registry, installed: nativeInputInstallation },
             observe,
             clicks: () => clicks,
           };
         });
         const agent = (name: string) => ({
           scopes: [AuthNativeInputScope],
-          peekabooSessionId: name,
+          nativeInputSessionId: name,
         });
         const accessOff = { code: "forbidden", reason: "access-off" };
 
@@ -1100,14 +1465,14 @@ describe("shared feature preview sessions", () => {
             environmentId,
             executionHost: first.host.id,
           } as const;
-          yield* PeekabooAccess.manage(enable, first.services);
+          yield* manageAccess(enable, first.services);
           yield* first.registry.click(yield* first.observe("one"), agent("one"));
 
           // The same Mac and user confer nothing on another environment.
           expect(yield* Effect.flip(second.observe("one"))).toMatchObject(accessOff);
-          yield* Effect.flip(PeekabooAccess.manage(enable, second.services));
+          yield* Effect.flip(manageAccess(enable, second.services));
           expect(yield* Effect.flip(second.observe("one"))).toMatchObject(accessOff);
-          yield* PeekabooAccess.manage(
+          yield* manageAccess(
             { ...enable, environmentId: other.environmentId, executionHost: second.host.id },
             second.services,
           );
@@ -1125,7 +1490,7 @@ describe("shared feature preview sessions", () => {
           expect(
             yield* Effect.flip(restarted.registry.click(frames[0]!, agent("two"))),
           ).toMatchObject({ code: "forbidden" });
-          yield* PeekabooAccess.manage({ action: "revoke" }, restarted.services);
+          yield* manageAccess({ action: "revoke" }, restarted.services);
           for (const [index, name] of names.entries()) {
             const frame = frames[index]!;
             expect(yield* Effect.flip(restarted.registry.frame(frame, reader))).toMatchObject({

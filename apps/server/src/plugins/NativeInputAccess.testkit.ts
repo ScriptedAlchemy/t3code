@@ -8,7 +8,34 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import * as PeekabooAccess from "./PeekabooAccess.ts";
+import type { FeatureInstallation } from "@t3tools/plugin-api/installation";
+
+import { nativeInputRelease } from "../../testkit/FeatureTools.ts";
+import * as NativeInputAccess from "./NativeInputAccess.ts";
+
+/** Two plugins that declare native input, and one with the same tools that does not. */
+export const nativePluginId = nativeInputRelease.pluginId;
+export const secondNativePluginId = "example/other-windows";
+export const ordinaryPluginId = "example/ordinary";
+const { nativeInput: _declared, ...ordinaryRelease } = nativeInputRelease;
+/** What the server runs in these tests. Nothing but a release's declaration marks a plugin. */
+export const nativeInputInstallation: FeatureInstallation = {
+  selection: {
+    format: 1,
+    plugins: [
+      { enabled: true, release: nativeInputRelease },
+      { enabled: true, release: { ...nativeInputRelease, pluginId: secondNativePluginId } },
+      { enabled: true, release: { ...ordinaryRelease, pluginId: ordinaryPluginId } },
+    ],
+  },
+  webFiles: new Map(),
+  nodeFiles: new Map(),
+  unavailable: [],
+  resourceRoots: new Map(),
+  companionUses: new Map(),
+};
+/** No saved selection, so only the running installation says what a plugin declares. */
+export const noSavedSelection = { status: () => Effect.undefined };
 
 const environmentId = EnvironmentId.make("environment:mac");
 const ioreg = (uuid: string) =>
@@ -23,7 +50,7 @@ interface Host {
 
 export const boot = (baseDir: string, host: Host = {}) =>
   Layer.build(
-    PeekabooAccess.layer.pipe(
+    NativeInputAccess.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ServerConfig.layerTest(baseDir, baseDir),
@@ -51,4 +78,4 @@ export const boot = (baseDir: string, host: Host = {}) =>
         ),
       ),
     ),
-  ).pipe(Effect.map((context) => Context.get(context, PeekabooAccess.PeekabooAccess)));
+  ).pipe(Effect.map((context) => Context.get(context, NativeInputAccess.NativeInputAccess)));

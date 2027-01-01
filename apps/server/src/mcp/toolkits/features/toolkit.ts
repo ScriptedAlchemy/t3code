@@ -32,8 +32,7 @@ import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import type * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import type { FeatureToolBinding, ToolDispatch } from "../../../plugins/FeatureToolDispatch.ts";
 import { isPluginDataTool } from "../../../plugins/PluginDataTools.ts";
-import { PEEKABOO_PLUGIN_ID } from "../../../plugins/Peekaboo.ts";
-import type * as PeekabooAccess from "../../../plugins/PeekabooAccess.ts";
+import type * as NativeInputAccess from "../../../plugins/NativeInputAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
@@ -70,11 +69,11 @@ const linkedThreadRequired = new OrchestratorMcpFailure({
   message: "Specify the threadId in the linked environment when calling a feature tool there.",
 });
 
-const peekabooAccessOff = new OrchestratorMcpFailure({
-  code: "capability_denied",
-  message:
-    "Peekaboo access is off on this Mac. Tell the user they can turn it on in Settings > Plugins > Peekaboo. Do not switch backends.",
-});
+const nativeInputAccessOff = (title: string) =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: `${title} access is off on this Mac. Tell the user they can turn it on in Settings > Plugins > ${title}. Do not switch backends.`,
+  });
 
 const featureUnavailableToLink = new OrchestratorMcpFailure({
   code: "capability_denied",
@@ -250,7 +249,7 @@ export const describeFeatureTools = (
         McpSchema.EnabledWhen,
         () =>
           binding.isCurrent() &&
-          (binding.pluginId !== PEEKABOO_PLUGIN_ID || McpInvocationContext.hasPeekaboo()) &&
+          (!binding.nativeInput || McpInvocationContext.hasNativeInput()) &&
           (!McpInvocationContext.linkedCallersOnly() ||
             (linkedEnvironments && McpInvocationContext.hiddenWhileLinksOff())),
       );
@@ -284,7 +283,7 @@ export const describeFeatureTools = (
           (binding) =>
             isPreviewObservation(binding) &&
             binding.isCurrent() &&
-            (binding.pluginId !== PEEKABOO_PLUGIN_ID || McpInvocationContext.hasPeekaboo()),
+            (!binding.nativeInput || McpInvocationContext.hasNativeInput()),
         ),
     );
   const toolkit = Toolkit.make(...tools, ...(previewBindings.length === 0 ? [] : [previewClick]));
@@ -299,7 +298,7 @@ export const make = (
   dispatch: ToolDispatch,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
   previews?: FeaturePreviews.FeaturePreviews["Service"],
-  peekabooAccess?: PeekabooAccess.PeekabooAccess["Service"],
+  nativeInputAccess?: NativeInputAccess.NativeInputAccess["Service"],
   served?: () => ReadonlyArray<FeatureToolBinding>,
 ) => {
   const bindings: ReadonlyArray<FeatureToolBinding> = servedBindings(dispatch, previews);
@@ -355,10 +354,10 @@ export const make = (
       {
         scopes: [AuthNativeInputScope],
         authorizeInput,
-        ...(invocation.thread?.peekaboo === "installed" &&
+        ...(invocation.thread?.nativeInput === "installed" &&
           !invocation.client &&
           threadId === invocation.thread.threadId && {
-            peekabooSessionId: invocation.thread.providerSessionId,
+            nativeInputSessionId: invocation.thread.providerSessionId,
           }),
       },
     );
@@ -447,11 +446,13 @@ export const make = (
         readonly expectedRevision?: number;
         readonly confirmed?: true;
       }) {
-        const peekaboo = binding.pluginId === PEEKABOO_PLUGIN_ID;
+        const { nativeInput } = binding;
         const scope = yield* McpInvocationContext.McpInvocationContext;
         // Keep this invocation on the set of requests that existed before any asynchronous checks.
         const requests =
-          peekaboo && scope.thread ? previews?.peekabooRequests(scope.thread.threadId) : undefined;
+          nativeInput && scope.thread
+            ? previews?.nativeInputRequests(scope.thread.threadId)
+            : undefined;
         const { invocation, sessionId } = yield* requireFeatureCaller();
         const linked = invocation.client?.linked === true;
         // Only a linked environment's forwarded read names the agreed operation, and it must.
@@ -496,46 +497,42 @@ export const make = (
             code: "invalid_request",
             message: "Specify threadId when calling a feature tool outside a T3 thread.",
           });
-        let native: FeaturePreviews.PeekabooCaller | undefined;
+        let native: FeaturePreviews.NativeInputCaller | undefined;
         // Stop needs no grant, so revoked access still has a way out.
-        const grant =
-          peekaboo && binding.declaration.localId !== "peekaboo_stop"
-            ? peekabooAccess?.current()
-            : undefined;
-        if (peekaboo) {
+        const grant = nativeInput && !nativeInput.stop ? nativeInputAccess?.current() : undefined;
+        if (nativeInput) {
           if (
-            invocation.thread?.peekaboo !== "installed" ||
+            invocation.thread?.nativeInput !== "installed" ||
             invocation.thread.threadId !== threadId ||
             invocation.client
           )
             return yield* new OrchestratorMcpFailure({
               code: "capability_denied",
-              message: "Peekaboo requires the owning thread on the execution Mac.",
+              message: `${nativeInput.title} requires the owning thread on the execution Mac.`,
             });
           const caller = yield* readCaller();
           yield* assertLiveCaller(caller);
-          yield* assertNotLinked(caller, "use Peekaboo");
+          yield* assertNotLinked(caller, `use ${nativeInput.title}`);
           const runId = caller.caller?.activeRunId;
           const request = runId && requests?.get(runId);
           if (
             !request ||
             !invocation.isSessionCurrent ||
-            !invocation.thread.peekabooSessionActive ||
-            previews?.peekabooRequests(threadId)?.get(request.runId) !== request
+            !invocation.thread.nativeInputSessionActive ||
+            previews?.nativeInputRequests(threadId)?.get(request.runId) !== request
           )
             return yield* new OrchestratorMcpFailure({
               code: "capability_denied",
-              message:
-                "Peekaboo requires a new user turn. Ask the user to wait for the current run to finish, then send a new message from web or mobile in this thread. Steering or restarting the current run cannot restore access.",
+              message: `${nativeInput.title} requires a new user turn. Ask the user to wait for the current run to finish, then send a new message from web or mobile in this thread. Steering or restarting the current run cannot restore access.`,
             });
           const threads = caller.threads;
-          const { providerInstanceId, peekabooSessionActive } = invocation.thread;
-          const stopping = binding.declaration.localId === "peekaboo_stop";
+          const { providerInstanceId, nativeInputSessionActive } = invocation.thread;
+          const stopping = nativeInput.stop;
           native = {
             request,
             sessionId,
             isCurrent: Effect.gen(function* () {
-              if (!(yield* peekabooSessionActive)) return false;
+              if (!(yield* nativeInputSessionActive)) return false;
               const shell = yield* threads.getThreadShell(threadId);
               return (
                 shell !== null &&
@@ -549,8 +546,11 @@ export const make = (
             }).pipe(Effect.orElseSucceed(() => false)),
           };
           if (!stopping) {
-            if (grant === undefined) return yield* peekabooAccessOff;
-            yield* assertFullAccess(caller, "Peekaboo requires full-access/default permission.");
+            if (grant === undefined) return yield* nativeInputAccessOff(nativeInput.title);
+            yield* assertFullAccess(
+              caller,
+              `${nativeInput.title} requires full-access/default permission.`,
+            );
             if (
               invocation.runtimeModeCeiling !== undefined &&
               invocation.runtimeModeCeiling !== "full-access"
@@ -628,7 +628,7 @@ export const make = (
           },
           {
             sessionId,
-            ...(native && { peekaboo: native }),
+            ...(native && { nativeInput: native }),
             scopes: fileAccess
               ? [AuthOrchestrationReadScope, AuthFilesystemReadScope]
               : [AuthOrchestrationReadScope],
@@ -644,16 +644,16 @@ export const make = (
           return yield* featureUnavailableToLink;
         if (
           native &&
-          binding.declaration.localId !== "peekaboo_stop" &&
+          !nativeInput?.stop &&
           (!(yield* native.isCurrent) ||
-            previews?.peekabooRequests(threadId)?.get(native.request.runId) !== native.request)
+            previews?.nativeInputRequests(threadId)?.get(native.request.runId) !== native.request)
         )
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
-            message: "The Peekaboo request has ended.",
+            message: `The ${nativeInput?.title ?? "native input"} request has ended.`,
           });
-        if (grant !== undefined && peekabooAccess?.current()?.id !== grant.id)
-          return yield* peekabooAccessOff;
+        if (nativeInput && grant !== undefined && nativeInputAccess?.current()?.id !== grant.id)
+          return yield* nativeInputAccessOff(nativeInput.title);
         return yield* Effect.fromResult(result);
       });
       const projectOf = (input: { readonly projectId?: ProjectId }) => input.projectId;

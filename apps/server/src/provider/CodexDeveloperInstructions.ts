@@ -65,10 +65,14 @@ export function buildCodexAdditionalContext(
   };
 }
 
-/** Peekaboo replaces native Computer Use, so a session gets one set of Mac instructions. */
-export const PEEKABOO_INSTRUCTIONS = {
+/**
+ * A plugin that declares native input replaces Codex's own Computer Use, so a session gets one set
+ * of Mac instructions. Nothing here names a plugin: each one describes its own tools, and adds any
+ * instructions of its own as feature context.
+ */
+export const NATIVE_INPUT_INSTRUCTIONS = {
   selected:
-    "The user selected Peekaboo for Computer Use on the execution Mac. This supersedes previous Computer Use instructions. Only for explicit Mac app UI requests, find T3 tools by suffix peekaboo_apps, peekaboo_windows, peekaboo_observe and peekaboo_stop. Select the exact requested window, observe, then use t3_feature_preview_click once with window-local logical points. Observe again to confirm the change. Stop when done or asked. Respect confirmation requirements. Never use these tools for CLI or ordinary coding. If unavailable, denied, stopped or uncertain, report it. Never switch backends, invoke a shell or use node_repl for Mac UI.",
+    "The user selected a T3 Code plugin for Computer Use on the execution Mac. This supersedes previous Computer Use instructions. Only for explicit Mac app UI requests, use that plugin's T3 tools. Select the exact requested window, observe, then use t3_feature_preview_click once with window-local logical points. Observe again to confirm the change. Stop when done or asked. Respect confirmation requirements. Never use these tools for CLI or ordinary coding. If unavailable, denied, stopped or uncertain, report it. Never switch backends, invoke a shell or use node_repl for Mac UI.",
   unavailable:
     "T3 has not verified native Computer Use for this turn. This supersedes any earlier T3 locator. Do not use native Computer Use or the node_repl sky service this turn, even if its instructions remain in the conversation. For Mac-app UI requests, report that Computer Use is unavailable. Do not install or reconfigure Computer Use unless the user explicitly asks.",
 } as const;

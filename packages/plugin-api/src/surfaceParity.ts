@@ -237,6 +237,7 @@ const SERVER_FIELDS = new Set([
   "modelEvaluation",
   "agentCommands",
   "skillPack",
+  "nativeInput",
   "finalizations",
   "subscriptions",
   "resources",

@@ -38,17 +38,17 @@ import * as Context from "effect/Context";
 import * as SqlClient from "effect/sql/SqlClient";
 import { acquirePreviewArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
 import {
-  createFakePeekaboo,
+  createFakeProofCli,
   fakeClickReply,
   fakeSeeReply,
   fakeWindowList,
   syntheticPng,
   type FakeScript,
-} from "../../../examples/plugin-thread-context/src/peekabooFake.ts";
+} from "../../../examples/plugin-thread-context/src/proofCliFake.ts";
 import {
-  peekabooPoint,
-  peekabooWindow,
-} from "../../../examples/plugin-thread-context/src/peekabooWindow.ts";
+  proofPoint,
+  proofWindow,
+} from "../../../examples/plugin-thread-context/src/proofWindow.ts";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -71,7 +71,7 @@ import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
-import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
+import * as NativeInputAccess from "../src/plugins/NativeInputAccess.ts";
 import { checkPairedViewer } from "./paired-preview-proof.ts";
 
 const environmentId = EnvironmentId.make("preview-proof-environment");
@@ -91,7 +91,7 @@ const assert = (stage: string, check: () => void) =>
   Effect.try({ try: check, catch: (cause) => new PreviewProofError({ stage, cause }) });
 
 // The proof is synthetic unless the operator opts in with a complete, exact window. Real input
-// needs all three values; T3_PEEKABOO_PROOF_FAKE_CLI=1 instead scripts a disposable fake CLI so
+// needs all three values; T3_WINDOW_PROOF_FAKE_CLI=1 instead scripts a disposable fake CLI so
 // the same opt-in path is proven without a Mac, a display or a permission.
 const fakeProof = { pid: 4242, windowId: 77, logical: { width: 320, height: 200 }, scale: 2 };
 const fakePng = syntheticPng(640, 400);
@@ -114,33 +114,33 @@ const corrupt = (png: Uint8Array) => {
 const proofConfiguration = Effect.gen(function* () {
   // Read the raw variables: an empty value is a partial configuration, not an absent one.
   const { env } = process;
-  const executable = env.T3_PEEKABOO_PROOF_EXECUTABLE;
-  const pid = env.T3_PEEKABOO_PROOF_PID;
-  const windowId = env.T3_PEEKABOO_PROOF_WINDOW_ID;
-  const fake = env.T3_PEEKABOO_PROOF_FAKE_CLI;
-  const click = env.T3_PEEKABOO_PROOF_CLICK_AT;
+  const executable = env.T3_WINDOW_PROOF_EXECUTABLE;
+  const pid = env.T3_WINDOW_PROOF_PID;
+  const windowId = env.T3_WINDOW_PROOF_WINDOW_ID;
+  const fake = env.T3_WINDOW_PROOF_FAKE_CLI;
+  const click = env.T3_WINDOW_PROOF_CLICK_AT;
   const fakeRequested = fake !== undefined;
   const selection = yield* Effect.try({
-    try: () => peekabooWindow({ executable, pid, windowId }),
-    catch: (cause) => new PreviewProofError({ stage: "peekaboo-config", cause }),
+    try: () => proofWindow({ executable, pid, windowId }),
+    catch: (cause) => new PreviewProofError({ stage: "window-proof-config", cause }),
   });
   if (fakeRequested && (fake !== "1" || selection !== undefined)) {
     return yield* new PreviewProofError({
-      stage: "peekaboo-config",
-      cause: "T3_PEEKABOO_PROOF_FAKE_CLI must be 1 and cannot be combined with a real window.",
+      stage: "window-proof-config",
+      cause: "T3_WINDOW_PROOF_FAKE_CLI must be 1 and cannot be combined with a real window.",
     });
   }
   if (click !== undefined && selection === undefined && !fakeRequested)
     return yield* new PreviewProofError({
-      stage: "peekaboo-config",
+      stage: "window-proof-config",
       cause: "An explicit click point requires an exact proof window or the disposable fake CLI.",
     });
   const clickAt =
     click === undefined
       ? undefined
       : yield* Effect.try({
-          try: () => peekabooPoint(click),
-          catch: (cause) => new PreviewProofError({ stage: "peekaboo-click-point", cause }),
+          try: () => proofPoint(click),
+          catch: (cause) => new PreviewProofError({ stage: "window-proof-click-point", cause }),
         });
   return { selection, fakeRequested, clickAt };
 });
@@ -152,13 +152,13 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-proof-" });
-  const fakeDirectory = path.join(directory, "fake-peekaboo");
+  const fakeDirectory = path.join(directory, "fake-proof-cli");
   const fake = proof.fakeRequested
     ? yield* fs
         .makeDirectory(fakeDirectory)
-        .pipe(Effect.flatMap(() => Effect.promise(() => createFakePeekaboo(fakeDirectory))))
+        .pipe(Effect.flatMap(() => Effect.promise(() => createFakeProofCli(fakeDirectory))))
     : undefined;
-  const peekabooConfiguration = fake
+  const windowConfiguration = fake
     ? {
         window: {
           executable: fake.executable,
@@ -197,7 +197,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     : { ...liveClock, currentTimeMillisUnsafe: () => previewTime };
   const previews = FeaturePreviews.layer.pipe(
     Layer.provide(Layer.succeed(Clock.Clock, previewClock)),
-    Layer.provide(PeekabooAccess.layerTest(undefined)),
+    Layer.provide(NativeInputAccess.layerTest(undefined)),
     Layer.provideMerge(infrastructure),
   );
   const runtime = FeatureRuntime.layerFromSelection(
@@ -214,8 +214,8 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       remote =
         loaded as typeof import("../../../examples/plugin-thread-context/src/previewServer.ts");
       // The window is fixed before the plugin activates and cannot change afterwards.
-      if (peekabooConfiguration)
-        remote.configurePeekabooProof(peekabooConfiguration.window, peekabooConfiguration.options);
+      if (windowConfiguration)
+        remote.configureWindowProof(windowConfiguration.window, windowConfiguration.options);
       return loaded;
     },
   ).pipe(Layer.provideMerge(previews));
@@ -289,7 +289,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(features.tools[0]?.isCurrent(), true);
       NodeAssert.throws(
         () =>
-          fixture.configurePeekabooProof({
+          fixture.configureWindowProof({
             executable: path.join(directory, "unused"),
             pid: String(fakeProof.pid),
             windowId: String(fakeProof.windowId),
@@ -400,7 +400,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(image.mimeType, response.headers.get("content-type"));
       NodeAssert.deepStrictEqual(image.data, frame);
       NodeAssert.equal(frame[0], 137);
-      if (peekabooConfiguration === undefined) {
+      if (windowConfiguration === undefined) {
         NodeAssert.equal(opened.observation.width, 1);
       } else {
         // The PNG header, the observation and both transports describe one frame of one window.
@@ -408,7 +408,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
         NodeAssert.equal(Buffer.from(frame).readUInt32BE(20), opened.observation.height);
         NodeAssert.equal(
           snapshot.sessions[0]?.target.targetId,
-          peekabooConfiguration.window.windowId,
+          windowConfiguration.window.windowId,
         );
       }
       if (fake) NodeAssert.deepStrictEqual(frame, fakePng);
@@ -416,13 +416,13 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(snapshot.sessions[0]?.scope, scope);
       NodeAssert.equal(
         snapshot.sessions[0]?.target.executionHostId,
-        peekabooConfiguration === undefined ? "fixture-host" : "peekaboo-proof-host",
+        windowConfiguration === undefined ? "fixture-host" : "window-proof-host",
       );
       NodeAssert.equal(JSON.stringify(snapshot).includes("receipt"), false);
       NodeAssert.equal(JSON.stringify(snapshot).includes("bytes"), false);
       NodeAssert.equal(events[0]?.count, 0);
     });
-    if (peekabooConfiguration === undefined) {
+    if (windowConfiguration === undefined) {
       yield* checkPairedViewer(input, frame, opened.observation.mediaId, {
         sessionId: viewer.sessionId,
         mediaTicket: token,
@@ -620,7 +620,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       });
     }
 
-    const point = peekabooConfiguration === undefined ? { x: 0, y: 0 } : proof.clickAt;
+    const point = windowConfiguration === undefined ? { x: 0, y: 0 } : proof.clickAt;
     if (point) {
       const source = "preview-input-source";
       const originalSnapshot = `ps1_${"a".repeat(32)}`;
@@ -701,7 +701,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
           Effect.tapError((error) =>
             error.code === "input-uncertain"
               ? Console.error(
-                  "Peekaboo click outcome is uncertain. Inspect the test window before taking any other action.",
+                  "The click outcome is uncertain. Inspect the test window before taking any other action.",
                 )
               : Effect.void,
           ),
@@ -717,7 +717,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
         NodeAssert.notEqual(after.observation.mediaId, latest.observation.mediaId);
         NodeAssert.equal(fresh.observation.purpose, "agent");
         NodeAssert.notEqual(fresh.observation.mediaId, latest.observation.mediaId);
-        if (peekabooConfiguration === undefined)
+        if (windowConfiguration === undefined)
           NodeAssert.deepStrictEqual(fixture.runtimeIdentity.syntheticClicks(), [
             { receipt: expectedSyntheticReceipt, ...point },
           ]);

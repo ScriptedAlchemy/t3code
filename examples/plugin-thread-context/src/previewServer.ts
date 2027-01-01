@@ -11,15 +11,15 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Schema from "effect/Schema";
 import {
-  capturePeekabooObservation,
-  clickObservedPeekabooWindow,
-  PeekabooClickReceipt,
-  type PeekabooOptions,
-  type peekabooPoint,
-  peekabooWindow as selectPeekabooWindow,
-  PeekabooWindowError,
-  type PeekabooWindow,
-} from "./peekabooWindow.ts";
+  captureProofObservation,
+  clickObservedProofWindow,
+  ProofClickReceipt,
+  type ProofCliOptions,
+  type proofPoint,
+  proofWindow as selectProofWindow,
+  ProofWindowError,
+  type ProofWindow,
+} from "./proofWindow.ts";
 import { openPreview, previewDeclaration, previewIdentity } from "./previewMetadata.ts";
 
 const image = Uint8Array.from(
@@ -28,12 +28,12 @@ const image = Uint8Array.from(
     "base64",
   ),
 );
-class PeekabooProofError extends Schema.TaggedError<PeekabooProofError>()("PeekabooProofError", {
+class WindowProofError extends Schema.TaggedError<WindowProofError>()("WindowProofError", {
   cause: Schema.Defect(),
 }) {}
 
-const encodeClickReceipt = Schema.encodeEffect(PeekabooClickReceipt);
-const decodeClickReceipt = Schema.decodeEffect(PeekabooClickReceipt);
+const encodeClickReceipt = Schema.encodeEffect(ProofClickReceipt);
+const decodeClickReceipt = Schema.decodeEffect(ProofClickReceipt);
 
 let activated = false;
 let captures = 0;
@@ -45,21 +45,21 @@ let blockedCapture:
   | undefined;
 let lateOpen: () => ReturnType<FeaturePreviews["Service"]["open"]> = () =>
   Effect.die("No invocation yet");
-type PeekabooProofOptions = Omit<PeekabooOptions, "signal"> & {
-  readonly clickAt?: ReturnType<typeof peekabooPoint>;
+type WindowProofOptions = Omit<ProofCliOptions, "signal"> & {
+  readonly clickAt?: ReturnType<typeof proofPoint>;
 };
-let peekabooProof: (PeekabooProofOptions & { readonly window: PeekabooWindow }) | undefined;
+let windowProof: (WindowProofOptions & { readonly window: ProofWindow }) | undefined;
 
 /**
  * Opt-in: the isolated proof host fixes one PID and window before activation. Nothing else
  * enables native capture, so the synthetic image stays the default for every other check.
  */
-export function configurePeekabooProof(window: PeekabooWindow, options: PeekabooProofOptions = {}) {
-  const selected = selectPeekabooWindow(window);
-  if (selected === undefined || peekabooProof !== undefined || activated || captures !== 0)
+export function configureWindowProof(window: ProofWindow, options: WindowProofOptions = {}) {
+  const selected = selectProofWindow(window);
+  if (selected === undefined || windowProof !== undefined || activated || captures !== 0)
     throw new Error("Configure the proof window once, before activation.");
   const { platform, clickAt } = options;
-  peekabooProof = {
+  windowProof = {
     window: selected,
     ...(platform !== undefined && { platform }),
     ...(clickAt && { clickAt: { ...clickAt } }),
@@ -67,14 +67,14 @@ export function configurePeekabooProof(window: PeekabooWindow, options: Peekaboo
 }
 
 // The child must exit before Stop can release the adapter's scope.
-const runPeekaboo = <A>(start: (signal: AbortSignal) => Promise<A>) =>
+const runProofCli = <A>(start: (signal: AbortSignal) => Promise<A>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
       const controller = new AbortController();
       return { controller, run: start(controller.signal) };
     }),
     ({ run }) =>
-      Effect.tryPromise({ try: () => run, catch: (cause) => new PeekabooProofError({ cause }) }),
+      Effect.tryPromise({ try: () => run, catch: (cause) => new WindowProofError({ cause }) }),
     ({ controller, run }) =>
       Effect.promise(() => {
         controller.abort();
@@ -96,17 +96,17 @@ const preview = {
       yield* Deferred.succeed(blocked, undefined);
       return yield* Effect.never;
     }
-    if (peekabooProof !== undefined) {
-      const { window, platform, clickAt } = peekabooProof;
+    if (windowProof !== undefined) {
+      const { window, platform, clickAt } = windowProof;
       if (target.targetId !== window.windowId)
-        return yield* new PeekabooProofError({
+        return yield* new WindowProofError({
           cause: "The preview target is not the proof window.",
         });
       const {
         capture: { snapshotId: _snapshotId, ...capture },
         receipt,
-      } = yield* runPeekaboo((signal) =>
-        capturePeekabooObservation(window, { signal, ...(platform !== undefined && { platform }) }),
+      } = yield* runProofCli((signal) =>
+        captureProofObservation(window, { signal, ...(platform !== undefined && { platform }) }),
       );
       return {
         ...capture,
@@ -131,35 +131,35 @@ const preview = {
     };
   }),
   click: Effect.fn("previewFixture.click")(function* ({ target, receipt, x, y }) {
-    if (peekabooProof === undefined) {
+    if (windowProof === undefined) {
       if (target.executionHostId !== "fixture-host" || target.targetId !== "fixture-screen")
-        return yield* new PeekabooProofError({ cause: "The preview target is not synthetic." });
+        return yield* new WindowProofError({ cause: "The preview target is not synthetic." });
       syntheticClicks.push({ receipt, x, y });
       return;
     }
-    const { window, platform, clickAt } = peekabooProof;
+    const { window, platform, clickAt } = windowProof;
     if (
-      target.executionHostId !== "peekaboo-proof-host" ||
+      target.executionHostId !== "window-proof-host" ||
       target.targetId !== window.windowId ||
       clickAt === undefined ||
       clickAt.x !== x ||
       clickAt.y !== y
     )
-      return yield* new PeekabooProofError({
+      return yield* new WindowProofError({
         cause: "The requested window or point is not enabled.",
       });
     const observation = yield* decodeClickReceipt(receipt);
     if (nativeClickDispatched)
-      return yield* new PeekabooProofError({ cause: "The one proof click already dispatched." });
+      return yield* new WindowProofError({ cause: "The one proof click already dispatched." });
     nativeClickDispatched = true;
-    const { effect } = yield* runPeekaboo((signal) =>
-      clickObservedPeekabooWindow(window, observation, clickAt, {
+    const { effect } = yield* runProofCli((signal) =>
+      clickObservedProofWindow(window, observation, clickAt, {
         signal,
         ...(platform !== undefined && { platform }),
       }),
     );
     if (effect === "unverifiable")
-      return yield* new PeekabooWindowError({ reason: "input-uncertain" });
+      return yield* new ProofWindowError({ reason: "input-uncertain" });
   }),
 } satisfies FeaturePreviewImplementation;
 export const featurePlugin = {
@@ -174,11 +174,10 @@ export const featurePlugin = {
           const previews = yield* FeaturePreviews;
           const open = () =>
             previews.open(previewDeclaration.localId, {
-              executionHostId: peekabooProof === undefined ? "fixture-host" : "peekaboo-proof-host",
+              executionHostId: windowProof === undefined ? "fixture-host" : "window-proof-host",
               sourceSessionId: input.sourceSessionId,
-              targetId: peekabooProof?.window.windowId ?? "fixture-screen",
-              title:
-                peekabooProof === undefined ? "Shared preview fixture" : "Peekaboo proof window",
+              targetId: windowProof?.window.windowId ?? "fixture-screen",
+              title: windowProof === undefined ? "Shared preview fixture" : "Proof window",
             });
           lateOpen = open;
           const handle = yield* open();

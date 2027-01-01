@@ -108,7 +108,7 @@ export function ToolsSettingsPanel() {
         </p>
         {environment ? (
           <PluginsLink environmentId={environment.environmentId}>
-            <T>Looking for feature companions or Peekaboo? They're in Plugins.</T>
+            <T>Looking for feature companions or Computer Use access? They're in Plugins.</T>
           </PluginsLink>
         ) : null}
       </SettingsPageContainer>
@@ -135,7 +135,7 @@ export function ToolsSettingsPanel() {
     <SettingsPageContainer key={environmentId}>
       <McpSections environmentId={environmentId} />
       <PluginsLink environmentId={environmentId}>
-        <T>Looking for feature companions or Peekaboo? They're in Plugins.</T>
+        <T>Looking for feature companions or Computer Use access? They're in Plugins.</T>
       </PluginsLink>
     </SettingsPageContainer>
   );

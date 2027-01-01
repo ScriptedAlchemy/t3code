@@ -73,7 +73,7 @@ import * as Schema from "effect/Schema";
 
 import { updateSettingsFile } from "../cli/theme.ts";
 import * as IntelligencePlugins from "./IntelligencePlugins.ts";
-import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import { NATIVE_INPUT_ACCESS_FILE, nativeInputOf } from "./NativeInput.ts";
 import { forgetPluginPermissions, PluginSettingsLock } from "./pluginPermissions.ts";
 import { changedPlugins, mayChooseIntelligence, replacesSource } from "./codeSearchChoice.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
@@ -123,15 +123,23 @@ function checkDependencies(verified: Effect.Success<ReturnType<typeof verifyFeat
 const pluginIds = (selection: Verified | undefined) =>
   new Set(selection?.requestedSelection.plugins.map(({ release }) => release.pluginId));
 
-function peekabooState(selection: Verified | undefined) {
+/** The plugins of these selections whose release declares native input. */
+const nativeInputIds = (...selections: ReadonlyArray<Verified | undefined>) =>
+  new Set(
+    selections.flatMap((selection) =>
+      (selection?.requestedSelection.plugins ?? []).flatMap(({ release }) =>
+        nativeInputOf(release) === undefined ? [] : [release.pluginId],
+      ),
+    ),
+  );
+
+function nativeInputState(selection: Verified | undefined, pluginId: string) {
   const plugin = selection?.requestedSelection.plugins.find(
-    ({ release }) => release.pluginId === PEEKABOO_PLUGIN_ID,
+    ({ release }) => release.pluginId === pluginId,
   );
   if (!selection || !plugin) return "absent";
   if (!plugin.enabled) return "disabled";
-  return describe(selection, false).unavailable.some(
-    ({ pluginId }) => pluginId === PEEKABOO_PLUGIN_ID,
-  )
+  return describe(selection, false).unavailable.some((entry) => entry.pluginId === pluginId)
     ? "unavailable"
     : "ready";
 }
@@ -280,10 +288,10 @@ export class FeaturePluginInstaller extends Context.Service<
       selection?: "active" | "previous",
       options?: { readonly checkCompanions?: false },
     ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
-    /** `revokePeekaboo` replaces deleting the saved access when a rollback drops Peekaboo. */
+    /** `revokeNativeInput` replaces deleting the saved access when a rollback drops a native input plugin. */
     readonly manageCompanions: (
       input: FeatureSelectionInput,
-      revokePeekaboo?: Effect.Effect<void, ProviderInstallationError>,
+      revokeNativeInput?: Effect.Effect<void, ProviderInstallationError>,
     ) => Effect.Effect<FeatureCompanionManagementResult, ProviderInstallationError>;
     readonly selectIntelligence: (
       input: Extract<
@@ -425,15 +433,15 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     return { ...describe(verified, canRollback), companions };
   });
 
-  const forgetPeekabooAccess = Effect.gen(function* () {
-    const file = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+  const forgetNativeInputAccess = Effect.gen(function* () {
+    const file = path.join(stateDir, NATIVE_INPUT_ACCESS_FILE);
     yield* fs.remove(file, { force: true });
     yield* fs.remove(file + ".pending", { force: true });
   }).pipe(
     Effect.mapError(
       (cause) =>
         new ProviderInstallationError({
-          problem: "Could not remove saved Peekaboo access. Your plugins are unchanged.",
+          problem: "Could not remove saved Computer Use access. Your plugins are unchanged.",
           cause,
         }),
     ),
@@ -490,7 +498,9 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   // Read both selections before changing either. A missing approval disables a companion.
   const forgetPermissions = Effect.fn("FeaturePluginInstaller.forgetPermissions")(function* (
     pluginIds: ReadonlySet<string>,
-    revokePeekaboo: Effect.Effect<void, ProviderInstallationError> = forgetPeekabooAccess,
+    /** The changing plugins that declare native input, in either selection. */
+    nativeInput: ReadonlySet<string>,
+    revokeNativeInput: Effect.Effect<void, ProviderInstallationError> = forgetNativeInputAccess,
   ) {
     const pins = yield* readFeatureCompanionPins(root);
     const kept = new Map([...pins].filter(([pluginId]) => !pluginIds.has(pluginId)));
@@ -505,7 +515,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           }),
       ),
     );
-    if (pluginIds.has(PEEKABOO_PLUGIN_ID)) yield* revokePeekaboo;
+    if ([...pluginIds].some((pluginId) => nativeInput.has(pluginId))) yield* revokeNativeInput;
   });
   // Permissions go first. A crash or failed write may leave a plugin without them, never the
   // reverse. An arriving plugin loses them too: after an uninstall it runs until the restart, and
@@ -516,11 +526,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     previous: unknown,
     current: Verified | undefined,
     {
-      revokePeekaboo = forgetPeekabooAccess,
+      revokeNativeInput = forgetNativeInputAccess,
       changesSource,
       isRollback = false,
     }: {
-      readonly revokePeekaboo?: Effect.Effect<void, ProviderInstallationError> | undefined;
+      readonly revokeNativeInput?: Effect.Effect<void, ProviderInstallationError> | undefined;
       readonly changesSource?: boolean | undefined;
       readonly isRollback?: boolean;
     } = {},
@@ -533,17 +543,20 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       pluginIds(next),
       yield* replacedBySource(current, next, changesSource, isRollback),
     );
-    if (changed.size > 0) yield* forgetPermissions(changed, revokePeekaboo);
-    const before = peekabooState(current);
-    const after = peekabooState(next);
-    if (
-      !changed.has(PEEKABOO_PLUGIN_ID) &&
+    const nativeInput = nativeInputIds(current, next);
+    if (changed.size > 0) yield* forgetPermissions(changed, nativeInput, revokeNativeInput);
+    const restricted = [...nativeInput].some((pluginId) => {
+      if (changed.has(pluginId)) return false;
+      const before = nativeInputState(current, pluginId);
+      const after = nativeInputState(next, pluginId);
       // The old host runs until the restart and may have saved access again since the disable.
-      (before === "disabled" ||
+      return (
+        before === "disabled" ||
         after === "disabled" ||
-        (before === "ready" && after === "unavailable"))
-    )
-      yield* revokePeekaboo;
+        (before === "ready" && after === "unavailable")
+      );
+    });
+    if (restricted) yield* revokeNativeInput;
     yield* pointer ? activate(pointer, previous) : deactivate;
   });
 
@@ -853,7 +866,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       yield* select(installed, selected, previous, before, { changesSource });
     } else if (changesSource && changed) {
       // Reattributing the same files makes the next release an update from the new publisher.
-      yield* forgetPermissions(new Set([changed]));
+      yield* forgetPermissions(new Set([changed]), nativeInputIds(current, installed));
     }
     // An update or repair does not say that the user wants pstack back.
     if (firstInstall && changed === PSTACK_PLUGIN_ID) yield* finishOptOut();
@@ -1246,7 +1259,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   }, Effect.provide(context));
 
   const rollback = Effect.fn("FeaturePluginInstaller.rollback")(function* (
-    revokePeekaboo: Effect.Effect<void, ProviderInstallationError> | undefined,
+    revokeNativeInput: Effect.Effect<void, ProviderInstallationError> | undefined,
   ) {
     return yield* exclusive(
       "roll back",
@@ -1269,7 +1282,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           previous.pointer,
           activation.active,
           Result.getOrUndefined(active),
-          { revokePeekaboo, isRollback: true },
+          { revokeNativeInput, isRollback: true },
         );
         return yield* report(previous, true);
       }),
@@ -1278,7 +1291,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
 
   const manageCompanions = Effect.fn("FeaturePluginInstaller.manageCompanions")(function* (
     input: FeatureSelectionInput,
-    revokePeekaboo?: Effect.Effect<void, ProviderInstallationError>,
+    revokeNativeInput?: Effect.Effect<void, ProviderInstallationError>,
   ) {
     if (overridden && input.action !== "status") {
       return yield* new ProviderInstallationError({
@@ -1307,7 +1320,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         saved = yield* uninstall({ pluginId: input.pluginId, companionOnly: true });
         break;
       case "rollback":
-        saved = yield* rollback(revokePeekaboo);
+        saved = yield* rollback(revokeNativeInput);
         break;
       case "status":
         saved = yield* status();

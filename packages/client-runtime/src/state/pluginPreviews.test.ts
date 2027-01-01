@@ -18,7 +18,7 @@ it("lists only the live sessions of the thread", () => {
       sessionId,
       incarnation: "1",
       scope: { environmentId, threadId: ThreadId.make(threadId) } as PluginPreviewSession["scope"],
-      previewTitle: "Peekaboo",
+      previewTitle: "Mac Windows",
       target: { title: "Notes" } as PluginPreviewSession["target"],
       status,
       observation: null,

@@ -17,7 +17,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
-import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import { NATIVE_INPUT_ACCESS_FILE } from "./NativeInput.ts";
 import * as PluginCatalog from "./PluginCatalog.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 import { featureToolName } from "./canonicalIdentity.ts";
@@ -606,14 +606,14 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
     }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps Peekaboo access only for releases from the same verified publisher", () =>
+  it.effect("keeps native input access only for releases from the same verified publisher", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { stateDir, site, saved, publish, publishFiles, list, change } = yield* setup;
-      const pluginId = PEEKABOO_PLUGIN_ID;
+      const pluginId = "example/mac-windows";
       const release = (releaseId: string) =>
-        writeCompanion(path.join(site, releaseId), { hosted: true, pluginId, releaseId });
+        writeCompanion(path.join(site, releaseId), { nativeInput: true, pluginId, releaseId });
       const first = yield* release("v1");
       const second = yield* release("v2");
       yield* publishFiles;
@@ -622,7 +622,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         yield* list(true);
         yield* change({ action: "install", registryId: "official", pluginId });
       });
-      const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+      const access = path.join(stateDir, NATIVE_INPUT_ACCESS_FILE);
       const grant = Effect.all([
         fs.writeFileString(access, "saved"),
         fs.writeFileString(access + ".pending", "observe"),
@@ -630,6 +630,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       const files = Effect.all([fs.exists(access), fs.exists(access + ".pending")]);
       const rollback = change({ action: "rollback", kind: "feature" });
       yield* install(first, "Original");
+      // The catalog says which installed release declares native input. No client knows an ID.
+      expect(
+        (yield* list(false)).plugins.flatMap((entry) =>
+          entry.nativeInput ? [entry.pluginId] : [],
+        ),
+      ).toEqual([pluginId]);
       yield* grant;
       yield* install(second, "Original");
       yield* rollback;

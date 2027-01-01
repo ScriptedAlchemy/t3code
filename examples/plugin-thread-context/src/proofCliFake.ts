@@ -5,8 +5,8 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 /**
- * A disposable stand-in for the Peekaboo CLI. Tests and the emitted proof script its replies per
- * subcommand; nothing here reaches a real window, a real display or the OS.
+ * A disposable stand-in for the window CLI the proof runs. Tests and the emitted proof script its
+ * replies per subcommand; nothing here reaches a real window, a real display or the OS.
  */
 export interface FakeStep {
   /** Raw stdout. `$PATH` becomes the `--path` argument the caller passed. */
@@ -35,7 +35,7 @@ const earlier = fs.existsSync(log)
 const index = earlier.filter((call) => call.args[0] === command).length;
 fs.appendFileSync(
   log,
-  JSON.stringify({ args: [command, ...rest], sentinel: process.env.T3_PEEKABOO_PROOF_SENTINEL ?? null }) + "\\n",
+  JSON.stringify({ args: [command, ...rest], sentinel: process.env.T3_WINDOW_PROOF_SENTINEL ?? null }) + "\\n",
 );
 const script = JSON.parse(fs.readFileSync(path.join(directory, "script.json"), "utf8"));
 const step = script[command]?.[index];
@@ -58,9 +58,9 @@ if (step.hang) {
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
-export async function createFakePeekaboo(directory: string) {
+export async function createFakeProofCli(directory: string) {
   const program = NodePath.join(directory, "fake.mjs");
-  const executable = NodePath.join(directory, "peekaboo");
+  const executable = NodePath.join(directory, "proof-cli");
   await NodeFSP.writeFile(program, fakeProgram);
   await NodeFSP.writeFile(
     executable,

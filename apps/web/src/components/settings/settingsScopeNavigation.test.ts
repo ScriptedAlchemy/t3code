@@ -97,19 +97,16 @@ describe("settings scope navigation", () => {
   });
 
   it.each([
-    ["/settings/tools", "feature-companions", "/settings/plugins", undefined],
-    ["/settings/providers", "provider-plugins", "/settings/plugins", undefined],
-    ["/settings/labs", "zack", "/settings/plugins", undefined],
-    ["/settings/labs", "model-evaluations", "/settings/plugins", undefined],
-    ["/settings/labs", "plugin-model-use", "/settings/plugins", undefined],
-    ["/settings/labs", "context-restart", "/settings/plugins", undefined],
-    ["/settings/tools", "peekaboo-access", "/settings/plugins/$", { _splat: "t3/peekaboo" }],
-  ])("sends the old plugin link %s#%s to %s", (pathname, hash, to, params) => {
+    ["/settings/tools", "feature-companions", "/settings/plugins"],
+    ["/settings/providers", "provider-plugins", "/settings/plugins"],
+    ["/settings/labs", "zack", "/settings/plugins"],
+    ["/settings/labs", "model-evaluations", "/settings/plugins"],
+    ["/settings/labs", "plugin-model-use", "/settings/plugins"],
+    ["/settings/labs", "context-restart", "/settings/plugins"],
+  ])("sends the old plugin link %s#%s to %s", (pathname, hash, to) => {
     const location = { pathname, hash } as ParsedLocation;
     expect(() => redirectSettingsEntry({ location })).toThrow(
-      expect.objectContaining({
-        options: expect.objectContaining({ to, ...(params && { params }) }),
-      }),
+      expect.objectContaining({ options: expect.objectContaining({ to }) }),
     );
   });
 

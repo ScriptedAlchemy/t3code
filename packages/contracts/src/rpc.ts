@@ -233,10 +233,10 @@ import {
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import {
-  PeekabooAccessError,
-  PeekabooAccessInput,
-  PeekabooAccessStatus,
-} from "./peekabooAccess.ts";
+  NativeInputAccessError,
+  NativeInputAccessInput,
+  NativeInputAccessStatus,
+} from "./nativeInputAccess.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -775,7 +775,7 @@ export const WS_METHODS = {
   serverChangePlugins: "server.changePlugins",
   serverReadPluginSettings: "server.readPluginSettings",
   serverChangePluginSettings: "server.changePluginSettings",
-  serverManagePeekabooAccess: "server.managePeekabooAccess",
+  serverManageNativeInputAccess: "server.manageNativeInputAccess",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1320,10 +1320,10 @@ const WsServerManageFeatureCompanionsRpc = Rpc.make(WS_METHODS.serverManageFeatu
   error: Schema.Union([FeatureCompanionManagementError, EnvironmentAuthorizationError]),
 });
 
-const WsServerManagePeekabooAccessRpc = Rpc.make(WS_METHODS.serverManagePeekabooAccess, {
-  payload: PeekabooAccessInput,
-  success: PeekabooAccessStatus,
-  error: Schema.Union([PeekabooAccessError, EnvironmentAuthorizationError]),
+const WsServerManageNativeInputAccessRpc = Rpc.make(WS_METHODS.serverManageNativeInputAccess, {
+  payload: NativeInputAccessInput,
+  success: NativeInputAccessStatus,
+  error: Schema.Union([NativeInputAccessError, EnvironmentAuthorizationError]),
 });
 
 const WsServerManageProviderPluginsRpc = Rpc.make(WS_METHODS.serverManageProviderPlugins, {
@@ -3175,7 +3175,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerChangePluginsRpc,
   WsServerReadPluginSettingsRpc,
   WsServerChangePluginSettingsRpc,
-  WsServerManagePeekabooAccessRpc,
+  WsServerManageNativeInputAccessRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,

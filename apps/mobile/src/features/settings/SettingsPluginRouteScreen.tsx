@@ -1,9 +1,5 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import {
-  findCatalogPlugin,
-  PEEKABOO_PLUGIN_ID,
-  pluginFacts,
-} from "@t3tools/client-runtime/pluginCatalog";
+import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
 import {
   accountRequestDisclosure,
   type PluginAction,
@@ -31,7 +27,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { RestartingSection, RestartSection } from "./PluginCatalogSettings";
 import { EnvironmentEvaluationSettings } from "./ModelEvaluationSettings";
-import { PeekabooAccess } from "./PeekabooAccess";
+import { NativeInputAccess } from "./NativeInputAccess";
 import { PluginAccounts } from "./PluginAccounts";
 import { PluginComposerParts } from "./PluginComposerParts";
 import { PluginModelUse } from "./PluginGenerationSettings";
@@ -264,10 +260,12 @@ export function SettingsPluginRouteScreen({
                 ) : null}
                 <PluginOptions environmentId={environmentId} plugin={plugin} />
                 {/* Sections web shows on a plugin's page that have no native control here. */}
-                {plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
-                  <PeekabooAccess
+                {plugin.nativeInput ? (
+                  <NativeInputAccess
                     environmentId={environmentId}
                     label={label}
+                    pluginId={plugin.pluginId}
+                    title={plugin.title}
                     plugin={plugin.installed.enabled ? "enabled" : "disabled"}
                   />
                 ) : null}

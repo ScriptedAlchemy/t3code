@@ -56,7 +56,7 @@ rs.mock("./pluginCatalog", () => ({
             installed: true,
           },
           {
-            pluginId: "t3/peekaboo",
+            pluginId: "example/mac-controls",
             title: "Mac controls",
             terms: ["computer use"],
             installed: false,
@@ -292,7 +292,7 @@ it("finds Plugins by its old names and opens a catalog listing on its machine", 
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
       hasPlugins: true,
-      tools: new Map([["peekaboo-access", [mac]]]),
+      tools: new Map([["native-input-access", [mac]]]),
     }),
   );
   await using screen = await render(
@@ -306,7 +306,7 @@ it("finds Plugins by its old names and opens a catalog listing on its machine", 
   await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/plugins"));
   const search = page.getByRole("combobox", { name: "Search settings" });
   for (const [query, name, pathname] of [
-    ["computer use", /Mac controls/, "/settings/plugins/t3/peekaboo"],
+    ["computer use", /Mac controls/, "/settings/plugins/example/mac-controls"],
     ["feature companions", /^Plugins/, "/settings/plugins"],
     ["extensions", /^Plugins/, "/settings/plugins"],
   ] as const) {

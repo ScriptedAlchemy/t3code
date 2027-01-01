@@ -66,7 +66,12 @@ import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { describeFeatureTools } from "../../apps/server/src/mcp/toolkits/features/toolkit.ts";
 import { compileFeatureTools } from "../../apps/server/src/plugins/FeatureToolDispatch.ts";
-import { peekabooRelease, peekabooOperations } from "../../apps/server/testkit/FeatureTools.ts";
+import { renderContextItem } from "../../apps/server/src/plugins/ContextCoordinator.ts";
+import {
+  nativeInputInstructions,
+  nativeInputOperations,
+  nativeInputRelease,
+} from "../../apps/server/testkit/FeatureTools.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
@@ -79,7 +84,7 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   buildCodexAdditionalContext,
-  PEEKABOO_INSTRUCTIONS,
+  NATIVE_INPUT_INSTRUCTIONS,
 } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
@@ -458,7 +463,7 @@ export const McpToolUseCase = Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
-    nativeComputerUse: Schema.optional(Schema.Literal("peekaboo")),
+    nativeComputerUse: Schema.optional(Schema.Literal("native-input")),
     nativeComputerUseContext: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
@@ -640,19 +645,29 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
-const peekabooBindings = compileFeatureTools(
-  peekabooRelease,
+const nativeInputBindings = compileFeatureTools(
+  nativeInputRelease,
   "eval",
-  new Map(peekabooOperations.map((op) => [op.localId, op])),
+  new Map(nativeInputOperations.map((op) => [op.localId, op])),
   undefined,
   () => true,
 );
-const peekabooTools: ReadonlyArray<Tool.Any> = Object.values(
-  describeFeatureTools(peekabooBindings).toolkit.tools,
+const nativeInputTools: ReadonlyArray<Tool.Any> = Object.values(
+  describeFeatureTools(nativeInputBindings).toolkit.tools,
 );
+// What the stand-in plugin contributes to a turn, as ContextCoordinator renders it into the prompt.
+const nativeInputPluginContext = Effect.runSync(nativeInputInstructions.collect())
+  .map((item) =>
+    renderContextItem(
+      nativeInputRelease.pluginId,
+      nativeInputInstructions.declaration.localId,
+      item,
+    ),
+  )
+  .join("\n\n");
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
-  [...t3SourceTools, ...peekabooTools].map((tool) => [
+  [...t3SourceTools, ...nativeInputTools].map((tool) => [
     tool.name,
     Schema.decodeUnknownOption(
       Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
@@ -1219,7 +1234,7 @@ export const makeSample = (testCase: McpToolUseCase, initialBase: Base): Sample 
       description:
         "Execute JavaScript in the configured persistent native node_repl. Input is { code: string, title?: string }.",
     };
-    const companion = peekabooTools.map(advertisedTool);
+    const companion = nativeInputTools.map(advertisedTool);
     base = {
       ...base,
       t3: [...base.t3, ...companion],
@@ -1236,7 +1251,7 @@ export const makeSample = (testCase: McpToolUseCase, initialBase: Base): Sample 
             ? []
             : [
                 message(
-                  `<t3_code_computer_use>${PEEKABOO_INSTRUCTIONS.selected}</t3_code_computer_use>`,
+                  `<t3_code_computer_use>${NATIVE_INPUT_INSTRUCTIONS.selected}</t3_code_computer_use>`,
                 ),
               ]),
         ],
@@ -1561,8 +1576,20 @@ export const buildMessages = (sample: Sample) => {
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const scheduled = testCase.setup.precedingScheduledResponse;
+  // ProviderTurnStartService sends the host's own context first, then what plugins contribute.
+  const pluginContext =
+    testCase.setup.nativeComputerUse !== undefined &&
+    base.codex &&
+    testCase.setup.nativeComputerUseContext !== false
+      ? nativeInputPluginContext
+      : "";
   const prompt = withInlineContext(
-    sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
+    [
+      sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
+      pluginContext,
+    ]
+      .filter((part) => part !== "")
+      .join("\n\n"),
     userText,
   );
   const childPrompt = () => {
