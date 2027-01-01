@@ -8,6 +8,7 @@ import type {
   PluginRuntimeInbound,
   PullRequestCodeViewMount,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import { startsNewPluginRuntimePage } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { act, type ReactNode, type Ref, useImperativeHandle } from "react";
@@ -20,7 +21,10 @@ import { expect, it, onTestFinished, rs } from "@rstest/core";
 interface WebViewProps {
   readonly ref?: Ref<{ injectJavaScript: (script: string) => void; reload: () => void }>;
   readonly onMessage: (event: { nativeEvent: { data: string } }) => void;
-  readonly onLoadStart: () => void;
+  readonly source: { readonly uri: string };
+  readonly onLoadStart: (event: {
+    nativeEvent: { url: string; navigationType?: "click" | "backforward" | "reload" | "other" };
+  }) => void;
   readonly onError: () => void;
   readonly onContentProcessDidTerminate: () => void;
   readonly onRenderProcessGone: () => void;
@@ -140,6 +144,16 @@ const post = (message: unknown) =>
 const request = (id: number, input: unknown) =>
   post({ _tag: "request", id, method: "feature.read", params: { operation, input } });
 const flush = () => act(async () => {});
+/** The web view starts a top-level load of the runtime page, or of `hash` within it. */
+const loadStart = (
+  hash = "",
+  navigationType: "click" | "backforward" | "reload" | "other" = "other",
+) =>
+  act(() =>
+    native.props!.onLoadStart({
+      nativeEvent: { url: native.props!.source.uri + hash, navigationType },
+    }),
+  );
 
 function setup() {
   rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -567,7 +581,7 @@ it("reloads the page after the environment comes back from a disconnect longer t
       ),
     );
   render();
-  act(() => native.props!.onLoadStart());
+  loadStart();
   await post({ _tag: "ready" });
   await post({ _tag: "mounted" });
 
@@ -580,9 +594,63 @@ it("reloads the page after the environment comes back from a disconnect longer t
   expect(native.props).not.toBeNull();
   expect(container.textContent).not.toContain("couldn't load");
   native.injected = [];
-  act(() => native.props!.onLoadStart());
+  loadStart();
   await post({ _tag: "ready" });
   expect(delivered().map(({ _tag }) => _tag)).toEqual(["mount"]);
+});
+
+it("keeps a mounted page and its work when iOS reports a jump within it, and cancels on a real reload", async () => {
+  rs.useFakeTimers({ now: 0 });
+  onTestFinished(() => void rs.useRealTimers());
+  const { root, container } = setup();
+  const reads: Read[] = [];
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers(reads)}
+        label="Diagrams"
+      />,
+    ),
+  );
+  loadStart();
+  await post({ _tag: "ready" });
+  await post({ _tag: "mounted" });
+  await request(0, "held");
+  // An anchor in the page: iOS reports a top-level load start for the same document.
+  loadStart("#section", "click");
+  loadStart("", "backforward");
+  expect(reads[0]!.signal.aborted).toBe(false);
+  // No new load is waiting, so the deadline never fails the page.
+  act(() => rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 2));
+  expect(container.textContent).not.toContain("needs a newer version");
+  native.injected = [];
+  reads[0]!.settle({ ok: true, value: "held" });
+  await flush();
+  expect(delivered()).toEqual([{ _tag: "response", id: 0, result: { ok: true, value: "held" } }]);
+
+  // A reload of the same address is a new page: its earlier work ends unanswered.
+  await request(1, "before reload");
+  loadStart("#section", "reload");
+  expect(reads[1]!.signal.aborted).toBe(true);
+  reads[1]!.settle({ ok: true, value: "late" });
+  await flush();
+  expect(delivered().filter((message) => message._tag === "response")).toHaveLength(1);
+});
+
+it("starts a new page for every load the client knows is a document load, as on Android", () => {
+  const page = "https://env.example/plugin-runtime.html";
+  // Android reports only document loads, so its view passes every start as one.
+  expect(startsNewPluginRuntimePage(`${page}#a`, `${page}#a`, true)).toBe(true);
+  expect(startsNewPluginRuntimePage(null, page, false)).toBe(true);
+  expect(startsNewPluginRuntimePage(page, page, false)).toBe(true);
+  expect(
+    startsNewPluginRuntimePage(page, "https://other.example/plugin-runtime.html#a", false),
+  ).toBe(true);
+  // Only an iOS start within the same document keeps the page.
+  expect(startsNewPluginRuntimePage(page, `${page}#a`, false)).toBe(false);
+  expect(startsNewPluginRuntimePage(`${page}#a`, page, false)).toBe(false);
 });
 
 it("mounts a page that loads after the rows changed with the current rows", async () => {

@@ -1375,6 +1375,29 @@ export function isPluginRuntimeUrl(value: string): boolean {
   );
 }
 
+/**
+ * Whether a web view's top-level load start begins a new runtime page. iOS reports a jump within
+ * the page, as to an anchor, as a load start, yet the document and its work stay. A reload (or any
+ * start where the client knows a document loads), or a start with no fragment on either side, is a
+ * new page.
+ */
+export function startsNewPluginRuntimePage(
+  previous: string | null,
+  next: string,
+  reload: boolean,
+): boolean {
+  if (previous === null || reload) return true;
+  const cut = (url: string) => {
+    const at = url.indexOf("#");
+    return at === -1
+      ? { document: url, fragment: false }
+      : { document: url.slice(0, at), fragment: true };
+  };
+  const before = cut(previous);
+  const after = cut(next);
+  return before.document !== after.document || (!before.fragment && !after.fragment);
+}
+
 const encodeInbound = Schema.encodeSync(Schema.fromJsonString(PluginRuntimeInbound));
 
 /** JavaScript that hands one host message to the runtime page. Nothing in it can end a script. */

@@ -169,6 +169,8 @@ const watchFeatureFeed = Effect.fn("FeatureClient.watch")(function* <
       update: Update | Resync,
       context: { readonly signal: AbortSignal },
     ) => void | Promise<void>;
+    /** The cursor to resume from, called only once the current attempt applied a frame. */
+    readonly onAcknowledged?: (cursor: string | undefined) => void;
   },
   protocol: {
     readonly scope: Effect.Effect<Scoped, Schema.SchemaError>;
@@ -319,6 +321,7 @@ const watchFeatureFeed = Effect.fn("FeatureClient.watch")(function* <
               if (!(yield* current(attempt))) return;
               cursor = undefined;
               previous = undefined;
+              options.onAcknowledged?.(undefined);
               yield* cancel();
               active = undefined;
               yield* Queue.offer(resubscribe, undefined);
@@ -340,6 +343,7 @@ const watchFeatureFeed = Effect.fn("FeatureClient.watch")(function* <
             yield* apply(attempt, applied.update);
             if (!(yield* current(attempt))) return;
             cursor = frame.cursor;
+            options.onAcknowledged?.(cursor);
             previous = {
               ...(applied.revision === undefined ? {} : { revision: applied.revision }),
               ...(applied.eventCursor === undefined ? {} : { eventCursor: applied.eventCursor }),
@@ -371,6 +375,7 @@ interface WatchOptions<State> {
   readonly scope: FeatureScope;
   readonly cursor?: string;
   readonly createRequestId: () => string;
+  readonly onAcknowledged?: (cursor: string | undefined) => void;
   readonly onUpdate: (
     update: FeatureSubscriptionUpdate<State>,
     context: { readonly signal: AbortSignal },
@@ -445,7 +450,10 @@ export const watchFeatureSubscription = <State>(
 export const watchProjectCollection = (
   identity: FeaturePluginIdentity,
   collectionId: string,
-  options: FeatureProjectCollectionWatchOptions & { readonly createRequestId: () => string },
+  options: FeatureProjectCollectionWatchOptions & {
+    readonly createRequestId: () => string;
+    readonly onAcknowledged?: (cursor: string | undefined) => void;
+  },
 ) =>
   watchFeatureFeed<
     typeof WS_METHODS.pluginsWatchProjectCollection,
@@ -487,6 +495,7 @@ const unavailable: FeatureSubscriptionResult = { ok: false, code: "unavailable",
 export const followEnvironmentWatch = Effect.fn("FeatureClient.followEnvironmentWatch")(function* <
   Options extends {
     readonly cursor?: string;
+    readonly onAcknowledged?: (cursor: string | undefined) => void;
     readonly onUpdate: (
       update: never,
       context: { readonly signal: AbortSignal },
@@ -501,16 +510,11 @@ export const followEnvironmentWatch = Effect.fn("FeatureClient.followEnvironment
 ) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   if (Exit.isFailure(yield* Effect.exit(registry.state(environmentId)))) return unavailable;
+  // Only the attempt that owns a frame acknowledges it. A callback that finishes after its attempt
+  // was cancelled, or after the watch moved on, never moves the resume point.
   let cursor = options.cursor;
-  const onUpdate = async (
-    update: { readonly type: string; readonly cursor?: string },
-    context: { readonly signal: AbortSignal },
-  ) => {
-    await (options.onUpdate as (u: typeof update, c: typeof context) => void | Promise<void>)(
-      update,
-      context,
-    );
-    cursor = update.type === "resync" ? undefined : update.cursor;
+  const onAcknowledged = (next: string | undefined) => {
+    cursor = next;
   };
   const result = yield* registry
     .followStream(
@@ -521,7 +525,7 @@ export const followEnvironmentWatch = Effect.fn("FeatureClient.followEnvironment
           return watch({
             ...rest,
             ...(cursor === undefined ? {} : { cursor }),
-            onUpdate,
+            onAcknowledged,
           } as unknown as Options);
         }),
       ),

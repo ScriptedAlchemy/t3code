@@ -23,6 +23,7 @@ import type { WorkspaceActivityFailure, WorkspaceActivityRead } from "./workspac
 import {
   relayWorkspaceFrames,
   type WorkspaceFrameOpen,
+  type WorkspaceFramePermission,
   type WorkspaceFrameResource,
 } from "./workspacePanelFrames.ts";
 
@@ -519,7 +520,7 @@ export function workspacePanelHandlers(input: {
    */
   readonly frames?: {
     readonly open: WorkspaceFrameOpen;
-    readonly permitted: (resource: WorkspaceFrameResource) => boolean;
+    readonly permitted: (resource: WorkspaceFrameResource) => WorkspaceFramePermission;
     readonly watch?: (resource: WorkspaceFrameResource, recheck: () => void) => () => void;
   };
 }): PluginRuntimeHandlers {
@@ -709,7 +710,7 @@ export function workspacePanelHandlers(input: {
       const frames = input.frames;
       if (resource.kind !== "preview" && resource.kind !== "device")
         return { ok: false, code: "unavailable" };
-      const allowed = () =>
+      const allowed = (): WorkspaceFramePermission =>
         workspacePanelOwnsResource(input.mount, input.access(), resource) &&
         frames !== undefined &&
         frames.permitted(resource);

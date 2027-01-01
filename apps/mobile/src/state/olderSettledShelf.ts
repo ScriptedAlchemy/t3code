@@ -5,6 +5,7 @@ import {
   settledShelfFrontier,
   sortOlderSettledScopes,
   unloadedOlderSettledCount,
+  unloadedOlderSettledCounts,
   wantedOlderSettledPages,
   type OlderSettledScope,
 } from "@t3tools/client-runtime/state/threads";
@@ -70,6 +71,9 @@ export function useOlderSettledShelf(input: {
     /** Older settled threads in scope that are not local; add it to the local Settled rows. */
     unloadedCount: (threads: ReadonlyArray<EnvironmentThreadShell>) =>
       unloadedOlderSettledCount({ olderSettled: olderOf, scopes, threads }),
+    /** `unloadedCount` for each environment that has unloaded settled threads. */
+    unloadedCounts: (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+      unloadedOlderSettledCounts({ olderSettled: olderOf, scopes, threads }),
     loading: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "pending"),
     failed: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "failed"),
     retry: () => {

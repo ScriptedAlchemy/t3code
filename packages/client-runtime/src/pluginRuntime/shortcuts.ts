@@ -41,9 +41,19 @@ const RESERVED: ReadonlySet<string> = new Set([
   // Text editing: select all, copy, cut, paste, undo, redo and formatting.
   ..."acvxzybiu".split("").map((key) => shortcut(key)),
   shortcut("z", true),
+  // Paste as text in the composers and the Android terminal.
+  shortcut("v", true),
   shortcut("v", true, true),
   shortcut("v", false, true),
 ]);
+
+/**
+ * Whether declared shortcuts bind on this screen. Android's primary modifier is Ctrl, and a
+ * terminal sends Ctrl+letter to the shell as a control character, so there the shell keeps them.
+ */
+export function pluginShortcutsBindHere(platform: string, terminal: boolean): boolean {
+  return !(terminal && platform === "android");
+}
 
 /**
  * The plugin commands each declared shortcut runs, from commands already offered for the scope.

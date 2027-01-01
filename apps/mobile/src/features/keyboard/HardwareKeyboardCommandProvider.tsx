@@ -24,7 +24,10 @@ import {
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import { useQuietThreadShell } from "../../state/entities";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
-import { isPluginShortcutCommand } from "@t3tools/client-runtime/pluginRuntime/shortcuts";
+import {
+  isPluginShortcutCommand,
+  pluginShortcutsBindHere,
+} from "@t3tools/client-runtime/pluginRuntime/shortcuts";
 import {
   PluginPaletteCommandRunner,
   usePluginShortcutCommands,
@@ -141,7 +144,9 @@ export function HardwareKeyboardCommandProvider({
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
     // After the built-ins, which the shared bindings already never shadow.
-    for (const command of pluginShortcuts.keys()) commands.add(command);
+    if (pluginShortcutsBindHere(Platform.OS, pathname.split("/")[4] === "terminal")) {
+      for (const command of pluginShortcuts.keys()) commands.add(command);
+    }
     return [...commands];
   }, [activeThreadRef, pathname, pluginShortcuts, registeredCommands, navigation]);
 

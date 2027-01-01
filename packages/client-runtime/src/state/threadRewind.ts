@@ -1,6 +1,7 @@
 import type { CommandId, MessageId, RunAttemptId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   findProviderHandoffAtRewindBoundary,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderTurn,
@@ -481,6 +482,20 @@ export type NativeRewindResult =
 
 const rewindingThreads = new Set<string>();
 
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+/**
+ * A failure the server's orchestrator raised for the command, as the RPC relays it: by name, since
+ * the cause's tag does not survive the wire. A policy refusal is the server declining, not failing.
+ */
+function isServerDispatchFailure(error: unknown): boolean {
+  return (
+    isDispatchCommandError(error) &&
+    error.policyRefusal === undefined &&
+    (!(error.cause instanceof Error) || error.cause.name === "OrchestratorDispatchError")
+  );
+}
+
 /**
  * A native client's rewind to a user message. The whole message is saved in host storage before
  * the server is asked, and removed only when the server refused, so nothing is lost. One command
@@ -585,6 +600,8 @@ export async function rewindToUserMessage(input: {
           definite:
             result._tag === "Failure" &&
             result.cause.reasons.every((reason) => reason._tag === "Fail"),
+          serverDispatchFailed:
+            result._tag === "Failure" && isServerDispatchFailure(squashAtomCommandFailure(result)),
         });
         // Only a refusal says nothing was rewound. A lost reply does not end the wait.
         wasRefused = !keepsRewindCopy(reply);

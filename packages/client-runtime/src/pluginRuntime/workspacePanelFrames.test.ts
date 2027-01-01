@@ -19,7 +19,9 @@ import {
   WORKSPACE_FRAME_MAX_BYTES,
   workspaceFrameBase64,
   workspaceFrameMime,
+  WORKSPACE_FRAME_MAX_REOPENS,
   type WorkspaceFrameOpen,
+  type WorkspaceFramePermission,
   type WorkspaceFrameSink,
   type WorkspaceFrameUpdate,
 } from "./workspacePanelFrames.ts";
@@ -70,7 +72,7 @@ const unit = (key: boolean, tag = 0) => ({
 /** The production host and page client, joined through the script the native view injects. */
 function connect(input: {
   readonly open: WorkspaceFrameOpen;
-  readonly permitted?: () => boolean;
+  readonly permitted?: () => WorkspaceFramePermission;
   readonly watch?: (resource: unknown, recheck: () => void) => () => void;
   readonly frames?: false;
 }) {
@@ -240,6 +242,64 @@ describe("workspace panel frames", () => {
     expect(await page.answer).toEqual({ ok: false, code: "forbidden" });
     expect(source.latest().signal.aborted).toBe(true);
     expect(unsubscribed).toBe(1);
+  });
+
+  it("pauses a stream lost while reconnecting and reopens it once the resource is permitted", async () => {
+    const source = controlledSource();
+    let permission: WorkspaceFramePermission = true;
+    let recheck = () => {};
+    const { client } = connect({
+      open: source.open,
+      permitted: () => permission,
+      watch: (_resource, next) => {
+        recheck = next;
+        return () => {};
+      },
+    });
+    const page = watch(client, device);
+    await settle();
+    const first = source.latest();
+    first.sink.frame(jpeg(1));
+    await settle();
+    await page.paint();
+
+    // The client lost its session: the source stops, but the page's watch stays open.
+    permission = "waiting";
+    recheck();
+    expect(first.signal.aborted).toBe(true);
+    first.sink.frame(jpeg(2));
+    await settle();
+    expect(page.frames).toHaveLength(1);
+    recheck();
+    expect(source.opened).toHaveLength(1);
+
+    permission = true;
+    recheck();
+    expect(source.opened).toHaveLength(2);
+    const second = source.latest();
+    second.sink.frame(jpeg(3));
+    await settle();
+    expect(page.frames).toHaveLength(2);
+    await page.paint();
+
+    // The stream dropped before the client noticed: the next notice opens it again, and the
+    // closed source's late frames are ignored.
+    second.sink.end("unavailable");
+    expect(second.signal.aborted).toBe(true);
+    second.sink.frame(jpeg(4));
+    await settle();
+    expect(page.frames).toHaveLength(2);
+    recheck();
+    expect(source.opened).toHaveLength(3);
+
+    // A source that keeps ending with nothing sent gives up, rather than reopening without end.
+    for (let attempt = 1; attempt < WORKSPACE_FRAME_MAX_REOPENS; attempt++) {
+      source.latest().sink.end("unavailable");
+      recheck();
+    }
+    expect(source.opened).toHaveLength(2 + WORKSPACE_FRAME_MAX_REOPENS);
+    source.latest().sink.end("unavailable");
+    expect(await page.answer).toEqual({ ok: false, code: "unavailable" });
   });
 
   it("stops the stream when the page switches away, reloads or the host is disposed", async () => {
@@ -441,6 +501,7 @@ describe("workspace frames binding", () => {
     readonly releaseId?: string;
     readonly tabs?: ReadonlyArray<string>;
     readonly sessions?: ReadonlyArray<typeof device>;
+    readonly reconnecting?: "session" | "devices";
     readonly fetch?: (url: string) => Promise<{ status: number; body: unknown }>;
     readonly WebSocket?: unknown;
   }) {
@@ -456,14 +517,21 @@ describe("workspace frames binding", () => {
       }) as never,
       session: () =>
         Atom.make(
-          AsyncResult.success({
-            authenticated: true,
-            scopes: state.scopes ?? ["orchestration:read"],
-          } as never),
+          state.reconnecting === "session"
+            ? AsyncResult.initial()
+            : AsyncResult.success({
+                authenticated: true,
+                scopes: state.scopes ?? ["orchestration:read"],
+              } as never),
         ),
       config: () => Atom.make(config(state.releaseId)) as never,
       previewTabs: () => Atom.make({ tabs: (state.tabs ?? ["tab"]).map((tabId) => ({ tabId })) }),
-      deviceState: () => Atom.make(AsyncResult.success({ sessions: state.sessions ?? [device] })),
+      deviceState: () =>
+        Atom.make(
+          state.reconnecting === "devices"
+            ? AsyncResult.initial()
+            : AsyncResult.success({ sessions: state.sessions ?? [device] }),
+        ),
       ...(state.WebSocket ? { WebSocket: state.WebSocket as never } : {}),
     });
     return { frames: binding("env", release), fetched };
@@ -478,6 +546,10 @@ describe("workspace frames binding", () => {
     expect(bind({ sessions: [] }).frames.permitted(device)).toBe(false);
     expect(bind({}).frames.permitted({ ...device, platform: "android" })).toBe(false);
     expect(bind({}).frames.permitted({ ...preview, environmentId: "other" })).toBe(false);
+    // Nothing known yet, as while reconnecting, waits instead of refusing.
+    expect(bind({ reconnecting: "session" }).frames.permitted(preview)).toBe("waiting");
+    expect(bind({ reconnecting: "devices" }).frames.permitted(device)).toBe("waiting");
+    expect(bind({ reconnecting: "devices" }).frames.permitted(preview)).toBe(true);
   });
 
   it("reads an iOS simulator's MJPEG in host code and ends a refused stream", async () => {

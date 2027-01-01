@@ -31,7 +31,7 @@ import type { APP_ROOT } from "./runtimeRoutes.ts";
  * outbox still holds a message, and has the app put back or discard one of its environment's
  * rewind copies. The outbox sends, and the app keeps the copies' files.
  */
-const draftsServices: ComposerDraftsServices = {
+const draftsServices: Omit<ComposerDraftsServices, "acting"> = {
   outboxHolds: (environmentId, id) => outboxHolds(environmentId, id),
   rewindCopies: async () => {
     await rewindCopies.refresh();
@@ -40,6 +40,21 @@ const draftsServices: ComposerDraftsServices = {
   putBack: putBackRewindCopy,
   discard: (copy) => rewindCopies.remove(copy.commandId),
 };
+
+type DraftsDriver = ReturnType<typeof createDraftsPageDriver>;
+/** Each environment's open drafts page driver, which knows the copy the user is acting on now. */
+const openDrivers = new Map<string, DraftsDriver>();
+const rememberDriver = (environmentId: string, driver: DraftsDriver) =>
+  void openDrivers.set(environmentId, driver);
+const forgetDriver = (environmentId: string, driver: DraftsDriver | null) => {
+  if (driver !== null && openDrivers.get(environmentId) === driver)
+    openDrivers.delete(environmentId);
+};
+/** The app's drafts services for an environment, acting only on the copy of the user's open action. */
+const draftsServicesIn = (environmentId: string): ComposerDraftsServices => ({
+  ...draftsServices,
+  acting: (named) => openDrivers.get(environmentId)?.acting(named) ?? false,
+});
 
 /**
  * Each environment's selected composer.drafts plugin, running that environment's draft versions in
@@ -78,14 +93,15 @@ function DraftHistoryRuntime(props: {
     () => ({ surface: "composer.drafts" as const, environmentId, admitted: [...admitted] }),
     [environmentId, admitted],
   );
+  const driver = useRef<DraftsDriver | null>(null);
   const handlers = useMemo(
-    () => capabilityHandlers(mount, { composer: { drafts: draftsServices } }),
-    [mount],
+    () => capabilityHandlers(mount, { composer: { drafts: draftsServicesIn(environmentId) } }),
+    [mount, environmentId],
   );
-  const driver = useRef<ReturnType<typeof createDraftsPageDriver> | null>(null);
   const handOver = async (channel: DraftsChannel | null) => {
     const versions = await whenComposerDraftVersions();
     driver.current?.close();
+    forgetDriver(environmentId, driver.current);
     driver.current = null;
     if (channel === null) {
       versions.setDriver(environmentId, null);
@@ -108,6 +124,7 @@ function DraftHistoryRuntime(props: {
       now: () => Date.now(),
     });
     driver.current = next;
+    rememberDriver(environmentId, next);
     versions.setDriver(environmentId, next);
   };
   return (

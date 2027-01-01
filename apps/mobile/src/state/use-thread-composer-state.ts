@@ -813,11 +813,14 @@ export function useThreadComposerState(input: {
     )
       return null;
     const sendContext = preparedContext?.context ?? draft.context;
-    const contextBlock = composerContextSendBlockReason(sendContext, text, resolve, {
-      environmentId: thread.environmentId,
-      projectId: thread.projectId,
-      threadId: thread.id,
-    });
+    // Receipts carry what leaves; the draft's own records say which plugin context it may carry.
+    const contextBlock = composerContextSendBlockReason(
+      sendContext,
+      text,
+      resolve,
+      { environmentId: thread.environmentId, projectId: thread.projectId, threadId: thread.id },
+      preparedContext?.forContext,
+    );
     if (contextBlock) {
       Dialog.alert(contextBlock.title, contextBlock.detail);
       return null;

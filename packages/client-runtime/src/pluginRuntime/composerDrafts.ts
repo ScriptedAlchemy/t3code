@@ -235,6 +235,8 @@ export function createDraftsPageDriver<Content extends DraftVersionContent>(inpu
   readonly rewind: RewindQuestions;
   readonly receive: (result: DraftsResult) => void;
   readonly receiveRewind: (result: DraftsRewindResult) => void;
+  /** Whether the user's action on this copy is open now; the host acts on no copy at a page's own word. */
+  readonly acting: (named: RewindCopyRef) => boolean;
   /** The page is gone: questions still open get no answer. */
   readonly close: () => void;
 } {
@@ -287,6 +289,9 @@ export function createDraftsPageDriver<Content extends DraftVersionContent>(inpu
       asked.set(rewindSeq, resolve);
       input.sendRewind({ seq: rewindSeq, request });
     });
+  // The copies whose card the user used or discarded, until the page answers.
+  const acts = new Map<string, number>();
+  const actKey = ({ commandId, threadId }: RewindCopyRef) => JSON.stringify([commandId, threadId]);
   const sent = ({ commandId, environmentId, threadId, message }: RewindCardCopy) => ({
     commandId,
     environmentId,
@@ -326,10 +331,19 @@ export function createDraftsPageDriver<Content extends DraftVersionContent>(inpu
         return answer?.cards?.filter((card) => ids.has(card.commandId)) ?? null;
       },
       act: async (kind, copy, failed) => {
-        const answer = await ask({ kind, copy: sent(copy), failed });
-        return answer === null ? failed : answer.error;
+        const key = actKey(copy);
+        acts.set(key, (acts.get(key) ?? 0) + 1);
+        try {
+          const answer = await ask({ kind, copy: sent(copy), failed });
+          return answer === null ? failed : answer.error;
+        } finally {
+          const left = (acts.get(key) ?? 1) - 1;
+          if (left === 0) acts.delete(key);
+          else acts.set(key, left);
+        }
       },
     },
+    acting: (named) => acts.has(actKey(named)),
     receiveRewind: (result) => {
       const resolve = asked.get(result.seq);
       if (resolve === undefined) return;

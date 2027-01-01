@@ -65,6 +65,7 @@ import { installIdleThreadPages } from "./state/threads.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
+import { startThreadSends } from "./state/threadSends.ts";
 import { onAppStateChange } from "./platform/deviceSignals.ts";
 import { flushComposerDrafts } from "./state/composerDrafts.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
@@ -175,6 +176,8 @@ export function App() {
   useEffect(() => {
     installAppLinks();
     void restoreUnsentNewChats();
+    // Messages a kill or a lost socket cut off go out again with their own ids.
+    void startThreadSends();
     // iOS can suspend the app before a debounced draft save runs.
     const stopDraftFlush = onAppStateChange((state) => {
       if (state === "active") void restoreUnsentNewChats();

@@ -59,6 +59,18 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/state/threadRewindRules.ts",
+        '  if (input.serverDispatchFailed) return "failed";\n',
+        "",
+      ],
+    ],
+    property: "aRewoundMessageKeepsItsCopy",
+    steps: ["tap", "copySaves", "sendRequest", "serverFailsAfterRewind"],
+  },
+  {
+    model: "packages/client-runtime/src/state/threadRewind.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/state/threadRewindRules.ts",
         'return reply !== "refused";',
         "return true;",
       ],

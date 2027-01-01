@@ -178,3 +178,30 @@ export function pluginRowsOnScreen(
       data,
     }));
 }
+
+/** The screen bounds a list of plugin rows lies in, with the side insets a rail or sidebar takes. */
+export interface PluginRowsBounds {
+  readonly width: number;
+  readonly height: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+/**
+ * Tells a list when its rows moved without scrolling: a fold, an unfold, a rotation or a rail
+ * that moved sides. The first bounds only set the baseline, because the rows measure as they
+ * register. Sub-point differences are not a change.
+ */
+export function createPluginRowsBoundsWatch() {
+  let last: string | null = null;
+  return {
+    changed(bounds: PluginRowsBounds): boolean {
+      const key = [bounds.width, bounds.height, bounds.left, bounds.right]
+        .map((value) => (Number.isFinite(value) ? Math.round(value) : 0))
+        .join(",");
+      const changed = last !== null && key !== last;
+      last = key;
+      return changed;
+    },
+  };
+}

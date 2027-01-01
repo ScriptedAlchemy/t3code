@@ -167,6 +167,7 @@ import {
   selectThreadModel,
   sendMessage,
 } from "../../state/threads.ts";
+import { sendThreadMessage } from "../../state/threadSends.ts";
 import {
   planModeOffered,
   providerOffersCompaction,
@@ -1547,7 +1548,8 @@ export const Composer = memo(function Composer(props: {
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
-    const result = await sendMessage({
+    // Kept on disk until the server has it, so a lost socket or a kill resends it with its ids.
+    const result = await sendThreadMessage({
       ...props.threadRef,
       text: reviewComments.text,
       attachments: references,

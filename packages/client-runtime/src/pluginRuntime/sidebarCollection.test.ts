@@ -18,6 +18,7 @@ import {
   mergeSidebarCollections,
   serveSidebarCollection,
   createSidebarCollectionPages,
+  type SidebarCollectionArrangement,
   sidebarCollectionThreads,
   withHostPolicyKinds,
 } from "./sidebarCollection.ts";
@@ -137,12 +138,19 @@ describe("sidebar collection session", () => {
     });
   });
 
-  it("filters with every environment and orders with the first that has an ordering policy", () => {
+  it("filters with every environment and lets each environment order its own rows", () => {
     const filtering = {
       hiddenKeys: new Set(["x:1"]),
       orderedKeys: [],
       ordersRows: false,
       filtersVisibility: true,
+    };
+    // An environment whose ordering policy failed still orders rows, but ranks none of them.
+    const failedOrdering = {
+      hiddenKeys: new Set<string>(),
+      orderedKeys: [],
+      ordersRows: true,
+      filtersVisibility: false,
     };
     const ordering = {
       hiddenKeys: new Set(["y:1"]),
@@ -156,15 +164,58 @@ describe("sidebar collection session", () => {
       ordersRows: true,
       filtersVisibility: false,
     };
-    expect(mergeSidebarCollections([null, null])).toBeNull();
-    expect(mergeSidebarCollections([filtering, null, ordering, later])).toEqual({
-      hiddenKeys: new Set(["x:1", "y:1"]),
-      orderedKeys: ["y:2"],
-      ordersRows: true,
-      // One environment's filter is enough for the list to treat its count as uncertain.
-      filtersVisibility: true,
+    const loaded = (arrangement: SidebarCollectionArrangement | null) => ({
+      arrangement,
+      hasUnloadedSettledThreads: false,
     });
-    expect(mergeSidebarCollections([ordering, later])?.filtersVisibility).toBe(false);
+    expect(mergeSidebarCollections([loaded(null), loaded(null)])).toBeNull();
+    expect(
+      mergeSidebarCollections([
+        loaded(filtering),
+        loaded(null),
+        loaded(failedOrdering),
+        loaded(ordering),
+        loaded(later),
+      ]),
+    ).toEqual({
+      hiddenKeys: new Set(["x:1", "y:1"]),
+      // A failed or earlier environment never drops a later one's order.
+      orderedKeys: ["y:2", "z:2"],
+      ordersRows: true,
+      filtersVisibility: true,
+      uncertainSettledCount: false,
+    });
+    expect(mergeSidebarCollections([loaded(ordering), loaded(later)])?.filtersVisibility).toBe(
+      false,
+    );
+  });
+
+  it("leaves the settled count uncertain only where a filtering environment has unloaded history", () => {
+    const arrangement = (filtersVisibility: boolean) => ({
+      hiddenKeys: new Set<string>(),
+      orderedKeys: [],
+      ordersRows: false,
+      filtersVisibility,
+    });
+    const merged = (
+      ...environments: ReadonlyArray<readonly [filters: boolean, unloaded: boolean]>
+    ) =>
+      mergeSidebarCollections(
+        environments.map(([filters, unloaded]) => ({
+          arrangement: arrangement(filters),
+          hasUnloadedSettledThreads: unloaded,
+        })),
+      )?.uncertainSettledCount;
+    // One environment filters but is fully loaded; another has history but no filter: exact.
+    expect(merged([true, false], [false, true])).toBe(false);
+    expect(merged([true, true], [false, false])).toBe(true);
+    // An environment that has not answered yet filters nothing so far.
+    expect(
+      mergeSidebarCollections([
+        { arrangement: null, hasUnloadedSettledThreads: true },
+        { arrangement: arrangement(true), hasUnloadedSettledThreads: false },
+      ])?.uncertainSettledCount,
+    ).toBe(false);
   });
 });
 

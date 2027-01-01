@@ -1,5 +1,6 @@
 import type { PluginRowsLayout, RowsMount } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import {
+  createPluginRowsBoundsWatch,
   pluginRowFrame,
   type PluginRowPlacement,
   type PluginRowSize,
@@ -18,6 +19,8 @@ import {
   useState,
 } from "react";
 
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { useScreenSize } from "../thread/embedWidth.ts";
 import { PluginRowsOverlay } from "./PluginRowsOverlay.tsx";
 
 type Row = PluginRowsLayout["rows"][number];
@@ -123,6 +126,15 @@ export function usePluginRows(input: {
     },
     [],
   );
+
+  // Folding, unfolding or rotating a Duo, or its rail moving sides, moves every row without a
+  // scroll or a new registration; the overlay's origin has no layout event, so watch the screen.
+  const screen = useScreenSize();
+  const sides = useSafeArea("left", "right");
+  const [boundsWatch] = useState(createPluginRowsBoundsWatch);
+  useEffect(() => {
+    if (boundsWatch.changed({ ...screen, left: sides.left, right: sides.right })) settleSoon();
+  }, [boundsWatch, screen, sides.left, sides.right]);
 
   const [register] = useState(() => (id: string, entry: Entry) => {
     entries.current.set(id, entry);

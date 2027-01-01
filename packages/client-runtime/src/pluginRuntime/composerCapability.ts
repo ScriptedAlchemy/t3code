@@ -28,6 +28,11 @@ export interface ComposerDraftsServices {
   putBack(copy: RewindCopy): Promise<string | null> | string | null;
   /** Removes a copy's files. */
   discard(copy: RewindCopy): Promise<void>;
+  /**
+   * Whether the user's use or discard of this copy is open now. The host acts on a copy only then,
+   * never at a page's own word.
+   */
+  acting(named: RewindCopyRef): boolean;
 }
 
 /**
@@ -98,14 +103,17 @@ function composerHandlers(target: () => NativeCommandTarget): PluginRuntimeHandl
 
 /**
  * A drafts page asks whether its environment's outbox still holds a message, and has the app put
- * back or discard one of that environment's rewind copies; it reaches no other environment's.
+ * back or discard one of that environment's rewind copies, only the one whose card the user is
+ * using or discarding now; it reaches no other environment's.
  */
 function draftsHandlers(
   environmentId: string,
   drafts: ComposerDraftsServices,
 ): PluginRuntimeHandlers {
   const own = async (named: RewindCopyRef) =>
-    ownRewindCopy(await drafts.rewindCopies(), environmentId, named);
+    drafts.acting(named)
+      ? ownRewindCopy(await drafts.rewindCopies(), environmentId, named)
+      : undefined;
   return {
     "drafts.askDelivery": async ({ id }) => !drafts.outboxHolds(environmentId, id),
     "drafts.rewindPutBack": async (named) => {

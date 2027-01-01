@@ -106,27 +106,58 @@ export interface PluginSearchHit {
 export interface PluginSearchState {
   /** Results arrive only for this query; the host drops older ones. */
   readonly query: string;
+  /** The runtime page the results came from. A remounted page answers afresh. */
+  readonly page: string;
+  /** The host's number for the query sending these results. A resent query answers afresh. */
+  readonly seq: number | null;
+  /** The page failed or lost its connection, so no source answers until it does again. */
+  readonly failed: boolean;
   readonly bySource: ReadonlyMap<string, Omit<SearchResults, "seq" | "sourceId">>;
 }
 
-export const emptyPluginSearch = (query = ""): PluginSearchState => ({
+export const emptyPluginSearch = (query = "", page = "", failed = false): PluginSearchState => ({
   query,
+  page,
+  seq: null,
+  failed,
   bySource: new Map(),
 });
 
-/** Adds a source's page of results for the current query. */
+/**
+ * The state for `query` on the runtime page keyed `page`. A new query starts empty; a new page also
+ * forgets the old page's failure.
+ */
+export function pluginSearchFor(
+  state: PluginSearchState,
+  query: string,
+  page: string,
+): PluginSearchState {
+  if (state.page !== page) return emptyPluginSearch(query, page);
+  return state.query === query ? state : emptyPluginSearch(query, page, state.failed);
+}
+
+/** The runtime page failed or went offline: nothing it was asked is still pending. */
+export function failPluginSearch(state: PluginSearchState): PluginSearchState {
+  return state.failed ? state : { ...state, failed: true };
+}
+
+/**
+ * Adds a source's page of results for the current query. Results for a newer send of the query,
+ * as after the page reloads, replace what the earlier send found.
+ */
 export function addPluginSearchResults(
   state: PluginSearchState,
   page: SearchResults,
 ): PluginSearchState {
-  const previous = state.bySource.get(page.sourceId);
-  const bySource = new Map(state.bySource);
+  const fresh = state.seq !== page.seq;
+  const previous = fresh ? undefined : state.bySource.get(page.sourceId);
+  const bySource = new Map(fresh ? [] : state.bySource);
   bySource.set(page.sourceId, {
     results: [...(previous?.results ?? []), ...page.results],
     done: page.done,
     ...(page.emptyMessage !== undefined && { emptyMessage: page.emptyMessage }),
   });
-  return { query: state.query, bySource };
+  return { query: state.query, page: state.page, seq: page.seq, failed: false, bySource };
 }
 
 /**
@@ -141,6 +172,8 @@ export function pluginSearchHits(
   readonly hits: ReadonlyArray<PluginSearchHit>;
   readonly emptyMessages: ReadonlyArray<string>;
   readonly pending: boolean;
+  /** The runtime page failed or is offline; hits found before stay. */
+  readonly failed: boolean;
 } {
   const sources = contributions.filter(
     (entry) =>
@@ -154,7 +187,7 @@ export function pluginSearchHits(
   let pending = false;
   for (const source of sources) {
     const answer = state.bySource.get(source.id);
-    if (!answer?.done && state.query !== "") pending = true;
+    if (!answer?.done && state.query !== "" && !state.failed) pending = true;
     if (!answer) continue;
     const ids = new Set<string>();
     for (const result of answer.results) {
@@ -183,5 +216,10 @@ export function pluginSearchHits(
     }
     if (answer.emptyMessage !== undefined) emptyMessages.push(answer.emptyMessage);
   }
-  return { hits, emptyMessages: hits.length === 0 ? emptyMessages : [], pending };
+  return {
+    hits,
+    emptyMessages: hits.length === 0 ? emptyMessages : [],
+    pending,
+    failed: state.failed,
+  };
 }

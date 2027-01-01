@@ -135,21 +135,46 @@ export function createSidebarCollectionSession(channel: string) {
   };
 }
 
+/** The arrangement a list applies: its environments' answers combined. */
+export interface MergedSidebarCollection extends SidebarCollectionArrangement {
+  /**
+   * Whether an environment whose policies filter rows has unloaded settled history. Its policies
+   * never saw those rows, so no settled count that includes them is exact.
+   */
+  readonly uncertainSettledCount: boolean;
+}
+
 /**
- * Combines environments' answers in environment order. Filters combine. As on the web, where only
- * the first ordering policy orders rows, only the first environment with one orders them.
+ * Combines environments' answers in environment order. Each environment's page sees only its own
+ * rows, so filters combine and every environment orders its own rows; `orderSidebarCollection`
+ * with the environment as scope keeps one environment's order from moving another's rows.
  */
 export function mergeSidebarCollections(
-  arrangements: ReadonlyArray<SidebarCollectionArrangement | null>,
-): SidebarCollectionArrangement | null {
-  const answered = arrangements.filter((arrangement) => arrangement !== null);
+  environments: ReadonlyArray<{
+    readonly arrangement: SidebarCollectionArrangement | null;
+    readonly hasUnloadedSettledThreads: boolean;
+  }>,
+): MergedSidebarCollection | null {
+  const answered = environments.filter(
+    (
+      environment,
+    ): environment is {
+      readonly arrangement: SidebarCollectionArrangement;
+      readonly hasUnloadedSettledThreads: boolean;
+    } => environment.arrangement !== null,
+  );
   if (answered.length === 0) return null;
-  const owner = answered.find((arrangement) => arrangement.ordersRows);
   return {
-    hiddenKeys: new Set(answered.flatMap((arrangement) => [...arrangement.hiddenKeys])),
-    orderedKeys: owner?.orderedKeys ?? [],
-    ordersRows: owner !== undefined,
-    filtersVisibility: answered.some((arrangement) => arrangement.filtersVisibility),
+    hiddenKeys: new Set(answered.flatMap(({ arrangement }) => [...arrangement.hiddenKeys])),
+    orderedKeys: answered.flatMap(({ arrangement }) =>
+      arrangement.ordersRows ? arrangement.orderedKeys : [],
+    ),
+    ordersRows: answered.some(({ arrangement }) => arrangement.ordersRows),
+    filtersVisibility: answered.some(({ arrangement }) => arrangement.filtersVisibility),
+    uncertainSettledCount: answered.some(
+      ({ arrangement, hasUnloadedSettledThreads }) =>
+        arrangement.filtersVisibility && hasUnloadedSettledThreads,
+    ),
   };
 }
 

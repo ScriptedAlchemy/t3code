@@ -46,7 +46,8 @@ export function useSidebarCollection(input: {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   /** The routed thread and the row it is listed under; no policy hides them. */
   readonly protectedKeys: ReadonlyArray<string>;
-  readonly hasUnloadedSettledThreads: boolean;
+  /** Each environment's unloaded settled threads; an environment with none is absent. */
+  readonly unloadedSettledCounts: ReadonlyMap<EnvironmentId, number>;
 }): {
   readonly collection: ThreadListCollection | null;
   readonly pages: ReactNode;
@@ -61,7 +62,7 @@ export function useSidebarCollection(input: {
           environmentId,
           threads: input.threads,
           protectedKeys: input.protectedKeys,
-          hasUnloadedSettledThreads: input.hasUnloadedSettledThreads,
+          hasUnloadedSettledThreads: input.unloadedSettledCounts.has(environmentId),
         }),
       ),
     ]),
@@ -107,7 +108,10 @@ export function useSidebarCollection(input: {
   return {
     // An environment that left the list no longer arranges it.
     collection: mergeSidebarCollections(
-      input.environmentIds.map((environmentId) => arrangements.get(environmentId) ?? null),
+      input.environmentIds.map((environmentId) => ({
+        arrangement: arrangements.get(environmentId) ?? null,
+        hasUnloadedSettledThreads: input.unloadedSettledCounts.has(environmentId),
+      })),
     ),
     pages: (
       <SidebarCollectionPages

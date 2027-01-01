@@ -103,9 +103,15 @@ class HybridT3Speech : HybridT3SpeechSpec() {
       finish("error", id, refusal)
       return id
     }
-    // As expo-speech: the language first, then a known voice over it.
-    options.language?.let { engine.language = Locale.forLanguageTag(it) }
-    options.voice?.let { name -> engine.voices?.firstOrNull { it.name == name }?.let { engine.voice = it } }
+    // As expo-speech: a known voice, else the language's default voice. Voice and language belong
+    // to the whole engine, so an utterance without either goes back to the default voice.
+    val voice = options.voice?.let { name -> engine.voices?.firstOrNull { it.name == name } }
+    val language = options.language?.let { Locale.forLanguageTag(it) }
+    when {
+      voice != null -> engine.voice = voice
+      language != null -> engine.language = language
+      else -> engine.defaultVoice?.let { engine.voice = it }
+    }
     engine.setSpeechRate(options.rate.toFloat())
     engine.setPitch(options.pitch?.toFloat() ?: 1f)
     if (engine.speak(text, TextToSpeech.QUEUE_ADD, Bundle(), id) != TextToSpeech.SUCCESS) {

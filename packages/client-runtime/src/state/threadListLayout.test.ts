@@ -129,6 +129,91 @@ describe("buildThreadListItems", () => {
     expect(slim(paged)).toEqual([promoted]);
   });
 
+  it("lets each environment order only its own rows, in their places, keeping groups together", () => {
+    const row = (environment: string, id: string, minute: number, group?: string) => ({
+      ...active!,
+      environmentId: EnvironmentId.make(environment),
+      id: ThreadId.make(id),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestUserAuthoredMessageAt: `2026-06-01T00:0${minute}:00.000Z`,
+      settledOverride: "settled" as const,
+      ...(group === undefined ? {} : { group: { id: group, name: group } }),
+    });
+    const threads = [row("a", "a1", 1), row("b", "b1", 2), row("a", "a2", 3), row("b", "b2", 4)];
+    const base = { threads, environmentId: null, searchQuery: "", now: NOW };
+    const slim = (layout: ReturnType<typeof buildThreadListItems>) =>
+      layout.items.filter((item) => item.variant === "slim").map((item) => String(item.thread.id));
+    const hostOrder = slim(buildThreadListItems(base));
+    const envOf = (id: string) => id[0]!;
+    const hostLast = (environment: string) =>
+      hostOrder.findLast((id) => envOf(id) === environment)!;
+    // Environment a ranks its later row first; environment b ranks nothing.
+    const ordered = slim(
+      buildThreadListItems({
+        ...base,
+        collection: { hiddenKeys: new Set(), orderedKeys: [`a:${hostLast("a")}`] },
+      }),
+    );
+    // b's rows keep their places and a's rows swap within the places a's rows held.
+    expect(ordered.map(envOf)).toEqual(hostOrder.map(envOf));
+    expect(ordered.filter((id) => envOf(id) === "b")).toEqual(
+      hostOrder.filter((id) => envOf(id) === "b"),
+    );
+    expect(ordered.find((id) => envOf(id) === "a")).toBe(hostLast("a"));
+    // Both environments order: each permutes only its own places.
+    const both = slim(
+      buildThreadListItems({
+        ...base,
+        collection: {
+          hiddenKeys: new Set(),
+          orderedKeys: [`a:${hostLast("a")}`, `b:${hostLast("b")}`],
+        },
+      }),
+    );
+    expect(both.map(envOf)).toEqual(hostOrder.map(envOf));
+    expect(both.find((id) => envOf(id) === "b")).toBe(hostLast("b"));
+
+    // A policy that ranks an unrelated row between a group's members does not split the group.
+    const snoozed = (id: string, minute: number, group?: string) => ({
+      ...row("a", id, minute, group),
+      settledOverride: null,
+      snoozedUntil: "2099-01-01T00:00:00.000Z",
+    });
+    const listed = buildThreadListItems({
+      ...base,
+      threads: [snoozed("g1", 1, "g"), snoozed("x", 2), snoozed("g2", 3, "g")],
+      snoozedShelfExpanded: true,
+      collection: { hiddenKeys: new Set(), orderedKeys: ["a:g1", "a:x", "a:g2"] },
+    }).items.map((item) => String(item.thread.id));
+    expect(listed).toEqual(["g1", "g2", "x"]);
+  });
+
+  it("uses the environments' own uncertainty for the settled count when it is given", () => {
+    const settled = [
+      {
+        ...active!,
+        id: ThreadId.make("s1"),
+        createdAt: "2026-06-01T00:00:00.000Z",
+        latestUserAuthoredMessageAt: "2026-06-01T00:01:00.000Z",
+        settledOverride: "settled" as const,
+      },
+    ];
+    const known = (collection: ThreadListCollection) =>
+      buildThreadListItems({
+        threads: settled,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        unloadedSettledCount: 3,
+        collection,
+      }).settledCountKnown;
+    const filtering = { hiddenKeys: new Set<string>(), orderedKeys: [], filtersVisibility: true };
+    // A filtering environment that is fully loaded beside one with history and no filter is exact.
+    expect(known({ ...filtering, uncertainSettledCount: false })).toBe(true);
+    expect(known({ ...filtering, uncertainSettledCount: true })).toBe(false);
+    expect(known(filtering)).toBe(false);
+  });
+
   it("leaves the settled count uncertain while a plugin filter has not seen older history", () => {
     const settled = ["s1", "s2"].map((id, index) => ({
       ...active!,

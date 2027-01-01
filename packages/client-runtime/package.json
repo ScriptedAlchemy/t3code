@@ -244,6 +244,7 @@
     "./state/draft-version-rules": "./src/state/draftVersionRules.ts",
     "./state/rewind-copies": "./src/state/rewindCopies.ts",
     "./state/thread-outbox": "./src/state/threadOutbox.ts",
+    "./state/thread-send-outbox": "./src/state/threadSendOutbox.ts",
     "./state/home-project-scopes": "./src/state/homeProjectScopes.ts",
     "./state/thread-order-hold": "./src/state/threadOrderHold.ts",
     "./state/thread-provider-instance": "./src/state/threadProviderInstance.ts",

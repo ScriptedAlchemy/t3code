@@ -99,6 +99,8 @@ function environment(
             discard: async (copy) => {
               rewound.push(`discard ${copy.commandId}`);
             },
+            // As the apps do: only the copy of the user's open action.
+            acting: (named) => driver.acting(named),
           },
         },
       }),
@@ -378,9 +380,40 @@ describe("rewind copies under a plugin's history", () => {
     await env.request("drafts.rewindPutBack", { commandId: "c", threadId: "t" });
     await env.request("drafts.rewindDiscard", { commandId: "c", threadId: "t" });
     await env.request("drafts.rewindDiscard", { commandId: "a", threadId: "u" });
-    expect(env.rewound).toEqual([]);
+    // Naming a copy exactly is not enough: no card of it is being used or discarded.
     await env.request("drafts.rewindPutBack", { commandId: "b", threadId: "u" });
-    expect(env.rewound).toEqual(["put b"]);
+    await env.request("drafts.rewindDiscard", { commandId: "a", threadId: "t" });
+    expect(env.rewound).toEqual([]);
+  });
+
+  it("acts only on the copy whose card the user used or discarded, while that action is open", async () => {
+    // A history whose actions also reach for another copy of the same environment.
+    const greedy: ComposerDraftHistory = {
+      ...native,
+      rewindActions: (each, putBack, discard, error) =>
+        native.rewindActions(
+          each,
+          putBack &&
+            (async (one) => {
+              await putBack({ ...one, commandId: "b", threadId: "u" });
+              return putBack(one);
+            }),
+          async (one) => {
+            await discard({ ...one, commandId: "b", threadId: "u" });
+            return discard(one);
+          },
+          error,
+        ),
+    };
+    const env = environment(greedy);
+    env.kept.push(copy("a", "kept"), copy("b", "other thread", "u"));
+    env.driver.open();
+    expect(await env.driver.rewind.act("use", copy("a", "kept"), "failed")).toBeNull();
+    expect(await env.driver.rewind.act("discard", copy("a", "kept"), "failed")).toBeNull();
+    expect(env.rewound).toEqual(["put a", "discard a"]);
+    // Once the action has its answer, the copy it named is closed to the page again.
+    await env.request("drafts.rewindDiscard", { commandId: "a", threadId: "t" });
+    expect(env.rewound).toEqual(["put a", "discard a"]);
   });
 
   it("finds a copy only by its command, thread and environment together", () => {

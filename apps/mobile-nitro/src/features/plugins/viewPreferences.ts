@@ -1,6 +1,7 @@
 import type { PluginRuntimeHandlers } from "@t3tools/client-runtime/pluginRuntime/host";
 import {
   createViewPreferenceStore,
+  latestTextSaver,
   viewPreferenceSaver,
   type ViewPreferenceSnapshot,
 } from "@t3tools/client-runtime/pluginRuntime/viewPreferences";
@@ -11,7 +12,6 @@ import { t3Platform } from "../../platform/native.ts";
 
 const FILE = "plugin-view-preferences.json";
 const SAVE_DELAY_MS = 250;
-let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Each plugin's saved view choices on this device, apart per environment and plugin, in a
@@ -19,16 +19,10 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
  */
 export const viewPreferenceStore = createViewPreferenceStore({
   load: async () => (await t3Platform().readDocumentFile(FILE)) ?? null,
-  // A plugin may save as the user types, so the file is written once typing pauses. A failed
-  // write leaves the choices in memory; the next save writes the whole file again.
-  save: (text) => {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      void t3Platform()
-        .writeDocumentFile(FILE, text)
-        .catch(() => undefined);
-    }, SAVE_DELAY_MS);
-  },
+  // A plugin may save as the user types, so the file is written once typing pauses, one write at
+  // a time so an older write never lands last. A failed write leaves the choices in memory; the
+  // next save writes the whole file again.
+  save: latestTextSaver((text) => t3Platform().writeDocumentFile(FILE, text), SAVE_DELAY_MS),
 });
 
 clearWhenEnvironmentRemoved(async (environmentId) => {

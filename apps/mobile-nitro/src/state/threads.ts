@@ -30,9 +30,11 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ThreadId,
+  CommandId,
   MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { PendingThreadSend } from "@t3tools/client-runtime/state/thread-send-outbox";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -398,32 +400,34 @@ export const threadSendsInFlightAtom = Atom.family((_key: string) =>
   Atom.make(0).pipe(Atom.keepAlive),
 );
 
+export interface SendMessageInput extends ThreadRef {
+  readonly text: string;
+  /** Uploaded attachment references, in composer order. */
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
+  /** Records the text's context chips name, such as review comments. */
+  readonly context?: OrchestrationMessageContext;
+  /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
+  readonly followUp?: ActiveTurnComposerAction;
+  readonly canSteer?: boolean;
+  /** `/clear`: starts a new provider session without the thread's earlier context. */
+  readonly freshContext?: boolean;
+  /** apps/mobile's compact-before-send: `/compact` the idle thread's history, then send. */
+  readonly compactFirst?: boolean;
+  /** The model the composer shows; without it, the composer's pick. */
+  readonly modelSelection?: ModelSelection | null;
+  /** For a sender that keeps the text until then: the message may wait for a reconnect. */
+  readonly onSent?: () => void;
+}
+
 /**
- * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
- * thread gets the follow-up setting (queue or steer).
+ * Fixes a message's ids and settings at the tap, with the composer's picks, else the thread's own;
+ * a busy thread gets the follow-up setting (queue or steer). Null while the thread is loading.
  */
-export function sendMessage(
-  input: ThreadRef & {
-    readonly text: string;
-    /** Uploaded attachment references, in composer order. */
-    readonly attachments?: ReadonlyArray<ChatAttachment>;
-    /** Records the text's context chips name, such as review comments. */
-    readonly context?: OrchestrationMessageContext;
-    /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
-    readonly followUp?: ActiveTurnComposerAction;
-    readonly canSteer?: boolean;
-    /** `/clear`: starts a new provider session without the thread's earlier context. */
-    readonly freshContext?: boolean;
-    /** apps/mobile's compact-before-send: `/compact` the idle thread's history, then send. */
-    readonly compactFirst?: boolean;
-    /** The model the composer shows; without it, the composer's pick. */
-    readonly modelSelection?: ModelSelection | null;
-    /** For a sender that keeps the text until then: the message may wait for a reconnect. */
-    readonly onSent?: () => void;
-  },
-) {
+export function prepareThreadSend(
+  input: SendMessageInput,
+): { readonly send: PendingThreadSend; readonly pick: ModelSelection | undefined } | null {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
-  if (thread === null) return Promise.resolve(null);
+  if (thread === null) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
@@ -440,67 +444,115 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
-  const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
+  return {
+    pick: pick ?? undefined,
+    send: {
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      messageId: MessageId.make(randomUUID()),
+      commandId: CommandId.make(randomUUID()),
+      createdAt: new Date().toISOString(),
+      text: input.text,
+      attachments: input.attachments ?? [],
+      ...(input.context === undefined ? {} : { context: input.context }),
+      ...(modelSelection ? { modelSelection } : {}),
+      runtimeMode: settings.runtimeMode ?? thread.projection.thread.runtimeMode,
+      interactionMode: thread.projection.thread.interactionMode,
+      dispatchMode,
+      ...(input.freshContext ? { freshContext: true } : {}),
+      ...(input.compactFirst ? { compactFirst: true } : {}),
+    },
+  };
+}
+
+/** The composer's model pick went out with a message, so the composer is back on the thread's. */
+export function releaseComposerPick(ref: ThreadRef, pick: ModelSelection | undefined) {
+  if (pick === undefined) return;
+  updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
+    current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+  );
+}
+
+/**
+ * One attempt at a prepared send. Its ids are the send's own, and the compaction's derive from
+ * them, so a resend of either is replayed by the server rather than taken twice.
+ */
+export function deliverThreadSend(
+  send: PendingThreadSend,
+  options: {
+    /** Retried by the caller's outbox, so a dead socket fails fast. */
+    readonly outbox?: boolean;
+    readonly onSent?: () => void;
+  } = {},
+) {
+  const delivery = options.outbox
+    ? { resendAfterSocketLoss: false }
+    : options.onSent
+      ? { waitForSession: true }
+      : {};
+  const common = {
+    threadId: send.threadId,
+    ...(send.modelSelection ? { modelSelection: send.modelSelection } : {}),
+    runtimeMode: send.runtimeMode,
+    interactionMode: send.interactionMode,
+    createdAt: send.createdAt,
+    ...delivery,
+  };
+  const compaction = send.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
+        environmentId: send.environmentId,
         input: {
-          threadId: input.threadId,
+          ...common,
+          commandId: CommandId.make(`${send.commandId}:compact`),
           message: {
-            messageId: MessageId.make(randomUUID()),
+            messageId: MessageId.make(`${send.messageId}:compact`),
             role: "user",
             text: "/compact",
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
           dispatchMode: "queue",
-          waitForSession: input.onSent !== undefined,
         },
       })
     : null;
-  const send = () =>
+  const message = () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
+      environmentId: send.environmentId,
       input: {
-        threadId: input.threadId,
+        ...common,
+        commandId: send.commandId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId: send.messageId,
           role: "user",
-          text: restoreAttachmentOnlyBootstrapPrompt(
-            input.text,
-            (input.attachments ?? []).length > 0,
-          ),
-          attachments: input.attachments ?? [],
-          ...(input.context === undefined ? {} : { context: input.context }),
+          text: restoreAttachmentOnlyBootstrapPrompt(send.text, send.attachments.length > 0),
+          attachments: send.attachments,
+          ...(send.context === undefined ? {} : { context: send.context }),
         },
-        ...(modelSelection ? { modelSelection } : {}),
-        runtimeMode,
-        interactionMode,
-        dispatchMode,
-        ...(input.freshContext ? { freshContext: true } : {}),
-        ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
+        dispatchMode: send.dispatchMode,
+        ...(send.freshContext ? { freshContext: true } : {}),
+        ...(options.onSent ? { onSent: options.onSent } : {}),
       },
     });
-  const inFlight = threadSendsInFlightAtom(scopedThreadKey(input));
+  const inFlight = threadSendsInFlightAtom(scopedThreadKey(send));
   appAtomRegistry.update(inFlight, (count) => count + 1);
   return (
     compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
-  )
-    .then((result) => {
-      if (result._tag === "Success" && pick !== undefined) {
-        updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-          current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-        );
-      }
-      return result;
-    })
-    .finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
+      ? message()
+      : compaction.then((result) => (result._tag === "Success" ? message() : result))
+  ).finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
+}
+
+/** Sends `text` into an existing thread now, without keeping it past a restart. */
+export function sendMessage(input: SendMessageInput) {
+  const prepared = prepareThreadSend(input);
+  if (prepared === null) return Promise.resolve(null);
+  return deliverThreadSend(
+    prepared.send,
+    input.onSent === undefined ? {} : { onSent: input.onSent },
+  ).then((result) => {
+    if (result._tag === "Success") releaseComposerPick(input, prepared.pick);
+    return result;
+  });
 }
 
 /** Marks the thread seen so its row stops showing an unseen completion. */

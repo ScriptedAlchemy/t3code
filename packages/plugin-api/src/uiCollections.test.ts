@@ -92,4 +92,36 @@ describe("sidebar collection policies", () => {
       collection.threads,
     );
   });
+
+  it("orders each scope's rows only within the places that scope's rows hold", () => {
+    const rows = ["a:1", "b:1", "a:2", "b:2", "a:3"];
+    const scopeOf = (key: string) => key.split(":")[0]!;
+    const same = (key: string) => key;
+    // Scope a ranks its last row first; scope b ranks nothing and keeps its places.
+    expect(orderSidebarCollection(rows, ["a:3"], same, scopeOf)).toEqual([
+      "a:3",
+      "b:1",
+      "a:1",
+      "b:2",
+      "a:2",
+    ]);
+    // Both scopes rank rows; neither moves the other's.
+    expect(orderSidebarCollection(rows, ["b:2", "a:2"], same, scopeOf)).toEqual([
+      "a:2",
+      "b:2",
+      "a:1",
+      "b:1",
+      "a:3",
+    ]);
+    // Ranking no row leaves the rows as they are.
+    expect(orderSidebarCollection(rows, ["c:1"], same, scopeOf)).toBe(rows);
+    // Without scopes the order covers every row, as on the web sidebar.
+    expect(orderSidebarCollection(rows, ["b:2"], same)).toEqual([
+      "b:2",
+      "a:1",
+      "b:1",
+      "a:2",
+      "a:3",
+    ]);
+  });
 });

@@ -186,6 +186,7 @@ describe("plugin capabilities", () => {
           rewindCopies: async () => [
             { commandId: "a", environmentId: "env", threadId: "t" },
             { commandId: "b", environmentId: "elsewhere", threadId: "t" },
+            { commandId: "c", environmentId: "env", threadId: "t" },
           ],
           putBack: (copy) => {
             acted.push(`put ${copy.commandId}`);
@@ -194,6 +195,8 @@ describe("plugin capabilities", () => {
           discard: async (copy) => {
             acted.push(`discard ${copy.commandId}`);
           },
+          // The user is using or discarding copy "a" and "b" now, so only scope decides here.
+          acting: ({ commandId }) => commandId !== "c",
         },
       },
     });
@@ -203,6 +206,9 @@ describe("plugin capabilities", () => {
     await handlers["drafts.rewindPutBack"]!({ commandId: "a", threadId: "t" }, signal);
     await handlers["drafts.rewindPutBack"]!({ commandId: "b", threadId: "t" }, signal);
     await handlers["drafts.rewindDiscard"]!({ commandId: "b", threadId: "t" }, signal);
+    expect(acted).toEqual(["put a"]);
+    // A copy of this environment that no open action of the user's names is never touched.
+    await handlers["drafts.rewindDiscard"]!({ commandId: "c", threadId: "t" }, signal);
     expect(acted).toEqual(["put a"]);
     // A drafts mount without the app's services answers unavailable.
     expect(capabilityHandlers(drafts, {})["drafts.rewindPutBack"]).toBeUndefined();

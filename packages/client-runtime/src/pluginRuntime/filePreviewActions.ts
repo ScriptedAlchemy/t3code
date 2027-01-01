@@ -230,8 +230,8 @@ const WRAPS_ACTIONS = [
 ] as const;
 
 /**
- * Whether a plugin decorates or replaces a file's actions. A client then lists one entry that opens
- * them composed, as web's actions strip, instead of each contribution on its own.
+ * Whether a plugin decorates or replaces a file's actions. A client then lists one more entry that
+ * opens them composed, as web's actions strip, beside each contribution's own entry.
  */
 export function composesFilePreviewActions(
   contributions: ReadonlyArray<PluginRuntimeContribution>,
@@ -250,7 +250,7 @@ export type FilePreviewActionsComposedScreenState =
 /**
  * What a client's composed file actions screen shows: every file action view whose release this
  * environment still runs exactly, while at least one of them decorates or replaces the actions.
- * Otherwise it is `not-running`, and the client lists the contributions one at a time again.
+ * Otherwise it is `not-running`; the client still lists each contribution on its own.
  */
 export function filePreviewActionsComposedScreen(input: {
   readonly config: Config;

@@ -14,6 +14,7 @@ import {
   type BrowserViewData,
   isPluginRuntimeUrl,
   pluginRuntimeDelivery,
+  startsNewPluginRuntimePage,
   pluginRuntimeUrl,
   type ComposerSurfaceMount,
   type HostViewData,
@@ -42,6 +43,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
+import type { WebViewNavigationEvent } from "react-native-webview/lib/WebViewTypes";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
@@ -207,7 +209,15 @@ export function PluginRuntimeView(props: {
   );
   // A web view load that starts before the host exists is bounded once the host does.
   const loadBeforeHost = useRef(false);
-  const startLoad = () => {
+  // The address of the last load start. On iOS a start that only moves within that document keeps
+  // its page; a reload or a new document cancels the earlier page's work. Android reports only
+  // loads of a document, each a new page.
+  const loadedUrl = useRef<string | null>(null);
+  const startLoad = ({ nativeEvent }: WebViewNavigationEvent) => {
+    const previous = loadedUrl.current;
+    loadedUrl.current = nativeEvent.url;
+    const reload = Platform.OS !== "ios" || nativeEvent.navigationType === "reload";
+    if (!startsNewPluginRuntimePage(previous, nativeEvent.url, reload)) return;
     if (host.current) host.current.loadStarted();
     else loadBeforeHost.current = true;
   };

@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPluginShortcutCommand } from "@t3tools/client-runtime/pluginRuntime/shortcuts";
+import {
+  isPluginShortcutCommand,
+  pluginShortcutsBindHere,
+} from "@t3tools/client-runtime/pluginRuntime/shortcuts";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import * as Atom from "effect/reactivity/Atom";
+import { Platform } from "nitro-ui-core";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -122,9 +126,13 @@ export function HardwareKeyboardCommandProvider() {
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
   }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
   // The shared bindings never shadow a built-in key; the open palette takes only its own keys.
+  // The Android terminal keeps Ctrl+letter for the shell.
   const enabledCommands = useMemo(
-    () => (paletteOpen ? builtInCommands : [...builtInCommands, ...pluginShortcuts.keys()]),
-    [builtInCommands, paletteOpen, pluginShortcuts],
+    () =>
+      paletteOpen || !pluginShortcutsBindHere(Platform.OS, activeRoute.name === "ThreadTerminal")
+        ? builtInCommands
+        : [...builtInCommands, ...pluginShortcuts.keys()],
+    [activeRoute.name, builtInCommands, paletteOpen, pluginShortcuts],
   );
 
   const onCommand = useCallback(

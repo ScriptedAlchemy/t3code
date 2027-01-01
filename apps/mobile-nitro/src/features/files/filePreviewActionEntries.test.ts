@@ -112,7 +112,7 @@ describe("file preview action entries", () => {
     ).toEqual([]);
   });
 
-  it("opens every action as one composed entry while a view wraps or replaces them", () => {
+  it("adds one composed entry beside each action while a view wraps or replaces them", () => {
     for (const kind of ["view.decorator", "view.replacement"])
       expect(
         entries(
@@ -140,8 +140,30 @@ describe("file preview action entries", () => {
             contributionTitle: "File actions",
           },
         },
-        // A preview contribution still opens on its own; the action is inside the composed page.
+        // Each action still opens on its own, in case the composed page refuses to draw.
+        expect.objectContaining({ id: "file-action:tracedecay/workspace/relationships" }),
         expect.objectContaining({ id: "file-action:tracedecay/workspace/lens" }),
       ]);
+  });
+
+  it("keeps each action reachable when only an unselected or stale replacement wraps them", () => {
+    // The runtime page draws a replacement only when it is selected and its release still runs;
+    // this list cannot tell, so the action must not depend on the composed page drawing.
+    const listed = entries(
+      {
+        localId: "relationships",
+        kind: "view.contribution",
+        surface: "file.preview.actions",
+        order: 0,
+      },
+      { localId: "swap", kind: "view.replacement", surface: "file.preview.actions", order: 1 },
+    );
+    expect(listed.map(({ id, kind }) => ({ id, kind }))).toEqual([
+      { id: "file-action:file.preview.actions", kind: "view.decorator:file.preview.actions" },
+      {
+        id: "file-action:tracedecay/workspace/relationships",
+        kind: "view.contribution:file.preview.actions",
+      },
+    ]);
   });
 });

@@ -4,9 +4,11 @@ import type { SearchResults } from "@t3tools/client-runtime/pluginRuntime/protoc
 import {
   addPluginSearchResults,
   emptyPluginSearch,
+  failPluginSearch,
   pluginReadOwner,
   pluginSearchAdmitted,
   pluginSearchProject,
+  pluginSearchFor,
   pluginSearchHits,
   pluginSearchMount,
 } from "@t3tools/client-runtime/pluginRuntime/search";
@@ -54,15 +56,23 @@ export function PluginSearchScreen() {
   const mountKey = JSON.stringify(mount);
   const [query, setQuery] = useState("");
   const sent = query.trim().slice(0, 256);
+  // Answers belong to one query on one page: a remounted page never shows the old page's answers.
   const [state, setState] = useState(() => emptyPluginSearch());
-  if (state.query !== sent) setState(emptyPluginSearch(sent));
+  const current = pluginSearchFor(state, sent, mountKey);
+  if (current !== state) setState(current);
   const onResults = (results: SearchResults, answered: string) =>
-    setState((current) =>
-      current.query === answered ? addPluginSearchResults(current, results) : current,
+    setState((latest) =>
+      latest.query === answered && latest.page === mountKey
+        ? addPluginSearchResults(latest, results)
+        : latest,
     );
+  // A page that fails or goes offline answers nothing, so the search must not wait for it.
+  const onFailed = () =>
+    setState((latest) => (latest.page === mountKey ? failPluginSearch(latest) : latest));
   const found = mount
-    ? pluginSearchHits(state, mount, contributions)
-    : { hits: [], emptyMessages: [], pending: false };
+    ? pluginSearchHits(current, mount, contributions)
+    : { hits: [], emptyMessages: [], pending: false, failed: false };
+  const label = m(msg("Plugin search"));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -74,10 +84,11 @@ export function PluginSearchScreen() {
           environmentId={environmentId}
           mount={mount}
           handlers={bridge.handlers}
-          label={m(msg("Plugin search"))}
+          label={label}
           fitContent
           query={sent}
           onSearchResults={onResults}
+          onFailed={onFailed}
         />
       ) : null}
       <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
@@ -105,7 +116,15 @@ export function PluginSearchScreen() {
             title={m(msg("No plugin searches here"))}
             detail={m(msg("None of the plugins this environment runs can search this project."))}
           />
-        ) : !sent ? null : found.pending ? (
+        ) : !sent ? null : found.failed ? (
+          <ListMessage
+            key="failed"
+            icon="exclamationmark.triangle"
+            title={m(
+              msg`${{ name: label }} couldn't load. Check that the plugin is running and try again.`,
+            )}
+          />
+        ) : found.pending ? (
           <ListMessage key="waiting" icon="magnifyingglass" title={m(msg("Searching…"))} />
         ) : (
           <ListMessage

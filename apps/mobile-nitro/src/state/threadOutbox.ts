@@ -122,7 +122,7 @@ function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean) {
   appAtomRegistry.set(atom, on ? { ...rest, [messageId]: true } : rest);
 }
 
-const environmentReadyAtom = Atom.family((environmentId: EnvironmentId) =>
+export const environmentReadyAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const connected = get(workspaceConnections.environmentsAtom).some(
       (environment) =>

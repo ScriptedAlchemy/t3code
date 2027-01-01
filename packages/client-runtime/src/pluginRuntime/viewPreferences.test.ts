@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createPluginRuntimeClient } from "./client.ts";
 import { createPluginRuntimeHost } from "./host.ts";
@@ -6,6 +6,7 @@ import type { PluginRuntimeInbound, ViewMount } from "./protocol.ts";
 import { pluginRuntimeDelivery } from "./protocol.ts";
 import {
   createViewPreferenceStore,
+  latestTextSaver,
   VIEW_PREFERENCE_LIMITS,
   viewPreferenceSaver,
   writeViewPreference,
@@ -164,6 +165,69 @@ describe("plugin view preferences", () => {
       version: 1,
       environments: { env: { [LINKED]: { query: "fix", sort: "title" } } },
     });
+  });
+
+  it("leaves the file alone when it cannot be read, keeping new choices in memory", async () => {
+    const file = JSON.stringify({ version: 1, environments: { env: { [LINKED]: { q: "fix" } } } });
+    let saves = 0;
+    const failing = createViewPreferenceStore({
+      load: async () => Promise.reject(new Error("read failed")),
+      save: () => void (saves += 1),
+    });
+    expect(failing.set("env", LINKED, "sort", "title")).toBe(true);
+    await failing.ready;
+    expect(failing.set("other-env", LINKED, "sort", "repository")).toBe(true);
+    failing.eraseEnvironment("other-env");
+    expect(failing.snapshot("env", [LINKED])).toEqual({ [LINKED]: { sort: "title" } });
+    expect(saves).toBe(0);
+    // The next launch reads the untouched file.
+    const relaunched = createViewPreferenceStore(disk(file).storage);
+    await relaunched.ready;
+    expect(relaunched.snapshot("env", [LINKED])).toEqual({ [LINKED]: { q: "fix" } });
+  });
+
+  it("writes the newest text last, one write at a time, after a slow or failed write", async () => {
+    const written: string[] = [];
+    const finishers: Array<(failed?: boolean) => void> = [];
+    let active = 0;
+    let most = 0;
+    const save = latestTextSaver(
+      (text) =>
+        new Promise<void>((resolve, reject) => {
+          active += 1;
+          most = Math.max(most, active);
+          finishers.push((failed) => {
+            active -= 1;
+            if (failed) return reject(new Error("disk full"));
+            written.push(text);
+            resolve();
+          });
+        }),
+      0,
+    );
+    rs.useFakeTimers();
+    // Runs the saver's due timer and lets each settled write reach the next.
+    const tick = () => rs.advanceTimersByTimeAsync(0);
+    save("first");
+    await tick();
+    save("second");
+    await tick();
+    save("third");
+    await tick();
+    expect(finishers).toHaveLength(1);
+    finishers[0]!(true);
+    await tick();
+    expect(finishers).toHaveLength(2);
+    finishers[1]!();
+    await tick();
+    expect(written).toEqual(["third"]);
+    expect(most).toBe(1);
+    save("fourth");
+    await tick();
+    finishers[2]!();
+    await tick();
+    expect(written).toEqual(["third", "fourth"]);
+    rs.useRealTimers();
   });
 
   it("refuses keys and values past the limits, and values that are not JSON", () => {

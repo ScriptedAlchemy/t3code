@@ -47,6 +47,23 @@ export function appleSystemSpeechRate(speed: number): number {
   return speed > 1 ? 1 + (Math.min(speed, 4) - 1) / 3 : speed;
 }
 
+/**
+ * The system voice to read with once the engine has started: `voice` while the device still has it,
+ * otherwise its default (""); null where it cannot speak. Android's engine refuses text until then.
+ */
+export async function readySystemVoice(
+  voice: string,
+  engine: {
+    readonly available: () => Promise<boolean>;
+    readonly voices: () => Promise<ReadonlyArray<{ readonly identifier: string }>>;
+  },
+): Promise<string | null> {
+  if (!(await engine.available())) return null;
+  if (!voice) return "";
+  const voices = await engine.voices();
+  return voices.some((candidate) => candidate.identifier === voice) ? voice : "";
+}
+
 /** Whether `userAgent` is Apple WebKit (Safari, WKWebView, or iOS browsers), excluding Blink/GTK. */
 export function isAppleWebKit(userAgent: string): boolean {
   return (

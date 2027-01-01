@@ -39,12 +39,15 @@ export function filePreviewActionEntries(input: {
   readonly relativePath: string;
   readonly line: number | null;
   readonly titleOf: (pluginId: string) => string | undefined;
-  /** The one entry's title when views wrap or replace the actions, which then open together. */
+  /** The extra entry's title when views wrap or replace the actions, which it opens together. */
   readonly composedTitle: string;
 }): ReadonlyArray<FilePreviewActionEntry> {
   const { environmentId, projectId, threadId, cwd } = input;
   const line = input.line === null ? {} : { line: String(input.line) };
-  // As web's strip: views that wrap or replace the actions take every action with them.
+  // Views that wrap or replace the actions add one entry opening them together. Each action keeps
+  // its own entry too: this list cannot tell which replacement is selected or still runs, and web
+  // draws every action whether or not a replacement does, so a composition that refuses to draw
+  // never takes the actions with it.
   const composed = composesFilePreviewActions(input.contributions);
   const composedEntry: FilePreviewActionEntry[] = composed
     ? [
@@ -71,7 +74,7 @@ export function filePreviewActionEntries(input: {
     input.contributions.flatMap((action): FilePreviewActionEntry[] => {
       const title = input.titleOf(action.pluginId) ?? action.pluginId;
       const { pluginId, releaseId } = action;
-      if (!composed && isPluginRuntimeKind(action, "view.contribution:file.preview.actions"))
+      if (isPluginRuntimeKind(action, "view.contribution:file.preview.actions"))
         return [
           {
             id: action.id,

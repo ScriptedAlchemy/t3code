@@ -4,6 +4,7 @@ import {
   createReadAloudController,
   createSystemSpeech,
   type PlaybackClock,
+  readySystemVoice,
   type SpeechPlayback,
 } from "@t3tools/client-runtime/read-aloud";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -25,6 +26,7 @@ import {
   resumeSystemSpeech,
   speakSystemPiece,
   stopSystemSpeech,
+  systemSpeechAvailable,
   systemSpeechVoices,
 } from "./systemSpeech.ts";
 
@@ -242,13 +244,13 @@ function environmentPlayback(
 export const readAloudController = createReadAloudController(
   async (text, settings, signal, from) => {
     if (settings.provider === "system") {
-      // A voice this device no longer has falls back to the default one.
-      const voices = settings.voice ? await systemSpeechVoices() : [];
-      signal.throwIfAborted();
-      return systemPlayback(text, {
-        ...settings,
-        voice: voices.some((voice) => voice.identifier === settings.voice) ? settings.voice : "",
+      const voice = await readySystemVoice(settings.voice, {
+        available: systemSpeechAvailable,
+        voices: systemSpeechVoices,
       });
+      signal.throwIfAborted();
+      if (voice === null) throw new Error("This device has no speech engine.");
+      return systemPlayback(text, { ...settings, voice });
     }
     const speech = await environmentReadAloud.start(text, settings, signal, from);
     signal.throwIfAborted();

@@ -86,13 +86,17 @@ function connect() {
 function controlledDecoder() {
   const configured: string[] = [];
   const decoded: Array<{ type: string; timestamp: number }> = [];
-  const decoders: Array<{ fail: () => void; closed: boolean }> = [];
+  const decoders: Array<{
+    fail: () => void;
+    output: Parameters<RelayedDecoderFactory>[0]["output"];
+    closed: boolean;
+  }> = [];
   let queue = 0;
   const dequeued: Array<() => void> = [];
   let output: Parameters<RelayedDecoderFactory>[0]["output"] = () => {};
   const factory: RelayedDecoderFactory = (init) => {
     output = init.output;
-    const entry = { fail: init.error, closed: false };
+    const entry = { fail: init.error, output: init.output, closed: false };
     decoders.push(entry);
     return {
       get state() {
@@ -194,6 +198,46 @@ describe("relayed Android frames", () => {
     await flush();
     expect(streams[1]!.signal.aborted).toBe(true);
     expect(decoder.decoders.at(-1)!.closed).toBe(true);
+  });
+
+  it("ignores a replaced decoder that reports after the page restarted the watch", async () => {
+    const { client, streams } = connect();
+    const decoder = controlledDecoder();
+    const statuses: string[] = [];
+    let drawn = 0;
+    relayedFrameSource(
+      client,
+      android,
+      decoder.factory,
+    )(document.createElement("canvas"), {
+      onFrame: () => void drawn++,
+      onStatus: (status) => void statuses.push(status),
+      onUnauthorized: () => {},
+    });
+    await flush();
+    streams[0]!.sink.video(unit(true, 1));
+    await flush();
+    const replaced = decoder.decoders[0]!;
+    replaced.fail();
+    await flush();
+    expect(streams).toHaveLength(2);
+
+    // Late reports from the closed decoder neither restart the new watch nor paint.
+    replaced.fail();
+    const late = new OffscreenCanvas(2, 2);
+    let closed = false;
+    replaced.output({
+      displayWidth: 2,
+      displayHeight: 2,
+      source: late,
+      close: () => void (closed = true),
+    });
+    await flush();
+    expect(streams).toHaveLength(2);
+    expect(streams[1]!.signal.aborted).toBe(false);
+    expect(drawn).toBe(0);
+    expect(closed).toBe(true);
+    expect(statuses).toEqual(["connecting", "connecting"]);
   });
 
   it("gives the screen up after repeated decoder failures with nothing drawn", async () => {

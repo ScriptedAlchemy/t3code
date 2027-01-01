@@ -27,9 +27,15 @@ export function rewindReply(input: {
   readonly outcomeUnknown: boolean;
   /** Every reason is an error the server or this app returned. */
   readonly definite: boolean;
+  /**
+   * The server's own dispatch failed. It reports that alike before and after it commits, so it
+   * does not prove the thread kept the message.
+   */
+  readonly serverDispatchFailed: boolean;
 }): RewindReply {
   if (input.succeeded) return "accepted";
   if (input.outcomeUnknown) return "lost";
+  if (input.serverDispatchFailed) return "failed";
   return input.definite ? "refused" : "failed";
 }
 

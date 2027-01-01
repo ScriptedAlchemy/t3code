@@ -348,10 +348,10 @@ export function useThreadList(input: {
     // A search lists only matches, so the shelf would page forever; loaded pages stay.
     visibleCount: input.searchQuery.trim().length === 0 ? input.settledLimit : 0,
   });
-  const { isListed, unloadedCount } = olderSettledShelf;
-  const unloadedSettledCount = useMemo(
+  const { isListed, unloadedCounts } = olderSettledShelf;
+  const unloadedSettledCounts = useMemo(
     () =>
-      unloadedCount(
+      unloadedCounts(
         threads.filter(
           (thread) =>
             thread.archivedAt === null &&
@@ -362,7 +362,11 @@ export function useThreadList(input: {
             ),
         ),
       ),
-    [unloadedCount, threads, scopes],
+    [unloadedCounts, threads, scopes],
+  );
+  const unloadedSettledCount = [...unloadedSettledCounts.values()].reduce(
+    (total, count) => total + count,
+    0,
   );
   const { collection, pages: collectionPages } = useSidebarCollection({
     threads: threads.filter((thread) => thread.archivedAt === null),
@@ -371,7 +375,7 @@ export function useThreadList(input: {
         ? [...new Set(threads.map((thread) => thread.environmentId))].sort()
         : [input.environmentId],
     protectedKeys: [input.selectedThreadKey, selectedThreadKey].filter((key) => key !== null),
-    hasUnloadedSettledThreads: unloadedSettledCount > 0,
+    unloadedSettledCounts,
   });
   const layout = useMemo(
     () =>

@@ -32,7 +32,7 @@ it("shares one page per environment between lists without sharing their scope", 
       threads,
       environmentIds: props.environmentIds,
       protectedKeys: [key(props.protectedId)],
-      hasUnloadedSettledThreads: false,
+      unloadedSettledCounts: new Map(),
     });
     useLayoutEffect(() => {
       seen[props.name] = result;

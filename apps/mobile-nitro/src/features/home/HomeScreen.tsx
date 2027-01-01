@@ -1022,8 +1022,8 @@ function ChatsContent() {
     // A search lists only matches, so the shelf would page forever; loaded pages stay.
     visibleCount: searchQuery.length === 0 ? settledVisibleCount : 0,
   });
-  const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
-  const unloadedSettledCount = useMemo(
+  const { isListed: isListedSettled, unloadedCounts: countUnloadedSettled } = olderSettledShelf;
+  const unloadedSettledCounts = useMemo(
     () =>
       countUnloadedSettled(
         threads.filter(
@@ -1038,6 +1038,10 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
+  const unloadedSettledCount = [...unloadedSettledCounts.values()].reduce(
+    (total, count) => total + count,
+    0,
+  );
   const { collection, pages: collectionPages } = useSidebarCollection({
     threads: threads.filter((thread) => thread.archivedAt === null),
     environmentIds:
@@ -1045,7 +1049,7 @@ function ChatsContent() {
         ? [...new Set(threads.map((thread) => thread.environmentId))].sort()
         : [environmentFilter],
     protectedKeys: [openSplitThreadKey, selectedThreadKey].filter((key) => key !== null),
-    hasUnloadedSettledThreads: unloadedSettledCount > 0,
+    unloadedSettledCounts,
   });
   const layout = useMemo(
     () =>

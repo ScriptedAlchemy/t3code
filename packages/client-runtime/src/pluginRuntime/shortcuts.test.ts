@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@rstest/core";
 
-import { pluginShortcutBindings, pluginShortcutCommand } from "./shortcuts.ts";
+import {
+  pluginShortcutBindings,
+  pluginShortcutCommand,
+  pluginShortcutsBindHere,
+} from "./shortcuts.ts";
 
 interface Command {
   readonly title: string;
@@ -29,6 +33,7 @@ describe("plugin shortcuts", () => {
       command("Palette", "KeyK"),
       command("Copy", "KeyC"),
       command("Redo", "KeyZ", true),
+      command("Paste as text", "KeyV", true),
       command("Jump", "Digit3"),
       command("Review", "KeyR", true),
       command("Inspector", "KeyI", false, true),
@@ -40,5 +45,11 @@ describe("plugin shortcuts", () => {
       ["plugin.shortcut.k.10", "Run"],
       ["plugin.shortcut.0.00", "Zero"],
     ]);
+  });
+
+  it("leaves the Android terminal's Ctrl keys to the shell", () => {
+    expect(pluginShortcutsBindHere("android", true)).toBe(false);
+    expect(pluginShortcutsBindHere("android", false)).toBe(true);
+    expect(pluginShortcutsBindHere("ios", true)).toBe(true);
   });
 });

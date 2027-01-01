@@ -82,15 +82,27 @@ function answer(applied: boolean, reply: Parameters<typeof rewindReply>[0]) {
   if (read === "refused" && keeps) refusedButKept = true;
   finish(index, { applied, copy: flows[index]!.copy && keeps });
 }
+const replied = { serverDispatchFailed: false } as const;
 export const serverRewinds = () =>
-  answer(true, { succeeded: true, outcomeUnknown: false, definite: false });
+  answer(true, { ...replied, succeeded: true, outcomeUnknown: false, definite: false });
 export const serverRefuses = () =>
-  answer(false, { succeeded: false, outcomeUnknown: false, definite: true });
-/** The server applied it and failed after commit: its own error, yet the outcome is unknown. */
+  answer(false, { ...replied, succeeded: false, outcomeUnknown: false, definite: true });
+/** The reply was lost after the server applied it, carrying an error yet an unknown outcome. */
 export const replyLostAfterRewind = () =>
-  answer(true, { succeeded: false, outcomeUnknown: true, definite: true });
+  answer(true, { ...replied, succeeded: false, outcomeUnknown: true, definite: true });
 export const connectionLostBeforeRewind = () =>
-  answer(false, { succeeded: false, outcomeUnknown: true, definite: false });
+  answer(false, { ...replied, succeeded: false, outcomeUnknown: true, definite: false });
+/**
+ * The server applied it and its dispatch failed after commit. The client classifies a relayed
+ * dispatch error as a definite failure, the same as a refusal before commit.
+ */
+export const serverFailsAfterRewind = () =>
+  answer(true, {
+    succeeded: false,
+    outcomeUnknown: false,
+    definite: true,
+    serverDispatchFailed: true,
+  });
 
 export const nothingIsSentWithoutASavedCopy = () => !sentWithoutCopy;
 export const aThreadRewindsOnceAtATime = () => !sentAtOnce;

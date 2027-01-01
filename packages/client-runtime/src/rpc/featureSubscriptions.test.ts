@@ -484,6 +484,82 @@ describe("feature subscriptions", () => {
     }),
   );
 
+  it.effect("resumes past a frame only once its own attempt applied it", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<PluginSubscriptionInput>();
+      const queues = [
+        yield* Queue.unbounded<PluginSubscriptionFrame>(),
+        yield* Queue.unbounded<PluginSubscriptionFrame>(),
+        yield* Queue.unbounded<PluginSubscriptionFrame>(),
+      ] as const;
+      const started = yield* Queue.unbounded<AbortSignal>();
+      const open = (frames: Queue.Queue<PluginSubscriptionFrame>) =>
+        session((input) =>
+          Stream.unwrap(Queue.offer(requests, input).pipe(Effect.as(Stream.fromQueue(frames)))),
+        );
+      const [first, second, third] = [
+        yield* harness(open(queues[0])),
+        yield* harness(open(queues[1])),
+        yield* harness(open(queues[2])),
+      ];
+      const current = yield* SubscriptionRef.make(first.supervisor);
+      const registry = {
+        state: () => Effect.succeed(AVAILABLE_CONNECTION_STATE),
+        followStream: <A, E, R>(_environmentId: EnvironmentId, stream: Stream.Stream<A, E, R>) =>
+          SubscriptionRef.changes(current).pipe(
+            Stream.switchMap((supervisor) =>
+              Stream.provideService(
+                stream,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ),
+            ),
+          ),
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"];
+      const held = Promise.withResolvers<void>();
+      let dropped: Promise<void> | undefined;
+      let nextRequest = 0;
+      const watcher = yield* followEnvironmentWatch(
+        scope.environmentId,
+        {
+          scope,
+          createRequestId: () => `request-${++nextRequest}`,
+          onUpdate: (
+            update: FeatureSubscriptionUpdate<unknown>,
+            context: { readonly signal: AbortSignal },
+          ) => {
+            Queue.offerUnsafe(started, context.signal);
+            // The caller drops a frame whose attempt was cancelled while it waited.
+            if (update.type === "resync" || update.snapshot.revision !== 2) return;
+            dropped = held.promise;
+            return dropped;
+          },
+        },
+        (options) => watchFeatureSubscription(identity, subscription, options),
+      ).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+        Effect.forkChild,
+      );
+      const initial = yield* Queue.take(requests);
+      yield* Queue.offer(queues[0], frame(initial, 1));
+      yield* Queue.take(started);
+      yield* Queue.offer(queues[0], frame(initial, 2, "update"));
+      const stale = yield* Queue.take(started);
+      yield* SubscriptionRef.set(first.activeSession, Option.none());
+      yield* SubscriptionRef.set(current, second.supervisor);
+      expect(yield* Queue.take(requests)).toMatchObject({ cursor: "cursor-1" });
+      expect(stale.aborted).toBe(true);
+      // The cancelled callback finishes only after the watch has moved to the next connection.
+      held.resolve();
+      // Runs after every reaction the watch attached to the dropped callback's promise.
+      yield* Effect.promise(() => dropped!.then(() => undefined));
+      yield* SubscriptionRef.set(second.activeSession, Option.none());
+      yield* SubscriptionRef.set(current, third.supervisor);
+      expect(yield* Queue.take(requests)).toMatchObject({ cursor: "cursor-1" });
+      yield* Fiber.interrupt(watcher);
+    }),
+  );
+
   it.effect("resyncs expired and overflowing observers, then rejects a foreign-scope update", () =>
     Effect.gen(function* () {
       const requests = yield* Queue.unbounded<PluginSubscriptionInput>();

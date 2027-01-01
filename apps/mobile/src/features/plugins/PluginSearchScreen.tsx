@@ -5,10 +5,12 @@ import type { SearchResults } from "@t3tools/client-runtime/pluginRuntime/protoc
 import {
   addPluginSearchResults,
   emptyPluginSearch,
+  failPluginSearch,
   pluginReadOwner,
   pluginSearchAdmitted,
   pluginSearchProject,
   pluginSearchHits,
+  pluginSearchFor,
   pluginSearchMount,
   type PluginSearchScope,
 } from "@t3tools/client-runtime/pluginRuntime/search";
@@ -56,15 +58,23 @@ export function PluginSearchScreen({ route }: StaticScreenProps<PluginSearchScop
   const [text, setText] = useState("");
   const typed = text.trim().slice(0, 256);
   const query = useDebouncedValue(typed, 250);
+  // Answers belong to one query on one page: a remounted page never shows the old page's answers.
   const [state, setState] = useState(() => emptyPluginSearch());
-  if (state.query !== query) setState(emptyPluginSearch(query));
+  const current = pluginSearchFor(state, query, mountKey);
+  if (current !== state) setState(current);
   const onResults = (results: SearchResults, answered: string) =>
-    setState((current) =>
-      current.query === answered ? addPluginSearchResults(current, results) : current,
+    setState((latest) =>
+      latest.query === answered && latest.page === mountKey
+        ? addPluginSearchResults(latest, results)
+        : latest,
     );
+  // A page that fails or goes offline answers nothing, so the search must not wait for it.
+  const onFailed = () =>
+    setState((latest) => (latest.page === mountKey ? failPluginSearch(latest) : latest));
   const found = mount
-    ? pluginSearchHits(state, mount, contributions)
-    : { hits: [], emptyMessages: [], pending: false };
+    ? pluginSearchHits(current, mount, contributions)
+    : { hits: [], emptyMessages: [], pending: false, failed: false };
+  const label = gt`Plugin search`;
   const settled = query === typed && !found.pending;
   return (
     <PullRequestSearchSheet
@@ -83,10 +93,11 @@ export function PluginSearchScreen({ route }: StaticScreenProps<PluginSearchScop
               environmentId={environmentId}
               mount={mount}
               handlers={bridge.handlers}
-              label={gt`Plugin search`}
+              label={label}
               fitContent
               query={query}
               onSearchResults={onResults}
+              onFailed={onFailed}
             />
           ) : null}
           <ScrollView
@@ -120,7 +131,13 @@ export function PluginSearchScreen({ route }: StaticScreenProps<PluginSearchScop
                 detail={gt`None of the plugins this environment runs can search this project.`}
                 variant="plain"
               />
-            ) : !query ? null : !settled ? (
+            ) : !query ? null : found.failed ? (
+              <EmptyState
+                title={label}
+                detail={gt`${label} couldn't load. Check that the plugin is running and try again.`}
+                variant="plain"
+              />
+            ) : !settled ? (
               <AppActivityIndicator className="my-8" />
             ) : (
               <EmptyState

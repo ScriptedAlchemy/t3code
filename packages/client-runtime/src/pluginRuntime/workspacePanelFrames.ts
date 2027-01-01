@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts/auth";
 import type { WorkspaceResource } from "@t3tools/plugin-api/activity";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -127,17 +128,26 @@ export type WorkspaceFrameResult =
   | { readonly ok: false; readonly code: "cancelled" | "forbidden" | "unavailable" };
 
 /**
- * Relays one resource's frames to the page. Every frame is checked against the host's current
- * grants, scope, release and the resource's liveness before it is sent; only one frame is in flight,
- * a newer frame replaces one still waiting, and anything oversized or not an image is dropped. The
- * stream stops when the page cancels, reloads or leaves, or when `permitted` stops holding.
+ * Whether a frame may be shown now: `true`, `false` once a grant, scope, release or the resource is
+ * gone, or `"waiting"` while the client cannot tell yet, as during a reconnect.
+ */
+export type WorkspaceFramePermission = boolean | "waiting";
+
+/** Source ends in a row, with no frame sent between, before a relay that waits gives up. */
+export const WORKSPACE_FRAME_MAX_REOPENS = 3;
+
+/**
+ * Relays one resource's frames to the page, checking grants, release and liveness before each; one
+ * frame is in flight and a newer one replaces one waiting. It stops when the page leaves or
+ * `permitted` turns false. With a `watch`, a stream lost while reconnecting, or a source that ends
+ * early, pauses and reopens at the next notice that finds the resource permitted.
  */
 export function relayWorkspaceFrames(input: {
   readonly resource: WorkspaceFrameResource;
   readonly signal: AbortSignal;
   readonly feed: (update: WorkspaceFrameUpdate) => Promise<void>;
   readonly open: WorkspaceFrameOpen;
-  readonly permitted: () => boolean;
+  readonly permitted: () => WorkspaceFramePermission;
   /** Calls `recheck` whenever the host's grants or the resource's state may have changed. */
   readonly watch?: (recheck: () => void) => () => void;
   /** Holds an image frame's bytes for a later capture; returns its reference, or null. */
@@ -148,17 +158,22 @@ export function relayWorkspaceFrames(input: {
   }) => string | null;
 }): Promise<WorkspaceFrameResult> {
   if (input.signal.aborted) return Promise.resolve({ ok: false, code: "cancelled" });
-  if (!input.permitted()) return Promise.resolve({ ok: false, code: "forbidden" });
+  const initial = input.permitted();
+  if (initial === false || (initial === "waiting" && !input.watch))
+    return Promise.resolve({ ok: false, code: "forbidden" });
   return new Promise((resolve) => {
-    const source = new AbortController();
     type Pending =
       | { readonly kind: "image"; readonly bytes: Uint8Array }
       | { readonly kind: "video"; readonly unit: WorkspaceVideoUnit };
+    // Each opened source has its own controller; anything an older one delivers is ignored.
+    let source: AbortController | null = null;
     let pending: Pending | null = null;
     let sending = false;
     let done = false;
     let unwatch: (() => void) | undefined;
     let control: WorkspaceFrameControl | null = null;
+    // Source ends since the last frame sent, so a dead source cannot reopen without end.
+    let reopens = 0;
     // A delta frame decodes only after every frame since its keyframe, so once one is dropped the
     // page gets nothing more until the next keyframe, which the encoder is asked for once.
     let chainBroken = true;
@@ -171,27 +186,46 @@ export function relayWorkspaceFrames(input: {
         control?.requestKeyframe();
       }
     };
+    const closeSource = () => {
+      source?.abort();
+      source = null;
+      control = null;
+      pending = null;
+      chainBroken = true;
+      keyframeAsked = false;
+    };
     const finish = (result: WorkspaceFrameResult) => {
       if (done) return;
       done = true;
-      pending = null;
-      source.abort();
+      closeSource();
       unwatch?.();
       input.signal.removeEventListener("abort", cancel);
       resolve(result);
     };
     const cancel = () => finish({ ok: false, code: "cancelled" });
     input.signal.addEventListener("abort", cancel, { once: true });
+    /** Applies the current permission: ends, pauses or (re)opens the stream. */
+    const apply = (permission: WorkspaceFramePermission) => {
+      if (done) return false;
+      if (permission === false) {
+        finish({ ok: false, code: "forbidden" });
+        return false;
+      }
+      if (permission === "waiting") {
+        if (!input.watch) finish({ ok: false, code: "forbidden" });
+        else closeSource();
+        return false;
+      }
+      if (source === null) openSource();
+      return true;
+    };
     const pump = async () => {
       if (sending) return;
       sending = true;
       while (!done && pending !== null) {
         const next: Pending = pending;
         pending = null;
-        if (!input.permitted()) {
-          finish({ ok: false, code: "forbidden" });
-          break;
-        }
+        if (!apply(input.permitted())) break;
         let update: WorkspaceFrameUpdate;
         if (next.kind === "image") {
           const mime = workspaceFrameMime(next.bytes);
@@ -220,6 +254,7 @@ export function relayWorkspaceFrames(input: {
                 : null,
           };
         }
+        reopens = 0;
         try {
           await input.feed(update);
         } catch {
@@ -228,47 +263,60 @@ export function relayWorkspaceFrames(input: {
       }
       sending = false;
     };
+    const openSource = () => {
+      const current = new AbortController();
+      source = current;
+      const stale = () => done || source !== current;
+      input.open(
+        input.resource,
+        {
+          frame: (bytes) => {
+            if (stale() || bytes.length === 0 || bytes.length > WORKSPACE_FRAME_MAX_BYTES) return;
+            pending = { kind: "image", bytes };
+            void pump();
+          },
+          video: (unit) => {
+            if (stale()) return;
+            const usable =
+              unit.data.length > 0 &&
+              unit.data.length <= WORKSPACE_FRAME_MAX_BYTES &&
+              /^avc1\.[0-9a-fA-F]{6}$/.test(unit.codec);
+            if (!usable) return breakChain();
+            if (unit.key) {
+              // A keyframe needs nothing before it, so it replaces whatever still waits.
+              chainBroken = false;
+              keyframeAsked = false;
+              pending = { kind: "video", unit };
+            } else if (chainBroken) {
+              return breakChain();
+            } else if (pending !== null) {
+              // One frame waits at most; a second delta behind it cannot be skipped safely.
+              return breakChain();
+            } else {
+              pending = { kind: "video", unit };
+            }
+            void pump();
+          },
+          end: (reason) => {
+            if (stale()) return;
+            if (reason === "ended") return finish({ ok: true, ended: true });
+            // A dropped connection often ends the source before the client's state catches up:
+            // wait for the next notice, which opens it again if the resource is still permitted.
+            if (!input.watch || ++reopens > WORKSPACE_FRAME_MAX_REOPENS)
+              return finish({ ok: false, code: reason });
+            closeSource();
+          },
+        },
+        current.signal,
+        (next) => {
+          if (!stale()) control = next;
+        },
+      );
+    };
     unwatch = input.watch?.(() => {
-      if (!done && !input.permitted()) finish({ ok: false, code: "forbidden" });
+      apply(input.permitted());
     });
-    input.open(
-      input.resource,
-      {
-        frame: (bytes) => {
-          if (done || bytes.length === 0 || bytes.length > WORKSPACE_FRAME_MAX_BYTES) return;
-          pending = { kind: "image", bytes };
-          void pump();
-        },
-        video: (unit) => {
-          if (done) return;
-          const usable =
-            unit.data.length > 0 &&
-            unit.data.length <= WORKSPACE_FRAME_MAX_BYTES &&
-            /^avc1\.[0-9a-fA-F]{6}$/.test(unit.codec);
-          if (!usable) return breakChain();
-          if (unit.key) {
-            // A keyframe needs nothing before it, so it replaces whatever still waits.
-            chainBroken = false;
-            keyframeAsked = false;
-            pending = { kind: "video", unit };
-          } else if (chainBroken) {
-            return breakChain();
-          } else if (pending !== null) {
-            // One frame waits at most; a second delta behind it cannot be skipped safely.
-            return breakChain();
-          } else {
-            pending = { kind: "video", unit };
-          }
-          void pump();
-        },
-        end: (reason) =>
-          finish(reason === "ended" ? { ok: true, ended: true } : { ok: false, code: reason }),
-      },
-      source.signal,
-      (next) => {
-        control = next;
-      },
-    );
+    apply(initial);
   });
 }
 
@@ -576,9 +624,12 @@ export function createWorkspaceFramesBinding<E>(input: {
       resource.kind === "preview"
         ? input.previewTabs(environmentId, resource.threadId)
         : input.deviceState(environmentId);
-    const permitted = (resource: WorkspaceFrameResource) => {
+    const permitted = (resource: WorkspaceFrameResource): WorkspaceFramePermission => {
       if (resource.environmentId !== environmentId) return false;
-      const session = AsyncResult.getOrElse(registry.get(input.session(environmentId)), () => null);
+      // A session or device list with no value yet, as while reconnecting, is not a refusal.
+      const sessionResult = AsyncResult.value(registry.get(input.session(environmentId)));
+      if (Option.isNone(sessionResult)) return "waiting";
+      const session = sessionResult.value;
       if (session === null || !sessionGrantsScope(session, AuthOrchestrationReadScope))
         return false;
       if (
@@ -589,14 +640,15 @@ export function createWorkspaceFramesBinding<E>(input: {
         ) === null
       )
         return false;
-      const devices = AsyncResult.getOrElse(
-        registry.get(input.deviceState(environmentId)),
-        () => null,
-      );
+      const devices =
+        resource.kind === "device"
+          ? AsyncResult.value(registry.get(input.deviceState(environmentId)))
+          : Option.none();
+      if (resource.kind === "device" && Option.isNone(devices)) return "waiting";
       return workspaceFrameResourceLive(resource, {
         previewTabIds: (threadId) =>
           registry.get(input.previewTabs(environmentId, threadId)).tabs.map(({ tabId }) => tabId),
-        deviceSessions: resource.kind === "device" ? (devices?.sessions ?? []) : [],
+        deviceSessions: Option.match(devices, { onNone: () => [], onSome: (d) => d.sessions }),
       });
     };
     const watch = (resource: WorkspaceFrameResource, recheck: () => void) => {

@@ -51,13 +51,37 @@ export function assistantCitationDraftWithinLimit(text: string): boolean {
   );
 }
 
+/**
+ * The records a send's plugin admission reads. A receipt never admits itself, so a prepared send is
+ * checked against the draft it was read from: each record the live codec read again for this send
+ * no longer needs its codec, while its scope and every other record are checked as drafted.
+ */
+function admissionRecords(
+  context: OrchestrationMessageContext | undefined,
+  preparedFrom: OrchestrationMessageContext | undefined,
+): ReadonlyArray<ComposerContextRecord> | undefined {
+  if (!preparedFrom) return context?.records;
+  const receipts = new Set(
+    (context?.records ?? []).flatMap((record) =>
+      record.kind === "plugin" && !("scope" in record) ? [record.contextId] : [],
+    ),
+  );
+  return preparedFrom.records.map((record) =>
+    record.kind === "plugin" && "scope" in record && receipts.has(record.contextId)
+      ? { ...record, required: false }
+      : record,
+  );
+}
+
 export function composerContextSendBlockReason(
   context?: OrchestrationMessageContext,
   text = "",
   m: M = mSource,
   target?: PluginContextScope,
+  /** The draft context a prepared send's receipts were read from. */
+  preparedFrom?: OrchestrationMessageContext,
 ): { readonly title: string; readonly detail: string } | null {
-  if (hasUnavailablePluginContext(text, context?.records, target)) {
+  if (hasUnavailablePluginContext(text, admissionRecords(context, preparedFrom), target)) {
     return {
       title: m(msg("Some context is unavailable")),
       detail: m(msg("Remove some context from the draft and try again.")),

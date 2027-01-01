@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { CommandId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
@@ -249,6 +250,38 @@ describe("rewindToUserMessage", () => {
     expect(store.saved.has(CommandId.make("cmd"))).toBe(true);
     expect(put).toHaveLength(1);
     expect(store.log).not.toContain("remove");
+  });
+
+  it("keeps the copy when the server's dispatch fails after it rewound", async () => {
+    const store = copies();
+    const t = thread();
+    const put: NativeRewindCopy[] = [];
+    // The RPC relays the orchestrator's error by name; its tag does not survive the wire.
+    const relayed = Object.assign(new Error("Event publish failed"), {
+      name: "OrchestratorDispatchError",
+    });
+    const result = await rewind({
+      copies: store,
+      thread: t,
+      revert: async (commandId) => {
+        t.applyRewind();
+        return AsyncResult.failure(
+          Cause.fail(
+            new OrchestrationV2DispatchCommandError({
+              commandId,
+              commandType: "checkpoint.rollback",
+              message: "Event publish failed",
+              cause: relayed,
+            }),
+          ),
+        );
+      },
+      putBack: (copy) => put.push(copy),
+    });
+    expect(result).toEqual({ status: "failed", error: "Event publish failed" });
+    expect(store.saved.has(CommandId.make("cmd"))).toBe(true);
+    expect(store.log).not.toContain("remove");
+    expect(put).toHaveLength(0);
   });
 
   it("refuses to start a second rewind of the same thread while one runs", async () => {

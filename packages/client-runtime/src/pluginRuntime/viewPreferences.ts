@@ -95,12 +95,44 @@ export interface ViewPreferenceStorage {
 }
 
 /**
+ * Saves the newest text once changes pause, one write at a time, so a slow earlier write never
+ * lands after a later one. A failed write is dropped; the next save writes the whole file again.
+ */
+export function latestTextSaver(
+  write: (text: string) => Promise<void>,
+  delayMs: number,
+): (text: string) => void {
+  let next: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let writing = false;
+  const drain = async () => {
+    if (writing) return;
+    writing = true;
+    while (next !== null) {
+      const text = next;
+      next = null;
+      await write(text).catch(() => undefined);
+    }
+    writing = false;
+  };
+  return (text) => {
+    next = text;
+    clearTimeout(timer);
+    // oxlint-disable-next-line effecttsgo/global-timers -- Both mobile clients save outside an Effect runtime.
+    timer = setTimeout(() => void drain(), delayMs);
+  };
+}
+
+/**
  * The client's saved view choices. Reads come from memory once the file has loaded; every write
- * saves the whole file. Writes made before the file loads apply on top of what it held.
+ * saves the whole file. Writes made before the file loads apply on top of what it held. When the
+ * file cannot be read, choices stay in memory and the file is left alone, so a passing read
+ * failure never replaces it with only this run's choices; the next launch reads it again.
  */
 export function createViewPreferenceStore(storage: ViewPreferenceStorage) {
   let saved: Saved = {};
   let loaded = false;
+  let writable = false;
   const pending: Array<(current: Saved) => Saved> = [];
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -109,18 +141,22 @@ export function createViewPreferenceStore(storage: ViewPreferenceStorage) {
   const commit = (next: Saved) => {
     if (next === saved) return;
     saved = next;
-    if (loaded) storage.save(encode(saved));
+    if (writable) storage.save(encode(saved));
     notify();
   };
   const ready = storage
     .load()
-    .then(decodeViewPreferences, () => ({}))
-    .then((read) => {
+    .then(
+      (text) => ({ read: decodeViewPreferences(text), readable: true }),
+      () => ({ read: {} as Saved, readable: false }),
+    )
+    .then(({ read, readable }) => {
       loaded = true;
+      writable = readable;
       let next: Saved = read;
       for (const apply of pending.splice(0)) next = apply(next);
       saved = next;
-      if (next !== read) storage.save(encode(saved));
+      if (writable && next !== read) storage.save(encode(saved));
       notify();
     });
   const update = (apply: (current: Saved) => Saved) => {

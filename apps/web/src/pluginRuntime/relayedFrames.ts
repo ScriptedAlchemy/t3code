@@ -142,20 +142,25 @@ export function relayedFrameSource(
     const video = async (frame: Extract<WorkspaceFrameUpdate, { codec: string }>) => {
       if (frame.key && (decoder === null || decoder.state === "closed" || codec !== frame.codec)) {
         closeDecoder();
-        decoder = createDecoder({
+        // A replaced decoder can still report; only the current one may paint or restart.
+        let created: RelayedVideoDecoder | null = null;
+        const current = () => !stopped && created !== null && decoder === created;
+        created = createDecoder({
           output: (decoded) => {
+            const paint = current();
             try {
-              if (!stopped && context)
+              if (paint && context)
                 draw(canvas, context, decoded.source, decoded.displayWidth, decoded.displayHeight);
             } finally {
               decoded.close();
             }
-            if (!stopped) drawn();
+            if (paint) drawn();
           },
           error: () => {
-            if (!stopped) restart();
+            if (current()) restart();
           },
         });
+        decoder = created;
         if (decoder === null) throw new Error("this page cannot decode video");
         decoder.configure({ codec: frame.codec, optimizeForLatency: true });
         codec = frame.codec;
@@ -177,11 +182,13 @@ export function relayedFrameSource(
     };
     const image = async (frame: Extract<WorkspaceFrameUpdate, { mime: string }>) => {
       if (!context) throw new Error("no canvas");
+      const watching = watch;
       const bitmap = await createImageBitmap(
         new Blob([frameBytes(frame.data)], { type: frame.mime }),
       );
       try {
-        if (stopped) return;
+        // A frame decoded after a restart or stop belongs to a watch that is gone.
+        if (stopped || watch !== watching) return;
         draw(canvas, context, bitmap, bitmap.width, bitmap.height);
         // A capture of these pixels attaches the host's original bytes by this reference.
         drawn(frame.frameId);
@@ -194,6 +201,8 @@ export function relayedFrameSource(
       watch = current;
       void bridge
         .request("workspace.watchFrames", { resource }, current.signal, async (update) => {
+          // A replaced watch's late frame must not reach the current decoder or canvas.
+          if (stopped || watch !== current) return;
           const frame = decodeFrame(update);
           if (frame._tag === "None") throw new Error("unreadable frame");
           if ("codec" in frame.value) await video(frame.value);

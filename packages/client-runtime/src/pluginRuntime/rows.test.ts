@@ -4,6 +4,7 @@ import { createPluginRuntimeClient } from "./client.ts";
 import { createPluginRuntimeHost } from "./host.ts";
 import { PLUGIN_ROW_TEXT_MAX, PLUGIN_ROWS_MAX, type RowsMount } from "./protocol.ts";
 import {
+  createPluginRowsBoundsWatch,
   createPluginRowsSession,
   pluginRowFrame,
   pluginRowsLayout,
@@ -219,5 +220,20 @@ describe("plugin rows", () => {
     host.dispose();
     host.rows(session.next("timeline.message", [message("c", 0)]));
     expect(shown).toEqual([scrolled.revision]);
+  });
+});
+
+describe("createPluginRowsBoundsWatch", () => {
+  it("re-measures when an iPhone Duo folds, unfolds, rotates or moves its rail", () => {
+    const watch = createPluginRowsBoundsWatch();
+    const folded = { width: 390, height: 844, left: 0, right: 0 };
+    expect(watch.changed(folded)).toBe(false);
+    expect(watch.changed({ ...folded, width: 390.3 })).toBe(false);
+    expect(watch.changed({ width: 744, height: 844, left: 0, right: 0 })).toBe(true);
+    expect(watch.changed({ width: 744, height: 844, left: 0, right: 0 })).toBe(false);
+    expect(watch.changed({ width: 844, height: 744, left: 0, right: 0 })).toBe(true);
+    // Same size, but the vertical rail moved from no side to the left.
+    expect(watch.changed({ width: 844, height: 744, left: 74, right: 0 })).toBe(true);
+    expect(watch.changed(folded)).toBe(true);
   });
 });
