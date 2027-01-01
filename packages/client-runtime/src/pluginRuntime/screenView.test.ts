@@ -1,0 +1,328 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { describe, expect, it } from "@rstest/core";
+
+import {
+  advanceScreenView,
+  CLOSED_SCREEN_VIEW,
+  readScreenView,
+  type ScreenView,
+  screenViewAdmits,
+} from "./screenView.ts";
+import type { Conversation, ThreadConversation, ViewEvent, ViewSize } from "./screenViewRules.ts";
+
+const here = EnvironmentId.make("here");
+const P = { environmentId: here, projectId: ProjectId.make("p") };
+const Q = { environmentId: here, projectId: ProjectId.make("q") };
+const R = { environmentId: here, projectId: ProjectId.make("r") };
+const FAR = { environmentId: EnvironmentId.make("far"), projectId: ProjectId.make("p") };
+const inThread = (place: typeof P, id: string): ThreadConversation => ({
+  ...place,
+  kind: "thread",
+  threadId: ThreadId.make(id),
+});
+const a = inThread(P, "a");
+const b = inThread(Q, "b");
+const far = inThread(FAR, "far");
+const draft: Conversation = { ...P, kind: "draft", draftId: "draft" };
+
+const after = (events: ReadonlyArray<ViewEvent>, view: ScreenView = CLOSED_SCREEN_VIEW) =>
+  events.reduce(advanceScreenView, view);
+const open = (
+  place: typeof P,
+  beside: Conversation | null = null,
+  size: ViewSize = "docked",
+): ViewEvent => ({ type: "open", place, beside, size });
+const select = (conversation: Conversation): ViewEvent => ({
+  type: "select",
+  conversation,
+  size: "docked",
+});
+const result: ViewEvent = {
+  type: "showResult",
+  conversation: a,
+  resultKey: "decision",
+  size: "docked",
+};
+const show: ViewEvent = { type: "show" };
+const hide: ViewEvent = { type: "hide" };
+const full: ViewEvent = { type: "resize", size: "full" };
+const travel = (to: typeof P, trip = 1): ViewEvent[] => [
+  { type: "go", to: to.projectId, trip },
+  { type: "arrive", trip },
+];
+
+const docked = [open(P, a), show];
+const fullThread = [...docked, full];
+const project = [open(P), show];
+const visiting = [...docked, ...travel(Q)];
+
+/** What a user sees, such as "docked p here:a", and "moving" while a trip is checked. */
+const seen = (view: ScreenView) => {
+  const { place, placement, hand, movingTo } = readScreenView(view);
+  if (place === null) return "closed";
+  const machine = place.environmentId === here ? "" : `${place.environmentId}/`;
+  const thread = hand.at === "none" ? "none" : `${hand.at}:${hand.thread.threadId}`;
+  const shown = hand.at === "here" && hand.resultKey !== null ? ` ${hand.resultKey}` : "";
+  const moving = movingTo === null ? "" : ` moving:${movingTo}`;
+  return `${placement} ${machine}${place.projectId} ${thread}${shown}${moving}`;
+};
+const scene = ({ stage }: ScreenView) => (stage.is === "none" ? null : stage.scene);
+
+type Row = readonly [
+  step: string,
+  from: ReadonlyArray<ViewEvent>,
+  events: ReadonlyArray<ViewEvent>,
+  seen: string,
+  scene: "same" | "new" | "held" | "ended",
+];
+
+const rows: ReadonlyArray<Row> = [
+  ["opens beside a thread of that project", [], [open(P, a), show], "docked p here:a", "new"],
+  ["opens beside an unsent thread", [], [open(P, draft), show], "docked p none", "new"],
+  ["opens full with no thread", [], [open(P), show], "full p none", "new"],
+  ["opens another project full over a thread", [], [open(Q, a), show], "full q none", "new"],
+  ["opens full on a phone", [], [open(P, a, "full"), show], "full p here:a", "new"],
+  ["changes project from a menu, without a thread", project, [open(Q)], "full q none", "same"],
+  ["visits from a menu, beside a thread", docked, [open(Q, a)], "docked q elsewhere:a", "same"],
+  ["comes home from a menu", visiting, [open(P, a)], "docked p here:a", "same"],
+  ["opens a project of another machine", docked, [open(FAR)], "full far/p none", "new"],
+  ["goes full", docked, [full], "full p here:a", "same"],
+  ["docks again", fullThread, [{ type: "resize", size: "docked" }], "docked p here:a", "same"],
+  ["goes full during a visit", visiting, [full], "full q elsewhere:a", "same"],
+  [
+    "cannot dock without a thread",
+    project,
+    [{ type: "resize", size: "docked" }],
+    "full p none",
+    "same",
+  ],
+  ["follows the next thread", docked, [select(b)], "docked q here:b", "same"],
+  ["stays full for the next thread", fullThread, [select(b)], "full q here:b", "same"],
+  ["ends a visit with the next thread", visiting, [select(a)], "docked p here:a", "same"],
+  [
+    "docks beside the thread picked over a full project",
+    project,
+    [select(b)],
+    "docked q here:b",
+    "same",
+  ],
+  ["closes for a thread of another machine", docked, [select(far)], "closed", "held"],
+  ["stays closed when a thread is picked", [], [select(a)], "closed", "ended"],
+  [
+    "fills the hand on the first send",
+    [open(P, draft), show],
+    [{ type: "firstSend", draftId: "draft", threadId: a.threadId }],
+    "docked p here:a",
+    "same",
+  ],
+  [
+    "keeps the visit on the first send",
+    [open(P, draft), show, ...travel(Q)],
+    [{ type: "firstSend", draftId: "draft", threadId: a.threadId }],
+    "docked q elsewhere:a",
+    "same",
+  ],
+  [
+    "ignores the first send of another draft",
+    [open(P, draft), show],
+    [{ type: "firstSend", draftId: "earlier", threadId: a.threadId }],
+    "docked p none",
+    "same",
+  ],
+  ["waits for a trip", docked, travel(Q).slice(0, 1), "docked p here:a moving:q", "same"],
+  ["arrives on a visit", docked, travel(Q), "docked q elsewhere:a", "same"],
+  ["arrives full without a thread", project, travel(Q), "full q none", "same"],
+  [
+    "starts the way home",
+    visiting,
+    travel(P, 2).slice(0, 1),
+    "docked q returning:a moving:p",
+    "same",
+  ],
+  ["returns", visiting, travel(P, 2), "docked p here:a", "same"],
+  [
+    "returns although another trip is under way",
+    [...visiting, { type: "go", to: R.projectId, trip: 2 }],
+    travel(P, 3),
+    "docked p here:a",
+    "same",
+  ],
+  [
+    "stays after a refusal",
+    docked,
+    [travel(Q)[0]!, { type: "refuse", trip: 1 }],
+    "docked p here:a",
+    "same",
+  ],
+  [
+    "drops the arrival of a superseded trip",
+    docked,
+    [travel(Q)[0]!, { type: "go", to: R.projectId, trip: 2 }, { type: "arrive", trip: 1 }],
+    "docked p here:a moving:r",
+    "same",
+  ],
+  [
+    "drops an arrival after another thread was picked",
+    docked,
+    [travel(Q)[0]!, select(a), travel(Q)[1]!],
+    "docked p here:a",
+    "same",
+  ],
+  ["shows a result beside its thread", [], [result, show], "docked p here:a decision", "new"],
+  ["shows a result and stays full", fullThread, [result], "full p here:a decision", "same"],
+  ["ends a visit to show a result", visiting, [result], "docked p here:a decision", "same"],
+  ["closes the result", [...docked, result], [{ type: "closeResult" }], "docked p here:a", "same"],
+  [
+    "leaves the result behind on a visit",
+    [...docked, result],
+    travel(Q),
+    "docked q elsewhere:a",
+    "same",
+  ],
+  [
+    "restores a visit from history",
+    docked,
+    [{ type: "restore", conversation: a, visiting: Q.projectId, size: "docked" }],
+    "docked q elsewhere:a",
+    "same",
+  ],
+  [
+    "restores home when the entry names no visit",
+    visiting,
+    [{ type: "restore", conversation: a, visiting: null, size: "docked" }],
+    "docked p here:a",
+    "same",
+  ],
+  [
+    "docks to answer its own thread's request",
+    fullThread,
+    [{ type: "openRequest", threadId: a.threadId }],
+    "docked p here:a",
+    "same",
+  ],
+  [
+    "stays full for another thread's request",
+    fullThread,
+    [{ type: "openRequest", threadId: b.threadId }],
+    "full p here:a",
+    "same",
+  ],
+  ["waits without a slot", docked, [hide], "docked p here:a", "held"],
+  ["comes back to a slot", [...docked, hide], [show], "docked p here:a", "same"],
+  [
+    "ends once the hold runs out",
+    [...docked, hide],
+    [{ type: "expire" }],
+    "docked p here:a",
+    "ended",
+  ],
+  [
+    "starts again after the hold ran out",
+    [...docked, hide, { type: "expire" }],
+    [show],
+    "docked p here:a",
+    "new",
+  ],
+  ["ignores a late timer on screen", docked, [{ type: "expire" }], "docked p here:a", "same"],
+  ["closes and waits", docked, [{ type: "close" }], "closed", "held"],
+  [
+    "reopens the waiting scene",
+    [...docked, { type: "close" }],
+    [open(P, a), show],
+    "docked p here:a",
+    "same",
+  ],
+  [
+    "reopens on another machine",
+    [...docked, { type: "close" }],
+    [open(FAR), show],
+    "full far/p none",
+    "new",
+  ],
+  ["starts again once access changes", docked, [{ type: "revoke" }], "docked p here:a", "new"],
+  [
+    "ends out of sight once access changes",
+    [...docked, hide],
+    [{ type: "revoke" }],
+    "docked p here:a",
+    "ended",
+  ],
+  [
+    "goes home when the visited project goes",
+    visiting,
+    [{ type: "projectGone", place: Q }],
+    "docked p here:a",
+    "same",
+  ],
+  ["closes when its project goes", project, [{ type: "projectGone", place: P }], "closed", "held"],
+  [
+    "closes when its thread's project goes",
+    visiting,
+    [{ type: "projectGone", place: P }],
+    "closed",
+    "held",
+  ],
+  [
+    "cancels a trip to a project that goes",
+    docked,
+    [travel(Q)[0]!, { type: "projectGone", place: Q }],
+    "docked p here:a",
+    "same",
+  ],
+  [
+    "goes with its docked chat",
+    docked,
+    [{ type: "conversationGone", conversation: a }],
+    "closed",
+    "held",
+  ],
+  [
+    "keeps the full project when its thread goes",
+    fullThread,
+    [{ type: "conversationGone", conversation: a }],
+    "full p none",
+    "same",
+  ],
+  [
+    "ignores the end of another thread",
+    docked,
+    [{ type: "conversationGone", conversation: b }],
+    "docked p here:a",
+    "same",
+  ],
+];
+
+describe("a plugin screen's live view", () => {
+  it.each(rows)("%s", (_step, from, events, expected, kept) => {
+    const before = after(from);
+    const now = after(events, before);
+    expect(seen(now)).toBe(expected);
+    expect(now.stage.is).toBe(kept === "held" ? "held" : kept === "ended" ? "none" : "live");
+    if (kept === "same" || kept === "held") expect(scene(now)).toBe(scene(before));
+    if (kept === "new") expect(scene(now)).not.toBe(scene(before));
+  });
+
+  it("drops an answer once its stay or its thread is over, and not before", () => {
+    const view = after(docked);
+    const asked = readScreenView(view).client!;
+    expect(asked).toMatchObject({ projectId: "p", threadId: "a" });
+    const admits = (...events: ViewEvent[]) => screenViewAdmits(after(events, view), asked);
+    expect(admits(full)).toBe(true);
+    expect(admits(hide, show)).toBe(true);
+    expect(admits(hide)).toBe(false);
+    expect(admits(...travel(Q))).toBe(false);
+    expect(admits(...travel(Q), ...travel(P, 2))).toBe(false);
+    expect(admits(select(inThread(P, "other")))).toBe(false);
+    expect(admits({ type: "projectReplaced", place: P })).toBe(false);
+    expect(admits({ type: "projectReplaced", place: Q })).toBe(true);
+    expect(admits({ type: "revoke" })).toBe(false);
+  });
+
+  it("gives the plugin thread access only while the thread is here", () => {
+    const access = (events: ReadonlyArray<ViewEvent>) => readScreenView(after(events)).client;
+    expect(access(docked)?.threadId).toBe("a");
+    expect(access(visiting)).toMatchObject({ projectId: "q", threadId: null });
+    expect(access([open(P, draft), show])).toMatchObject({ projectId: "p", threadId: null });
+    expect(access([open(P, a)])).toBeNull();
+  });
+});
