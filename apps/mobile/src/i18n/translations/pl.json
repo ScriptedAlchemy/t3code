@@ -7870,7 +7870,6 @@
   "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
   "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je.",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
-  "76d55f86413808ad": "Tło w kolorze grupy",
   "36cb362e5532a52c": "Wyłącz nieciekawy panel boczny",
   "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
@@ -9981,5 +9980,7 @@
   "9ccddfede1724878": "białe znaki",
   "e3b04ad131fd5924": "zwijaj pliki",
   "427c3fd406560dff": "daltonizm",
-  "3e97b85dbe7cd3ff": "przegląd"
+  "3e97b85dbe7cd3ff": "przegląd",
+  "d8bb2665ca5ebee9": "Slop",
+  "4bbbaafe1ee73673": "Ukryj ponownie"
 }
