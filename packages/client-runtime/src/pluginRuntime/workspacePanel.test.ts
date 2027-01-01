@@ -3,6 +3,11 @@ import { describe, expect, it } from "@rstest/core";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+
+import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import { derivePluginActivity } from "../state/pluginActivity.ts";
 import { createPluginRuntimeClient } from "./client.ts";
 import { createPluginRuntimeHost } from "./host.ts";
 import { pluginRuntimeDelivery, type WorkspacePanelMount } from "./protocol.ts";
@@ -91,6 +96,7 @@ function connect(input: {
   readonly readRevision?: (fields: WorkspaceRevisionInput) => Promise<WorkspaceRevisionRead | null>;
   readonly attachImage?: (image: { name: string; mimeType: string; bytes: Uint8Array }) => boolean;
   readonly media?: WorkspacePanelMedia;
+  readonly readActivity?: Parameters<typeof workspacePanelHandlers>[0]["readActivity"];
 }) {
   const mount = input.mount ?? follow;
   let client: ReturnType<typeof createPluginRuntimeClient>;
@@ -113,6 +119,7 @@ function connect(input: {
         ...(input.readRevision ? { readRevision: (fields) => input.readRevision!(fields) } : {}),
         ...(input.attachImage ? { attachImage: (image) => input.attachImage!(image) } : {}),
         ...(input.media ? { media: input.media } : {}),
+        ...(input.readActivity ? { readActivity: input.readActivity } : {}),
       }),
     send: (message) => {
       const script = pluginRuntimeDelivery(message);
@@ -162,6 +169,100 @@ describe("workspace panel runtime", () => {
     host.activity(live);
     host.activity({ ...live, scope: { ...scope, projectId: "other" } });
     expect(pushed).toEqual([live]);
+  });
+
+  it("mounts a delegated thread's real work, whose item ids nest their parents' ids", async () => {
+    // A delegated agent's item ids carry its thread's id, percent-encoded again at each level.
+    const native = `turn-item:provider:claudeAgent:native-item:${"thread%2525253Adelegated-task%2525253A".repeat(16)}`;
+    const fileChange = (name: string, ordinal: number): OrchestrationV2TurnItem => ({
+      id: TurnItemId.make(`${native}${name}`),
+      threadId: v2ThreadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed",
+      title: name,
+      startedAt: v2Now,
+      completedAt: v2Now,
+      updatedAt: v2Now,
+      type: "file_change",
+      fileName: `src/${name}.ts`,
+    });
+    const items = [fileChange("first", 1), fileChange("second", 2)];
+    const activity = derivePluginActivity({
+      scope: {
+        environmentId: "env",
+        projectId: v2Projection.thread.projectId,
+        threadId: v2ThreadId,
+      },
+      status: "live",
+      sequence: 1,
+      projection: {
+        ...v2Projection,
+        visibleTurnItems: items.map((item) => ({
+          position: item.ordinal,
+          visibility: "local" as const,
+          sourceThreadId: item.threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+      },
+    });
+    const mount = workspacePanelMount({
+      contributionId: "t3/follow/pane",
+      release: { pluginId: "t3/follow", releaseId: "1" },
+      activity,
+      canReadFiles: true,
+      attach: null,
+    });
+    expect(mount).not.toBeNull();
+    const asked: string[] = [];
+    const { client, host } = connect({
+      mount: mount!,
+      access: () => ({ sourceThreadIds: [v2ThreadId], canReadFiles: true }),
+      readActivity: async (resource) => {
+        asked.push(resource.itemId);
+        return { ok: true, kind: "diff", change: { fileName: resource.itemId.slice(-6) } };
+      },
+    });
+    const shown: ActivitySnapshot[] = [];
+    client.onMount((message) => {
+      if (message.mount.surface === "workspace.panel") shown.push(message.mount.activity);
+    });
+    client.onActivity((next) => shown.push(next));
+    client.post({ _tag: "ready" });
+    host.activity({ ...activity, sequence: 2 });
+    expect(shown).toEqual([activity, { ...activity, sequence: 2 }]);
+    for (const entry of shown[1]!.entries)
+      await client.request("workspace.readResource", {
+        resource: entry.targets.find((target) => target.kind === "diff")!,
+      });
+    expect(asked).toEqual([`${native}first`, `${native}second`]);
+  });
+
+  it("leaves out work the bridge cannot carry, marked truncated, and keeps the panel", () => {
+    const good = entry("e1", "src/a.ts");
+    const unreadable = entry("e2", "x".repeat(300));
+    const mixed = snapshot("live", [unreadable, good]);
+    const mount = workspacePanelMount({
+      contributionId: "t3/follow/pane",
+      release: { pluginId: "t3/follow", releaseId: "1" },
+      activity: mixed,
+      canReadFiles: true,
+      attach: null,
+    });
+    const kept = { ...snapshot("live", [good]), truncated: true };
+    expect(mount?.activity).toEqual(kept);
+    const { client, host } = connect({});
+    const pushed: ActivitySnapshot[] = [];
+    client.onActivity((next) => pushed.push(next));
+    client.post({ _tag: "ready" });
+    host.activity(mixed);
+    expect(pushed).toEqual([kept]);
   });
 
   it("keeps one page across a reconnect: the host pushes snapshots and never remounts it", () => {

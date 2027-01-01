@@ -8104,6 +8104,8 @@
   "1a44cc4807868526": ["Fermer ", ["panel"]],
   "5933fca88a9e6e44": "Contexte",
   "b29bc47817b5012c": "Extrait",
+  "d53e9aac03804383": ["Impossible d’ouvrir ", ["panel"]],
+  "c05f6360c861f7c7": "Cette version de T3 Code ne peut pas lire les informations du panneau fournies par cet environnement. Mettez à jour T3 Code ici et dans l’environnement, puis réessayez.",
   "99e6677e37da4eb1": "Aucun panneau d’espace de travail ici",
   "cd1e4fcde661c81e": "Aucun des plugins exécutés par cet environnement n’a de panneau d’espace de travail.",
   "b45f7845b836192d": "Base",

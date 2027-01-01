@@ -16,6 +16,7 @@ import {
   WORKSPACE_IMAGE_MIME_TYPES,
   WORKSPACE_RESOURCE_TEXT_LIMIT,
   WorkspacePanelMount,
+  bridgedActivity,
   type WorkspaceOpenResult,
   type WorkspaceResourceText,
 } from "./workspacePanelProtocol.ts";
@@ -50,7 +51,10 @@ export function admittedWorkspacePanels(
   );
 }
 
-/** What a client mounts for a panel. Null when a field would not pass the bridge. */
+/**
+ * What a client mounts for a panel. Null when the panel's own identity, scope or grants would not
+ * pass the bridge; the client then says the panel cannot open. Unreadable activity is left out.
+ */
 export function workspacePanelMount(input: {
   readonly contributionId: string;
   readonly release: { readonly pluginId: string; readonly releaseId: string };
@@ -67,7 +71,7 @@ export function workspacePanelMount(input: {
       contributionId: input.contributionId,
       release: input.release,
       scope: input.activity.scope,
-      activity: input.activity,
+      activity: bridgedActivity(input.activity),
       canReadFiles: input.canReadFiles,
       attach: input.attach,
       ...(input.screens === true ? { screens: true } : {}),

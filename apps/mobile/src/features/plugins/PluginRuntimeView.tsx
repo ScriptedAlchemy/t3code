@@ -47,6 +47,7 @@ import type { WebViewNavigationEvent } from "react-native-webview/lib/WebViewTyp
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { useBarOverlap, useContentBottomInset } from "../../components/ui/useBarInset";
 import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -96,6 +97,8 @@ export function PluginRuntimeView(props: {
   readonly onDraftsChannel?: (channel: DraftsChannel | null) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
+  /** Mounts a fresh page under a new key; a full page that failed offers it. */
+  readonly onRetry?: () => void;
   /** A file preview's quoted lines, already checked against the text the mount carries. */
   readonly onQuote?: (range: FilePreviewQuoteRange) => void;
   /** What a browser mount's tab now shows and allows; sent whenever it changes. */
@@ -351,6 +354,11 @@ export function PluginRuntimeView(props: {
                 ? gt`${props.label} needs a newer version of T3 Code on this environment to open on this device.`
                 : gt`${props.label} couldn't load. Check that the plugin is running and try again.`}
         </AppText>
+        {runtimeUrl !== null && props.onRetry ? (
+          <View className="mt-5">
+            <Button tone="primary" label={gt`Try again`} onPress={props.onRetry} />
+          </View>
+        ) : null}
       </View>
     );
   const origin = new URL(runtimeUrl).origin;

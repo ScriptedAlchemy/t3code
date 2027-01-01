@@ -94,8 +94,10 @@ export function WorkspacePanelsScreen() {
     { environmentId, projectId, threadId: threadId === "" ? null : threadId },
     active ? [{ pluginId: active.pluginId, releaseId: active.releaseId }] : [],
   );
-  // One page per panel, release, scope and grant; activity reaches it as updates, so the plugin's
-  // own state, such as a paused Follow, outlasts new work and reconnects.
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt((count) => count + 1);
+  // One page per panel, release, scope, grant and retry; activity reaches it as updates, so the
+  // plugin's own state, such as a paused Follow, outlasts new work and reconnects.
   const identity = active
     ? JSON.stringify([
         active.id,
@@ -105,6 +107,7 @@ export function WorkspacePanelsScreen() {
         attach,
         canRead,
         bridge.context ?? null,
+        attempt,
       ])
     : null;
   const [mounted, setMounted] = useState<{
@@ -250,6 +253,7 @@ export function WorkspacePanelsScreen() {
           environmentId={environmentId}
           mount={mount}
           label={active.title}
+          onRetry={retry}
           activity={activity.snapshot}
           handlers={{
             ...bridge.handlers,
@@ -313,7 +317,20 @@ export function WorkspacePanelsScreen() {
         />
       ) : (
         <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
-          {panels.length > 0 ? (
+          {active ? (
+            <ListMessage
+              key="failed"
+              icon="exclamationmark.triangle"
+              title={m(msg`Couldn't open ${{ panel: active.title }}`)}
+              detail={m(
+                msg(
+                  "This version of T3 Code can't read the panel's details from this environment. Update T3 Code here and on the environment, then try again.",
+                ),
+              )}
+              actionLabel={m(msg("Try again"))}
+              onAction={retry}
+            />
+          ) : panels.length > 0 ? (
             <GroupedSection key="panels" separated>
               {panels.map((panel) => (
                 <GroupedRow

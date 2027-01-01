@@ -8242,6 +8242,8 @@
   "1a44cc4807868526": [["panel"], " schließen"],
   "5933fca88a9e6e44": "Kontext",
   "b29bc47817b5012c": "Auszug",
+  "d53e9aac03804383": [["panel"], " konnte nicht geöffnet werden"],
+  "c05f6360c861f7c7": "Diese Version von T3 Code kann die Angaben dieser Umgebung zum Panel nicht lesen. Aktualisiere T3 Code hier und in der Umgebung und versuche es dann erneut.",
   "99e6677e37da4eb1": "Hier gibt es keine Arbeitsbereichspanels",
   "cd1e4fcde661c81e": "Keines der Plugins, die diese Umgebung ausführt, hat ein Arbeitsbereichspanel.",
   "b45f7845b836192d": "Basis",

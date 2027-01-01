@@ -8702,6 +8702,8 @@
   "1a44cc4807868526": ["Zamknij ", ["panel"]],
   "5933fca88a9e6e44": "Kontekst",
   "b29bc47817b5012c": "Fragment",
+  "d53e9aac03804383": ["Nie udało się otworzyć panelu ", ["panel"]],
+  "c05f6360c861f7c7": "Ta wersja T3 Code nie może odczytać danych panelu z tego środowiska. Zaktualizuj T3 Code tutaj i w środowisku, a następnie spróbuj ponownie.",
   "99e6677e37da4eb1": "Brak tu paneli obszaru roboczego",
   "cd1e4fcde661c81e": "Żadna z wtyczek działających w tym środowisku nie ma panelu obszaru roboczego.",
   "b45f7845b836192d": "Baza",

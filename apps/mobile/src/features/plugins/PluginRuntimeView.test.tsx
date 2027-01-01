@@ -82,6 +82,11 @@ rs.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicato
 rs.mock("../../components/ui/AppText", () => ({
   AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
 }));
+rs.mock("../../components/ui/Button", () => ({
+  Button: (props: { readonly label: string; readonly onPress: () => void }) => (
+    <button onClick={props.onPress}>{props.label}</button>
+  ),
+}));
 rs.mock("../../state/session", () => ({
   usePreparedConnection: () =>
     native.connection.current === null ? Option.none() : Option.some(native.connection.current),
@@ -510,8 +515,9 @@ it("sizes a strip to its page and never pads it, so a nested strip gets no secon
 it.each([
   [500, "Probe couldn't load. Check that the plugin is running and try again."],
   [404, "Probe needs a newer version of T3 Code on this environment to open on this device."],
-] as const)("explains an HTTP %s for the runtime page", (statusCode, text) => {
+] as const)("explains an HTTP %s for the runtime page and offers a retry", (statusCode, text) => {
   const { root, container } = setup();
+  let retries = 0;
   act(() =>
     root.render(
       <PluginRuntimeView
@@ -519,6 +525,7 @@ it.each([
         mount={mount}
         handlers={handlers([])}
         label="Probe"
+        onRetry={() => retries++}
       />,
     ),
   );
@@ -527,7 +534,9 @@ it.each([
       nativeEvent: { statusCode },
     }),
   );
-  expect(container.textContent).toBe(text);
+  expect(container.textContent).toBe(`${text}Try again`);
+  act(() => container.querySelector("button")!.click());
+  expect(retries).toBe(1);
 });
 
 it("restyles the mounted page when the app's appearance changes, without remounting it or dropping its work", async () => {
