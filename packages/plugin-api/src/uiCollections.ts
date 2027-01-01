@@ -142,13 +142,14 @@ export function orderSidebarCollection<T>(
   const rank = new Map(orderedKeys.map((key, index) => [key, index]));
   const byRank = (left: T, right: T) =>
     (rank.get(keyOf(left)) ?? orderedKeys.length) - (rank.get(keyOf(right)) ?? orderedKeys.length);
-  if (scopeOf === undefined) return rows.toSorted(byRank);
+  // Hermes, which runs both mobile apps, has no Array#toSorted.
+  if (scopeOf === undefined) return [...rows].sort(byRank);
   const ranked = new Set(rows.filter((row) => rank.has(keyOf(row))).map(scopeOf));
   if (ranked.size === 0) return rows;
   const queues = new Map<string, { readonly rows: ReadonlyArray<T>; next: number }>();
   for (const scope of ranked)
     queues.set(scope, {
-      rows: rows.filter((row) => scopeOf(row) === scope).toSorted(byRank),
+      rows: rows.filter((row) => scopeOf(row) === scope).sort(byRank),
       next: 0,
     });
   return rows.map((row) => {
