@@ -1481,6 +1481,9 @@ function threadDetail(
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
     ...(shell.lastErrorClass == null ? {} : { lastErrorClass: shell.lastErrorClass }),
+    ...(scope.thread !== undefined || shell.lastErrorCode == null
+      ? {}
+      : { lastErrorCode: shell.lastErrorCode }),
     ...(shell.usageLimitResetAt == null ? {} : { usageLimitResetAt: shell.usageLimitResetAt }),
     activeRunId: detailActiveRunId(shell, projection),
     providerInstanceId: projection.thread.modelSelection.instanceId,
