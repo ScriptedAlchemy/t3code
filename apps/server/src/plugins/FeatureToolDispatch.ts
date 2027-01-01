@@ -18,6 +18,7 @@ import type {
   FeaturePluginIdentity,
 } from "@t3tools/plugin-api/feature";
 import type {
+  FeatureNativeInputContinuation,
   FeaturePluginRelease,
   FeatureToolDeclaration,
 } from "@t3tools/plugin-api/feature-release";
@@ -53,7 +54,12 @@ export interface FeatureToolBinding extends FeaturePluginIdentity {
    * Set on every tool of a plugin whose release declares native input. `stop` is true for the
    * tool that ends its session, and `title` is what the user sees the plugin called.
    */
-  readonly nativeInput?: { readonly stop: boolean; readonly title: string };
+  readonly nativeInput?: {
+    readonly stop: boolean;
+    readonly title: string;
+    /** What the release declares to keep a user's request open. Absent is the strict rule. */
+    readonly continues?: ReadonlyArray<FeatureNativeInputContinuation>;
+  };
 }
 
 export type FeaturePeerAccess =
@@ -173,6 +179,7 @@ export function compileFeatureTools(
           nativeInput: Object.freeze({
             stop: declaration.access === "read" && declaration.operationId === nativeInput.stop,
             title: nativeInputTitle(release) ?? release.pluginId,
+            ...(nativeInput.continues && { continues: nativeInput.continues }),
           }),
         }),
       }),

@@ -6,7 +6,14 @@ import {
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
 } from "@t3tools/contracts/auth";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { NativeInputAccessAction } from "@t3tools/contracts/nativeInputAccess";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -49,6 +56,7 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
+import { nativeInputOperations, nativeInputRelease } from "../../testkit/FeatureTools.ts";
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import {
   makeMessage,
@@ -79,7 +87,11 @@ import {
   type FeaturePrincipal,
   makeFeatureDispatch,
 } from "./FeatureRuntime.ts";
-import type { FeatureToolBinding, ToolDispatch } from "./FeatureToolDispatch.ts";
+import {
+  compileFeatureTools,
+  type FeatureToolBinding,
+  type ToolDispatch,
+} from "./FeatureToolDispatch.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");
 const projectId = ProjectId.make("project:previews");
@@ -281,6 +293,47 @@ const nativeInputRequest = Effect.fn("test.nativeInputRequest")(function* (
     operationId: "op",
   });
 });
+
+// A message committed into a run that is already there, as a steer is. A person's by default.
+const steer = (
+  registry: FeaturePreviews.FeaturePreviews["Service"],
+  runId: RunId,
+  overrides: Partial<ReturnType<typeof makeMessage>> = {},
+  // Null is a write that no command made.
+  commandType: string | null = "message.dispatch",
+) =>
+  registry.previewEvents(
+    [
+      {
+        event: messageUpdatedEvent(
+          "steer",
+          makeMessage(threadId, MessageId.make("message:steer"), now, {
+            role: "user",
+            runId,
+            ...overrides,
+          }),
+        ),
+      },
+    ] as never,
+    commandType ?? undefined,
+  );
+// Steers that no person wrote from web or mobile. The last is the server's restart notice.
+const unaskedSteers: ReadonlyArray<Partial<ReturnType<typeof makeMessage>>> = [
+  { createdBy: "agent", creationSource: "mcp" },
+  { creationSource: "mcp" },
+  { creationSource: "server" },
+  { scheduledTaskId: ScheduledTaskId.make("task:nightly") },
+  { senderThreadId: ThreadId.make("thread:other") },
+  {
+    createdBy: "agent",
+    creationSource: "server",
+    notification: {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: "T3 Code restarted and resumed this turn",
+    },
+  },
+];
 
 const previewTool = (isCurrent: () => boolean = () => true): FeatureToolBinding => ({
   pluginId: "fixture",
@@ -1055,6 +1108,337 @@ describe("shared feature preview sessions", () => {
         ]);
       }).pipe(Effect.provide(layer()), Effect.scoped);
     },
+  );
+
+  it.effect(
+    "serves a person's steer only to a plugin whose release declares it, and gates every other plugin as before",
+    () => {
+      let runtimeMode: "full-access" | "approval-required" = "full-access";
+      let activeRunId = RunId.make("run:resumed");
+      return Effect.gen(function* () {
+        const access = yield* NativeInputAccess.NativeInputAccess;
+        const registry = yield* FeaturePreviews.FeaturePreviews;
+        // Two releases alike in everything but the continuation that one of them declares.
+        const steeringId = "example/steered-windows";
+        const bindings = [
+          nativeInputRelease,
+          {
+            ...nativeInputRelease,
+            pluginId: steeringId,
+            nativeInput: { ...nativeInputRelease.nativeInput, continues: ["steer"] },
+          } as const,
+        ].flatMap((release) =>
+          compileFeatureTools(
+            release,
+            "generation",
+            new Map(nativeInputOperations.map((operation) => [operation.localId, operation])),
+            undefined,
+            () => true,
+          ),
+        );
+        const listOf = (pluginId: string) =>
+          bindings.find(
+            (binding) =>
+              binding.pluginId === pluginId && binding.declaration.localId === "mac_apps",
+          )!.name;
+        const plain = listOf(nativePluginId);
+        const steering = listOf(steeringId);
+        for (const pluginId of [nativePluginId, steeringId])
+          yield* registry.register({
+            pluginId,
+            nativeInputPreview: "window",
+            releaseId: "v1",
+            generation: "generation",
+            isCurrent: () => true,
+            implementation: {
+              declaration: { localId: "window", title: "Mac Windows", version: "1" },
+              capture: () => Effect.succeed(captured),
+            },
+          });
+        const invoked: string[] = [];
+        const { toolkit, handlers, content } = FeatureToolkit.make(
+          {
+            ...unusedDispatch(bindings),
+            invokeTool: ({ name, requestId }) =>
+              Effect.sync(() => {
+                invoked.push(name);
+                return { requestId, value: [] };
+              }),
+          },
+          undefined,
+          registry,
+          access,
+        );
+        const mcp = yield* Layer.build(
+          McpHttpServer.toolkitRegistration(toolkit, handlers, { content }).pipe(
+            Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+            Layer.provide(SecureRandom.layerWebCrypto),
+            Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+              ...threads,
+              getThreadShell: (id) =>
+                Effect.sync(() => liveThreadShell(id, { runtimeMode, activeRunId })),
+            })),
+            Layer.provide(makeMcpTestBaseLayer({ name: "native-input-steers" })),
+          ),
+        );
+        const server = Context.get(mcp, McpServer.McpServer);
+        const session: McpInvocationContext.McpInvocationScope = {
+          environmentId,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+          requestNamespace: "native-input-steers",
+          client: undefined,
+          isSessionCurrent: Effect.succeed(true),
+          thread: {
+            threadId,
+            providerSessionId: "provider-session",
+            providerInstanceId: thread.providerInstanceId,
+            nativeInput: "installed",
+            nativeInputSessionActive: Effect.succeed(true),
+          },
+        };
+        const clientInfo = { name: "native-input-steers", version: "1" };
+        const client = McpSchema.McpServerClient.of({
+          clientId: 1,
+          protocolVersion: "2025-06-18",
+          clientCapabilities: {},
+          clientInfo,
+          initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+          getClient: Effect.die("This test does not send client requests"),
+        });
+        const call = (name: string, invocation = session) =>
+          server
+            .callTool({ name, arguments: { input: {} } })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+              Effect.provideService(McpSchema.McpServerClient, client),
+            );
+        const refusal = Effect.fn("test.refusal")(function* (name: string) {
+          const result = yield* call(name);
+          expect(result.isError).toBe(true);
+          return result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+        });
+        const serves = Effect.fn("test.serves")(function* (name: string) {
+          expect((yield* call(name)).isError).toBeFalsy();
+        });
+        // What main tells every plugin, and what a plugin that declares steers is told instead.
+        const strict =
+          "Mac Windows requires a new user turn. Ask the user to wait for the current run to finish, then send a new message from web or mobile in this thread. Steering or restarting the current run cannot restore access.";
+        const steerable = "Mac Windows needs a message from the user in the current run";
+        const closed = Effect.gen(function* () {
+          expect(yield* refusal(plain)).toContain(strict);
+          const told = yield* refusal(steering);
+          expect(told).toContain(steerable);
+          expect(told).toContain("They can send it while this run is working");
+          expect(told).not.toContain("cannot restore access");
+        });
+        const openToSteeringOnly = Effect.gen(function* () {
+          yield* serves(steering);
+          expect(yield* refusal(plain)).toContain(strict);
+        });
+        const request = () => registry.nativeInputRequests(threadId)?.get(activeRunId);
+
+        // The server's restart notice started this run, and nobody has written into it.
+        const run = makeRun(threadId, activeRunId, now, { status: "running" });
+        yield* registry.previewEvents(
+          [
+            { event: runEvent("create:resumed", "run.created", run) },
+            {
+              event: messageUpdatedEvent(
+                "message:resumed",
+                makeMessage(threadId, run.userMessageId, now, {
+                  role: "user",
+                  runId: run.id,
+                  ...unaskedSteers.at(-1),
+                }),
+              ),
+            },
+          ] as never,
+          "message.dispatch",
+        );
+        yield* closed;
+        // No steer but a person's own send opens it, for either plugin.
+        for (const other of unaskedSteers) yield* steer(registry, activeRunId, other);
+        yield* steer(registry, activeRunId, {}, "queued-run.edit");
+        yield* steer(registry, activeRunId, {}, null);
+        yield* closed;
+
+        // A person writes into the run. Only the plugin that declares steers is served.
+        yield* steer(registry, activeRunId, { creationSource: "mobile" });
+        yield* openToSteeringOnly;
+        const opened = request()!;
+        expect(opened.continues).toBe("steer");
+        // A later steer joins the request, so its sessions and window choices stay.
+        yield* steer(registry, activeRunId);
+        expect(request()).toBe(opened);
+
+        // Stop ends it. No agent reopens it, and the person's next message opens a new one.
+        const bound = yield* registry.bind({
+          nativeInput: {
+            request: opened,
+            sessionId: "provider-session",
+            isCurrent: Effect.succeed(true),
+          },
+          pluginId: steeringId,
+          generation: "generation",
+          scope,
+          operationId: "op",
+        });
+        const handle = yield* bound.open("window", target);
+        yield* bound.observe(handle);
+        yield* registry.stop({ ...handle, environmentId, threadId }, operator);
+        yield* closed;
+        for (const other of unaskedSteers) yield* steer(registry, activeRunId, other);
+        yield* closed;
+        yield* steer(registry, activeRunId);
+        yield* openToSteeringOnly;
+        expect(request()?.selectionScope).not.toBe(opened.selectionScope);
+        yield* Effect.flip(bound.observe(handle));
+        expect(
+          (yield* Effect.flip(registry.frame({ ...handle, environmentId, threadId }, reader))).code,
+        ).toBe("ended");
+
+        // Any change of the Mac's access ends it too, as before. Turning access up is one.
+        yield* access.setLevel({ action: "set-level", level: "observe" }, registry.endNativeInput);
+        yield* closed;
+        yield* steer(registry, activeRunId);
+        yield* openToSteeringOnly;
+        yield* access.setLevel(
+          {
+            action: "set-level",
+            level: "full",
+            environmentId,
+            executionHost: "0".repeat(64),
+            grantId: access.current()!.id,
+          },
+          registry.endNativeInput,
+        );
+        yield* closed;
+        yield* steer(registry, activeRunId);
+        yield* openToSteeringOnly;
+
+        // The other limits hold for a steered request as for any.
+        runtimeMode = "approval-required";
+        expect(yield* refusal(steering)).toContain("requires full-access/default permission");
+        runtimeMode = "full-access";
+        const outside = { sessionId: "client", label: "Outside", access: "full-access" as const };
+        yield* Effect.flip(call(steering, { ...session, client: outside }));
+        yield* access.revoke(registry.endNativeInput);
+        yield* steer(registry, activeRunId);
+        expect(yield* refusal(steering)).toContain("Mac Windows access is off on this Mac");
+        yield* access.enable({ environmentId, id: "0".repeat(64) }, registry.endNativeInput);
+        yield* closed;
+
+        // The message that starts a run serves every plugin, and a steer into it changes nothing.
+        yield* nativeInputRequest(registry, 1);
+        activeRunId = RunId.make("run:1");
+        const started = request()!;
+        expect(started.continues).toBeUndefined();
+        yield* serves(plain);
+        yield* serves(steering);
+        yield* steer(registry, activeRunId);
+        expect(request()).toBe(started);
+        // After a Stop there, the person's steer serves the declaring plugin alone.
+        yield* registry.endNativeInput;
+        yield* closed;
+        yield* steer(registry, activeRunId);
+        yield* openToSteeringOnly;
+        expect(invoked.filter((name) => name === plain)).toHaveLength(1);
+      }).pipe(
+        Effect.provide(layer(undefined, undefined, undefined, NativeInputAccess.layerTest("full"))),
+        Effect.scoped,
+      );
+    },
+  );
+
+  it.effect(
+    "carries a queued message's request to the run it is steered into, unless it was stopped first",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* FeaturePreviews.FeaturePreviews;
+        yield* registry.register({
+          pluginId: nativePluginId,
+          nativeInputPreview: "window",
+          releaseId: "v1",
+          generation: "generation",
+          isCurrent: () => true,
+          implementation: {
+            declaration: { localId: "window", title: "Mac Windows", version: "1" },
+            capture: () => Effect.succeed(captured),
+          },
+        });
+        const running = RunId.make("run:running");
+        const requests = () =>
+          [...(registry.nativeInputRequests(threadId) ?? [])].map(
+            ([runId, { continues }]) => [runId, continues ?? "start"] as const,
+          );
+        // The message waits in its own queued run, then joins the running one as that run is dropped.
+        const queue = (ordinal: number, author: Partial<ReturnType<typeof makeMessage>> = {}) => {
+          const run = makeRun(threadId, RunId.make("run:queued:" + ordinal), now, {
+            status: "queued",
+          });
+          const message = makeMessage(threadId, run.userMessageId, now, {
+            role: "user",
+            runId: run.id,
+            ...author,
+          });
+          return { run, message };
+        };
+        const send = ({ run, message }: ReturnType<typeof queue>) =>
+          registry.previewEvents(
+            [
+              { event: runEvent("create:" + run.id, "run.created", run) },
+              { event: messageUpdatedEvent("message:" + run.id, message) },
+            ] as never,
+            "message.dispatch",
+          );
+        const deliver = (
+          { run, message }: ReturnType<typeof queue>,
+          edited: Partial<ReturnType<typeof makeMessage>> = {},
+        ) =>
+          registry.previewEvents([
+            {
+              event: runEvent("cancel:" + run.id, "run.updated", {
+                ...run,
+                status: "cancelled",
+                completedAt: now,
+              }),
+            },
+            {
+              event: messageUpdatedEvent("deliver:" + run.id, {
+                ...message,
+                ...edited,
+                runId: running,
+              }),
+            },
+          ] as never);
+
+        // An agent's queued message opens nothing, where it waits or where it lands.
+        const agents = queue(1, { createdBy: "agent", creationSource: "mcp" });
+        yield* send(agents);
+        yield* deliver(agents);
+        expect(requests()).toEqual([]);
+
+        // A Stop before delivery covers what the person wrote before it.
+        const stopped = queue(2);
+        yield* send(stopped);
+        expect(requests()).toEqual([[stopped.run.id, "start"]]);
+        yield* registry.endNativeInput;
+        yield* deliver(stopped);
+        expect(requests()).toEqual([]);
+
+        // An agent that rewrote the text made the message its own.
+        const rewritten = queue(3);
+        yield* send(rewritten);
+        yield* deliver(rewritten, { createdBy: "agent", creationSource: "mcp" });
+        expect(requests()).toEqual([]);
+
+        // What the person asked goes with their message, as a steer does.
+        const asked = queue(4);
+        yield* send(asked);
+        yield* deliver(asked);
+        expect(requests()).toEqual([[running, "steer"]]);
+      }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
   it.effect("discards readiness when the preview is replaced during the read", () =>

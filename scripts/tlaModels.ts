@@ -2729,6 +2729,106 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ["pluginDisabled", "screenReads", "userEnables"],
   },
   {
+    model: "apps/server/src/plugins/nativeInputRequests.tla.ts",
+    edits: [
+      [
+        "apps/server/src/plugins/nativeInputRequestDecisions.ts",
+        "    !message.scheduledTaskId &&\n",
+        "",
+      ],
+    ],
+    property: "runsOnlyAfterAPersonWroteIntoTheRun",
+    steps: ['accessChanges("full")', 'send("schedule","start")', 'agentObserves("plain")'],
+  },
+  {
+    model: "apps/server/src/plugins/nativeInputRequests.tla.ts",
+    edits: [
+      [
+        "apps/server/src/plugins/nativeInputRequestDecisions.ts",
+        '    (message.creationSource === "web" || message.creationSource === "mobile") &&\n',
+        "",
+      ],
+    ],
+    property: "runsOnlyAfterAPersonWroteIntoTheRun",
+    steps: ['accessChanges("full")', 'send("client","start")', 'agentObserves("plain")'],
+  },
+  {
+    model: "apps/server/src/plugins/nativeInputRequests.tla.ts",
+    edits: [
+      [
+        "apps/server/src/plugins/nativeInputRequestDecisions.ts",
+        'return commandType === "message.dispatch" && isPersonsMessage(message);',
+        "return isPersonsMessage(message);",
+      ],
+    ],
+    property: "aStopHoldsUntilThePersonWritesAgain",
+    steps: [
+      'send("person","start")',
+      'accessChanges("full")',
+      "messageIsWrittenAgain",
+      'agentObserves("steering")',
+    ],
+  },
+  {
+    model: "apps/server/src/plugins/nativeInputRequests.tla.ts",
+    edits: [
+      [
+        "apps/server/src/plugins/nativeInputRequestDecisions.ts",
+        "return held && isPersonsMessage(message);",
+        "return isPersonsMessage(message);",
+      ],
+    ],
+    property: "aStopHoldsUntilThePersonWritesAgain",
+    steps: [
+      "personQueues",
+      'accessChanges("full")',
+      "queuedIsSteered",
+      'agentObserves("steering")',
+    ],
+  },
+  {
+    model: "apps/server/src/plugins/nativeInputRequests.tla.ts",
+    edits: [
+      [
+        "apps/server/src/plugins/nativeInputRequestDecisions.ts",
+        "return held && isPersonsMessage(message);",
+        "return held;",
+      ],
+    ],
+    property: "runsOnlyAfterAPersonWroteIntoTheRun",
+    steps: [
+      'accessChanges("full")',
+      "personQueues",
+      "agentRewritesQueued",
+      "queuedIsSteered",
+      'agentObserves("steering")',
+    ],
+  },
+  {
+    model: "apps/server/src/plugins/nativeInputRequests.tla.ts",
+    edits: [
+      [
+        "apps/server/src/plugins/nativeInputRequestDecisions.ts",
+        "return opened === undefined || declared?.includes(opened) === true;",
+        "return true;",
+      ],
+    ],
+    property: "aPluginThatDeclaresNothingIsGatedAsBefore",
+    steps: ['accessChanges("full")', 'send("person","steer")', 'agentObserves("plain")'],
+  },
+  {
+    model: "apps/server/src/plugins/nativeInputRequests.tla.ts",
+    edits: [
+      [
+        "apps/server/src/plugins/nativeInputRequestDecisions.ts",
+        "return opened === undefined || declared?.includes(opened) === true;",
+        'return declared?.includes(opened ?? "steer") === true;',
+      ],
+    ],
+    property: "thePersonsRunStaysOpenToEveryPlugin",
+    steps: ['accessChanges("full")', 'send("person","start")', 'agentObserves("plain")'],
+  },
+  {
     model: "packages/client-runtime/src/pluginRuntime/composerSurface.tla.ts",
     edits: [
       [
