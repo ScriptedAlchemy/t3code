@@ -15,10 +15,11 @@ export function PanelTabCloseButton({
   onClick,
   tooltip,
 }: PanelTabCloseButtonProps) {
+  // A fingertip needs 44 px. The drawn control keeps its size; touch gets a centered hit area.
   const button = (
     <button
       type="button"
-      className="cursor-pointer group/close relative flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
+      className="cursor-pointer group/close relative flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted pointer-coarse:after:absolute pointer-coarse:after:top-1/2 pointer-coarse:after:left-1/2 pointer-coarse:after:size-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2"
       aria-label={label}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={onClick}
