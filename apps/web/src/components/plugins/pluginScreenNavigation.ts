@@ -10,6 +10,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readEnvironment } from "~/state/environments";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
 import { pluginPageLink } from "./pluginPageNavigation";
+import { openScreenView } from "./screenViewNavigation";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
 export const pluginScreenTargetAtom = Atom.make<PluginScreenTarget | null>(null).pipe(
@@ -17,25 +18,33 @@ export const pluginScreenTargetAtom = Atom.make<PluginScreenTarget | null>(null)
   Atom.withLabel("plugins:screen"),
 );
 
-export function openPluginScreen(target: PluginScreenTarget, router?: AppRouter): void {
+/** Every menu's way to a screen: its live view, its page, or the list the host draws from it. */
+export function openPluginScreen(target: PluginScreenTarget, router: AppRouter): void {
+  const { environmentId, projectId, pluginId, screenId } = target;
+  const environment = readEnvironment(environmentId);
+  const config = environment?.connection.phase === "connected" ? environment.serverConfig : null;
+  const { popouts, workingKey } = useThreadPopoutStore.getState();
+  const surfaces = getUiComposition().getSnapshot();
+  const running = <Surface extends { id: string; pluginId: string; releaseId: string }>(
+    candidates: ReadonlyArray<Surface>,
+  ) =>
+    candidates.find(
+      (entry) =>
+        entry.id === `${pluginId}/${screenId}` &&
+        pluginScreenForTarget(config, target) &&
+        workspaceRuntimeRequestGeneration(config, target, entry) === target.generation,
+    );
+  const view = running(surfaces.screenViews);
+  if (view && projectId) {
+    const popout = popouts.find((entry) => entry.key === workingKey);
+    openScreenView(popout?.window ?? window, router, view.id, { environmentId, projectId });
+    return;
+  }
   // A pop-out shares the main router. Keep its screen in that window instead of moving the main one.
-  if (router && useThreadPopoutStore.getState().workingKey === null) {
-    const { environmentId, projectId, pluginId, screenId } = target;
-    const environment = readEnvironment(environmentId);
-    const config = environment?.connection.phase === "connected" ? environment.serverConfig : null;
-    const page = getUiComposition()
-      .getSnapshot()
-      .pages.find((page) => page.pluginId === pluginId && page.id === `${pluginId}/${screenId}`);
-    if (
-      page &&
-      pluginScreenForTarget(config, target) &&
-      workspaceRuntimeRequestGeneration(config, target, page) === target.generation
-    ) {
-      void router.navigate(
-        pluginPageLink(page, { environmentId, ...(projectId && { projectId }) }),
-      );
-      return;
-    }
+  const page = workingKey === null ? running(surfaces.pages) : undefined;
+  if (page) {
+    void router.navigate(pluginPageLink(page, { environmentId, ...(projectId && { projectId }) }));
+    return;
   }
   appAtomRegistry.set(pluginScreenTargetAtom, target);
 }
