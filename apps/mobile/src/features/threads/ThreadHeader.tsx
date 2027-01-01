@@ -11,7 +11,7 @@ import {
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -46,6 +46,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { useThreadServersMenu } from "./useThreadServersMenu";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -70,12 +71,15 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
+  const serversMenu = useThreadServersMenu(
+    {
+      environmentId,
+      threadId: ThreadId.make(props.gitControls.threadId),
+    },
+    terminalMenu !== null,
+  );
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const indexAction = useCodeIndexAction(serverConfig, props.draft ? null : props.thread);
-  const pluginActions = useThreadPluginActions(serverConfig, "thread-actions", {
-    environmentId,
-    projectId: props.projectId,
-  });
   const navigation = useNavigation();
   const hasThreadDetails = useHasThreadDetailsPlugins(environmentId);
   const pluginSearch = usePluginSearchAction(
@@ -87,6 +91,12 @@ export function ThreadHeader(props: {
     environmentId,
     props.projectId,
     props.draft ? undefined : props.thread?.id,
+  );
+  const pluginActions = useThreadPluginActions(
+    serverConfig,
+    "thread-actions",
+    { environmentId, projectId: props.projectId },
+    workspacePanels.panelOf,
   );
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
@@ -201,7 +211,10 @@ export function ThreadHeader(props: {
   } else if (props.activityMenu) {
     moreItems.push(...props.activityMenu.items);
   }
-  if (terminalMenu) menus.push(terminalMenu);
+  if (terminalMenu)
+    menus.push(
+      serversMenu ? { ...terminalMenu, items: [...terminalMenu.items, serversMenu] } : terminalMenu,
+    );
   if (indexAction) moreItems.push(indexAction);
   if (hasThreadDetails && props.thread) {
     const threadId = props.thread.id;
@@ -223,7 +236,7 @@ export function ThreadHeader(props: {
   }
   moreItems.push(...pluginActions);
   if (pluginSearch) moreItems.push(pluginSearch);
-  if (workspacePanels) moreItems.push(workspacePanels);
+  if (workspacePanels.menuItem) moreItems.push(workspacePanels.menuItem);
   if (moreItems.length) menus.push({ title: gt`More actions`, icon: "ellipsis", items: moreItems });
 
   const bar = (

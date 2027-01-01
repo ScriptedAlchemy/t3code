@@ -1,5 +1,6 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { modelEvaluationEffects } from "../modelEvaluations/modelEvaluationSchedule.ts";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -976,7 +977,7 @@ export const layer: Layer.Layer<
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
         // Calls a detached session can never finish. Left open, restart recovery wakes the agent for them.
         readonly loadRunOpenItems?: RunExecutionServiceV2StartRootRunInput["loadRunOpenItems"];
-        // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
+        // Stored root tool calls whose endings can no longer be recorded; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly openStreamedSteps?: OpenStreamedSteps | undefined;
         readonly handoffTool?: WorktreeHandoffTool;
@@ -2839,15 +2840,15 @@ export const layer: Layer.Layer<
                             !isTerminalProviderTurnStatus(rootProviderTurn.status)
                           ? rootProviderTurn
                           : null;
+                  const openRootTurnId = routing.rootTurnEnded ? null : routing.rootProviderTurnId;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const turnStopped =
-                    routing.rootProviderTurnId !== null &&
-                    !routing.rootTurnEnded &&
+                    openRootTurnId !== null &&
                     ((runtimeLost && streamError.processExited === true) ||
                       (yield* input.session
                         .interruptTurn({
                           providerThread,
-                          providerTurnId: routing.rootProviderTurnId,
+                          providerTurnId: openRootTurnId,
                           requestRuntimeRestart: true,
                         })
                         .pipe(
@@ -2860,8 +2861,9 @@ export const layer: Layer.Layer<
                             ).pipe(Effect.as(false)),
                           ),
                         )));
-                  // A failed interrupt leaves the turn open for recovery. Preserve a terminal
-                  // snapshot if its original write failed.
+                  const interruptUnconfirmed = openRootTurnId !== null && !turnStopped;
+                  // After a failed interrupt, only replay a running snapshot to recover usage.
+                  // Preserve a terminal snapshot if its original write failed.
                   const abandonedProviderTurn =
                     terminal !== null && endedTurn !== null
                       ? {
@@ -2870,9 +2872,12 @@ export const layer: Layer.Layer<
                           completedAt,
                           ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
                         }
-                      : !turnStopped || rootProviderTurn === null
+                      : openRootTurnId === null ||
+                          (interruptUnconfirmed && !rootProviderTurn?.tokenUsage)
                         ? (pendingTurn ?? null)
-                        : isTerminalProviderTurnStatus(rootProviderTurn.status)
+                        : !turnStopped ||
+                            rootProviderTurn === null ||
+                            isTerminalProviderTurnStatus(rootProviderTurn.status)
                           ? rootProviderTurn
                           : { ...rootProviderTurn, status: "interrupted" as const, completedAt };
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
@@ -2883,18 +2888,27 @@ export const layer: Layer.Layer<
                     droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
                       ? yield* input.loadDroppedInlineHandoffs()
                       : undefined;
-                  const lostToolCalls = runtimeLost
-                    ? yield* loadLostRootToolCalls.pipe(
+                  // After a failed write, the interrupt above ends the open turn's tool calls unrecorded.
+                  // A turn that had already ended keeps its background work for the next run to track.
+                  const toolCallsLost =
+                    runtimeLost || (streamError === undefined && openRootTurnId !== null);
+                  let toolCallsReadFailureLogged = false;
+                  // Read again on each write retry: the database that failed the run may fail this too.
+                  const loadLostToolCalls = toolCallsLost
+                    ? loadLostRootToolCalls.pipe(
                         Effect.catchCauseIf(
                           (loadCause) => !Cause.hasInterruptsOnly(loadCause),
-                          (loadCause) =>
-                            Effect.logWarning(
-                              "orchestration V2 failed to read tool calls lost with the provider runtime",
+                          (loadCause) => {
+                            if (toolCallsReadFailureLogged) return Effect.succeed([]);
+                            toolCallsReadFailureLogged = true;
+                            return Effect.logWarning(
+                              "orchestration V2 failed to read tool calls cut off by a failed run",
                               { runId: input.run.id, cause: loadCause },
-                            ).pipe(Effect.as([])),
+                            ).pipe(Effect.as([]));
+                          },
                         ),
                       )
-                    : [];
+                    : Effect.succeed([]);
                   let nextRetryWarningAt = completedAt;
                   const failedTerminal = detached
                     ? {
@@ -2938,12 +2952,25 @@ export const layer: Layer.Layer<
                   const writeFailedRun = Effect.fnUntraced(function* (
                     snapshot: typeof abandonedProviderTurn,
                   ) {
+                    const lostToolCalls = yield* loadLostToolCalls;
                     return yield* writeFinalRunEvents({
                       projectId: input.appThread.projectId,
                       run: input.run,
                       rootNode: input.rootNode,
                       checkpointScope: input.checkpointScope,
-                      providerThread,
+                      // Work the provider never confirmed stopping stays listed, so Stop can reach it
+                      // again. Unlike the ended items, the provider's next roster replaces the list.
+                      providerThread:
+                        interruptUnconfirmed && !runtimeLost && lostToolCalls.length > 0
+                          ? {
+                              ...providerThread,
+                              pendingBackgroundTasks: derivePendingBackgroundWork({
+                                latestRun: { ...input.run, status: "failed" },
+                                providerThreads: [providerThread],
+                                turnItems: lostToolCalls,
+                              }),
+                            }
+                          : providerThread,
                       attempt: input.attempt,
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,

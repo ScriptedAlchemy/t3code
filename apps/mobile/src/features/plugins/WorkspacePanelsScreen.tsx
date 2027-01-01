@@ -352,7 +352,8 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
             }
           : {})}
       />
-      <View className="flex-1" style={{ marginTop: overlap }}>
+      {/* A mounted panel's page keeps itself clear of the bar. */}
+      <View className="flex-1" style={{ marginTop: active && mount ? 0 : overlap }}>
         {body}
       </View>
     </View>

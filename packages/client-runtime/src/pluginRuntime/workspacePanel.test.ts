@@ -54,7 +54,7 @@ const entry = (id: string, path: string): ActivitySnapshot["entries"][number] =>
   kind: "file_change",
   title: path,
   status: "completed",
-  updatedAt: `2026-12-31T00:00:0${id.length}.000Z`,
+  updatedAt: `2026-12-31T00:00:0${id.length % 10}.000Z`,
   targets: [{ kind: "file", environmentId: "env", threadId: "t", path }],
 });
 const follow = workspacePanelMount({
@@ -158,7 +158,9 @@ describe("workspace panel runtime", () => {
     expect(pushed).toEqual([]);
     client.post({ _tag: "ready" });
     expect(mounts).toEqual([{ ...follow, activity: snapshot("cached") }]);
-    const live = snapshot("live", [entry("e1", "src/a.ts")]);
+    // A checkpoint's ID names its thread twice, and an agent's thread ID names the call that made it.
+    const long = `["env","${"thread:delegated-task:".padEnd(122, "x")}","${"turn-item:".padEnd(330, "x")}"]`;
+    const live = snapshot("live", [entry("e1", "src/a.ts"), entry(long, "src/b.ts")]);
     host.activity(live);
     host.activity({ ...live, scope: { ...scope, projectId: "other" } });
     expect(pushed).toEqual([live]);
