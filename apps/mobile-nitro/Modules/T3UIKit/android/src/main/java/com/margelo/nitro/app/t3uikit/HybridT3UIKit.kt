@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
@@ -1462,6 +1463,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     if (view !is ViewGroup) return null
     return (0 until view.childCount).firstNotNullOfOrNull { textInput(view.getChildAt(it)) }
   }
+
+  override fun reducesMotion(): Boolean = !ValueAnimator.areAnimatorsEnabled()
 
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling
 

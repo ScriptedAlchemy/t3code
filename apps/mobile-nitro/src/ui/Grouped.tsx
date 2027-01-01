@@ -160,6 +160,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
   readonly subtitleLines?: number;
   readonly detail?: string;
   readonly accessibilityActionLabel?: string;
+  readonly detailColor?: ColorValue;
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
   readonly accessory?: ReactNode;
@@ -221,6 +222,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
             fontSize={size("footnote")}
             color={props.subtitleColor ?? theme.muted}
             numberOfLines={props.subtitleLines ?? 2}
+            ellipsizeMode="tail"
           >
             {props.subtitle}
           </Text>
@@ -229,7 +231,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
       {props.detail === undefined ? null : (
         <Text
           fontSize={size("footnote")}
-          color={theme.muted}
+          color={props.detailColor ?? theme.muted}
           numberOfLines={1}
           ellipsizeMode="tail"
           layout={DETAIL_LAYOUT}

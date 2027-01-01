@@ -27,7 +27,7 @@ const fetches = rs.hoisted(() => ({
 const mocks = rs.hoisted(() => ({
   canUnlink: true,
   confirm: rs.fn<(request: ConfirmDialogRequest) => void>(),
-  alert: rs.fn(),
+  alert: rs.fn<typeof import("../../components/ui/Dialog").alert>(),
   unlink: rs.fn(),
 }));
 
@@ -47,21 +47,26 @@ rs.mock("react-native", () => ({
   },
   View: ({ children }: { children?: ReactNode }) => children,
 }));
-rs.mock("../../components/ui/AppText", () => ({
-  AppText: ({ children }: { children?: ReactNode }) => children,
+rs.mock("../../connection/catalog", () => ({
+  environmentCatalog: { catalogValueAtom: effectReactivity.Atom.make({ entries: new Map() }) },
 }));
-rs.mock("../../components/ui/Button", () => ({
-  Button: ({
+rs.mock("../threads/LinkRequestCard", () => ({ LINK_SYMBOL: "link", accessLabel: () => "Ask" }));
+rs.mock("../../components/ui/ListActionRow", () => ({ ListActionRow: () => null }));
+rs.mock("../../components/ui/ListRow", () => ({
+  ListRow: ({
     label,
+    description,
     disabled,
     onPress,
   }: {
     label: string;
+    description?: string;
     disabled?: boolean;
     onPress: () => void;
   }) => (
     <button disabled={disabled} onClick={onPress}>
       {label}
+      {description}
     </button>
   ),
 }));
@@ -101,6 +106,7 @@ rs.mock("../../state/peerLinks", () => {
   return {
     peerLinkEnvironment: {
       list: () => list,
+      link: { permissionAtom: () => denied },
       unlink: { permissionAtom: () => (mocks.canUnlink ? allowed : denied) },
     },
   };
@@ -161,6 +167,7 @@ function setup(
           <LinkedEnvironmentsSection
             environmentId={EnvironmentId.make("mac")}
             environmentLabel="Mac"
+            onLink={rs.fn()}
           />
         </NavigationContext.Provider>
       </RegistryContext.Provider>,
@@ -237,8 +244,11 @@ it("lets mobile users forget an agent link only after confirmation and with dest
     expect(forget).not.toBeNull();
     act(() => forget!.click());
     expect(mocks.unlink).not.toHaveBeenCalled();
-    expect(mocks.confirm.mock.lastCall?.[0].message).toContain("Revoke");
-    expect(mocks.confirm.mock.lastCall?.[0].message).toContain("Build machine");
+    const action = mocks.alert.mock.lastCall?.[2]?.find((button) => button.text === "Forget");
+    expect(action).toBeDefined();
+    act(() => action?.onPress?.());
+    expect(mocks.confirm.mock.lastCall?.[0].title).toContain("Build machine");
+    expect(mocks.unlink).not.toHaveBeenCalled();
 
     let resolve!: (value: ReturnType<typeof AsyncResult.success>) => void;
     mocks.unlink.mockReturnValueOnce(
@@ -254,12 +264,15 @@ it("lets mobile users forget an agent link only after confirmation and with dest
     });
     await act(async () => resolve(AsyncResult.success({ removed: true })));
     expect(forget!.disabled).toBe(false);
+    expect(mocks.alert.mock.lastCall?.[1]).toContain("Revoke");
   }
 
   using readOnly = setup({ links: [buildMachineLink], canUnlink: false });
   await readOnly.settle();
   expect(readOnly.container.textContent).toContain("Build machine");
-  expect(readOnly.container.querySelector("button")).toBeNull();
+  act(() => readOnly.container.querySelector("button")!.click());
+  expect(mocks.alert.mock.lastCall?.[2]?.some((button) => button.text === "Forget")).toBe(false);
+  expect(mocks.confirm).not.toHaveBeenCalled();
 });
 
 it("keeps a failed link read visible and lets the user retry", async () => {
@@ -270,5 +283,8 @@ it("keeps a failed link read visible and lets the user retry", async () => {
   const retry = screen.container.querySelector<HTMLButtonElement>("button");
   expect(retry).not.toBeNull();
   act(() => retry!.click());
+  const tryAgain = mocks.alert.mock.lastCall?.[2]?.find((button) => button.text === "Try again");
+  expect(tryAgain).toBeDefined();
+  act(() => tryAgain?.onPress?.());
   expect(fetches.started).toBe(2);
 });

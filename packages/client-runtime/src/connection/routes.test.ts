@@ -20,6 +20,7 @@ import {
   connectionRouteLabelText,
   discoveredRoutes,
   lanCredentialParentId,
+  canEditRouteAddress,
   connectionRouteId,
   connectionRouteKind,
   credentialConnectionId,
@@ -120,6 +121,16 @@ describe("connection routes", () => {
     expect(
       connectionRouteLabelText(direct("ts", "http://desk.tail1234.ts.net:3773/"), resolve),
     ).toBe("Tailscale");
+  });
+
+  it("lets only the typed address be edited, also when it is the first route", () => {
+    const entry = entryWithRoutes({ ...LAN, enabled: true } as ConnectionCatalogEntry, [
+      LAN,
+      learned("tailnet", "https://desk.tail1234.ts.net/"),
+    ]);
+    expect(canEditRouteAddress(entry, "lan")).toBe(true);
+    expect(canEditRouteAddress(entry, "tailnet")).toBe(false);
+    expect(canEditRouteAddress(entryWithRoutes(entry, [LAN, RELAY]), "lan")).toBe(false);
   });
 
   it("places a new route after faster kinds and ahead of T3 Connect", () => {
