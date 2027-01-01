@@ -239,8 +239,12 @@ export function composesFilePreviewActions(
   return contributions.some((contribution) => isPluginRuntimeKind(contribution, ...WRAPS_ACTIONS));
 }
 
+/** The most views one composed file actions page mounts, as its mount schema allows. */
+export const FILE_PREVIEW_ACTIONS_MAX_VIEWS = 64;
+
 export type FilePreviewActionsComposedScreenState =
   | Exclude<FilePreviewActionsScreenState, { readonly status: "mounted" }>
+  | { readonly status: "too-many-views"; readonly count: number; readonly limit: number }
   | {
       readonly status: "mounted";
       readonly mount: FilePreviewActionsComposedMount;
@@ -271,6 +275,13 @@ export function filePreviewActionsComposedScreen(input: {
       ) && filePreviewActionsSelection(config, environmentId, contribution) !== null,
   );
   if (!composesFilePreviewActions(shown)) return { status: "not-running" };
+  // More views than one page mounts: say so, never mount some of them or a page that cannot load.
+  if (shown.length > FILE_PREVIEW_ACTIONS_MAX_VIEWS)
+    return {
+      status: "too-many-views",
+      count: shown.length,
+      limit: FILE_PREVIEW_ACTIONS_MAX_VIEWS,
+    };
   if (input.read.status === "failed") return { status: "failed", message: input.read.message };
   if (input.read.status === "reading" || scope === null) return { status: "loading" };
   const file = filePreviewActionsInput(input.read.file, input.initialLine);

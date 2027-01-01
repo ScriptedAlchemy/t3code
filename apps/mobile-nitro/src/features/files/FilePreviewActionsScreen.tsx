@@ -124,6 +124,15 @@ export function FilePreviewActionsScreen() {
             title={m(msg`${{ title }} can't open this file because it is outside the workspace.`)}
           />
         );
+      case "too-many-views":
+        return (
+          <ListMessage
+            icon="exclamationmark.triangle"
+            title={m(
+              msg`${{ count: state.count }} plugin views wrap this file's actions, more than the ${{ limit: state.limit }} that can open together.`,
+            )}
+          />
+        );
       case "loading":
         return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
       case "mounted":

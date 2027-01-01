@@ -6,6 +6,7 @@ import type { PluginRuntimeContribution } from "./contributions.ts";
 import type { FeatureInvokeParams } from "./featureBridge.ts";
 import {
   composesFilePreviewActions,
+  FILE_PREVIEW_ACTIONS_MAX_VIEWS,
   filePreviewActionsComposedScreen,
   filePreviewActionsHandlers,
   filePreviewActionsScreen,
@@ -350,6 +351,29 @@ describe("file preview actions", () => {
       expect(composedMount(composed({ read: { status: "read", file: changed } })).key).not.toBe(
         key,
       );
+    });
+
+    it("opens up to the mount's view limit, and reports more instead of mounting a page that cannot load", () => {
+      const frames = (count: number) =>
+        Array.from({ length: count }, (_, index) =>
+          view("t3/other", "view.decorator", `f${index}`),
+        );
+      const full = composedMount(
+        composed({ contributions: [relationships, ...frames(FILE_PREVIEW_ACTIONS_MAX_VIEWS - 1)] }),
+      );
+      expect(full.mount.views).toHaveLength(FILE_PREVIEW_ACTIONS_MAX_VIEWS);
+      // However many views, the page reads only as the plugins those views belong to.
+      expect(full.mount.feature?.config.featurePlugins.map(({ pluginId }) => pluginId)).toEqual([
+        "tracedecay/workspace",
+        "t3/other",
+      ]);
+      expect(
+        composed({ contributions: [relationships, ...frames(FILE_PREVIEW_ACTIONS_MAX_VIEWS)] }),
+      ).toEqual({
+        status: "too-many-views",
+        count: FILE_PREVIEW_ACTIONS_MAX_VIEWS + 1,
+        limit: FILE_PREVIEW_ACTIONS_MAX_VIEWS,
+      });
     });
 
     it("waits for its own read and refuses a file too large or outside the checkout", () => {

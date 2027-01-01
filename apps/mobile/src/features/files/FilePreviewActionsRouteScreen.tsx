@@ -112,7 +112,9 @@ export function FilePreviewActionsRouteScreen({ route }: StaticScreenProps<Param
           ? gt`This file is too large for ${params.title}. It opens files up to ${Math.floor(state.limit / 1024)} KB.`
           : state.status === "unavailable"
             ? gt`${params.title} can't open this file because it is outside the workspace.`
-            : null;
+            : state.status === "too-many-views"
+              ? gt`${state.count} plugin views wrap this file's actions, more than the ${state.limit} that can open together.`
+              : null;
   return (
     <View className="flex-1 bg-screen">
       <AppBar title={params.title} onBack={() => navigation.goBack()} />
