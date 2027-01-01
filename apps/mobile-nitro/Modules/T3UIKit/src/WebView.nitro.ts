@@ -35,7 +35,10 @@ export declare class WebView extends View {
   mediaPlaybackRequiresUserAction: boolean;
   /** x, y, width and height per rect, in points, where the view takes touches with regions on. */
   touchRegions: number[];
-  /** Touches outside `touchRegions`, and accessibility focus there, reach the views behind. */
+  /**
+   * Touches outside `touchRegions` reach the views behind. This governs touches only: it makes no
+   * promise about VoiceOver or TalkBack focus there.
+   */
   touchRegionsEnabled: boolean;
   /** Posts a JSON value to the top frame's window as a `message` event from itself. */
   postToPage(json: string): void;
