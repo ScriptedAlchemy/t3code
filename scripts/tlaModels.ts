@@ -359,7 +359,7 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/pluginRuntime/featureBridgeRules.ts",
-        'mount.surface === "navigation.page" || mount.surface === "workspace.panel";',
+        'mount.surface === "navigation.page" ||\n    mount.surface === "workspace.panel" ||\n    mount.surface === "screen.view";',
         'mount.surface === "navigation.page";',
       ],
       [
@@ -3656,6 +3656,90 @@ export const guards: ReadonlyArray<Guard> = [
     property: "toolsNeedTheThreadHere",
     steps: ['userOpens("p")', "slotAppears", 'viewTravels("q")'],
   },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        "shown.scene === next.scene",
+        "shown.place.stay === next.place.stay",
+      ],
+    ],
+    property: "noStandChangeIsAMount",
+    steps: ["userOpens", 'viewLeaves("q")', "tripEnds(TRUE)"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        "asked !== undefined && admitsAnswer(asked, viewOwner(now))",
+        "asked !== undefined",
+      ],
+    ],
+    property: "noCallRunsInALaterPlace",
+    steps: ["userOpens", 'userPicksThread("b")', "pluginAsks", "hostHearsTheCall"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        'threadId: hand.at === "here" ? hand.thread.threadId : null',
+        'threadId: hand.at !== "none" ? hand.thread.threadId : null',
+      ],
+    ],
+    property: "thePageStandsWhereTheHostDoes",
+    steps: ["userOpens", 'viewLeaves("q")', "tripEnds(TRUE)", "accessChanges"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        "    scope.environmentId === view.environmentId &&\n",
+        "",
+      ],
+    ],
+    property: "theWorkShownIsTheThreadsOwn",
+    steps: ["userOpens", 'threadWorks("far")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        "    scope.projectId === hand.thread.projectId &&\n",
+        "",
+      ],
+    ],
+    property: "theWorkShownIsTheThreadsOwn",
+    steps: ["userOpens", 'threadWorks("moved")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        "    scope.projectId === hand.thread.projectId &&\n    scope.threadId === hand.thread.threadId\n",
+        "    scope.projectId === hand.thread.projectId\n",
+      ],
+    ],
+    property: "theWorkShownIsTheThreadsOwn",
+    steps: ["userOpens", 'threadWorks("b")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        '  return hand.at === "here" &&\n',
+        '  return hand.at !== "none" &&\n',
+      ],
+    ],
+    property: "theWorkShownIsTheThreadsOwn",
+    steps: ["userOpens", 'viewLeaves("q")', "tripEnds(TRUE)", "accessChanges", 'threadWorks("a")'],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.
@@ -3665,6 +3749,9 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
   "apps/server/src/plugins/codeSearchChoice.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/steerDelivery.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/twoSteers.tla.ts": { maxStoredValues: 2_000_000 },
+  "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts": {
+    maxStoredValues: 2_000_000,
+  },
   "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts": {
     maxStoredValues: 1_000_000,
   },

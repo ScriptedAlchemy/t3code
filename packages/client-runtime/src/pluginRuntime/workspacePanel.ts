@@ -30,7 +30,7 @@ import {
 
 /** Screens one panel may watch at once; each holds one frame in flight. */
 export const WORKSPACE_FRAME_MAX_WATCHES = 4;
-const frameWatches = new WeakMap<WorkspacePanelMount, number>();
+const frameWatches = new WeakMap<object, number>();
 
 const decodeMount = Schema.decodeUnknownSync(WorkspacePanelMount, { onExcessProperty: "error" });
 
@@ -82,9 +82,22 @@ export function workspacePanelMount(input: {
   }
 }
 
+/** What a surface's workspace calls may reach: a panel's own mount, or where a screen view stands. */
+interface WorkspaceReach {
+  readonly scope: WorkspacePanelMount["scope"];
+  /** Other projects whose threads it may open a source or a request in. */
+  readonly listedProjects?: ReadonlyArray<string>;
+}
+
 /** Where a client opens a panel's resource. Other kinds stay in the panel's own viewer. */
 export type WorkspaceResourceDestination =
-  | { readonly kind: "thread"; readonly environmentId: string; readonly threadId: string }
+  | {
+      readonly kind: "thread";
+      readonly environmentId: string;
+      readonly threadId: string;
+      /** The pending request to answer there. The thread is where a phone shows it. */
+      readonly requestId?: string;
+    }
   | {
       readonly kind: "pull-request";
       readonly environmentId: string;
@@ -116,6 +129,11 @@ export interface WorkspacePanelAccess {
   /** The panel's thread and the agents it started, as the shared activity derives them. */
   readonly sourceThreadIds: ReadonlyArray<string>;
   readonly canReadFiles: boolean;
+  /**
+   * The project this client's own thread list gives a thread, or null for one it does not list. A
+   * screen view needs it to open a request or a source of a thread the user does not have in hand.
+   */
+  readonly projectOf?: (threadId: string) => string | null;
   /** Whether the panel's thread composer takes context now, and how large; null when it does not. */
   readonly attach?: { readonly maxBytes: number } | null;
 }
@@ -141,7 +159,7 @@ const isWebUrl = (value: string) => {
 
 /** Whether a resource belongs to the panel's scope: its environment and one of its source threads. */
 function workspacePanelOwnsResource(
-  mount: WorkspacePanelMount,
+  mount: WorkspaceReach,
   access: WorkspacePanelAccess,
   resource: WorkspaceResource,
 ): boolean {
@@ -151,18 +169,41 @@ function workspacePanelOwnsResource(
   );
 }
 
+/** Whether a thread is one of the sources, or the client lists it in `projectId`, which is in reach. */
+function reachesThread(
+  mount: WorkspaceReach,
+  access: Pick<WorkspacePanelAccess, "sourceThreadIds" | "projectOf">,
+  threadId: string,
+  projectId: string,
+): boolean {
+  const ownProject = projectId === mount.scope.projectId;
+  if (ownProject && access.sourceThreadIds.includes(threadId)) return true;
+  return (
+    (ownProject || mount.listedProjects?.includes(projectId) === true) &&
+    access.projectOf?.(threadId) === projectId
+  );
+}
+
 /**
  * Where a resource opens, or why it does not, by web's panel rules: a thread only among the
- * panel's own sources, a pull request only of the panel's project, a web address, or a checkout file
- * the connection may read. Every other kind is refused as unavailable on mobile.
+ * panel's own sources, a pending request in its thread, a pull request only of the panel's project,
+ * a web address, or a checkout file the connection may read. Every other kind is refused as
+ * unavailable on mobile.
  */
 export function workspaceResourceDestination(
-  mount: WorkspacePanelMount,
+  mount: WorkspaceReach,
   access: WorkspacePanelAccess,
   resource: WorkspaceResource,
 ):
   | { readonly status: "open"; readonly destination: WorkspaceResourceDestination }
   | WorkspaceOpenResult {
+  if (resource.kind === "runtime-request") {
+    const { environmentId, threadId, requestId, projectId = mount.scope.projectId } = resource;
+    return environmentId === mount.scope.environmentId &&
+      reachesThread(mount, access, threadId, projectId)
+      ? { status: "open", destination: { kind: "thread", environmentId, threadId, requestId } }
+      : refused("scope-mismatch");
+  }
   if (!workspacePanelOwnsResource(mount, access, resource)) return refused("scope-mismatch");
   switch (resource.kind) {
     case "thread":
@@ -356,12 +397,9 @@ export interface VerifiedRevision {
 type SourceLocation = PluginRuntimeParams<"workspace.openSource">["location"];
 
 /** The exact fields the server reads a reviewed blob for, as web sends them; nothing rides along. */
-function workspaceRevisionInput(
-  mount: Pick<WorkspacePanelMount, "scope">,
-  location: Extract<SourceLocation, { kind: "review" }>,
-) {
+function workspaceRevisionInput(location: Extract<SourceLocation, { kind: "review" }>) {
   return {
-    projectId: mount.scope.projectId,
+    projectId: location.projectId,
     threadId: location.threadId,
     host: location.host,
     repository: location.repository,
@@ -384,8 +422,8 @@ const sha256Hex = (text: string) => bytesToHex(sha256(new TextEncoder().encode(t
  * and bytes; and the line inside the file. `read` is what the host read, or "unread" before it reads.
  */
 function workspaceSourceDestination(
-  mount: Pick<WorkspacePanelMount, "scope">,
-  access: Pick<WorkspacePanelAccess, "sourceThreadIds" | "canReadFiles">,
+  mount: WorkspaceReach,
+  access: Pick<WorkspacePanelAccess, "sourceThreadIds" | "canReadFiles" | "projectOf">,
   location: SourceLocation,
   read: WorkspaceSourceRead | WorkspaceRevisionRead | null | "unread",
 ):
@@ -394,8 +432,7 @@ function workspaceSourceDestination(
   | "read" {
   if (
     location.environmentId !== mount.scope.environmentId ||
-    location.projectId !== mount.scope.projectId ||
-    !access.sourceThreadIds.includes(location.threadId)
+    !reachesThread(mount, access, location.threadId, location.projectId)
   )
     return refused("scope-mismatch");
   // A workspace line is only meaningful against the bytes it was counted in.
@@ -425,7 +462,7 @@ function workspaceSourceDestination(
     };
   }
   if (!("reviewed" in read)) return refused("unavailable");
-  const input = workspaceRevisionInput(mount, location);
+  const input = workspaceRevisionInput(location);
   if (
     read.reviewed.side !== input.side ||
     read.reviewed.commit.toLowerCase() !== input.commit ||
@@ -472,7 +509,7 @@ export function createVerifiedRevisionStore(limit = 8) {
  * client opens or reads anything; a client answers `open` with whether it showed the destination.
  */
 export function workspacePanelHandlers(input: {
-  readonly mount: WorkspacePanelMount;
+  readonly mount: WorkspaceReach;
   readonly access: () => WorkspacePanelAccess;
   readonly open: (destination: WorkspaceResourceDestination) => boolean | Promise<boolean>;
   /**
@@ -494,7 +531,7 @@ export function workspacePanelHandlers(input: {
   readonly attachSuffix?: { readonly context: string; readonly excerpt: string };
   /** Reads a checkout source with the identity its server reports; null when it cannot. */
   readonly readSource?: (
-    location: { readonly threadId: string; readonly path: string },
+    location: { readonly projectId: string; readonly threadId: string; readonly path: string },
     signal: AbortSignal,
   ) => Promise<WorkspaceSourceRead | null>;
   /** Reads a reviewed pull request revision for exactly these fields; null when it cannot. */
@@ -502,7 +539,7 @@ export function workspacePanelHandlers(input: {
     input: WorkspaceRevisionInput,
     signal: AbortSignal,
   ) => Promise<WorkspaceRevisionRead | null>;
-  /** This mount's relayed frames and image transfers; disposed when the mount changes. */
+  /** This thread's relayed frames and image transfers; disposed when the panel or thread changes. */
   readonly media?: WorkspacePanelMedia;
   /** Adds an image to the panel's thread composer draft; false when the draft refused it. */
   readonly attachImage?: (image: {
@@ -691,10 +728,17 @@ export function workspacePanelHandlers(input: {
       const read =
         location.kind === "workspace"
           ? input.readSource
-            ? await input.readSource({ threadId: location.threadId, path: location.path }, signal)
+            ? await input.readSource(
+                {
+                  projectId: location.projectId,
+                  threadId: location.threadId,
+                  path: location.path,
+                },
+                signal,
+              )
             : null
           : input.readRevision
-            ? await input.readRevision(workspaceRevisionInput(input.mount, location), signal)
+            ? await input.readRevision(workspaceRevisionInput(location), signal)
             : null;
       if (signal.aborted) return refused("inactive");
       // The panel's scope is read again: it may have changed while the source was read.
@@ -721,10 +765,12 @@ export function workspacePanelHandlers(input: {
       if (!workspacePanelOwnsResource(input.mount, input.access(), resource))
         return { ok: false, code: "forbidden" };
       if (frames === undefined) return { ok: false, code: "unavailable" };
-      // Clients rebuild handlers each render; the mount is the same for the page's whole life.
-      const watching = frameWatches.get(input.mount) ?? 0;
+      // Clients rebuild handlers each render. A thread's media outlives that, and so does a panel's
+      // mount, which is the same for the page's whole life.
+      const holder = input.media ?? input.mount;
+      const watching = frameWatches.get(holder) ?? 0;
       if (watching >= WORKSPACE_FRAME_MAX_WATCHES) return { ok: false, code: "busy" };
-      frameWatches.set(input.mount, watching + 1);
+      frameWatches.set(holder, watching + 1);
       try {
         return await relayWorkspaceFrames({
           resource,
@@ -741,7 +787,7 @@ export function workspacePanelHandlers(input: {
             : {}),
         });
       } finally {
-        frameWatches.set(input.mount, (frameWatches.get(input.mount) ?? 1) - 1);
+        frameWatches.set(holder, (frameWatches.get(holder) ?? 1) - 1);
       }
     },
   };
@@ -759,18 +805,41 @@ const WORKSPACE_METHODS = [
   "workspace.openSource",
 ] as const satisfies ReadonlyArray<PluginRuntimeMethod>;
 
+/** Where a mounted surface's workspace calls reach, or null for a surface that has none. */
+function workspaceReach(mount: PluginRuntimeMount): WorkspaceReach | null {
+  if (mount.surface === "workspace.panel") return mount;
+  if (mount.surface !== "screen.view") return null;
+  const { environmentId, hand, place, projects } = mount.state;
+  return {
+    scope: {
+      environmentId,
+      projectId: place.projectId,
+      threadId: hand.at === "here" ? hand.thread.threadId : "",
+    },
+    listedProjects: projects.map(({ projectId }) => projectId),
+  };
+}
+
 /**
- * Whether a panel may make this call: it opens, reads, attaches or reveals only what is in its own
- * environment, and its handlers then check its threads and grants. Later image parts name only
- * their transfer, which the first part's checks admitted.
+ * Whether a surface may make this call: it opens, reads, attaches or reveals only what is in its
+ * own environment, and its handlers then check its threads and grants. Later image parts name only
+ * their transfer, which the first part's checks admitted. A screen view without its thread here may
+ * only open a source or a pending request of a project it lists.
  */
 function workspacePanelAdmits(
   mount: PluginRuntimeMount,
   method: PluginRuntimeMethod,
   params: unknown,
 ): boolean {
-  if (mount.surface !== "workspace.panel") return false;
-  const { environmentId } = mount.scope;
+  const reach = workspaceReach(mount);
+  if (reach === null) return false;
+  const { environmentId, threadId } = reach.scope;
+  const needsThread =
+    method !== "workspace.openSource" &&
+    (method !== "workspace.openResource" ||
+      (params as PluginRuntimeParams<"workspace.openResource">).resource.kind !==
+        "runtime-request");
+  if (mount.surface === "screen.view" && threadId === "" && needsThread) return false;
   if (method === "workspace.imagePart") {
     const { header } = params as PluginRuntimeParams<"workspace.imagePart">;
     return header === undefined || header.observation.resource.environmentId === environmentId;
@@ -789,8 +858,14 @@ export const workspacePanelCapability: PluginCapability<WorkspacePanelServices> 
   id: "workspace.panel",
   methods: WORKSPACE_METHODS,
   admits: workspacePanelAdmits,
-  handlers: (mount, services) =>
-    mount.surface === "workspace.panel" && services !== undefined
-      ? workspacePanelHandlers({ mount: mount as WorkspacePanelMount, ...services })
-      : {},
+  handlers: (mount, services) => {
+    const reach = workspaceReach(mount);
+    if (reach === null || services === undefined) return {};
+    // A view between threads keeps no sources, whatever activity the client still holds.
+    const access =
+      mount.surface === "screen.view" && reach.scope.threadId === ""
+        ? () => ({ ...services.access(), sourceThreadIds: [], attach: null })
+        : services.access;
+    return workspacePanelHandlers({ ...services, mount: reach, access });
+  },
 };

@@ -311,6 +311,18 @@ describe("workspace panel runtime", () => {
       status: "refused",
       reason: "scope-mismatch",
     });
+    // A phone answers a pending request in its own thread. A panel names only its sources'.
+    const ask = { kind: "runtime-request", environmentId: "env", requestId: "ask" } as const;
+    expect(route({ ...ask, threadId: "child" })).toEqual({
+      status: "open",
+      destination: { kind: "thread", environmentId: "env", threadId: "child", requestId: "ask" },
+    });
+    for (const other of [
+      { ...ask, threadId: "x" },
+      { ...ask, threadId: "child", projectId: "q" },
+      { ...ask, threadId: "child", environmentId: "other" },
+    ])
+      expect(route(other)).toEqual({ status: "refused", reason: "scope-mismatch" });
     const pr = {
       kind: "pull-request",
       environmentId: "env",

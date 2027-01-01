@@ -6,6 +6,7 @@ import {
   type PluginRuntimeParams,
 } from "./protocol.ts";
 import { unreadableMessageReply } from "./pageHandshake.ts";
+import { type ViewAsker, withThreadActivity } from "./screenViewBridgeRules.ts";
 
 /** The `_tag` of a host message, read without trusting the rest of it. */
 function tagOf(raw: string): unknown {
@@ -67,8 +68,25 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const activityListeners = new Set<
     (snapshot: Extract<PluginRuntimeInbound, { _tag: "activity" }>["snapshot"]) => void
   >();
+  type View = Extract<PluginRuntimeInbound, { _tag: "screenView" }>["state"];
+  const viewListeners = new Set<(view: View) => void>();
+  /** A screen view's state since its mount. Null on any other surface. */
+  let latestView: View | null = null;
+  const publishView = (view: View) => {
+    latestView = view;
+    for (const listener of viewListeners) listener(view);
+  };
   return {
     post,
+    /**
+     * A mounted screen view's whole state, each time the host changes any of it. A page that
+     * subscribes after the host sent a change hears the latest at once.
+     */
+    onView(listener: (view: View) => void) {
+      viewListeners.add(listener);
+      if (latestView !== null) listener(latestView);
+      return () => void viewListeners.delete(listener);
+    },
     /** A mounted workspace panel's activity, each time the host's changes. */
     onActivity(
       listener: (snapshot: Extract<PluginRuntimeInbound, { _tag: "activity" }>["snapshot"]) => void,
@@ -158,13 +176,15 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     /**
      * Resolves with the host's answer, or `{ ok: false, code: "cancelled" }` once aborted. A watch
      * passes `onFeed`: each frame is applied before the host sends the next, and a frame that fails
-     * to apply ends the watch with `internal`.
+     * to apply ends the watch with `internal`. A screen view names the owner it asks for, and the
+     * host cancels a request of an owner the view no longer has.
      */
     request<M extends PluginRuntimeMethod>(
       method: M,
       params: PluginRuntimeParams<M>,
       signal?: AbortSignal,
       onFeed?: (update: unknown) => void | Promise<void>,
+      asked?: ViewAsker,
     ): Promise<unknown> {
       const cancelled = { ok: false, code: "cancelled" } as const;
       if (signal?.aborted) return Promise.resolve(cancelled);
@@ -193,7 +213,7 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
             if (feeds.has(id)) post({ _tag: "feedAck", id, seq });
           });
         signal?.addEventListener("abort", abort, { once: true });
-        post({ _tag: "request", id, method, params });
+        post({ _tag: "request", id, method, params, ...(asked && { asked }) });
       });
     },
     receive(raw: string) {
@@ -206,6 +226,7 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
         return;
       }
       if (message._tag === "mount") {
+        latestView = message.mount.surface === "screen.view" ? message.mount.state : null;
         for (const listener of mountListeners) listener(message);
         return;
       }
@@ -246,7 +267,15 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
         for (const listener of viewPreferenceListeners) listener(message.preferences);
         return;
       }
+      if (message._tag === "screenView") {
+        publishView(message.state);
+        return;
+      }
       if (message._tag === "activity") {
+        if (latestView !== null) {
+          const next = withThreadActivity(latestView, message.snapshot);
+          if (next !== latestView) publishView(next);
+        }
         for (const listener of activityListeners) listener(message.snapshot);
         return;
       }

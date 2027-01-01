@@ -2,6 +2,7 @@ import { browserCapability, type BrowserServices } from "./browser.ts";
 import type { PluginRuntimeHandlers } from "./host.ts";
 import type { PluginRuntimeMethod, PluginRuntimeMount } from "./protocol.ts";
 import { composerCapability, type ComposerServices } from "./composerCapability.ts";
+import { screenViewCapability, type ScreenViewServices } from "./screenViewHost.ts";
 import { viewsCapability, type ViewServices } from "./viewPreferences.ts";
 import { workspacePanelCapability, type WorkspacePanelServices } from "./workspacePanel.ts";
 
@@ -42,6 +43,7 @@ export interface PluginCapability<Services> {
  */
 export interface PluginCapabilityServices {
   readonly workspace?: WorkspacePanelServices;
+  readonly screenView?: ScreenViewServices;
   readonly browser?: BrowserServices;
   readonly composer?: ComposerServices;
   readonly views?: ViewServices;
@@ -52,6 +54,7 @@ type ServicesOf = { readonly [K in keyof PluginCapabilityServices]-?: PluginCapa
 /** Every shared capability, keyed by the client service it is built from. */
 const CAPABILITIES: { readonly [K in keyof ServicesOf]: PluginCapability<ServicesOf[K]> } = {
   workspace: workspacePanelCapability,
+  screenView: screenViewCapability,
   browser: browserCapability,
   composer: composerCapability,
   views: viewsCapability,

@@ -435,6 +435,8 @@
     "./pluginRuntime/sidebarCollection": "./src/pluginRuntime/sidebarCollection.ts",
     "./pluginRuntime/projectNavigation": "./src/pluginRuntime/projectNavigation.ts",
     "./pluginRuntime/screenView": "./src/pluginRuntime/screenView.ts",
+    "./pluginRuntime/screenViewBridgeRules": "./src/pluginRuntime/screenViewBridgeRules.ts",
+    "./pluginRuntime/screenViewHost": "./src/pluginRuntime/screenViewHost.ts",
     "./pluginRuntime/screenViewRules": "./src/pluginRuntime/screenViewRules.ts",
     "./pluginRuntime/viewPlacements": "./src/pluginRuntime/viewPlacements.ts",
     "./pluginRuntime/viewPreferences": "./src/pluginRuntime/viewPreferences.ts",

@@ -367,5 +367,7 @@ export function clientOf(stage: ViewStage, location: ViewLocation): ViewClient |
 }
 
 /** Whether an answer `asked` for may still be shown. An ended stay or another thread drops it. */
-export const admitsAnswer = (asked: ViewClient, now: ViewClient | null): boolean =>
-  now !== null && asked.stay === now.stay && asked.threadId === now.threadId;
+export const admitsAnswer = (
+  asked: Pick<ViewClient, "stay" | "threadId">,
+  now: ViewClient | null,
+): boolean => now !== null && asked.stay === now.stay && asked.threadId === now.threadId;
