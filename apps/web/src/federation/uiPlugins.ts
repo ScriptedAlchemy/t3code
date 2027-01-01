@@ -63,7 +63,18 @@ async function loadUi(
         ? { ...entry, Component: requireWebServices(release.pluginId, entry.Component) }
         : entry,
     );
-    return { module: { uiPlugin: { ...plugin, contributions } }, implementations };
+    const views =
+      plugin.views &&
+      Object.fromEntries(
+        Object.entries(plugin.views).map(([localId, view]) => [
+          localId,
+          { ...view, Component: requireWebServices(release.pluginId, view.Component) },
+        ]),
+      );
+    return {
+      module: { uiPlugin: { ...plugin, contributions, ...(views && { views }) } },
+      implementations,
+    };
   } finally {
     clearTimeout(timeout);
   }

@@ -73,6 +73,8 @@ export const PluginScreenDeclaration = Schema.Struct({
   ),
   /** Opened only by a link that carries its parameters, so the plugin's page does not list it. */
   linkOnly: Schema.optionalKey(Schema.Literal(true)),
+  /** The release's web remote exports a live view for this screen. A client without one draws the screen. */
+  view: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PluginScreenDeclaration = typeof PluginScreenDeclaration.Type;
 

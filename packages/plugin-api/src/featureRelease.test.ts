@@ -339,6 +339,21 @@ describe("format 29 feature declarations", () => {
       expect(() => decode({ ...declares, operations })).toThrow(
         "requires a declared environment or project operation",
       );
+    const inProject = { ...operation, scope: "project" } as const;
+    const viewed = {
+      ...declares,
+      operations: [inProject],
+      contributions: [],
+      screens: [{ ...screen, view: true }],
+    };
+    expect(toFeatureUiRelease(decode(viewed).plugins[0]!.release).views).toEqual(["search"]);
+    expect(() => decode({ ...viewed, operations: [operation] })).toThrow(
+      "view requires a project operation",
+    );
+    expect(() => decode({ ...viewed, artifacts: { node: release.artifacts.node } })).toThrow(
+      "view requires a browser artifact",
+    );
+    expect(() => decode({ ...viewed, screens: [{ ...screen, view: false }] })).toThrow();
     expect(() =>
       decode({ ...declares, tools: [{ ...readTool, operationId: operation.localId }] }),
     ).toThrow("cannot read previews, descendants or linked");
