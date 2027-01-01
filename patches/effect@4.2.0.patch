@@ -1,5 +1,5 @@
 diff --git a/dist/ai/McpSchema.d.ts b/dist/ai/McpSchema.d.ts
-index dd71126..82587bf 100644
+index dd71126..8d2ec70 100644
 --- a/dist/ai/McpSchema.d.ts
 +++ b/dist/ai/McpSchema.d.ts
 @@ -941,6 +941,52 @@ export declare const HEADER_MISMATCH_ERROR_CODE: -32020;
@@ -204,6 +204,22 @@ index dd71126..82587bf 100644
  declare const PromptArgument_base: Schema.Opaque<PromptArgument, Schema.Struct<{
      /**
       * The name of the argument.
+@@ -4015,6 +4196,7 @@ declare const McpRequestContext_base: Context.ServiceClass<McpRequestContext, "e
+     readonly protocolVersion: string;
+     readonly clientCapabilities: ClientCapabilities;
+     readonly clientInfo?: Implementation | undefined;
++    readonly requestId?: RequestId | undefined;
+     readonly requestMetadata?: NonNullable<typeof Initialize.payloadSchema.Type["_meta"]> | Readonly<Record<string, unknown>> | undefined;
+     readonly inputResponses?: Readonly<Record<string, McpInputResponse>> | undefined;
+     readonly requestState?: string | undefined;
+@@ -4039,6 +4221,7 @@ declare const McpServerClient_base: Context.ServiceClass<McpServerClient, "effec
+     readonly clientCapabilities: ClientCapabilities;
+     readonly clientInfo: Implementation;
+     readonly initializePayload: typeof Initialize.payloadSchema["Type"];
++    readonly requestId?: RequestId | undefined;
+     readonly requestMetadata?: Readonly<Record<string, unknown>> | undefined;
+     readonly getClient: Effect.Effect<McpReverseClient, never, Scope.Scope>;
+ }>;
 diff --git a/dist/ai/McpSchema.js b/dist/ai/McpSchema.js
 index 1683844..3817cca 100644
 --- a/dist/ai/McpSchema.js
@@ -676,7 +692,7 @@ index 9c393a2..e8ba6b9 100644
   * Registers an MCP prompt from an Effect program.
   *
 diff --git a/dist/ai/McpServer.js b/dist/ai/McpServer.js
-index 0af0081..877b229 100644
+index 0af0081..cfe44dc 100644
 --- a/dist/ai/McpServer.js
 +++ b/dist/ai/McpServer.js
 @@ -16,6 +16,8 @@ import * as Cause from "../Cause.js";
@@ -714,7 +730,31 @@ index 0af0081..877b229 100644
    }
  };
  const isHidden = error => error instanceof Hidden;
-@@ -2852,6 +2859,155 @@ const registerSkillFiles = /*#__PURE__*/Effect.fnUntraced(function* (options) {
+@@ -1286,6 +1293,7 @@ const runWithRuntime = /*#__PURE__*/Effect.fnUntraced(function* (options, runtim
+     client,
+     headers,
+     payload,
++    requestId,
+     rpc
+   }) => {
+     const session = runtime.resolveRequest(client.id, headers);
+@@ -1317,6 +1325,7 @@ const runWithRuntime = /*#__PURE__*/Effect.fnUntraced(function* (options, runtim
+       protocolVersion: profile.protocolVersion,
+       clientCapabilities: profile.clientCapabilities,
+       clientInfo: profile.clientInfo,
++      requestId,
+       requestMetadata: initializePayload._meta
+     });
+     return Effect.provideService(Effect.provideService(Effect.provideService(effect, McpServerClient, McpServerClient.of({
+@@ -1324,6 +1333,7 @@ const runWithRuntime = /*#__PURE__*/Effect.fnUntraced(function* (options, runtim
+       protocolVersion: profile.protocolVersion,
+       clientCapabilities: profile.clientCapabilities,
+       clientInfo: profile.clientInfo,
++      requestId,
+       initializePayload,
+       requestMetadata: Predicate.isReadonlyObject(payload) && Predicate.isReadonlyObject(payload._meta) ? payload._meta : undefined,
+       getClient: RcMap.get(clients, new McpClientKey({
+@@ -2852,6 +2862,155 @@ const registerSkillFiles = /*#__PURE__*/Effect.fnUntraced(function* (options) {
   * @since 4.1.1
   */
  export const skill = (skillOrOptions, registration) => Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)));
@@ -1392,7 +1432,7 @@ index 6bbcdad..c9279c2 100644
    makeHandlers,
    toReverseClient: () => ({
 diff --git a/dist/ai/internal/mcpRuntime.js b/dist/ai/internal/mcpRuntime.js
-index dbcee29..38da875 100644
+index dbcee29..e5a650f 100644
 --- a/dist/ai/internal/mcpRuntime.js
 +++ b/dist/ai/internal/mcpRuntime.js
 @@ -41,6 +41,10 @@ const routingNameKey = method => {
@@ -1418,7 +1458,15 @@ index dbcee29..38da875 100644
            return headerMismatch("Mcp-Name header does not match request parameters");
          }
        }
-@@ -378,7 +385,8 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
+@@ -271,6 +278,7 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
+         protocolVersion: profile.protocolVersion,
+         clientCapabilities: profile.clientCapabilities,
+         clientInfo: profile.clientInfo,
++        requestId: request.isNotification !== true && (typeof request.id === "string" || Number.isSafeInteger(request.id)) ? request.id : undefined,
+         requestMetadata: profile.requestMetadata
+       });
+       return {
+@@ -378,7 +386,8 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
            message: `Method not found: ${input.method}`
          }), id);
        }
@@ -1898,7 +1946,7 @@ index 0000000..4e2871a
 +  make
 +};
 diff --git a/src/ai/McpSchema.ts b/src/ai/McpSchema.ts
-index 79f496c..d550485 100644
+index 79f496c..849d691 100644
 --- a/src/ai/McpSchema.ts
 +++ b/src/ai/McpSchema.ts
 @@ -740,6 +740,57 @@ export const HEADER_MISMATCH_ERROR_CODE = -32020 as const
@@ -2111,8 +2159,24 @@ index 79f496c..d550485 100644
  // =============================================================================
  // Prompts
  // =============================================================================
+@@ -3276,6 +3465,7 @@ export class McpRequestContext extends Context.Service<McpRequestContext, {
+   readonly protocolVersion: string
+   readonly clientCapabilities: ClientCapabilities
+   readonly clientInfo?: Implementation | undefined
++  readonly requestId?: RequestId | undefined
+   readonly requestMetadata?:
+     | NonNullable<typeof Initialize.payloadSchema.Type["_meta"]>
+     | Readonly<Record<string, unknown>>
+@@ -3302,6 +3492,7 @@ export class McpServerClient extends Context.Service<McpServerClient, {
+   readonly clientCapabilities: ClientCapabilities
+   readonly clientInfo: Implementation
+   readonly initializePayload: typeof Initialize.payloadSchema["Type"]
++  readonly requestId?: RequestId | undefined
+   readonly requestMetadata?: Readonly<Record<string, unknown>> | undefined
+   readonly getClient: Effect.Effect<
+     McpReverseClient,
 diff --git a/src/ai/McpServer.ts b/src/ai/McpServer.ts
-index 4ceeaae..16e0e2a 100644
+index 4ceeaae..fca5220 100644
 --- a/src/ai/McpServer.ts
 +++ b/src/ai/McpServer.ts
 @@ -16,6 +16,8 @@ import * as Cause from "../Cause.ts"
@@ -2185,7 +2249,29 @@ index 4ceeaae..16e0e2a 100644
    }
  }
  
-@@ -4611,6 +4630,404 @@ export const skill: {
+@@ -2074,4 +2093,4 @@ const runWithRuntime = Effect.fnUntraced(function*(
+-  const clientMiddleware = McpServerClientMiddleware.of((effect, { client, headers, payload, rpc }) => {
++  const clientMiddleware = McpServerClientMiddleware.of((effect, { client, headers, payload, requestId, rpc }) => {
+     const session = runtime.resolveRequest(client.id, headers)
+     const isInitialize = rpc._tag.endsWith("/initialize")
+     if (!isInitialize && !session) {
+@@ -2109,6 +2128,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
+       protocolVersion: profile.protocolVersion,
+       clientCapabilities: profile.clientCapabilities,
+       clientInfo: profile.clientInfo,
++      requestId,
+       requestMetadata: initializePayload._meta
+     })
+     return Effect.provideService(
+@@ -2121,6 +2141,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
+             protocolVersion: profile.protocolVersion,
+             clientCapabilities: profile.clientCapabilities,
+             clientInfo: profile.clientInfo,
++            requestId,
+             initializePayload,
+             requestMetadata: Predicate.isReadonlyObject(payload) && Predicate.isReadonlyObject(payload._meta)
+               ? payload._meta as Readonly<Record<string, unknown>>
+@@ -4611,6 +4632,404 @@ export const skill: {
  } = (skillOrOptions: Skill.Skill | SkillOptions, registration?: SkillRegistration) =>
    Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)))
  
@@ -3333,10 +3419,18 @@ index 71c736d..ed953f1 100644
    makeHandlers,
    toReverseClient: () => ({
 diff --git a/src/ai/internal/mcpProtocol.ts b/src/ai/internal/mcpProtocol.ts
-index 92303da..cf7e2d2 100644
+index 92303da..2bc4c06 100644
 --- a/src/ai/internal/mcpProtocol.ts
 +++ b/src/ai/internal/mcpProtocol.ts
-@@ -523,6 +523,7 @@ export interface HandlerInstallationContext {
+@@ -88,6 +88,7 @@ export const invocationFromClient = (
+   clientId: request.clientId,
+   protocol: profileFromClient(request),
+   requestContext: PublicMcpSchema.McpRequestContext.of({
++    requestId: request.requestId,
+     clientId: request.clientId,
+     protocolVersion: request.protocolVersion,
+     clientCapabilities: request.clientCapabilities,
+@@ -523,6 +524,7 @@ export interface HandlerInstallationContext {
      readonly resources: boolean
      readonly prompts: boolean
      readonly skills: boolean
@@ -3345,7 +3439,7 @@ index 92303da..cf7e2d2 100644
  }
  
 diff --git a/src/ai/internal/mcpRuntime.ts b/src/ai/internal/mcpRuntime.ts
-index 434cd12..35ba308 100644
+index 434cd12..87d7958 100644
 --- a/src/ai/internal/mcpRuntime.ts
 +++ b/src/ai/internal/mcpRuntime.ts
 @@ -54,6 +54,10 @@ const routingNameKey = (method: string): "name" | "uri" | undefined => {
@@ -3374,7 +3468,15 @@ index 434cd12..35ba308 100644
            return headerMismatch("Mcp-Name header does not match request parameters")
          }
        }
-@@ -561,7 +571,9 @@ export const make = Effect.fnUntraced(function*(
+@@ -414,6 +424,7 @@ export const make = Effect.fnUntraced(function*(
+         protocolVersion: profile.protocolVersion,
+         clientCapabilities: profile.clientCapabilities,
+         clientInfo: profile.clientInfo,
++        requestId: request.isNotification !== true && (typeof request.id === "string" || Number.isSafeInteger(request.id)) ? request.id : undefined,
+         requestMetadata: profile.requestMetadata
+       })
+       return { protocol, profile, requestContext }
+@@ -561,7 +572,9 @@ export const make = Effect.fnUntraced(function*(
            }
            return accept(
              !isRequest || !hasId,
@@ -5217,3 +5319,15 @@ index 32484c1..b835425 100644
  }
  
  /** @internal */
+diff --git a/dist/ai/internal/mcpProtocol.js b/dist/ai/internal/mcpProtocol.js
+index 28b0df8..2b5fbc8 100644
+--- a/dist/ai/internal/mcpProtocol.js
++++ b/dist/ai/internal/mcpProtocol.js
+@@ -89,6 +89,7 @@ export const invocationFromClient = request => ({
+   clientId: request.clientId,
+   protocol: profileFromClient(request),
+   requestContext: PublicMcpSchema.McpRequestContext.of({
++    requestId: request.requestId,
+     clientId: request.clientId,
+     protocolVersion: request.protocolVersion,
+     clientCapabilities: request.clientCapabilities,

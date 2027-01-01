@@ -50,7 +50,10 @@ import {
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSetColorSchemeInput,
+  type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotInput,
+  type PreviewAutomationSnapshotMetadata,
+  type PreviewAutomationSnapshotPixels,
   type PreviewAutomationStatus,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
@@ -90,6 +93,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type {
   BrowserContext,
   CDPSession,
+  ConsoleMessage,
   Download,
   FileChooser,
   Frame,
@@ -467,6 +471,8 @@ interface ServerTab {
   onViewerActive: (() => void) | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
+  /** Requests the page made before the server listened, as last read from the page. */
+  earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
@@ -1419,6 +1425,7 @@ const make = Effect.gen(function* () {
       onViewerActive: null,
       consoleEntries: [],
       networkEntries: [],
+      earlierRequests: [],
       actionTimeline: [],
       control,
       agentOperating: false,
@@ -1535,6 +1542,30 @@ const make = Effect.gen(function* () {
       });
       await answered(cdp.send("Page.enable"));
     }
+    const recordConsole = (message: ConsoleMessage) =>
+      pushBounded(tab.consoleEntries, {
+        level: message.type(),
+        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
+        timestamp: new Date(message.timestamp()).toISOString(),
+      });
+    const recordPageError = (error: Error) =>
+      pushBounded(tab.consoleEntries, {
+        level: "error",
+        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        timestamp: new Date().toISOString(),
+        source: "exception",
+      });
+    // Desktop pages and popups log before the server listens. Playwright keeps those messages;
+    // listening as soon as each list arrives neither misses nor repeats one.
+    if (desktop || adopted)
+      for (const message of await answered(page.consoleMessages({ filter: "all" })))
+        recordConsole(message);
+    page.on("console", recordConsole);
+    // Playwright reports what a page throws and never catches here, not as a console message.
+    if (desktop || adopted)
+      for (const error of await answered(page.pageErrors({ filter: "all" })))
+        recordPageError(error);
+    page.on("pageerror", recordPageError);
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
     const isMainFrameNavigation = (request: {
@@ -1673,22 +1704,6 @@ const make = Effect.gen(function* () {
         status: response.status(),
         failed: false,
         timestamp: new Date().toISOString(),
-      });
-    });
-    page.on("console", (message) => {
-      pushBounded(tab.consoleEntries, {
-        level: message.type(),
-        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
-        timestamp: new Date().toISOString(),
-      });
-    });
-    // Playwright reports what a page throws and never catches here, not as a console message.
-    page.on("pageerror", (error) => {
-      pushBounded(tab.consoleEntries, {
-        level: "error",
-        text: `Uncaught ${String(error)}`.slice(0, 2_000),
-        timestamp: new Date().toISOString(),
-        source: "exception",
       });
     });
     page.on("dialog", (dialog) => {
@@ -3594,13 +3609,34 @@ const make = Effect.gen(function* () {
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
-        const snapshot = await withScreencastsPaused(tab, () =>
+        const snapshot = await withScreencastsPaused<
+          | PreviewAutomationSnapshot
+          | PreviewAutomationSnapshotMetadata
+          | PreviewAutomationSnapshotPixels
+        >(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
+            : snapshotInput?.pageDetailsRequired === false
+              ? ServerBrowserPage.snapshotPixels(rendering)
+              : ServerBrowserPage.snapshot(rendering),
         );
+        let complete = snapshot;
+        // A screenshot-only snapshot has no page details to complete.
+        if ("networkEntries" in snapshot) {
+          // Any navigation the server heard start is recorded in full.
+          if ((tab.desktop || tab.openerTabId !== undefined) && tab.navigationGeneration === 0) {
+            const earlier = await ServerBrowserPage.earlierRequests(tab.page, tab.networkEntries);
+            if (earlier && tab.navigationGeneration === 0) tab.earlierRequests = earlier;
+          }
+          complete = {
+            ...snapshot,
+            networkEntries: [...tab.earlierRequests, ...snapshot.networkEntries].slice(
+              -ServerBrowserPage.DIAGNOSTIC_BUFFER_LIMIT,
+            ),
+          };
+        }
         const loadError = loadErrorOf(tab);
-        return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
+        return loadError ? { ...complete, url: loadError.url, loadError } : complete;
       }
       case "click":
         await recordAction(tab, "click", () =>
