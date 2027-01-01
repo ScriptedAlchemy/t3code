@@ -26,7 +26,7 @@ describe("SpawnWorker", () => {
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const literal = "quote' \" $HOME; * & %PATH%";
-      const cwd = NodeOS.tmpdir();
+      const cwd = NodeFS.realpathSync(NodeOS.tmpdir());
       const script = `
         const fs = require('node:fs');
         const input = fs.readFileSync(0, 'utf8');
@@ -48,7 +48,7 @@ describe("SpawnWorker", () => {
           { concurrency: "unbounded" },
         );
         expect(stdout).toBe(
-          JSON.stringify(["stdin value", NodeFS.realpathSync(cwd), "inherited value", literal]) +
+          JSON.stringify(["stdin value", cwd, "inherited value", literal]) +
             "\n" +
             "a".repeat(1024 * 1024),
         );

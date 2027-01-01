@@ -52,6 +52,7 @@ const state = rs.hoisted(() => ({
   waitBeforeProgress: null as Promise<void> | null,
 }));
 
+rs.mock("../../diffs/useDiffColorOverrides", () => ({ useDiffColorOverrides: () => null }));
 rs.mock("react-native", () => ({
   ActivityIndicator: () => {
     state.loading = true;

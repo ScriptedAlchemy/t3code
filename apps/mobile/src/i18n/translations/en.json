@@ -8823,5 +8823,15 @@
   "14a0796d7ef21fbc": "guest link",
   "314add0fae19ebf9": "stop sharing",
   "041a3af25f4040ad": ["Add ", ["environment"]],
-  "00c12f8344d62e35": "Managed"
+  "00c12f8344d62e35": "Managed",
+  "aa0ab5e60ad6bd78": "Ignore whitespace",
+  "2c6680d736cab92a": "Collapse files",
+  "7be755d463d8e89c": "Diff colors",
+  "f3a2a928169c154f": "Diffs",
+  "fe215b38cb1b07f6": "Red & green",
+  "18b4948181700915": "Blue & orange",
+  "9ccddfede1724878": "whitespace",
+  "e3b04ad131fd5924": "collapse files",
+  "427c3fd406560dff": "colorblind",
+  "3e97b85dbe7cd3ff": "review"
 }

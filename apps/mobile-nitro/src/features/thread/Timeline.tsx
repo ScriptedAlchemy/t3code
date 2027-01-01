@@ -1862,7 +1862,11 @@ const WorkRow = memo(function WorkRow(props: {
               fontSize={14}
               color={tone ?? theme.muted}
               numberOfLines={
-                expanded || (item.type === "system_notice" && item.mcpSignIn === undefined) ? 0 : 1
+                expanded ||
+                notifiedThreadId !== undefined ||
+                (item.type === "system_notice" && item.mcpSignIn === undefined)
+                  ? 0
+                  : 1
               }
               layout={FLEX_ONE}
             >

@@ -97,6 +97,7 @@ function RawView({
   );
 }
 
+rs.mock("./useDiffColorOverrides", () => ({ useDiffColorOverrides: () => null }));
 rs.mock("expo", () => ({ requireNativeView: () => RawView }));
 rs.mock("react-native", () => ({
   StyleSheet: { absoluteFill: {} },
