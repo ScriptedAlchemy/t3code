@@ -2,6 +2,7 @@ import { browserCapability, type BrowserServices } from "./browser.ts";
 import type { PluginRuntimeHandlers } from "./host.ts";
 import type { PluginRuntimeMethod, PluginRuntimeMount } from "./protocol.ts";
 import { composerCapability, type ComposerServices } from "./composerCapability.ts";
+import { viewsCapability, type ViewServices } from "./viewPreferences.ts";
 import { workspacePanelCapability, type WorkspacePanelServices } from "./workspacePanel.ts";
 
 /**
@@ -43,6 +44,7 @@ export interface PluginCapabilityServices {
   readonly workspace?: WorkspacePanelServices;
   readonly browser?: BrowserServices;
   readonly composer?: ComposerServices;
+  readonly views?: ViewServices;
 }
 
 type ServicesOf = { readonly [K in keyof PluginCapabilityServices]-?: PluginCapabilityServices[K] };
@@ -52,6 +54,7 @@ const CAPABILITIES: { readonly [K in keyof ServicesOf]: PluginCapability<Service
   workspace: workspacePanelCapability,
   browser: browserCapability,
   composer: composerCapability,
+  views: viewsCapability,
 };
 
 const owner = (method: PluginRuntimeMethod) =>

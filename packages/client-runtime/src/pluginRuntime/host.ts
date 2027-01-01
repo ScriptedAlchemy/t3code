@@ -284,15 +284,6 @@ export function createPluginRuntimeHost(input: {
         sectionOffers(latest.body, action)
       );
     }
-    if (method === "view.setPreference") {
-      // A host view's page saves choices only for a plugin admitted in it, under that plugin's id.
-      const { pluginId } = params as PluginRuntimeParams<"view.setPreference">;
-      return (
-        mount.surface === "view" &&
-        (mount.view === "thread.linked-items" || mount.view === "thread.details") &&
-        mount.admitted.some((release) => release.pluginId === pluginId)
-      );
-    }
     if (method === "settings.set" || method === "settings.reset") {
       const { fieldId } = params as PluginRuntimeParams<"settings.reset">;
       return mount.surface === "settings.page" && settingsPageMayWrite(mount, fieldId);

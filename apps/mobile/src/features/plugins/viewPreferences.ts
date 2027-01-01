@@ -1,8 +1,7 @@
-import type { PluginRuntimeHandlers } from "@t3tools/client-runtime/pluginRuntime/host";
+import type { PluginCapabilityServices } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import {
   createViewPreferenceStore,
   latestTextSaver,
-  viewPreferenceSaver,
   type ViewPreferenceSnapshot,
 } from "@t3tools/client-runtime/pluginRuntime/viewPreferences";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -50,31 +49,27 @@ export async function clearViewPreferencesEnvironment(environmentId: Environment
 }
 
 /**
- * The saved choices of a host view's admitted plugins in an environment, and the handler their
- * page saves through. Only the plugins the mount admits are read or written.
+ * The saved choices of a host view's admitted plugins in an environment, and the store their page
+ * saves through. Only the plugins the mount admits are read; the views capability admits the writes.
  */
 export function useViewPreferences(
   environmentId: string | null,
   admitted: ReadonlyArray<{ readonly pluginId: string }>,
 ): {
   readonly snapshot: ViewPreferenceSnapshot;
-  readonly handlers: Pick<PluginRuntimeHandlers, "view.setPreference">;
+  readonly services: PluginCapabilityServices;
 } {
   const pluginIds = admitted.map(({ pluginId }) => pluginId).sort();
-  const key = JSON.stringify([environmentId, pluginIds]);
   const json = useSyncExternalStore(viewPreferenceStore.subscribe, () =>
     environmentId === null
       ? "{}"
       : JSON.stringify(viewPreferenceStore.snapshot(environmentId, pluginIds)),
   );
-  return useMemo(() => {
-    const [environment, ids]: [string | null, ReadonlyArray<string>] = JSON.parse(key);
-    const snapshot: ViewPreferenceSnapshot = JSON.parse(json);
-    return {
-      snapshot,
-      handlers: {
-        "view.setPreference": viewPreferenceSaver(viewPreferenceStore, environment, ids),
-      },
-    };
-  }, [key, json]);
+  return useMemo(
+    () => ({
+      snapshot: JSON.parse(json) as ViewPreferenceSnapshot,
+      services: { views: { preferences: viewPreferenceStore } },
+    }),
+    [json],
+  );
 }

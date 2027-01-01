@@ -1,3 +1,4 @@
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import { NO_ENVIRONMENT_ID } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
@@ -90,7 +91,7 @@ export function useLinkedItemsPlugins(
         key={JSON.stringify([thread.environmentId, thread.id, admitted, bridge.context])}
         environmentId={environmentId}
         mount={mount}
-        handlers={{ ...bridge.handlers, ...preferences.handlers }}
+        handlers={{ ...bridge.handlers, ...capabilityHandlers(mount, preferences.services) }}
         viewPreferences={preferences.snapshot}
         label={gt`Linked items`}
         fitContent

@@ -1,3 +1,6 @@
+import type { PluginCapability } from "./capabilities.ts";
+import type { PluginRuntimeMethod, PluginRuntimeMount, PluginRuntimeParams } from "./protocol.ts";
+
 /**
  * Each plugin's saved choices for its views, kept per environment and plugin. A plugin's page on
  * mobile has no lasting browser storage, so the host keeps them and hands each plugin only its own.
@@ -216,3 +219,43 @@ export function viewPreferenceSaver(
       ? { ok: true }
       : { ok: false, code: "refused" };
 }
+
+/** What a client gives a host view's page: where it keeps the plugins' choices, read per save. */
+export interface ViewServices {
+  readonly preferences: Pick<ViewPreferenceStore, "set">;
+}
+
+const VIEW_METHODS = ["view.setPreference"] as const satisfies ReadonlyArray<PluginRuntimeMethod>;
+
+/** A host view's page saves choices only for a plugin admitted in it, under that plugin's id. */
+function viewsAdmit(mount: PluginRuntimeMount, method: PluginRuntimeMethod, params: unknown) {
+  if (method !== "view.setPreference") return false;
+  const { pluginId } = params as PluginRuntimeParams<"view.setPreference">;
+  return (
+    mount.surface === "view" &&
+    (mount.view === "thread.linked-items" || mount.view === "thread.details") &&
+    mount.admitted.some((release) => release.pluginId === pluginId)
+  );
+}
+
+/**
+ * The host views' capability: linked items and thread details save their plugins' choices in the
+ * mount's environment, for the plugins it admitted. A client that keeps none answers unavailable.
+ */
+export const viewsCapability: PluginCapability<ViewServices> = {
+  id: "views",
+  methods: VIEW_METHODS,
+  admits: viewsAdmit,
+  handlers: (mount, services) =>
+    mount.surface === "view" &&
+    (mount.view === "thread.linked-items" || mount.view === "thread.details") &&
+    services !== undefined
+      ? {
+          "view.setPreference": viewPreferenceSaver(
+            services.preferences,
+            mount.scope.environmentId,
+            mount.admitted.map((release) => release.pluginId),
+          ),
+        }
+      : {},
+};

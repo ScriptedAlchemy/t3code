@@ -1,5 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 
+import { capabilityHandlers, type PluginCapabilityServices } from "./capabilities.ts";
 import { createPluginRuntimeClient } from "./client.ts";
 import { createPluginRuntimeHost } from "./host.ts";
 import type { PluginRuntimeInbound, ViewMount } from "./protocol.ts";
@@ -50,10 +51,13 @@ function linkedItemsMount(preferences: ViewPreferenceSnapshot): ViewMount {
   };
 }
 
-/** A real runtime client and host joined through the exact script the native view injects. */
+/**
+ * A real runtime client and host joined through the exact script the native view injects, with the
+ * handlers the apps build: the shared capabilities' handlers from the client's services.
+ */
 function connect(
   mount: ViewMount,
-  save: ReturnType<typeof viewPreferenceSaver>,
+  services: PluginCapabilityServices,
   sent: Array<PluginRuntimeInbound> = [],
 ) {
   let client: ReturnType<typeof createPluginRuntimeClient>;
@@ -61,7 +65,7 @@ function connect(
     mount,
     theme: "light",
     locale: "en",
-    handlers: () => ({ "view.setPreference": save }),
+    handlers: () => capabilityHandlers(mount, services),
     send: (message: PluginRuntimeInbound) => {
       sent.push(message);
       const script = pluginRuntimeDelivery(message);
@@ -79,10 +83,9 @@ describe("plugin view preferences", () => {
     const device = disk();
     const store = createViewPreferenceStore(device.storage);
     await store.ready;
-    const page = connect(
-      linkedItemsMount(store.snapshot("env", [LINKED])),
-      viewPreferenceSaver(store, "env", [LINKED]),
-    );
+    const page = connect(linkedItemsMount(store.snapshot("env", [LINKED])), {
+      views: { preferences: store },
+    });
     expect(
       await page.client.request("view.setPreference", {
         pluginId: LINKED,
@@ -107,7 +110,7 @@ describe("plugin view preferences", () => {
     const sent: PluginRuntimeInbound[] = [];
     connect(
       linkedItemsMount(relaunched.snapshot("env", [LINKED])),
-      viewPreferenceSaver(relaunched, "env", [LINKED]),
+      { views: { preferences: relaunched } },
       sent,
     );
     const mounted = sent.find((message) => message._tag === "mount");
@@ -120,10 +123,9 @@ describe("plugin view preferences", () => {
     const device = disk();
     const store = createViewPreferenceStore(device.storage);
     await store.ready;
-    const page = connect(
-      linkedItemsMount(store.snapshot("env", [LINKED])),
-      viewPreferenceSaver(store, "env", [LINKED]),
-    );
+    const page = connect(linkedItemsMount(store.snapshot("env", [LINKED])), {
+      views: { preferences: store },
+    });
     // Plugin code shares the page, so any of it may name another plugin.
     expect(
       await page.client.request("view.setPreference", { pluginId: OTHER, key: "sort", value: 1 }),
@@ -134,6 +136,31 @@ describe("plugin view preferences", () => {
     ).toEqual({ ok: false, code: "refused" });
     expect(store.snapshot("env", [LINKED, OTHER])).toEqual({ [LINKED]: {}, [OTHER]: {} });
     expect(device.saves()).toBe(0);
+  });
+
+  it("answers unavailable when the client keeps no choices, and saves nothing", async () => {
+    const page = connect(linkedItemsMount({}), {});
+    expect(
+      await page.client.request("view.setPreference", { pluginId: LINKED, key: "sort", value: 1 }),
+    ).toEqual({ ok: false, code: "unavailable" });
+  });
+
+  it("saves a thread-details choice in the mount's own environment", async () => {
+    const store = createViewPreferenceStore(disk().storage);
+    await store.ready;
+    const details: ViewMount = {
+      surface: "view",
+      view: "thread.details",
+      scope: { environmentId: "env-b", projectId: "p", threadId: null },
+      data: { projectName: null, workingDirectory: null },
+      admitted: [{ pluginId: LINKED, releaseId: "v3" }],
+    };
+    const page = connect(details, { views: { preferences: store } });
+    expect(
+      await page.client.request("view.setPreference", { pluginId: LINKED, key: "open", value: 1 }),
+    ).toEqual({ ok: true });
+    expect(store.snapshot("env-b", [LINKED])).toEqual({ [LINKED]: { open: 1 } });
+    expect(store.snapshot("env", [LINKED])).toEqual({ [LINKED]: {} });
   });
 
   it("keeps each environment's and plugin's choices apart, and forgets a removed environment", async () => {
@@ -254,7 +281,11 @@ describe("plugin view preferences", () => {
 
   it("sends a mounted page what the client kept, and a reloaded page mounts with it", () => {
     const sent: PluginRuntimeInbound[] = [];
-    const page = connect(linkedItemsMount({ [LINKED]: {} }), async () => ({ ok: true }), sent);
+    const page = connect(
+      linkedItemsMount({ [LINKED]: {} }),
+      { views: { preferences: { set: () => true } } },
+      sent,
+    );
     const updates: unknown[] = [];
     page.client.onViewPreferences((preferences) => updates.push(preferences));
     page.host.viewPreferences({ [LINKED]: { sort: "title" } });

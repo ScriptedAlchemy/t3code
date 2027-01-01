@@ -1,3 +1,4 @@
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -119,6 +120,16 @@ function ThreadDetailsContent(props: {
     owner !== null && admitted.length > 0
       ? JSON.stringify([owner, admitted, bridge.context])
       : null;
+  const mount =
+    owner === null
+      ? null
+      : threadDetailsMount({
+          owner,
+          data,
+          admitted,
+          feature: bridge.context,
+          preferences: preferences.snapshot,
+        });
   // A report applies only to the page shown when it lands, not the one it was sent for.
   const currentPage = useRef(page);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports land after renders, so they read the page shown then
@@ -171,20 +182,17 @@ function ThreadDetailsContent(props: {
           }}
         >
           {drawn.mode === "inline" ? builtIn : null}
-          {owner !== null && page !== null ? (
+          {mount !== null && page !== null ? (
             <View>
               <PluginRuntimeView
                 // A new owner, admitted release or grant is a new page.
                 key={page}
                 environmentId={environmentId}
-                mount={threadDetailsMount({
-                  owner,
-                  data,
-                  admitted,
-                  feature: bridge.context,
-                  preferences: preferences.snapshot,
-                })}
-                handlers={{ ...bridge.handlers, ...preferences.handlers }}
+                mount={mount}
+                handlers={{
+                  ...bridge.handlers,
+                  ...capabilityHandlers(mount, preferences.services),
+                }}
                 viewPreferences={preferences.snapshot}
                 label={gt`Thread details`}
                 fitContent

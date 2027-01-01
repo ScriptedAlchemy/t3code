@@ -213,4 +213,36 @@ describe("plugin capabilities", () => {
     // A drafts mount without the app's services answers unavailable.
     expect(capabilityHandlers(drafts, {})["drafts.rewindPutBack"]).toBeUndefined();
   });
+
+  it("admits a view preference only from a host view, for a plugin its mount admitted", () => {
+    const linked = {
+      surface: "view",
+      view: "thread.linked-items",
+      admitted: [{ pluginId: "acme/a", releaseId: "r" }],
+    } as unknown as PluginRuntimeMount;
+    const save = (pluginId: string) => ({ pluginId, key: "k", value: 1 });
+    expect(admit(linked, "view.setPreference", save("acme/a"))).toBe(true);
+    expect(admit(linked, "view.setPreference", save("acme/b"))).toBe(false);
+    const details = { ...linked, view: "thread.details" } as unknown as PluginRuntimeMount;
+    expect(admit(details, "view.setPreference", save("acme/a"))).toBe(true);
+    // A settings section shares the view surface but keeps no plugin choices.
+    const section = { ...linked, view: "settings.section" } as unknown as PluginRuntimeMount;
+    expect(admit(section, "view.setPreference", save("acme/a"))).toBe(false);
+    expect(admit(panel, "view.setPreference", save("acme/a"))).toBe(false);
+  });
+
+  it("gives a host view the preference handler only when the client keeps choices", () => {
+    const linked = {
+      surface: "view",
+      view: "thread.linked-items",
+      scope: { environmentId: "env", projectId: null, threadId: null },
+      admitted: [{ pluginId: "acme/a", releaseId: "r" }],
+    } as unknown as PluginRuntimeMount;
+    const preferences = { set: () => true };
+    expect(Object.keys(capabilityHandlers(linked, {}))).toEqual([]);
+    expect(Object.keys(capabilityHandlers(linked, { views: { preferences } }))).toEqual([
+      "view.setPreference",
+    ]);
+    expect(Object.keys(capabilityHandlers(panel, { views: { preferences } }))).toEqual([]);
+  });
 });

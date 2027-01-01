@@ -1,3 +1,4 @@
+import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import { NO_ENVIRONMENT_ID } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { admittedRuntimeReleases } from "@t3tools/client-runtime/pluginRuntime/admission";
@@ -114,6 +115,16 @@ function ThreadDetailsContent(props: {
     owner !== null && admitted.length > 0
       ? JSON.stringify([owner, admitted, bridge.context])
       : null;
+  const mount =
+    owner === null
+      ? null
+      : threadDetailsMount({
+          owner,
+          data,
+          admitted,
+          feature: bridge.context,
+          preferences: preferences.snapshot,
+        });
   // A report applies only to the page shown when it lands, not the one it was sent for.
   const currentPage = useRef(page);
   // Reports land after renders, so they read the page shown then.
@@ -154,20 +165,14 @@ function ThreadDetailsContent(props: {
       <NavigationBar title={{ text: m(msg("Thread details")) }} />
       <ScrollPage paddingHorizontal={16} paddingBottom={24}>
         {drawn.mode === "inline" ? builtIn : null}
-        {owner !== null && page !== null ? (
+        {mount !== null && page !== null ? (
           <View key="plugins">
             <PluginRuntimeView
               // A new owner, admitted release or grant is a new page.
               key={page}
               environmentId={environmentId}
-              mount={threadDetailsMount({
-                owner,
-                data,
-                admitted,
-                feature: bridge.context,
-                preferences: preferences.snapshot,
-              })}
-              handlers={{ ...bridge.handlers, ...preferences.handlers }}
+              mount={mount}
+              handlers={{ ...bridge.handlers, ...capabilityHandlers(mount, preferences.services) }}
               viewPreferences={preferences.snapshot}
               label={m(msg("Thread details"))}
               fitContent
