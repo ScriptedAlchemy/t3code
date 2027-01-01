@@ -2258,9 +2258,9 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:manage-feature-companions",
       tag: WS_METHODS.serverManageFeatureCompanions,
     }),
-    managePeekabooAccess: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:manage-peekaboo-access",
-      tag: WS_METHODS.serverManagePeekabooAccess,
+    manageNativeInputAccess: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:manage-native-input-access",
+      tag: WS_METHODS.serverManageNativeInputAccess,
     }),
     pluginCatalog,
     /** Reads every registry again. `pluginCatalog` has the answer once this settles. */

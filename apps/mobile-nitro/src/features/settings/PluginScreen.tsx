@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  findCatalogPlugin,
-  PEEKABOO_PLUGIN_ID,
-  pluginFacts,
-} from "@t3tools/client-runtime/pluginCatalog";
+import { findCatalogPlugin, pluginFacts } from "@t3tools/client-runtime/pluginCatalog";
 import {
   accountRequestDisclosure,
   type PluginAction,
@@ -25,7 +21,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { PeekabooAccess } from "./PeekabooAccess.tsx";
+import { NativeInputAccess } from "./NativeInputAccess.tsx";
 import { PluginAccounts } from "./PluginAccounts.tsx";
 import { PluginComposerParts } from "./PluginComposerParts.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
@@ -253,11 +249,13 @@ export function PluginScreen() {
             {plugin.installed ? (
               <>
                 <PluginOptions key="options" environmentId={environmentId} plugin={plugin} />
-                {plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
-                  <PeekabooAccess
-                    key="peekaboo-access"
+                {plugin.nativeInput ? (
+                  <NativeInputAccess
+                    key="native-input-access"
                     environmentId={environmentId}
                     label={label}
+                    pluginId={plugin.pluginId}
+                    title={plugin.title}
                     plugin={plugin.installed.enabled ? "enabled" : "disabled"}
                   />
                 ) : null}

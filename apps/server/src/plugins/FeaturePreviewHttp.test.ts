@@ -84,7 +84,7 @@ function fixture(
           ),
           Layer.succeed(FeaturePreviews.FeaturePreviews, {
             previewEvents: unexpected,
-            peekabooRequests: unexpected,
+            nativeInputRequests: unexpected,
             bind: unexpected,
             register: unexpected,
             watch: unexpected,
@@ -92,7 +92,7 @@ function fixture(
             click: unexpected,
             stop: unexpected,
             stopThread: unexpected,
-            endPlugin: unexpected,
+            endNativeInput: Effect.die("HTTP viewers can only read frames"),
             readiness: unexpected,
             frame:
               options.frame ??

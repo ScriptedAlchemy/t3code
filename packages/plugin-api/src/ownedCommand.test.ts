@@ -107,7 +107,7 @@ it.skipIf(windows)(
     await expect(
       runOwnedCommand(process.execPath, ["-e", "process.exit(3)"], options),
     ).rejects.toMatchObject({ code: 3 });
-    await expect(runOwnedCommand("/missing/peekaboo", [], options)).rejects.toMatchObject({
+    await expect(runOwnedCommand("/missing/command", [], options)).rejects.toMatchObject({
       code: "ENOENT",
     });
   },

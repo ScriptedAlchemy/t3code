@@ -1,14 +1,19 @@
 import "~/index.css";
 
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PeekabooAccessInput, PeekabooAccessStatus } from "@t3tools/contracts/peekabooAccess";
+import type {
+  NativeInputAccessAction,
+  NativeInputAccessStatus,
+} from "@t3tools/contracts/nativeInputAccess";
 import { useState } from "react";
 import { expect, it } from "@rstest/core";
 import { page } from "@rstest/browser";
 
 import { render } from "../../../test/render";
-import { PeekabooAccessDetails, type PeekabooPluginState } from "./PeekabooAccessSettings";
+import { NativeInputAccessDetails, type NativeInputPluginState } from "./NativeInputAccessSettings";
 
+// The catalog's name for the plugin whose page shows these details.
+const title = "Mac Windows";
 const executionHost = {
   environmentId: EnvironmentId.make("env"),
   id: "a".repeat(64),
@@ -16,15 +21,16 @@ const executionHost = {
 };
 
 /** Applies each action as the server would and records what the dialog sent. */
-function Host({ requests }: { readonly requests: Array<PeekabooAccessInput> }) {
-  const [status, setStatus] = useState<PeekabooAccessStatus>({
+function Host({ requests }: { readonly requests: Array<NativeInputAccessAction> }) {
+  const [status, setStatus] = useState<NativeInputAccessStatus>({
     executionHost,
     companion: "installed",
     access: null,
     os: { state: "missing", permissions: ["accessibility"] },
   });
   return (
-    <PeekabooAccessDetails
+    <NativeInputAccessDetails
+      title={title}
       canGrant
       status={status}
       busy={false}
@@ -44,7 +50,7 @@ function Host({ requests }: { readonly requests: Array<PeekabooAccessInput> }) {
 }
 
 it("turns on full access once for the named Mac, then restricts and revokes it", async () => {
-  const requests: Array<PeekabooAccessInput> = [];
+  const requests: Array<NativeInputAccessAction> = [];
   await using _screen = await render(<Host requests={requests} />);
 
   const enable = page.getByRole("button", { name: "Turn on full access for studio" });
@@ -81,19 +87,20 @@ it("turns on full access once for the named Mac, then restricts and revokes it",
   await page.getByRole("button", { name: "Recheck" }).click();
   expect(requests.at(-1)).toEqual({ action: "status" });
 
-  await page.getByRole("button", { name: "Turn off Peekaboo access" }).click();
+  await page.getByRole("button", { name: "Turn off Computer Use access" }).click();
   expect(requests.at(-1)).toEqual({ action: "revoke" });
   await expect.element(enable).toBeVisible();
 });
 
 it("allows a settings-only connection to restrict, revoke and retry without offering full access", async () => {
-  const requests: PeekabooAccessInput[] = [];
+  const requests: NativeInputAccessAction[] = [];
   const grant = { id: "grant", level: "full", grantedAt: "2026-12-20T00:00:00Z" } as const;
   const details = (
-    access: PeekabooAccessStatus["access"],
-    pendingRestriction?: PeekabooAccessStatus["pendingRestriction"],
+    access: NativeInputAccessStatus["access"],
+    pendingRestriction?: NativeInputAccessStatus["pendingRestriction"],
   ) => (
-    <PeekabooAccessDetails
+    <NativeInputAccessDetails
+      title={title}
       status={{
         executionHost,
         companion: "installed",
@@ -119,7 +126,7 @@ it("allows a settings-only connection to restrict, revoke and retry without offe
   await expect.element(page.getByRole("radio", { name: /Full access/ })).not.toBeAttached();
   await expect.element(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Retry save" }).click();
-  await page.getByRole("button", { name: "Turn off Peekaboo access" }).click();
+  await page.getByRole("button", { name: "Turn off Computer Use access" }).click();
   await screen.rerender(details(null, "revoke"));
   await page.getByRole("button", { name: "Retry save" }).click();
   await screen.rerender(details(null));
@@ -136,11 +143,12 @@ it("allows a settings-only connection to restrict, revoke and retry without offe
 
 it("guides the user to the missing component or privacy pane on the execution Mac", async () => {
   const details = (
-    companion: PeekabooAccessStatus["companion"],
-    os: PeekabooAccessStatus["os"],
-    plugin?: PeekabooPluginState,
+    companion: NativeInputAccessStatus["companion"],
+    os: NativeInputAccessStatus["os"],
+    plugin?: NativeInputPluginState,
   ) => (
-    <PeekabooAccessDetails
+    <NativeInputAccessDetails
+      title={title}
       plugin={plugin}
       status={{ executionHost, companion, os, access: null }}
       canGrant
@@ -148,10 +156,10 @@ it("guides the user to the missing component or privacy pane on the execution Ma
       onRun={() => {}}
     />
   );
-  const missing = { state: "unknown", reason: "peekaboo-not-installed" } as const;
+  const missing = { state: "unknown", reason: "driver-not-installed" } as const;
   await using screen = await render(details("absent", missing));
   await expect.element(page.getByText(/^Unavailable$/)).toBeVisible();
-  await expect.element(page.getByText(/Peekaboo CLI/)).not.toBeAttached();
+  await expect.element(page.getByText(/is not installed on this Mac/)).not.toBeAttached();
   // The running server reports "disabled" after an uninstall too, and "absent" until the restart.
   const enable = page.getByRole("button", { name: /Turn on full access/ });
   await screen.rerender(details("disabled", missing, "absent"));
@@ -160,22 +168,24 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   await screen.rerender(details("absent", missing, "absent"));
   await expect.element(enable).not.toBeAttached();
   await screen.rerender(details("absent", missing, "disabled"));
-  await expect.element(page.getByText(/^Enable the Peekaboo plugin/)).toBeVisible();
+  await expect.element(page.getByText(/^Enable the Mac Windows plugin/)).toBeVisible();
   await expect.element(enable).not.toBeAttached();
   await screen.rerender(details("absent", missing, "enabled"));
   await expect.element(page.getByText(/Restart T3 Code to use/)).toBeVisible();
   await expect.element(enable).toBeVisible();
   await screen.rerender(
-    details("installed", { state: "unknown", reason: "peekaboo-companion-unavailable" }),
+    details("installed", { state: "unknown", reason: "companion-unavailable" }),
   );
   await expect.element(page.getByText(/plugin could not load/)).toBeVisible();
   await screen.rerender(details("installed", missing));
-  await expect.element(page.getByText(/Install the Peekaboo CLI/)).toBeVisible();
+  await expect
+    .element(page.getByText(/^Mac Windows's helper app is not installed on this Mac/))
+    .toBeVisible();
   await expect.element(page.getByText(/Install and enable/)).not.toBeAttached();
-  await screen.rerender(
-    details("installed", { state: "unknown", reason: "peekaboo-bridge-unavailable" }),
-  );
-  await expect.element(page.getByText(/start its Bridge/)).toBeVisible();
+  await screen.rerender(details("installed", { state: "unknown", reason: "driver-unavailable" }));
+  await expect
+    .element(page.getByText(/^Mac Windows's helper did not start on this Mac/))
+    .toBeVisible();
   await screen.rerender(
     details("installed", { state: "missing", permissions: ["event-synthesizing"] }),
   );

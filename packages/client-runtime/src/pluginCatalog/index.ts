@@ -5,8 +5,6 @@ import { normalizeSearchText } from "@t3tools/shared/searchRanking";
 import { parseUrl } from "@t3tools/shared/url";
 import { msg, type M } from "gt-i18n";
 
-/** T3 Code itself keeps the access its user gave this plugin on a Mac. */
-export const PEEKABOO_PLUGIN_ID = "t3/peekaboo";
 export const SKILLS_LIBRARY_PLUGIN_ID = "t3/skills-library";
 
 export const declaredAgentTools = msg("Declared agent tools");

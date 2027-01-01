@@ -34,7 +34,7 @@ import {
 } from "./featureCompanionFixture.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
-import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import { NATIVE_INPUT_ACCESS_FILE } from "./NativeInput.ts";
 import * as PluginCatalog from "./PluginCatalog.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 
@@ -1396,14 +1396,20 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
     );
 
-    it.effect.each(["uninstall", "rollback"] as const)(
-      "revokes saved Peekaboo access before %s removes the companion",
-      (operation) =>
+    // Any plugin that declares native input is treated alike, whatever it is called.
+    it.effect.each([
+      ["uninstall", "example/mac-windows"],
+      ["rollback", "example/mac-windows"],
+      ["uninstall", "example/other-windows"],
+      ["rollback", "example/other-windows"],
+    ] as const)(
+      "revokes saved native input access before %s removes %s, which declares it",
+      ([operation, nativePluginId]) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const stateDir = yield* fs.makeTempDirectoryScoped();
-          const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+          const access = path.join(stateDir, NATIVE_INPUT_ACCESS_FILE);
           let fault: "access" | "activation" | undefined;
           const broken = (target: string) =>
             fault && target.includes(fault) ? "/missing/x" : target;
@@ -1419,8 +1425,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const source = yield* fs.makeTempDirectoryScoped();
           yield* service.enable(other, (yield* writeCompanion(other, { hosted: true })).pin);
           const { pin } = yield* writeCompanion(source, {
-            hosted: true,
-            pluginId: PEEKABOO_PLUGIN_ID,
+            nativeInput: true,
+            pluginId: nativePluginId,
           });
           yield* service.enable(source, pin);
           yield* fs.writeFileString(access, "saved");
@@ -1429,14 +1435,14 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             .status()
             .pipe(Effect.map((saved) => saved?.plugins.map(({ release }) => release.pluginId)));
           const change =
-            operation === "uninstall" ? service.uninstall(PEEKABOO_PLUGIN_ID) : service.rollback();
+            operation === "uninstall" ? service.uninstall(nativePluginId) : service.rollback();
 
           fault = "access";
           yield* change.pipe(Effect.flip);
-          expect(yield* installed).toContain(PEEKABOO_PLUGIN_ID);
+          expect(yield* installed).toContain(nativePluginId);
           fault = "activation";
           yield* change.pipe(Effect.flip);
-          expect(yield* installed).toContain(PEEKABOO_PLUGIN_ID);
+          expect(yield* installed).toContain(nativePluginId);
           expect(yield* fs.exists(access)).toBe(false);
           fault = undefined;
           yield* change;
@@ -1444,19 +1450,46 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
     );
 
-    it.effect("keeps Peekaboo access through an update, but not from before a re-enable", () =>
+    it.effect(
+      "keeps saved native input access when a plugin that does not declare it changes",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const access = path.join(stateDir, NATIVE_INPUT_ACCESS_FILE);
+          const service = yield* installer(stateDir);
+          const native = yield* fs.makeTempDirectoryScoped();
+          const ordinary = yield* fs.makeTempDirectoryScoped();
+          // The same files as a native input plugin, but the release does not declare it.
+          const pluginId = "example/ordinary";
+          yield* service.enable(native, (yield* writeCompanion(native, { nativeInput: true })).pin);
+          const { pin } = yield* writeCompanion(ordinary, { hosted: true, pluginId });
+          yield* service.enable(ordinary, pin);
+          yield* fs.writeFileString(access, "saved");
+          yield* service.disable(pluginId);
+          yield* service.enable(ordinary, pin);
+          yield* service.uninstall(pluginId);
+          yield* service.enable(ordinary, pin);
+          yield* service.rollback();
+          expect(yield* fs.readFileString(access)).toBe("saved");
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps native input access through an update, but not from before a re-enable", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const stateDir = yield* fs.makeTempDirectoryScoped();
-        const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+        const access = path.join(stateDir, NATIVE_INPUT_ACCESS_FILE);
         const service = yield* installer(stateDir);
         const first = yield* fs.makeTempDirectoryScoped();
         const second = yield* fs.makeTempDirectoryScoped();
-        const old = yield* writeCompanion(first, { hosted: true, pluginId: PEEKABOO_PLUGIN_ID });
+        const pluginId = "example/mac-windows";
+        const old = yield* writeCompanion(first, { nativeInput: true, pluginId });
         const update = yield* writeCompanion(second, {
-          hosted: true,
-          pluginId: PEEKABOO_PLUGIN_ID,
+          nativeInput: true,
+          pluginId,
           releaseId: "companion-v2",
         });
         yield* service.enable(first, old.pin);
@@ -1465,7 +1498,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         yield* service.enable(second, update.pin);
         expect(yield* fs.readFileString(access)).toBe("saved");
 
-        yield* service.disable(PEEKABOO_PLUGIN_ID);
+        yield* service.disable(pluginId);
         expect(yield* fs.exists(access)).toBe(false);
         // Until T3 restarts, the old host still runs and can save access again.
         yield* fs.writeFileString(access, "saved by the old host");
@@ -1558,7 +1591,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         const path = yield* Path.Path;
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const settingsPath = path.join(stateDir, "settings.json");
-        const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+        const access = path.join(stateDir, NATIVE_INPUT_ACCESS_FILE);
         const activation = path.join(stateDir, "feature-artifacts", "activation.json");
         const service = yield* installer(stateDir);
         // Packaged with the desktop app, or named by T3CODE_FEATURE_PLUGINS on another start.

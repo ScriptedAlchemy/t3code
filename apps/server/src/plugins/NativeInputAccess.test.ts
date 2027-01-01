@@ -14,16 +14,23 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { installer, writeCompanion } from "./featureCompanionFixture.ts";
-import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
-import * as PeekabooAccess from "./PeekabooAccess.ts";
-import { boot } from "./PeekabooAccess.testkit.ts";
+import { NATIVE_INPUT_ACCESS_FILE } from "./NativeInput.ts";
+import * as NativeInputAccess from "./NativeInputAccess.ts";
+import {
+  boot,
+  nativeInputInstallation,
+  nativePluginId,
+  noSavedSelection,
+  ordinaryPluginId,
+  secondNativePluginId,
+} from "./NativeInputAccess.testkit.ts";
 import { holdFeatureSelectionLock } from "./pluginChangeLock.ts";
 
 const observeOnly = { action: "set-level", level: "observe" } as const;
 const environmentId = EnvironmentId.make("environment:mac");
 const layer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NodeCrypto.layerDigest);
 
-it.layer(layer)("Peekaboo access", (it) => {
+it.layer(layer)("native input access", (it) => {
   it.effect(
     "keeps one explicit grant for this Mac and user across restarts and later restrictions",
     () =>
@@ -117,8 +124,8 @@ it.layer(layer)("Peekaboo access", (it) => {
       const initialized = yield* start(other);
       expect(initialized.id).not.toBe(first.id);
       yield* fs.copyFile(
-        first.config.stateDir + "/" + PEEKABOO_ACCESS_FILE,
-        initialized.config.stateDir + "/" + PEEKABOO_ACCESS_FILE,
+        first.config.stateDir + "/" + NATIVE_INPUT_ACCESS_FILE,
+        initialized.config.stateDir + "/" + NATIVE_INPUT_ACCESS_FILE,
       );
       const separate = yield* start(other);
       expect(separate.id).toBe(initialized.id);
@@ -225,11 +232,11 @@ it.layer(layer)("Peekaboo access", (it) => {
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           rename: (from, to) =>
-            fault === "observe" && to.endsWith("peekaboo-access.json")
+            fault === "observe" && to.endsWith("native-input-access.json")
               ? fs.rename(from, to + "/missing")
               : fs.rename(from, to),
           remove: (path, options) =>
-            fault === "revoke" && path.endsWith("peekaboo-access.json")
+            fault === "revoke" && path.endsWith("native-input-access.json")
               ? fs.remove(path + ".missing")
               : fs.remove(path, options),
         }),
@@ -269,72 +276,102 @@ it.layer(layer)("Peekaboo access", (it) => {
   );
 
   it.effect(
-    "revokes only when companion selection disables, uninstalls or rolls away from Peekaboo",
+    "revokes only when companion selection disables, uninstalls or rolls away from a plugin that declares native input",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         for (const action of ["disable", "uninstall", "rollback"] as const) {
-          const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-          const access = yield* boot(baseDir);
-          const host = (yield* access.executionHost)!;
-          yield* access.enable(host, Effect.void);
-          const restricted = yield* access.setLevel(observeOnly, Effect.void);
-          const companion = {
-            pluginId: PEEKABOO_PLUGIN_ID,
-            enabled: true,
-            releaseId: "r1",
-            manifestSha256: "a".repeat(64),
-          };
-          const enabled = {
-            companions: [companion],
-            releases: [],
-            canRollback: true,
-            overridden: false,
-          };
-          const stopped: string[] = [];
-          const services = {
-            access,
-            previews: {
-              endPlugin: (id: string) =>
-                Effect.sync(() => {
-                  stopped.push(id);
+          // A second plugin that declares it is treated exactly as the first.
+          for (const pluginId of [nativePluginId, secondNativePluginId]) {
+            const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+            const access = yield* boot(baseDir);
+            const host = (yield* access.executionHost)!;
+            yield* access.enable(host, Effect.void);
+            const restricted = yield* access.setLevel(observeOnly, Effect.void);
+            const companion = {
+              pluginId,
+              enabled: true,
+              releaseId: "r1",
+              manifestSha256: "a".repeat(64),
+            };
+            const enabled = {
+              companions: [companion],
+              releases: [],
+              canRollback: true,
+              overridden: false,
+            };
+            let stopped = 0;
+            const services = {
+              access,
+              installed: nativeInputInstallation,
+              previews: {
+                endNativeInput: Effect.sync(() => {
+                  stopped++;
                 }),
-            },
-            installer: { overridden: false, manageCompanions: () => Effect.succeed(enabled) },
-          };
-          yield* PeekabooAccess.manageCompanions(
-            { action: "disable", pluginId: "t3/other" },
-            services,
-          );
-          yield* PeekabooAccess.manageCompanions(
-            { action: "enable", manifestSha256: companion.manifestSha256 },
-            services,
-          );
-          yield* PeekabooAccess.manageCompanions({ action: "rollback" }, services);
-          yield* PeekabooAccess.manageCompanions(
-            { action: "uninstall", pluginId: PEEKABOO_PLUGIN_ID },
-            { ...services, installer: { ...services.installer, overridden: true } },
-          );
-          expect(access.current()).toEqual(restricted);
-          expect(stopped).toEqual([]);
-          yield* PeekabooAccess.manageCompanions(
-            action === "rollback" ? { action } : { action, pluginId: PEEKABOO_PLUGIN_ID },
-            {
-              ...services,
-              installer: {
-                overridden: false,
-                // The installer revokes before it saves a selection without Peekaboo.
-                manageCompanions: (_input, revoke) =>
-                  (revoke ?? Effect.void).pipe(Effect.as({ ...enabled, companions: [] })),
               },
-            },
-          );
-          expect(stopped).toEqual([PEEKABOO_PLUGIN_ID]);
-          expect(access.current()).toBeUndefined();
-          yield* Effect.flip(access.enable(host, Effect.void));
-          expect((yield* boot(baseDir)).current()).toBeUndefined();
+              installer: {
+                ...noSavedSelection,
+                overridden: false,
+                manageCompanions: () => Effect.succeed(enabled),
+              },
+            };
+            // A plugin that does not declare it changes like any other plugin.
+            for (const ordinary of ["disable", "uninstall"] as const)
+              yield* NativeInputAccess.manageCompanions(
+                { action: ordinary, pluginId: ordinaryPluginId },
+                services,
+              );
+            yield* NativeInputAccess.manageCompanions(
+              { action: "enable", manifestSha256: companion.manifestSha256 },
+              services,
+            );
+            yield* NativeInputAccess.manageCompanions({ action: "rollback" }, services);
+            yield* NativeInputAccess.manageCompanions(
+              { action: "uninstall", pluginId },
+              { ...services, installer: { ...services.installer, overridden: true } },
+            );
+            expect(access.current()).toEqual(restricted);
+            expect(stopped).toBe(0);
+            yield* NativeInputAccess.manageCompanions(
+              action === "rollback" ? { action } : { action, pluginId },
+              {
+                ...services,
+                installer: {
+                  ...noSavedSelection,
+                  overridden: false,
+                  // The installer revokes before it saves a selection without the plugin.
+                  manageCompanions: (_input, revoke) =>
+                    (revoke ?? Effect.void).pipe(Effect.as({ ...enabled, companions: [] })),
+                },
+              },
+            );
+            expect(stopped).toBe(1);
+            expect(access.current()).toBeUndefined();
+            yield* Effect.flip(access.enable(host, Effect.void));
+            expect((yield* boot(baseDir)).current()).toBeUndefined();
+          }
         }
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads what a plugin declares from the saved selection when it is not running", () =>
+    Effect.gen(function* () {
+      const saved = {
+        status: () =>
+          Effect.succeed({ plugins: nativeInputInstallation.selection.plugins } as never),
+      };
+      const declares = (pluginId: string, installer: typeof saved = saved) =>
+        NativeInputAccess.declaresNativeInput(pluginId, { installed: undefined, installer });
+      expect(yield* declares(nativePluginId)).toBe(true);
+      expect(yield* declares(secondNativePluginId)).toBe(true);
+      expect(yield* declares(ordinaryPluginId)).toBe(false);
+      expect(yield* declares("example/absent")).toBe(false);
+      // A selection that cannot be read must not leave access on.
+      const unreadable = {
+        status: () => Effect.fail(new ProviderInstallationError({ problem: "unreadable" })),
+      };
+      expect(yield* declares(ordinaryPluginId, unreadable as never)).toBe(true);
+    }),
   );
 
   it.effect.each(["uninstall", "revoke"] as const)(
@@ -350,12 +387,17 @@ it.layer(layer)("Peekaboo access", (it) => {
         const result = { companions: [], releases: [], canRollback: false, overridden: false };
         yield* action === "revoke"
           ? access.revoke(Effect.void)
-          : PeekabooAccess.manageCompanions(
-              { action, pluginId: PEEKABOO_PLUGIN_ID },
+          : NativeInputAccess.manageCompanions(
+              { action, pluginId: nativePluginId },
               {
                 access,
-                previews: { endPlugin: () => Effect.void },
-                installer: { overridden: false, manageCompanions: () => Effect.succeed(result) },
+                installed: nativeInputInstallation,
+                previews: { endNativeInput: Effect.void },
+                installer: {
+                  ...noSavedSelection,
+                  overridden: false,
+                  manageCompanions: () => Effect.succeed(result),
+                },
               },
             );
         expect((yield* boot(baseDir)).current()).toBeUndefined();
@@ -373,7 +415,7 @@ it.layer(layer)("Peekaboo access", (it) => {
       yield* access.enable((yield* access.executionHost)!, Effect.void);
       yield* access.revokeIfForgotten(Effect.void);
       expect(access.current()?.level).toBe("full");
-      yield* fs.remove(stateDir + "/" + PEEKABOO_ACCESS_FILE);
+      yield* fs.remove(stateDir + "/" + NATIVE_INPUT_ACCESS_FILE);
       yield* access.revokeIfForgotten(Effect.void);
       expect(access.current()).toBeUndefined();
       expect((yield* boot(baseDir)).current()).toBeUndefined();
@@ -393,7 +435,7 @@ it.layer(layer)("Peekaboo access", (it) => {
         const host = (yield* access.executionHost)!;
         let grant = yield* access.enable(host, Effect.void);
         if (level === "full") grant = yield* access.setLevel(observeOnly, Effect.void);
-        yield* fs.remove(stateDir + "/" + PEEKABOO_ACCESS_FILE);
+        yield* fs.remove(stateDir + "/" + NATIVE_INPUT_ACCESS_FILE);
         const change =
           level === "observe"
             ? observeOnly
@@ -405,7 +447,7 @@ it.layer(layer)("Peekaboo access", (it) => {
                 grantId: grant.id,
               } as const);
         const denied = yield* Effect.flip(access.setLevel(change, Effect.void));
-        expect(denied.message).toBe("Peekaboo access is off.");
+        expect(denied.message).toBe("Computer Use access is off.");
         expect(access.current()).toBeUndefined();
         const restarted = yield* boot(baseDir);
         expect(restarted.current()).toBeUndefined();
@@ -423,11 +465,11 @@ it.layer(layer)("Peekaboo access", (it) => {
         const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
           Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
         );
-        const file = stateDir + "/" + PEEKABOO_ACCESS_FILE;
+        const file = stateDir + "/" + NATIVE_INPUT_ACCESS_FILE;
         const source = yield* fs.makeTempDirectoryScoped();
         const { pin } = yield* writeCompanion(source, {
-          hosted: true,
-          pluginId: PEEKABOO_PLUGIN_ID,
+          nativeInput: true,
+          pluginId: nativePluginId,
         });
         // Its own file system: the command line is another process.
         const cli = yield* installer(stateDir);
@@ -491,7 +533,7 @@ it.layer(layer)("Peekaboo access", (it) => {
         stall = action === "observe" ? "marker" : "id";
         const delayed = yield* Effect.forkChild(Effect.result(change));
         yield* Deferred.await(reached);
-        yield* cli.disable(PEEKABOO_PLUGIN_ID);
+        yield* cli.disable(nativePluginId);
         yield* cli.enable(source, pin);
         yield* Deferred.succeed(resume, undefined);
 
@@ -506,7 +548,7 @@ it.layer(layer)("Peekaboo access", (it) => {
         expect(lockedOut).toBe(true);
         expect((yield* boot(baseDir)).current()).toEqual(fresh);
         // So does one made while this server still remembers access the command line removed.
-        yield* cli.disable(PEEKABOO_PLUGIN_ID);
+        yield* cli.disable(nativePluginId);
         yield* cli.enable(source, pin);
         const again = yield* enable;
         expect(again.id).not.toBe(fresh.id);
@@ -523,7 +565,7 @@ it.layer(layer)("Peekaboo access", (it) => {
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           remove: (path, options) =>
-            failRemove && path.endsWith("peekaboo-access.json")
+            failRemove && path.endsWith("native-input-access.json")
               ? fs.remove(path + ".missing")
               : fs.remove(path, options),
         }),
@@ -533,12 +575,14 @@ it.layer(layer)("Peekaboo access", (it) => {
       const error = new ProviderInstallationError({ problem: "Cannot read companion catalog." });
       const result = { companions: [], releases: [], canRollback: true, overridden: false };
       let attempts = 0;
-      const disable = PeekabooAccess.manageCompanions(
-        { action: "disable", pluginId: PEEKABOO_PLUGIN_ID },
+      const disable = NativeInputAccess.manageCompanions(
+        { action: "disable", pluginId: nativePluginId },
         {
           access,
-          previews: { endPlugin: () => Effect.void },
+          installed: nativeInputInstallation,
+          previews: { endNativeInput: Effect.void },
           installer: {
+            ...noSavedSelection,
             overridden: false,
             manageCompanions: () =>
               ++attempts === 1 ? Effect.fail(error) : Effect.succeed(result),

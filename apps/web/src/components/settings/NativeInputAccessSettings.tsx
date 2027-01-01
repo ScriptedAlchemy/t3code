@@ -1,18 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  peekabooCanWiden,
-  type PeekabooPluginState,
-} from "@t3tools/client-runtime/pluginCatalog/peekabooAccessRules";
+  NATIVE_INPUT_COPY,
+  nativeInputAllowUnder,
+  nativeInputPermissionsNote,
+} from "@t3tools/client-runtime/pluginCatalog/nativeInputAccess";
+import {
+  nativeInputCanWiden,
+  nativeInputPermissions,
+  type NativeInputPluginState,
+} from "@t3tools/client-runtime/pluginCatalog/nativeInputAccessRules";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthNativeInputScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  PeekabooAccessError,
-  type PeekabooAccessInput,
-  type PeekabooAccessStatus,
-} from "@t3tools/contracts/peekabooAccess";
+  NativeInputAccessError,
+  type NativeInputAccessAction,
+  type NativeInputAccessStatus,
+} from "@t3tools/contracts/nativeInputAccess";
 import * as Schema from "effect/Schema";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentScope } from "../../state/session";
@@ -32,42 +38,48 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-export type { PeekabooPluginState };
+export type { NativeInputPluginState };
 
-const isAccessError = Schema.is(PeekabooAccessError);
+const isAccessError = Schema.is(NativeInputAccessError);
 
-export function PeekabooAccessSettings({
+/** Computer Use access on one environment, on the page of a plugin that declares native input. */
+export function NativeInputAccessSettings({
   environmentId,
   environmentLabel,
+  pluginId,
+  title,
   plugin,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  readonly pluginId: string;
+  /** What the catalog calls the plugin. */
+  readonly title: string;
   /** Absent for a server that can't list its plugins. */
-  readonly plugin: PeekabooPluginState | undefined;
+  readonly plugin: NativeInputPluginState | undefined;
 }) {
   const gt = useGT();
-  const command = serverEnvironment.managePeekabooAccess;
+  const command = serverEnvironment.manageNativeInputAccess;
   const canManage = useAtomValue(command.permissionAtom(environmentId));
   const canGrant = useEnvironmentScope(environmentId, AuthNativeInputScope);
   const manage = useAtomCommand(command, { reportFailure: false });
   const [open, setOpen] = useState(false);
-  const [status, setStatus] = useState<PeekabooAccessStatus>();
-  const [pending, setPending] = useState<PeekabooAccessInput["action"]>();
+  const [status, setStatus] = useState<NativeInputAccessStatus>();
+  const [pending, setPending] = useState<NativeInputAccessAction["action"]>();
   const [error, setError] = useState<string>();
 
   if (!canManage) return null;
 
-  const run = async (input: PeekabooAccessInput) => {
+  const run = async (input: NativeInputAccessAction) => {
     if (pending) return;
     setPending(input.action);
-    const result = await manage({ environmentId, input });
+    const result = await manage({ environmentId, input: { ...input, pluginId } });
     if (result._tag === "Failure") {
       const cause = squashAtomCommandFailure(result);
-      setError(isAccessError(cause) ? cause.message : gt`Could not update Peekaboo access.`);
+      setError(isAccessError(cause) ? cause.message : gt`Could not update Computer Use access.`);
       // Refresh the enforced level without clearing the failed mutation's warning.
       if (input.action !== "status") {
-        const refresh = await manage({ environmentId, input: { action: "status" } });
+        const refresh = await manage({ environmentId, input: { action: "status", pluginId } });
         setStatus(refresh._tag === "Success" ? refresh.value : undefined);
       }
     } else {
@@ -79,8 +91,7 @@ export function PeekabooAccessSettings({
 
   const busy = pending !== undefined;
   return (
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- Product name.
-    <SettingsSection id="peekaboo-access" title="Peekaboo">
+    <SettingsSection id="native-input-access" title={title}>
       <SettingsRow
         title={gt`Computer Use access`}
         description={gt`Let agents observe and click Mac app windows on this environment.`}
@@ -104,13 +115,13 @@ export function PeekabooAccessSettings({
           <DialogHeader>
             <DialogTitle>
               <T>
-                Peekaboo on <Var>{environmentLabel}</Var>
+                <Var>{title}</Var> on <Var>{environmentLabel}</Var>
               </T>
             </DialogTitle>
             <DialogDescription>
               <T>
-                Agents use Peekaboo through T3 Code on the Mac that runs their threads. You choose
-                access once for that Mac and your macOS user.
+                Agents use <Var>{title}</Var> through T3 Code on the Mac that runs their threads.
+                You choose access once for that Mac and your macOS user.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -132,9 +143,10 @@ export function PeekabooAccessSettings({
                 </p>
               )}
               {status && (
-                <PeekabooAccessDetails
+                <NativeInputAccessDetails
                   canGrant={canGrant}
                   status={status}
+                  title={title}
                   plugin={plugin}
                   busy={busy}
                   onRun={(input) => void run(input)}
@@ -159,39 +171,29 @@ export function PeekabooAccessSettings({
 }
 
 /** The access and macOS sections, for one status the server reported. */
-export function PeekabooAccessDetails({
+export function NativeInputAccessDetails({
   canGrant,
   status,
+  title,
   plugin,
   busy,
   onRun,
 }: {
   readonly canGrant: boolean;
-  readonly status: PeekabooAccessStatus;
-  readonly plugin?: PeekabooPluginState | undefined;
+  readonly status: NativeInputAccessStatus;
+  /** What the catalog calls the plugin. */
+  readonly title: string;
+  readonly plugin?: NativeInputPluginState | undefined;
   readonly busy: boolean;
-  readonly onRun: (input: PeekabooAccessInput) => void;
+  readonly onRun: (input: NativeInputAccessAction) => void;
 }) {
   const gt = useGT();
-  const unknownReason = (reason: string) => {
-    switch (reason) {
-      case "unsupported-host":
-        return gt`Peekaboo runs only on macOS.`;
-      case "peekaboo-not-installed":
-        return gt`Install the Peekaboo CLI on this Mac, then recheck.`;
-      case "peekaboo-bridge-unavailable":
-        return gt`Open Peekaboo.app on this Mac and start its Bridge, then recheck.`;
-      case "peekaboo-incompatible":
-        return gt`This Peekaboo version is not supported.`;
-      default:
-        return gt`T3 Code could not read macOS permissions.`;
-    }
-  };
-
+  const m = useMessages();
   const host = status.executionHost;
   const access = status.access;
-  const running = status.companion === "installed" || status.companion === "unavailable";
-  const canWiden = peekabooCanWiden(canGrant, status, plugin);
+  const canWiden = nativeInputCanWiden(canGrant, status, plugin);
+  const permissions = nativeInputPermissions(status, plugin);
+  const note = nativeInputPermissionsNote(permissions, title);
   return (
     <>
       {status.pendingRestriction && (
@@ -218,14 +220,16 @@ export function PeekabooAccessDetails({
       )}
       {!host && (
         <p className="text-muted-foreground">
-          <T>Peekaboo needs this environment to run on a Mac with a signed-in user.</T>
+          <T>
+            <Var>{title}</Var> needs this environment to run on a Mac with a signed-in user.
+          </T>
         </p>
       )}
       {host && (
         <>
-          <section className="grid gap-2" aria-labelledby="peekaboo-access-level">
+          <section className="grid gap-2" aria-labelledby="native-input-access-level">
             <div className="flex items-center justify-between gap-3">
-              <h3 id="peekaboo-access-level" className="font-medium">
+              <h3 id="native-input-access-level" className="font-medium">
                 <T>
                   Access on <Var>{host.name}</Var>
                 </T>
@@ -252,7 +256,7 @@ export function PeekabooAccessDetails({
               <>
                 {canWiden ? (
                   <RadioGroup
-                    aria-label={gt`Peekaboo access level`}
+                    aria-label={gt`Computer Use access level`}
                     disabled={busy}
                     value={access.level}
                     onValueChange={(level) =>
@@ -308,7 +312,7 @@ export function PeekabooAccessDetails({
                     disabled={busy}
                     onClick={() => onRun({ action: "revoke" })}
                   >
-                    <T>Turn off Peekaboo access</T>
+                    <T>Turn off Computer Use access</T>
                   </Button>
                 </div>
               </>
@@ -354,9 +358,9 @@ export function PeekabooAccessDetails({
               </>
             ) : null}
           </section>
-          <section className="grid gap-2" aria-labelledby="peekaboo-macos-permissions">
+          <section className="grid gap-2" aria-labelledby="native-input-macos-permissions">
             <div className="flex items-center justify-between gap-3">
-              <h3 id="peekaboo-macos-permissions" className="font-medium">
+              <h3 id="native-input-macos-permissions" className="font-medium">
                 <T>macOS permissions</T>
               </h3>
               <Button
@@ -368,59 +372,18 @@ export function PeekabooAccessDetails({
                 <T>Recheck</T>
               </Button>
             </div>
-            {!running && plugin === "enabled" ? (
-              <p className="text-muted-foreground">
-                <T>Restart T3 Code to use the Peekaboo plugin.</T>
-              </p>
-            ) : plugin === "disabled" ||
-              (status.companion === "disabled" && plugin !== "absent") ? (
-              <p className="text-muted-foreground">
-                <T>Enable the Peekaboo plugin and restart T3 Code to use it again.</T>
-              </p>
-            ) : !running || plugin === "absent" ? (
-              <p className="text-muted-foreground">
-                <T>Unavailable</T>
-              </p>
-            ) : status.companion === "unavailable" ||
-              (status.os.state === "unknown" &&
-                status.os.reason === "peekaboo-companion-unavailable") ? (
-              <p className="text-muted-foreground">
-                <T>
-                  The Peekaboo plugin could not load. Check its installation and restart T3 Code.
-                </T>
-              </p>
-            ) : status.os.state === "ready" ? (
-              <p className="text-muted-foreground">
-                <T>Peekaboo has the macOS permissions it needs.</T>
-              </p>
-            ) : status.os.state === "missing" ? (
+            {note ? (
+              <p className="text-muted-foreground">{m(note)}</p>
+            ) : permissions.kind === "missing" ? (
               <div className="grid gap-1.5 text-muted-foreground">
-                <p>
-                  <T>
-                    On <Var>{host.name}</Var>, open System Settings, then Privacy & Security, and
-                    allow Peekaboo under:
-                  </T>
-                </p>
+                <p>{m(nativeInputAllowUnder(host.name, title))}</p>
                 <ul className="list-disc ps-5">
-                  {status.os.permissions.includes("screen-recording") && (
-                    <li>
-                      <T>Screen Recording (Screen & System Audio Recording on macOS 15 or later)</T>
-                    </li>
-                  )}
-                  {(status.os.permissions.includes("accessibility") ||
-                    status.os.permissions.includes("event-synthesizing")) && (
-                    <li>
-                      <T>Accessibility (Device Control and Data Access on macOS 27 or later)</T>
-                    </li>
-                  )}
+                  {permissions.screen && <li>{m(NATIVE_INPUT_COPY.screen)}</li>}
+                  {permissions.input && <li>{m(NATIVE_INPUT_COPY.input)}</li>}
                 </ul>
-                <p>
-                  <T>T3 Code never changes these settings. Recheck after you allow them.</T>
-                </p>
+                <p>{m(NATIVE_INPUT_COPY.neverChanges)}</p>
               </div>
-            ) : (
-              <p className="text-muted-foreground">{unknownReason(status.os.reason)}</p>
-            )}
+            ) : null}
           </section>
         </>
       )}

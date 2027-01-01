@@ -80,9 +80,10 @@ T3 Code reads the context again when you send, so it can't wait in the queue or 
 its source changed, the message returns to the composer. Select **Attach again** to accept the
 current version.
 
-## Choose Peekaboo access
+## Choose Computer Use access
 
-Open Peekaboo in the environment that runs your threads and select **Manage access**.
+Some plugins let agents see and click the windows of Mac apps. Open such a plugin in the
+environment that runs your threads and select **Manage access**.
 Check the Mac name before you turn on **Full access**. Agents can list apps and windows,
 capture a window and click in it. Choose **Observe only** to prevent clicks. Thread permissions,
 host policy and macOS privacy settings still apply.
@@ -90,15 +91,16 @@ host policy and macOS privacy settings still apply.
 The choice covers all threads in that environment for your macOS user. It survives restarts.
 Restoring a complete backup on the same Mac under the same user can also restore that choice.
 After restoring a backup, check **Manage access** before starting an agent. To end access for
-all threads, select **Turn off Peekaboo access**.
+all threads, select **Turn off Computer Use access**. The choice belongs to the Mac, so it
+covers every plugin of this kind that you install there.
 
-When you select Peekaboo for Computer Use, T3 keeps that choice even if the Mac denies
+When you select one of these plugins for Computer Use, T3 keeps that choice even if the Mac denies
 access. It won’t switch to Codex Computer Use on its own.
 
 When the agent observes a window, the thread preview shows the same image. A marker
-shows where the agent asked to click. Peekaboo works in the background without moving
+shows where the agent asked to click. The plugin works in the background without moving
 your mouse. The image updates when the agent looks again. Open the preview to see it
-full size. Closing it hides the preview. **Stop** ends Peekaboo access for the current
+full size. Closing it hides the preview. **Stop** ends the plugin's access for the current
 request in that thread. Send a new message to start again.
 
 ## Open a plugin's screens
@@ -127,8 +129,8 @@ For [code search](#set-up-code-search), turn the switch back on and restart. T3 
 when a change turned it off.
 
 - **Disable** turns a plugin off and keeps its options and its permission to use your accounts. If provider accounts depend on it, T3 Code
-  names them first. Disabling Peekaboo also turns off the access you gave it, so turn that
-  on again after you enable the plugin and restart.
+  names them first. Disabling a plugin with Computer Use access also turns that access off, so
+  turn it on again after you enable the plugin and restart.
 - **Uninstall** deletes it, and rolling back can't restore it. Account settings and data the
   plugin saved are kept, but T3 Code forgets what you allowed an app plugin to do. You decide again
   if you reinstall it.

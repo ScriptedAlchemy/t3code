@@ -1107,9 +1107,9 @@ it.effect("requires settings permission to manage only host-pinned companions", 
   }),
 );
 
-it.effect("requires native input as well as settings to grant Peekaboo input", () =>
+it.effect("requires native input as well as settings to grant a plugin native input", () =>
   Effect.gen(function* () {
-    const method = WS_METHODS.serverManagePeekabooAccess;
+    const method = WS_METHODS.serverManageNativeInputAccess;
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
         (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
@@ -1127,7 +1127,9 @@ it.effect("requires native input as well as settings to grant Peekaboo input", (
       RpcTest.makeClient(group).pipe(
         Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
       );
+    const pluginId = "example/mac-windows";
     const enable = {
+      pluginId,
       action: "enable",
       environmentId: EnvironmentId.make("mac"),
       executionHost: "a".repeat(64),
@@ -1142,13 +1144,13 @@ it.effect("requires native input as well as settings to grant Peekaboo input", (
       });
     // Narrowing or reading access never needs more than settings.
     for (const input of [
-      { action: "status" },
-      { action: "revoke" },
-      { action: "set-level", level: "observe" },
+      { pluginId, action: "status" },
+      { pluginId, action: "revoke" },
+      { pluginId, action: "set-level", level: "observe" },
     ] as const)
       expect(yield* settings[method](input)).toMatchObject({ access: null });
     const reader = yield* clientWith(AuthOrchestrationReadScope, AuthNativeInputScope);
-    expect(yield* reader[method]({ action: "status" }).pipe(Effect.flip)).toMatchObject({
+    expect(yield* reader[method]({ pluginId, action: "status" }).pipe(Effect.flip)).toMatchObject({
       requiredPermission: AuthSettingsWriteScope,
     });
     const owner = yield* clientWith(AuthSettingsWriteScope, AuthNativeInputScope);

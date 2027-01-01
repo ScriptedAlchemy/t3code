@@ -475,8 +475,8 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 3. Read the output for user data before you commit it: `zcat <file> | less`.
 4. Run the full eval on the old and new templates, and compare.
 
-## Installed Peekaboo cases
+## Native input cases
 
-`cases/peekaboo.ndjson` selects the companion in the Codex instructions and adds the [offline feature tool declarations](../../apps/server/testkit/FeatureTools.ts) to the tool catalog. A synthetic `node_repl` remains available to catch fallback. The cases cover selecting a named window, denied capture, a Retina click with uncertain delivery, and ordinary Git work. They use synthetic tool responses and do not exercise native input or image recognition.
+`cases/native-input.ndjson` selects a native input plugin in the Codex instructions and adds a [stand-in plugin](../../apps/server/testkit/FeatureTools.ts) that declares `nativeInput`: its tools join the catalog, and its own instructions reach the prompt as feature context, as a real plugin's would. The host's text names no plugin, so wording that belongs to a shipped plugin is evaluated in that plugin's repository. A synthetic `node_repl` remains available to catch fallback. The cases cover selecting a named window, denied capture, a Retina click with uncertain delivery, and ordinary Git work. They use synthetic tool responses and do not exercise native input or image recognition.
 
-Run the offline prompt check from `evals/` with `node mcp-tool-use/run.ts --model gpt-6.3-astra --cases mcp-tool-use/cases/peekaboo.ndjson --dry-run`. Run `pnpm exec rs test run evals/mcp-tool-use/run.test.ts` from the repository root to check the catalog and graders. For a paired model baseline, set `setup.nativeComputerUseContext` to `false` in a copy of the cases. This keeps the same tools and omits the provider instruction.
+Run the offline prompt check from `evals/` with `node mcp-tool-use/run.ts --model gpt-6.3-astra --cases mcp-tool-use/cases/native-input.ndjson --dry-run`. Run `pnpm exec rs test run evals/mcp-tool-use/run.test.ts` from the repository root to check the catalog and graders. For a paired model baseline, set `setup.nativeComputerUseContext` to `false` in a copy of the cases. This keeps the same tools and omits the host instruction and the plugin's context.

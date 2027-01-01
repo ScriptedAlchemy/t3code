@@ -87,10 +87,10 @@ describe("searchSettings", () => {
   it("makes only the Tools sections this connection can use discoverable", () => {
     const mac = EnvironmentId.make("mac");
     const other = EnvironmentId.make("other");
-    const host = (environmentId: EnvironmentId, peekabooAccess: boolean) => ({
+    const host = (environmentId: EnvironmentId, nativeInputAccess: boolean) => ({
       environmentId,
       connection: { phase: "connected" as const },
-      serverConfig: { environment: { capabilities: { peekabooAccess } } },
+      serverConfig: { environment: { capabilities: { nativeInputAccess } } },
     });
     const sections = (tools: ReturnType<typeof getToolsSettingsEnvironments>) => {
       const items = filterAvailableSettingsSearchItems({
@@ -103,7 +103,7 @@ describe("searchSettings", () => {
         tools,
       });
       const nav = settingsNavGroups(false, items).flatMap((group) => group.paths);
-      expect(searchSettings("peekaboo", items)).toEqual([]);
+      expect(searchSettings("computer use", items)).toEqual([]);
       const ids = searchSettings("tools", items)
         .filter((item) => item.to === "/settings/tools")
         .map((item) => item.id);
@@ -120,15 +120,15 @@ describe("searchSettings", () => {
     expect(sections(getToolsSettingsEnvironments([host(mac, false)], writable))).toEqual([
       "mcp-servers",
     ]);
-    // Servers stay listed where this session can only read them; Peekaboo's access does not.
+    // Servers stay listed where this session can only read them; Computer Use access does not.
     const readOnly = getToolsSettingsEnvironments([host(mac, true)], new Set());
     expect(readOnly.get("mcp-servers")).toEqual([mac]);
-    expect(readOnly.get("peekaboo-access")).toEqual([]);
+    expect(readOnly.get("native-input-access")).toEqual([]);
     const offline = { ...host(mac, true), connection: { phase: "offline" as const } };
     expect(sections(getToolsSettingsEnvironments([offline], writable))).toEqual([]);
     const mixed = getToolsSettingsEnvironments([host(other, true), host(mac, true)], writable);
     expect(sections(mixed)).toEqual(["mcp-servers"]);
-    expect(mixed.get("peekaboo-access")).toEqual([mac]);
+    expect(mixed.get("native-input-access")).toEqual([mac]);
     expect(mixed.get("mcp-servers")).toEqual([other, mac]);
   });
 

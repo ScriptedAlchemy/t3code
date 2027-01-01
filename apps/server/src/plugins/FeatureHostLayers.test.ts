@@ -59,7 +59,7 @@ import * as DomainRegistry from "./DomainRegistry.ts";
 import { registerFeatureContributions } from "./FeatureContributions.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as FeatureHostLayers from "./FeatureHostLayers.ts";
-import * as PeekabooAccess from "./PeekabooAccess.ts";
+import * as NativeInputAccess from "./NativeInputAccess.ts";
 import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
 import { bindFeatureServices } from "./FeatureServiceBindings.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
@@ -113,7 +113,7 @@ const makeLayer = (
     ),
     Layer.provideMerge(FeatureHostLayers.layerProjects),
     Layer.provideMerge(events),
-    Layer.provide(PeekabooAccess.layerTest(undefined)),
+    Layer.provide(NativeInputAccess.layerTest(undefined)),
     Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
     Layer.provide(
       ServerSettings.layerTest(

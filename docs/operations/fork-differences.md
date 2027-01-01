@@ -11,9 +11,9 @@
 - Loading, installing, updating and rolling back plugins and vaults, with their permissions, workers and storage: `apps/server/src/plugins`, `packages/plugin-api`, `packages/provider-core`
 - Plugin places in the web, desktop and mobile clients, including the permission switches that must stay outside a plugin
 - `agentCommands`: a plugin answers a program, such as `gh`, for the agents T3 Code starts on this machine. The [Managed GitHub CLI plugin](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/managed-gh) uses it.
-- The host side of model comparisons, external history, Peekaboo and project code questions. The host checks consent before each use.
+- The host side of model comparisons, external history, native input and project code questions. The host checks consent before each use.
 - Hooks in delegation: model roles that plugins declare, the full model list that role setup reads, model comparison notes, and the thread policy that can refuse a task before it starts
-- Codex session calls (`CodexSessionPlugins.ts`). A plugin can prepare a home before the first thread, list skills and add context to each turn. The Codex Computer Use plugin needs them. The host does not make them while Peekaboo is installed.
+- Codex session calls (`CodexSessionPlugins.ts`). A plugin can prepare a home before the first thread, list skills and add context to each turn. The Codex Computer Use plugin needs them. The host does not make them while a plugin that declares `nativeInput` is installed.
 
 Delegation itself is upstream's code. The fork's changes to it are these hooks and the fixes for
 agent tool calls, steering, Stop and restart below. They sit inside upstream's functions, so

@@ -39,7 +39,7 @@ export * from "./pluginScreens.ts";
 export * from "./plugins.ts";
 export * from "./pluginCatalog.ts";
 export * from "./pluginPreview.ts";
-export * from "./peekabooAccess.ts";
+export * from "./nativeInputAccess.ts";
 export * from "./threadPolicy.ts";
 export * from "./settings.ts";
 export * from "./managedPolicy.ts";

@@ -266,6 +266,44 @@ describe("format 29 feature declarations", () => {
       expect(() => decode({ ...declares, operations })).toThrow("declared project read operation");
   });
 
+  it("requires native input to name a preview and an operation of the same release", () => {
+    const preview = { localId: "window", title: "Windows", version: "1" };
+    const stop = { ...release.operations[0]!, localId: "stop" };
+    const ordinary = {
+      ...release,
+      format: 29,
+      operations: [...release.operations, stop],
+      contributions: [],
+      artifacts: { node: release.artifacts.node },
+      previews: [preview],
+    };
+    const declares = { ...ordinary, nativeInput: { preview: preview.localId, stop: stop.localId } };
+    expect(decode(ordinary)).toEqual(selection(ordinary));
+    expect(decode(declares)).toEqual(selection(declares));
+    // Two plugins may declare it. Each names only its own preview and operation.
+    const second = { ...declares, pluginId: "example/second" };
+    const both = {
+      format: 1,
+      plugins: [declares, second].map((each) => ({ enabled: true, release: each })),
+    };
+    expect(decodeFeaturePluginSelection(both)).toEqual(both);
+    const { previews: _previews, ...withoutPreviews } = declares;
+    for (const wrong of [
+      { ...declares, nativeInput: { ...declares.nativeInput, preview: "other" } },
+      { ...declares, previews: [{ ...preview, localId: "other" }] },
+      withoutPreviews,
+    ])
+      expect(() => decode(wrong)).toThrow("declared preview");
+    for (const wrong of [
+      { ...declares, nativeInput: { ...declares.nativeInput, stop: "other" } },
+      { ...declares, operations: release.operations },
+    ])
+      expect(() => decode(wrong)).toThrow("declared stop operation");
+    expect(() => decode({ ...declares, format: 28 })).toThrow("manifest format 29");
+    expect(() => decode({ ...declares, nativeInput: { preview: preview.localId } })).toThrow();
+    expect(() => decode({ ...release, nativeInput: declares.nativeInput })).toThrow();
+  });
+
   it("admits environment reads and the screens they fill, without a thread", () => {
     const operation = { ...release.operations[0]!, scope: "environment" } as const;
     const screen = {

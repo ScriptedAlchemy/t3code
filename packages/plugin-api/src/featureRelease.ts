@@ -90,6 +90,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   modelEvaluation: unsupportedDeclaration,
   agentCommands: unsupportedDeclaration,
   skillPack: unsupportedDeclaration,
+  nativeInput: unsupportedDeclaration,
   finalizations: unsupportedDeclaration,
   subscriptions: unsupportedDeclaration,
   resources: unsupportedDeclaration,
@@ -143,6 +144,17 @@ export const FeatureToolDeclaration = Schema.Union([
 
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
+/**
+ * This plugin captures and clicks native windows of the execution host through the named preview,
+ * and the named operation ends its session. The host keeps the user's access for every plugin that
+ * declares it, and admits its operations only while that access and a user's request allow them.
+ */
+export const FeatureNativeInputDeclaration = Schema.Struct({
+  preview: PluginPreviewDeclaration.fields.localId,
+  stop: PluginOperationDeclaration.fields.localId,
+});
+export type FeatureNativeInputDeclaration = typeof FeatureNativeInputDeclaration.Type;
+
 const newerReleaseFields = {
   ...releaseFields,
   operations: Schema.Array(FeatureOperationDeclaration),
@@ -187,6 +199,7 @@ const newerReleaseFields = {
   modelEvaluation: Schema.optionalKey(Schema.Literal("1")),
   agentCommands: Schema.optionalKey(FeatureAgentCommandsDeclaration),
   skillPack: Schema.optionalKey(PluginSkillPack),
+  nativeInput: Schema.optionalKey(FeatureNativeInputDeclaration),
   modelRoles: Schema.optionalKey(
     Schema.NonEmptyArray(PluginModelRole).check(
       Schema.isMaxLength(32),
@@ -464,6 +477,14 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     const operation = release.operations.find((entry) => entry.localId === skillPack.operationId);
     if (operation?.scope !== "project")
       throw new Error("A plugin skill pack requires a declared project read operation.");
+  }
+  const { nativeInput } = release;
+  if (nativeInput !== undefined) {
+    if (release.format < 29) throw new Error("Native input requires manifest format 29 or later.");
+    if (!release.previews?.some((preview) => preview.localId === nativeInput.preview))
+      throw new Error("Native input requires its declared preview.");
+    if (!release.operations.some((operation) => operation.localId === nativeInput.stop))
+      throw new Error("Native input requires its declared stop operation.");
   }
   validateFeatureUiContributions(release.pluginId, release.contributions);
   if (

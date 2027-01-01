@@ -164,13 +164,17 @@ const decodeHandoffSummaries = Schema.decodeEffect(FeatureContextHandoffSummarie
 const isPreparationError = Schema.is(ContextPreparationError);
 const encodeItem = Schema.encodeSync(Schema.fromJsonString(FeatureContextItem));
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const renderItem = (pluginId: string, contributorId: string, item: FeatureContextItem) =>
-  `[Plugin context: ${pluginId}/${contributorId}/${item.localId}]\n${item.text}`;
+/** How one plugin's context item reads in the prompt. The evals import it to show a model the same. */
+export const renderContextItem = (
+  pluginId: string,
+  contributorId: string,
+  item: Pick<FeatureContextItem, "localId" | "text">,
+) => `[Plugin context: ${pluginId}/${contributorId}/${item.localId}]\n${item.text}`;
 const render = (entries: ReadonlyArray<Collected>) =>
   entries
     .flatMap(({ registration, items }) =>
       items.map((item) =>
-        renderItem(registration.pluginId, registration.declaration.localId, item),
+        renderContextItem(registration.pluginId, registration.declaration.localId, item),
       ),
     )
     .join("\n\n");
@@ -508,7 +512,7 @@ export const layer = Layer.effect(
             // Separators and attribution count toward both allowances.
             const bytes =
               byteLength(
-                renderItem(registration.pluginId, registration.declaration.localId, item),
+                renderContextItem(registration.pluginId, registration.declaration.localId, item),
               ) + 2;
             const planBytes = byteLength(encodeItem(item)) + 2;
             if (bytes > allowance || bytes > remaining || planBytes > remainingPlan) {

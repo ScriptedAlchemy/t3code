@@ -70,7 +70,7 @@ import * as FeatureHostLayers from "../src/plugins/FeatureHostLayers.ts";
 import * as FeaturePluginInstaller from "../src/plugins/FeaturePluginInstaller.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
-import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
+import * as NativeInputAccess from "../src/plugins/NativeInputAccess.ts";
 import * as PluginCatalog from "../src/plugins/PluginCatalog.ts";
 import * as ProviderPluginInstaller from "../src/plugins/ProviderPluginInstaller.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
@@ -240,7 +240,7 @@ const hostLayer = (layout: Layout) => {
     }),
   ).pipe(Layer.provideMerge(stores));
   const events = FeatureHostLayers.layerEvents.pipe(
-    Layer.provide(PeekabooAccess.layerTest(undefined)),
+    Layer.provide(NativeInputAccess.layerTest(undefined)),
     Layer.provideMerge(services),
   );
   return DomainCommit.layer.pipe(

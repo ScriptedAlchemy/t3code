@@ -58,7 +58,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
-import { isComputerUseSkill } from "../plugins/Peekaboo.ts";
+import { isComputerUseSkill } from "../plugins/NativeInput.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -966,7 +966,7 @@ export const layerWithOptions = (
             } = yield* agentAccessSettings(threadId);
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withEnvironmentReferences(threadId, configured);
-            const allowPeekaboo =
+            const allowNativeInput =
               mcpProject !== undefined && !tools.disabledSkills.some(isComputerUseSkill);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
@@ -1008,8 +1008,8 @@ export const layerWithOptions = (
                 resolved !== undefined &&
                 resolved.thread.threadId === threadId &&
                 resolved.thread.providerInstanceId === providerInstanceId &&
-                (existing.peekaboo === undefined ||
-                  allowPeekaboo ===
+                (existing.nativeInput === undefined ||
+                  allowNativeInput ===
                     (existing.mcpProject !== undefined &&
                       !existing.tools?.disabledSkills.some(isComputerUseSkill))) &&
                 resolved.capabilities.has("preview") === browserToolsAvailable &&
@@ -1054,7 +1054,7 @@ export const layerWithOptions = (
               );
             const credential = yield* mcpSessionRegistry.issue({
               threadId,
-              allowPeekaboo,
+              allowNativeInput,
               providerInstanceId,
               browserToolsAvailable,
               capabilities,

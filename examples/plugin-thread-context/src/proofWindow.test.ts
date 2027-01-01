@@ -10,19 +10,19 @@ import {
   fakeClickResult,
   fakeSeeReply,
   fakeWindowList,
-  createFakePeekaboo,
+  createFakeProofCli,
   pngWithData,
   syntheticPng,
   type FakeScript,
   type FakeStep,
-} from "./peekabooFake.ts";
+} from "./proofCliFake.ts";
 import {
-  capturePeekabooWindow,
-  clickPeekabooWindow,
-  peekabooWindow,
-  PeekabooWindowError,
-  type PeekabooWindowFailure,
-} from "./peekabooWindow.ts";
+  captureProofWindow,
+  clickProofWindow,
+  proofWindow,
+  ProofWindowError,
+  type ProofWindowFailure,
+} from "./proofWindow.ts";
 
 const PID = 4242;
 const WINDOW = 77;
@@ -104,11 +104,11 @@ const flip = (bytes: Uint8Array, index: number) => {
 };
 
 async function withFake<A>(
-  body: (fake: Awaited<ReturnType<typeof createFakePeekaboo>>) => Promise<A>,
+  body: (fake: Awaited<ReturnType<typeof createFakeProofCli>>) => Promise<A>,
 ) {
-  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-peekaboo-test-"));
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-window-proof-test-"));
   try {
-    return await body(await createFakePeekaboo(directory));
+    return await body(await createFakeProofCli(directory));
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
@@ -131,41 +131,41 @@ const exists = (path: string) =>
   );
 const savedPath = (args: ReadonlyArray<string>) => args[args.indexOf("--path") + 1]!;
 
-describe("exact Peekaboo window selection", () => {
+describe("exact proof window selection", () => {
   it("requires the executable, PID and window ID together and rejects unbounded values", () => {
-    expect(peekabooWindow({})).toBeUndefined();
+    expect(proofWindow({})).toBeUndefined();
     for (const input of [
-      { executable: "/bin/peekaboo" },
+      { executable: "/bin/proof-cli" },
       { pid: "1" },
       { windowId: "1" },
-      { executable: "/bin/peekaboo", pid: "1" },
-      { executable: "relative/peekaboo", pid: "1", windowId: "2" },
+      { executable: "/bin/proof-cli", pid: "1" },
+      { executable: "relative/proof-cli", pid: "1", windowId: "2" },
       { executable: "", pid: "1", windowId: "2" },
-      { executable: "/bin/peekaboo", pid: "0", windowId: "2" },
-      { executable: "/bin/peekaboo", pid: "1", windowId: "2 --all" },
-      { executable: "/bin/peekaboo", pid: "-1", windowId: "2" },
-      { executable: "/bin/peekaboo", pid: "99999999999", windowId: "2" },
-      { executable: "/bin/peekaboo", pid: "1", windowId: "3000000000" },
+      { executable: "/bin/proof-cli", pid: "0", windowId: "2" },
+      { executable: "/bin/proof-cli", pid: "1", windowId: "2 --all" },
+      { executable: "/bin/proof-cli", pid: "-1", windowId: "2" },
+      { executable: "/bin/proof-cli", pid: "99999999999", windowId: "2" },
+      { executable: "/bin/proof-cli", pid: "1", windowId: "3000000000" },
       { executable: "/bin/peek\0aboo", pid: "1", windowId: "2" },
     ])
-      expect(() => peekabooWindow(input), JSON.stringify(input)).toThrow(PeekabooWindowError);
-    expect(peekabooWindow({ executable: "/bin/peekaboo", pid: "1", windowId: "2" })).toEqual({
-      executable: "/bin/peekaboo",
+      expect(() => proofWindow(input), JSON.stringify(input)).toThrow(ProofWindowError);
+    expect(proofWindow({ executable: "/bin/proof-cli", pid: "1", windowId: "2" })).toEqual({
+      executable: "/bin/proof-cli",
       pid: "1",
       windowId: "2",
     });
   });
 });
 
-describe("capturePeekabooWindow", () => {
+describe("captureProofWindow", () => {
   it("selects the PID's one window, captures it and reports exact geometry", () =>
     withFake(async (fake) => {
       await fake.script({ window: [listed], see: [seen()] });
-      const previous = process.env.T3_PEEKABOO_PROOF_SENTINEL;
-      process.env.T3_PEEKABOO_PROOF_SENTINEL = "must-not-reach-the-child";
-      const capture = await capturePeekabooWindow(select(fake.executable), darwin).finally(() => {
-        if (previous === undefined) delete process.env.T3_PEEKABOO_PROOF_SENTINEL;
-        else process.env.T3_PEEKABOO_PROOF_SENTINEL = previous;
+      const previous = process.env.T3_WINDOW_PROOF_SENTINEL;
+      process.env.T3_WINDOW_PROOF_SENTINEL = "must-not-reach-the-child";
+      const capture = await captureProofWindow(select(fake.executable), darwin).finally(() => {
+        if (previous === undefined) delete process.env.T3_WINDOW_PROOF_SENTINEL;
+        else process.env.T3_WINDOW_PROOF_SENTINEL = previous;
       });
       const calls = await fake.calls();
       expect(calls.map((call) => call.args.slice(0, 4))).toEqual([
@@ -212,7 +212,7 @@ describe("capturePeekabooWindow", () => {
         pixels: { width, height },
       });
       await fake.script({ window: [listed], see: [seen(png, stdout)] });
-      const frame = await capturePeekabooWindow(select(fake.executable), darwin);
+      const frame = await captureProofWindow(select(fake.executable), darwin);
       expect(frame.geometry.pixelScale).toBe(scale);
       expect(frame.bytes).toEqual(png);
     }),
@@ -223,7 +223,7 @@ describe("capturePeekabooWindow", () => {
     const cases: ReadonlyArray<{
       readonly name: string;
       readonly script: FakeScript;
-      readonly failure: PeekabooWindowFailure;
+      readonly failure: ProofWindowFailure;
       readonly calls: number;
     }> = [
       // Selection is exact before any pixels are read.
@@ -393,9 +393,9 @@ describe("capturePeekabooWindow", () => {
     for (const { name, script, failure, calls } of cases) {
       await withFake(async (fake) => {
         await fake.script(script);
-        const error = await outcome(capturePeekabooWindow(select(fake.executable), darwin));
-        expect(error, name).toBeInstanceOf(PeekabooWindowError);
-        expect((error as PeekabooWindowError).reason, name).toBe(failure);
+        const error = await outcome(captureProofWindow(select(fake.executable), darwin));
+        expect(error, name).toBeInstanceOf(ProofWindowError);
+        expect((error as ProofWindowError).reason, name).toBe(failure);
         // The message is fixed text that never carries CLI output, a path or the executable.
         expect((error as Error).message, name).not.toContain(NodeOS.tmpdir());
         const made = await fake.calls();
@@ -410,9 +410,9 @@ describe("capturePeekabooWindow", () => {
     withFake(async (fake) => {
       await fake.script({ window: [listed], see: [seen()] });
       const error = await outcome(
-        capturePeekabooWindow(select(fake.executable), { platform: "linux" }),
+        captureProofWindow(select(fake.executable), { platform: "linux" }),
       );
-      expect((error as PeekabooWindowError).reason).toBe("unsupported-host");
+      expect((error as ProofWindowError).reason).toBe("unsupported-host");
       expect(await fake.calls()).toEqual([]);
     }));
 
@@ -422,19 +422,19 @@ describe("capturePeekabooWindow", () => {
       const hung = fake.hung();
       const controller = new AbortController();
       const running = outcome(
-        capturePeekabooWindow(select(fake.executable), { ...darwin, signal: controller.signal }),
+        captureProofWindow(select(fake.executable), { ...darwin, signal: controller.signal }),
       );
       const pid = await hung;
       controller.abort();
       const error = await running;
-      expect((error as PeekabooWindowError).reason).toBe("capture-failed");
+      expect((error as ProofWindowError).reason).toBe("capture-failed");
       expect(() => process.kill(pid, 0)).toThrow();
       const see = (await fake.calls()).find((call) => call.args[0] === "see")!;
       expect(await exists(NodePath.dirname(savedPath(see.args)))).toBe(false);
     }));
 });
 
-describe("clickPeekabooWindow", () => {
+describe("clickProofWindow", () => {
   it("clicks once in the observed snapshot and reports both frames", () =>
     withFake(async (fake) => {
       const after = syntheticPng(640, 400, true);
@@ -443,7 +443,7 @@ describe("clickPeekabooWindow", () => {
         see: [seen(), seen(after)],
         click: [clicked()],
       });
-      const result = await clickPeekabooWindow(select(fake.executable), "12,34", darwin);
+      const result = await clickProofWindow(select(fake.executable), "12,34", darwin);
       expect(result.effect).toBe("confirmed");
       expect(result.before.bytes).toEqual(good);
       expect(result.after.bytes).toEqual(after);
@@ -487,7 +487,7 @@ describe("clickPeekabooWindow", () => {
         see: [replyWith(before, { effect: "unverifiable", outcome: captureDispatch }), seen()],
         click: [{ stdout: JSON.stringify(result) }],
       });
-      const proof = await clickPeekabooWindow(select(fake.executable), "20,30", darwin);
+      const proof = await clickProofWindow(select(fake.executable), "20,30", darwin);
       expect(proof.effect).toBe("confirmed");
       expect(proof.before.geometry.origin).toEqual(origin);
       expect((await fake.calls()).map((call) => call.args[0])).toEqual([
@@ -535,7 +535,7 @@ describe("clickPeekabooWindow", () => {
           }),
         ],
       });
-      const result = await clickPeekabooWindow(select(fake.executable), "12,34", darwin);
+      const result = await clickProofWindow(select(fake.executable), "12,34", darwin);
       expect(result.effect).toBe(projection.effect);
       expect((await fake.calls()).map((call) => call.args[0])).toEqual([
         "window",
@@ -563,7 +563,7 @@ describe("clickPeekabooWindow", () => {
         ],
         click: [unverified],
       });
-      const result = await clickPeekabooWindow(select(fake.executable), "12,34", darwin);
+      const result = await clickProofWindow(select(fake.executable), "12,34", darwin);
       expect(result.effect).toBe("unverifiable");
       expect(result.after.bytes).toEqual(after);
       expect(result.after.geometry.logicalSize).toEqual(fractional);
@@ -691,8 +691,8 @@ describe("clickPeekabooWindow", () => {
     withFake(async (fake) => {
       await fake.script({ window: [listed], see: [observation], click: [clicked()] });
       await expect(
-        clickPeekabooWindow(select(fake.executable), "12,34", darwin),
-      ).rejects.toBeInstanceOf(PeekabooWindowError);
+        clickProofWindow(select(fake.executable), "12,34", darwin),
+      ).rejects.toBeInstanceOf(ProofWindowError);
       expect((await fake.calls()).map((call) => call.args[0])).toEqual(["window", "see"]);
     }),
   );
@@ -713,9 +713,9 @@ describe("clickPeekabooWindow", () => {
     withFake(async (fake) => {
       const stdout = fakeSeeReply({ windowId: WINDOW, logical: { width: 1, height: 1 }, scale: 1 });
       await fake.script({ window: [listed], see: [seen(png, stdout)], click: [clicked(0, 0)] });
-      await expect(
-        clickPeekabooWindow(select(fake.executable), "0,0", darwin),
-      ).rejects.toMatchObject({ reason: "invalid-image" });
+      await expect(clickProofWindow(select(fake.executable), "0,0", darwin)).rejects.toMatchObject({
+        reason: "invalid-image",
+      });
       expect((await fake.calls()).map((call) => call.args[0])).toEqual(["window", "see"]);
     }),
   );
@@ -841,7 +841,7 @@ describe("clickPeekabooWindow", () => {
         click: [click],
       });
       await expect(
-        clickPeekabooWindow(select(fake.executable), "12,34", darwin),
+        clickProofWindow(select(fake.executable), "12,34", darwin),
       ).rejects.toMatchObject({ reason: "input-uncertain" });
       expect((await fake.calls()).map((call) => call.args[0])).toEqual(["window", "see", "click"]);
     }),
@@ -851,8 +851,8 @@ describe("clickPeekabooWindow", () => {
     for (const point of ["12", "-1,2", "1.5,2", "1,2,3", "a,b", "320,0", "0,200", "999,999"]) {
       await withFake(async (fake) => {
         await fake.script({ window: [listed], see: [seen()], click: [clicked()] });
-        const error = await outcome(clickPeekabooWindow(select(fake.executable), point, darwin));
-        expect((error as PeekabooWindowError).reason, point).toBe("invalid-point");
+        const error = await outcome(clickProofWindow(select(fake.executable), point, darwin));
+        expect((error as ProofWindowError).reason, point).toBe("invalid-point");
         const made = await fake.calls();
         expect(
           made.some((call) => call.args[0] === "click"),
@@ -866,7 +866,7 @@ describe("clickPeekabooWindow", () => {
     const cases: ReadonlyArray<{
       readonly name: string;
       readonly click: FakeStep;
-      readonly failure: PeekabooWindowFailure;
+      readonly failure: ProofWindowFailure;
     }> = [
       {
         name: "nonzero exit",
@@ -906,8 +906,8 @@ describe("clickPeekabooWindow", () => {
           see: [seen(), seen()],
           click: [click, click],
         });
-        const error = await outcome(clickPeekabooWindow(select(fake.executable), "12,34", darwin));
-        expect((error as PeekabooWindowError).reason, name).toBe(failure);
+        const error = await outcome(clickProofWindow(select(fake.executable), "12,34", darwin));
+        expect((error as ProofWindowError).reason, name).toBe(failure);
         const made = (await fake.calls()).map((call) => call.args[0]);
         expect(made, name).toEqual(["window", "see", "click"]);
       });
@@ -921,8 +921,8 @@ describe("clickPeekabooWindow", () => {
         see: [seen(), { exit: 1 }],
         click: [click, click],
       });
-      const error = await outcome(clickPeekabooWindow(select(fake.executable), "12,34", darwin));
-      expect((error as PeekabooWindowError).reason).toBe("reobserve-failed");
+      const error = await outcome(clickProofWindow(select(fake.executable), "12,34", darwin));
+      expect((error as ProofWindowError).reason).toBe("reobserve-failed");
       const made = (await fake.calls()).map((call) => call.args[0]);
       expect(made).toEqual(["window", "see", "click", "window", "see"]);
     }),
@@ -931,8 +931,8 @@ describe("clickPeekabooWindow", () => {
   it("does not click when the initial observation is invalid", () =>
     withFake(async (fake) => {
       await fake.script({ window: [listed], see: [seen(flip(good, 45))], click: [clicked()] });
-      const error = await outcome(clickPeekabooWindow(select(fake.executable), "12,34", darwin));
-      expect((error as PeekabooWindowError).reason).toBe("invalid-image");
+      const error = await outcome(clickProofWindow(select(fake.executable), "12,34", darwin));
+      expect((error as ProofWindowError).reason).toBe("invalid-image");
       expect((await fake.calls()).some((call) => call.args[0] === "click")).toBe(false);
     }));
 });

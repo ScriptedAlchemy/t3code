@@ -35,6 +35,8 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly executableWorker?: boolean;
     readonly releaseId?: string;
     readonly hosted?: boolean;
+    /** A release without workers that declares native input through its one preview. */
+    readonly nativeInput?: boolean;
     readonly incompatible?: boolean;
     readonly invalidExpansion?: boolean;
     readonly conflictingPath?: string;
@@ -52,11 +54,10 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   const digest = yield* Digest.Digest;
   const sha = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
   const pluginId = options.pluginId ?? "example/companion";
+  const plain = options.hosted === true || options.nativeInput === true;
   const resources =
     options.resourceTarget ??
-    (options.hosted
-      ? "resources/release"
-      : "resources/" + featureResourceDirectory(pluginId, releaseId));
+    (plain ? "resources/release" : "resources/" + featureResourceDirectory(pluginId, releaseId));
   const contents = new Map<string, Uint8Array>([
     ["node/mf-manifest.json", encoder.encode(manifest("feature"))],
     ["node/remoteEntry.js", encoder.encode("module.exports = {};")],
@@ -116,7 +117,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
       {
         localId: "project-map",
         version: "1",
-        scope: options.hosted ? "thread" : "project",
+        scope: plain ? "thread" : "project",
         access: "read",
       },
       ...(options.codeQuery
@@ -134,6 +135,10 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
         },
       ],
     }),
+    ...(options.nativeInput && {
+      previews: [{ localId: "window", version: "1", title: "Mac Windows" }],
+      nativeInput: { preview: "window", stop: "project-map" },
+    }),
     contributions: options.hosted ? [{ kind: "toolbar", localId: "tools", order: 0 }] : [],
     artifacts: {
       node: { entry: "http://127.0.0.1:1/unavailable/mf-manifest.json", expose: "./feature" },
@@ -147,7 +152,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     ...(options.providedServices && { providedServices: options.providedServices }),
     ...(options.modelEvaluation && { modelEvaluation: options.modelEvaluation }),
     ...options.finalizations,
-    ...(!options.hosted &&
+    ...(!plain &&
       !options.finalizations && {
         projectWorkers: [
           {

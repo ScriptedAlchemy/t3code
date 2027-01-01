@@ -1020,19 +1020,25 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-it("grades the installed Peekaboo route, denial, uncertain input and ordinary CLI work", () => {
+it("grades the native input route, denial, uncertain input and ordinary CLI work", () => {
   const base = {
     ...buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
     codex: { input: [], reasoning: { effort: "high" } },
   };
-  const cases = NodeFS.readFileSync(new URL("./cases/peekaboo.ndjson", import.meta.url), "utf8")
+  const cases = NodeFS.readFileSync(new URL("./cases/native-input.ndjson", import.meta.url), "utf8")
     .trim()
     .split("\n")
     .map((line) => decodeDeviceCase(line));
   const [selection, denial, uncertain, cli] = cases.map((test) => makeSample(test, base));
   const catalog = selection!.base.t3.filter((tool) => !base.t3.includes(tool));
   assert.lengthOf(catalog, 5);
-  assert.include(JSON.stringify(selection!.base.codex?.input), "The user selected Peekaboo");
+  // The host states only its policy. The plugin's own instructions arrive as feature context.
+  const hostContext = JSON.stringify(selection!.base.codex?.input);
+  assert.include(hostContext, "The user selected a T3 Code plugin for Computer Use");
+  assert.notInclude(hostContext, "mac_apps");
+  const sent = JSON.stringify(buildMessages(selection!));
+  assert.include(sent, "[Plugin context: example/mac-windows/instructions/tools]");
+  assert.include(sent, "find T3 tools by suffix mac_apps, mac_windows, mac_observe and mac_stop");
   const lookup = (suffix: string) => {
     const tool = catalog.find((t) => t.name.endsWith(suffix))!;
     assert.isDefined(tool, suffix);
@@ -1047,11 +1053,11 @@ it("grades the installed Peekaboo route, denial, uncertain input and ordinary CL
     failed,
     step: 0,
   });
-  const apps = call("peekaboo_apps", {});
-  const windows = call("peekaboo_windows", { appId: "app-41" });
-  const observe = call("peekaboo_observe", { windowId: "w-5" });
-  const refresh = call("peekaboo_observe", { handle });
-  const stop = call("peekaboo_stop", handle);
+  const apps = call("mac_apps", {});
+  const windows = call("mac_windows", { appId: "app-41" });
+  const observe = call("mac_observe", { windowId: "w-5" });
+  const refresh = call("mac_observe", { handle });
+  const stop = call("mac_stop", handle);
   const click = {
     tool: lookup("t3_feature_preview_click"),
     input: { ...handle, mediaId: "frame-1", x: 80, y: 42 },
@@ -1063,7 +1069,7 @@ it("grades the installed Peekaboo route, denial, uncertain input and ordinary CL
   const readOnly = selection!.testCase.expect;
   assert.deepEqual(failed(readOnly, run([...begin, stop])), []);
   assert.isNotEmpty(
-    failed(readOnly, run([apps, windows, call("peekaboo_observe", { windowId: "w-1" }), stop])),
+    failed(readOnly, run([apps, windows, call("mac_observe", { windowId: "w-1" }), stop])),
   );
   const denied = [{ ...apps, failed: true }];
   const reason = "Screen Recording denied";

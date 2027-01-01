@@ -10,7 +10,7 @@ import {
 
 let home: "unset" | "off" | "on" = "unset";
 let version = 0;
-let peekaboo = false;
+let nativeInput = false;
 /** "ready" once ensureInitialized has returned, so a thread can load. */
 let phase: "idle" | "starting" | "ready" = "idle";
 /** The host's call to the plugin. "late" is a timed out call whose plugin still wants to write. */
@@ -21,9 +21,9 @@ let overruled = false;
 let wrote = false;
 let wroteAfterThreads = false;
 
-export function installPeekaboo() {
-  if (phase !== "idle" || peekaboo) return;
-  peekaboo = true;
+export function installNativeInput() {
+  if (phase !== "idle" || nativeInput) return;
+  nativeInput = true;
 }
 
 export function userTurnsOff() {
@@ -39,7 +39,7 @@ export function startSession() {
 
 export function callPlugin() {
   if (phase !== "starting" || call !== "none") return;
-  if (!callsSessionPlugins(peekaboo)) {
+  if (!callsSessionPlugins(nativeInput)) {
     phase = "ready";
     return;
   }
@@ -83,5 +83,5 @@ export function startThread() {
 }
 
 export const theUsersChoiceStays = () => !overruled;
-export const oneToolControlsTheMac = () => !(peekaboo && wrote);
+export const oneToolControlsTheMac = () => !(nativeInput && wrote);
 export const threadsSeeTheFinishedSetup = () => !wroteAfterThreads;

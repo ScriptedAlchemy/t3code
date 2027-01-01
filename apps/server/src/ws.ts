@@ -300,8 +300,7 @@ import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./plugins/PluginCatalog.ts";
 import { PluginSettingsLock } from "./plugins/pluginPermissions.ts";
-import { PEEKABOO_PLUGIN_ID } from "./plugins/Peekaboo.ts";
-import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
+import * as NativeInputAccess from "./plugins/NativeInputAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./provider/ProviderInstanceRegistryMutator.ts";
@@ -3956,7 +3955,7 @@ const layerWsRpc = (
         const pluginCatalog = yield* PluginCatalog.PluginCatalog;
         const settingsLock: typeof PluginSettingsLock.Service = (edit) =>
           serverSettings.withSettingsSnapshot(() => edit);
-        const peekabooAccess = yield* PeekabooAccess.PeekabooAccess;
+        const nativeInputAccess = yield* NativeInputAccess.NativeInputAccess;
         const installedFeatures = yield* FeatureRuntime.InstalledFeatures;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
         const textGenerators = yield* TextGenerators.TextGenerators;
@@ -4991,9 +4990,14 @@ const layerWsRpc = (
           [WS_METHODS.serverManageFeatureCompanions]: Effect.fnUntraced(function* (input) {
             if (input.action === "retry") {
               // A plugin started again must not find access the command line took away.
-              if (input.pluginId === PEEKABOO_PLUGIN_ID)
-                yield* peekabooAccess
-                  .revokeIfForgotten(featurePreviews.endPlugin(PEEKABOO_PLUGIN_ID))
+              if (
+                yield* NativeInputAccess.declaresNativeInput(input.pluginId, {
+                  installed: installedFeatures,
+                  installer: featureInstaller,
+                })
+              )
+                yield* nativeInputAccess
+                  .revokeIfForgotten(featurePreviews.endNativeInput)
                   .pipe(
                     Effect.mapError(
                       ({ message }) => new FeatureCompanionManagementError({ message }),
@@ -5008,11 +5012,12 @@ const layerWsRpc = (
                       : "This plugin cannot be started again. Restart T3 Code.",
                 });
             }
-            return yield* PeekabooAccess.manageCompanions(
+            return yield* NativeInputAccess.manageCompanions(
               input.action === "retry" ? { action: "status" } : input,
               {
+                installed: installedFeatures,
                 installer: featureInstaller,
-                access: peekabooAccess,
+                access: nativeInputAccess,
                 previews: featurePreviews,
               },
             ).pipe(
@@ -5023,14 +5028,15 @@ const layerWsRpc = (
               Effect.mapError(
                 (error) =>
                   new FeatureCompanionManagementError({
-                    message: error._tag === "PeekabooAccessError" ? error.message : error.problem,
+                    message:
+                      error._tag === "NativeInputAccessError" ? error.message : error.problem,
                   }),
               ),
             );
           }),
-          [WS_METHODS.serverManagePeekabooAccess]: (input) =>
-            PeekabooAccess.manage(input, {
-              access: peekabooAccess,
+          [WS_METHODS.serverManageNativeInputAccess]: (input) =>
+            NativeInputAccess.manage(input, {
+              access: nativeInputAccess,
               previews: featurePreviews,
               installed: installedFeatures,
             }),
@@ -5052,8 +5058,10 @@ const layerWsRpc = (
                 pluginCatalog
                   .change(input, {
                     settings,
-                    beforeChange: PeekabooAccess.beforePluginChange({
-                      access: peekabooAccess,
+                    beforeChange: NativeInputAccess.beforePluginChange({
+                      installed: installedFeatures,
+                      installer: featureInstaller,
+                      access: nativeInputAccess,
                       previews: featurePreviews,
                     }),
                   })

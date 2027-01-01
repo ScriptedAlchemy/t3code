@@ -44,6 +44,7 @@ import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
+  type FeatureNativeInputDeclaration,
   type FeaturePluginSelection,
   projectServerFeatures,
   isHostedFeatureRelease,
@@ -157,8 +158,7 @@ import {
 import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
-import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
-import * as PeekabooAccess from "./PeekabooAccess.ts";
+import * as NativeInputAccess from "./NativeInputAccess.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import {
   makeProjectFolderRead,
@@ -188,7 +188,7 @@ const MAX_DESCENDANT_DEPTH = 16;
 const MAX_DELEGATION_LINKS = 1024;
 
 export interface FeaturePrincipal {
-  readonly peekaboo?: FeaturePreviews.PeekabooCaller;
+  readonly nativeInput?: FeaturePreviews.NativeInputCaller;
   readonly sessionId: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
 }
@@ -379,6 +379,8 @@ function compileOperation(handler: FeatureOperationHandler) {
 }
 
 interface Activation {
+  /** What the running release declares. Its operations need the Mac's access and a user's request. */
+  readonly nativeInput?: FeatureNativeInputDeclaration | undefined;
   readonly commands?: AgentCommands.StagedCommands | undefined;
   readonly historySearch?: HistorySearch;
   readonly releaseId: string;
@@ -699,6 +701,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }),
     ...(release.modelRoles && { modelRoles: release.modelRoles }),
     ...(release.skillPack && { skillPack: release.skillPack }),
+    ...(release.nativeInput && { nativeInput: true as const }),
     operations: Object.freeze(
       release.operations.map((operation) => Object.freeze({ ...operation })),
     ),
@@ -1090,6 +1093,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             generation,
             implementation,
             isCurrent,
+            nativeInputPreview: release.nativeInput?.preview,
           })
           .pipe(
             Scope.provide(scope),
@@ -1157,6 +1161,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         releaseId: release.releaseId,
         generation,
         scope,
+        nativeInput: release.nativeInput,
         commands,
         operations,
         ...(plugin.historySearch && { historySearch: plugin.historySearch }),
@@ -1763,7 +1768,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   const sql = yield* SqlClient.SqlClient;
   const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
   const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
-  const peekabooAccess = yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess);
+  const nativeInputAccess = yield* Effect.serviceOption(NativeInputAccess.NativeInputAccess);
   const environmentId = yield* identity.getEnvironmentId;
   const delegationLinks = (caller: AdmissionThread) =>
     threads.readDelegationLinks({
@@ -1811,9 +1816,11 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
     if (!operation || operation.version !== request.operationVersion)
       return yield* failure("incompatible");
     const requestScope = request.scope;
-    const native = request.pluginId === PEEKABOO_PLUGIN_ID ? principal.peekaboo : undefined;
+    const declared = activation.nativeInput;
+    const native = declared ? principal.nativeInput : undefined;
+    const stopping = request.operationId === declared?.stop;
     if (
-      request.pluginId === PEEKABOO_PLUGIN_ID &&
+      declared &&
       (!tool ||
         peer ||
         requestScope.type === "project" ||
@@ -1821,11 +1828,10 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         !native ||
         native.request.threadId !== requestScope.threadId ||
         native.sessionId !== principal.sessionId ||
-        previews?.peekabooRequests(requestScope.threadId)?.get(native.request.runId) !==
+        previews?.nativeInputRequests(requestScope.threadId)?.get(native.request.runId) !==
           native.request ||
         // Stop stays available after revocation. Everything else needs the saved grant.
-        (request.operationId !== "peekaboo_stop" &&
-          Option.getOrUndefined(peekabooAccess)?.current() === undefined) ||
+        (!stopping && Option.getOrUndefined(nativeInputAccess)?.current() === undefined) ||
         !(yield* native.isCurrent))
     )
       return yield* failure("forbidden");
@@ -1915,8 +1921,8 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       activations.get(request.pluginId) === activation &&
       principal.sessionId === sessionId &&
       (!native ||
-        request.operationId === "peekaboo_stop" ||
-        previews?.peekabooRequests(native.request.threadId)?.get(native.request.runId) ===
+        stopping ||
+        previews?.nativeInputRequests(native.request.threadId)?.get(native.request.runId) ===
           native.request) &&
       principal.scopes.includes(AuthOrchestrationReadScope) &&
       (!descendant || descendant.current());
@@ -2317,10 +2323,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                 generation: activation.generation,
                 scope,
                 operationId: request.requestId,
-                ...(native && {
-                  peekaboo: native,
-                  stopping: request.operationId === "peekaboo_stop",
-                }),
+                ...(native && { nativeInput: native, stopping }),
                 delivery,
               });
         const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
@@ -2636,7 +2639,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
     // of the caller awaiting that fiber should cancel the enclosing native read.
     return yield* Effect.acquireUseRelease(
       Effect.forkIn(
-        native && request.operationId !== "peekaboo_stop"
+        native && !stopping
           ? Effect.raceFirst(
               execute,
               Deferred.await(native.request.cancelled).pipe(
