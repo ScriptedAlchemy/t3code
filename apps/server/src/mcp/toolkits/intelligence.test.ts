@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
+import type * as Tool from "effect/ai/Tool";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
@@ -57,6 +58,7 @@ const registration = Layer.mergeAll(
 const server = (
   forwarded: Array<Forwarded>,
   code = Layer.mock(CodeIntelligence.CodeIntelligence)({}),
+  peerAnswer?: ProjectCodeQueryResult,
 ) =>
   registration.pipe(
     Layer.provideMerge(
@@ -72,6 +74,8 @@ const server = (
       Layer.mock(PeerForwarding.PeerForwarding)({
         call: (_scope, tool, environmentId, input) => {
           forwarded.push({ tool: tool.name, environmentId, input });
+          if (peerAnswer && tool.name === "t3_project_code_query")
+            return Effect.succeed(peerAnswer as Tool.Success<typeof tool>);
           // No local domain service should execute for a remote request.
           return Effect.fail(
             new OrchestratorMcpFailure({ code: "invalid_request", message: "forwarded" }),
@@ -346,5 +350,121 @@ it.effect("binds an untargeted graph query to the provider's own checkout", () =
       }),
     );
     expect(JSON.parse(result)).toEqual(pluginAnswer);
+  }),
+);
+
+it.effect("sends providers one compact graph with evidence and keeps explicit JSON intact", () =>
+  Effect.gen(function* () {
+    const shell = liveThreadShell(ThreadId.make("graph-thread"));
+    const selected = {
+      id: "symbol.".padEnd(100, "x"),
+      path: "src/ui.ts",
+      name: "open",
+      qualifiedName: "src/ui.ts::open",
+      kind: "function",
+      language: "typescript",
+      startLine: 8,
+      endLine: 14,
+      startColumn: 0,
+      endColumn: 1,
+      signature: null,
+      isExported: true,
+    };
+    const helper = {
+      ...selected,
+      id: "helper",
+      name: "load",
+      qualifiedName: "src/ui.ts::load",
+      startLine: 2,
+      endLine: 5,
+    };
+    const site = {
+      from: selected.id,
+      name: "click",
+      kind: "calls",
+      filePath: selected.path,
+      language: selected.language,
+      line: 11,
+      column: 3,
+      candidates: [],
+    };
+    const answer = decodePluginAnswer({
+      ...pluginAnswer,
+      operation: "callees",
+      nodes: [selected, helper],
+      files: [{ path: selected.path }],
+      selection: { state: "matched", candidates: [selected] },
+      unresolvedReferences: [site, { ...site, from: helper.id, line: 3 }],
+      edges: [
+        {
+          source: selected.id,
+          target: helper.id,
+          kind: "calls",
+          confidence: null,
+          resolvedBy: "name",
+          provenance: "heuristic",
+          evidenceGrade: "heuristic-candidate",
+          line: 10,
+          column: 1,
+          referenceName: "load",
+          candidateTargets: [],
+        },
+      ],
+      coverage: {
+        ...pluginAnswer.coverage,
+        state: "partial",
+        resultLimitReached: true,
+        limitations: ["Missing files"],
+      },
+      sourceDigests: [{ path: selected.path, digest: "", verified: false }],
+    });
+    const code = Layer.mock(CodeIntelligence.CodeIntelligence)({
+      query: () => Effect.succeed(answer),
+    });
+    const invoke = (format?: "json", remote = false) =>
+      McpServer.McpServer.pipe(
+        Effect.flatMap((service) =>
+          service.callTool({
+            name: "t3_project_code_query",
+            arguments: {
+              query: { operation: "callees", symbol: { name: "open" } },
+              ...(format && { format }),
+              ...(remote && { environmentId: there, projectId: "remote-project" }),
+            },
+          }),
+        ),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...caller(),
+          client: undefined,
+          thread: {
+            threadId: shell.id,
+            providerSessionId: "session",
+            providerInstanceId: shell.providerInstanceId,
+          },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        Effect.provide(server([], code, answer)),
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_PROJECT_CODE_PLUGIN: "example/code",
+        }),
+      );
+    const compact = yield* invoke();
+    const text = compact.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+    expect(compact.structuredContent).toEqual(JSON.parse(text));
+    expect(text).not.toContain(selected.id);
+    for (const detail of [
+      "src/ui.ts:8-14",
+      "heuristic-candidate/name",
+      "Unresolved in #1",
+      "Unresolved in #2",
+      "result limit reached",
+      "Missing files",
+      "Unverified src/ui.ts",
+    ])
+      expect(text).toContain(detail);
+    expect(text.length).toBeLessThan(JSON.stringify(answer).length / 2);
+    expect((yield* invoke("json")).structuredContent).toEqual(answer);
+    expect((yield* invoke(undefined, true)).structuredContent).toEqual(compact.structuredContent);
+    expect((yield* invoke("json", true)).structuredContent).toEqual(answer);
   }),
 );
