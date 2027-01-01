@@ -1,6 +1,7 @@
 import type { PluginRuntimeClient } from "@t3tools/client-runtime/pluginRuntime/client";
 import {
   WorkspaceOpenResult,
+  WorkspaceTurnAnswer,
   WorkspaceResourceText,
   WORKSPACE_IMAGE_PART_BYTES,
   type WorkspacePanelMount,
@@ -54,6 +55,7 @@ import { type FrameResource, relayedFrameSource } from "./relayedFrames";
 type Bridge = Pick<PluginRuntimeClient, "request" | "onActivity">;
 
 const decodeOpen = Schema.decodeUnknownOption(WorkspaceOpenResult);
+const decodeTurn = Schema.decodeUnknownOption(WorkspaceTurnAnswer);
 const decodeText = Schema.decodeUnknownOption(WorkspaceResourceText);
 const decodeActivity = Schema.decodeUnknownOption(WorkspaceActivityRead);
 
@@ -278,6 +280,13 @@ export function WorkspacePanelRuntime(props: {
             result._tag === "Some" ? result.value : { status: "failed" }
           ) as WorkspaceSourceResult;
         }),
+      ...(mount.turns === true && {
+        startTurn: ({ text }: { readonly text: string }) =>
+          bridge.request("workspace.startTurn", { text }).then((answer) => {
+            const result = decodeTurn(answer);
+            return result._tag === "Some" ? result.value : { status: "failed" as const };
+          }),
+      }),
       canOpenResource,
       openResource: (resource) => {
         if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };

@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { StartWorkspaceTurn } from "@t3tools/plugin-api/ui";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -92,6 +93,7 @@ function WorkspacePanelContent(props: {
   readonly workspaceRoot: string | undefined;
   readonly followSession: object | undefined;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  readonly onStartTurn: StartWorkspaceTurn | undefined;
 }) {
   const background = use(BackgroundThreadContext);
   const registry = useUiComposition();
@@ -107,12 +109,15 @@ function WorkspacePanelContent(props: {
         projectId={props.projectId}
         followSession={props.followSession}
         composerDraftTarget={props.composerDraftTarget}
+        onStartTurn={props.onStartTurn}
       />
     </Suspense>
   );
 }
 
 interface RightPanelSurfaceContentProps {
+  /** Sends a plugin panel's message on this thread. Absent where the chat has no composer. */
+  readonly onStartPanelTurn?: StartWorkspaceTurn | undefined;
   readonly followSession?: object | undefined;
   readonly surface: RightPanelSurface | null;
   /** Every open tab of this panel; a kept document leaves when its tab closes. */
@@ -302,6 +307,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           workspaceRoot={props.files.workspaceRoot}
           followSession={props.followSession}
           composerDraftTarget={props.composerDraftTarget}
+          onStartTurn={props.onStartPanelTurn}
         />
       ) : null;
     case "plugin-preview":

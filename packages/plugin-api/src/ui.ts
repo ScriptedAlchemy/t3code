@@ -145,6 +145,8 @@ export {
   type WorkspaceSourceLocation,
   type WorkspaceSourceResult,
   type WorkspaceActionResult,
+  type StartWorkspaceTurn,
+  type WorkspaceTurnResult,
   type WorkspaceObservation,
   type WorkspaceResourceViewProps,
   type WorkspaceActionButtonProps,

@@ -2,9 +2,12 @@ import type { PluginTurn } from "@t3tools/client-runtime/pluginRuntime/commandRu
 import {
   activeProposedPlan,
   commandProposedPlan,
+  panelTurnRefusal,
   startPluginTurn,
 } from "@t3tools/client-runtime/pluginRuntime/commandTurns";
+import type { WorkspaceTurnAnswer } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -12,7 +15,9 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import { randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { readEnvironmentScope } from "../../state/server.ts";
 import {
+  composerSettingsAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
@@ -66,4 +71,26 @@ export function startCommandTurn(input: {
     startTurn: command(threadEnvironment.startTurn),
     remove: command(threadEnvironment.delete),
   });
+}
+
+/** Sends a panel's message on its idle thread, with the model and mode its composer shows. */
+export async function startPanelTurn(
+  ref: ScopedThreadRef,
+  text: string,
+): Promise<WorkspaceTurnAnswer> {
+  const shell = readThreadShell(ref);
+  const refusal = panelTurnRefusal(
+    shell,
+    readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope),
+  );
+  if (refusal !== null || shell === null)
+    return refusal ?? { status: "refused", reason: "unavailable" };
+  const settings = appAtomRegistry.get(composerSettingsAtom(ref));
+  const started = await startCommandTurn({
+    ref,
+    turn: { text, interactionMode: null, implementsPlanId: null, newThreadTitle: null },
+    modelSelection: settings.modelSelection ?? shell.modelSelection,
+    runtimeMode: settings.runtimeMode ?? shell.runtimeMode,
+  });
+  return { status: started === null ? "failed" : "completed" };
 }

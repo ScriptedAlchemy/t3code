@@ -36,6 +36,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { PluginRuntimeView } from "./PluginRuntimeView";
+import { startPanelTurn } from "./pluginCommandTurns";
 import { useFeatureBridge } from "./useFeatureBridge";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions";
 import {
@@ -98,6 +99,7 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
     threadId !== "" && canOperate && canRead && maxUploadBytes !== undefined
       ? { maxBytes: clampFileAttachmentUploadBytes(maxUploadBytes) }
       : null;
+  const turns = threadId !== "" && canOperate;
   // The panel reads only its own plugin's operations, in this project.
   const bridge = useFeatureBridge(
     { environmentId, projectId, threadId: threadId === "" ? null : threadId },
@@ -112,6 +114,7 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
         scope,
         canReadFiles,
         attach,
+        turns,
         canRead,
         bridge.context ?? null,
       ])
@@ -132,6 +135,7 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
             attach,
             // Frames are relayed from this client's own streams; the page never opens one.
             screens: canRead,
+            turns,
             ...(bridge.context ? { feature: bridge.context } : {}),
           })
         : null,
@@ -255,6 +259,8 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
                 access: () => ({ sourceThreadIds: activity.sourceThreadIds, canReadFiles, attach }),
                 open,
                 isShown: () => navigation.isFocused(),
+                startTurn: (text) =>
+                  startPanelTurn({ environmentId, threadId: ThreadId.make(threadId) }, text),
                 media,
                 readFile: async (resource, signal) => {
                   const cwd = checkoutOf(resource.threadId);

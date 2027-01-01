@@ -10,8 +10,14 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2PlanArtifact } from "@t3tools/contracts/orchestrationV2";
 
+import type { EnvironmentThreadShell } from "../state/models.ts";
 import type { PluginTurn } from "./commandRules.ts";
-import { activeProposedPlan, commandProposedPlan, startPluginTurn } from "./commandTurns.ts";
+import {
+  activeProposedPlan,
+  commandProposedPlan,
+  panelTurnRefusal,
+  startPluginTurn,
+} from "./commandTurns.ts";
 
 const thread = {
   environmentId: EnvironmentId.make("env"),
@@ -172,4 +178,17 @@ describe("plugin command turns", () => {
     });
     expect(commandProposedPlan(latest, false)).toBeNull();
   });
+});
+
+it("lets a panel start a turn only on an idle thread the user may change", () => {
+  const idle = { runtime: null, hasPendingApprovals: false, hasPendingUserInput: false };
+  const reason = (...input: Parameters<typeof panelTurnRefusal>) =>
+    panelTurnRefusal(...input)?.reason;
+  expect(reason(idle, true)).toBeUndefined();
+  expect(reason(idle, false)).toBe("permission-denied");
+  expect(reason(null, true)).toBe("unavailable");
+  expect(reason({ ...idle, hasPendingApprovals: true }, true)).toBe("busy");
+  expect(reason({ ...idle, hasPendingUserInput: true }, true)).toBe("busy");
+  const runtime = { status: "running" } as NonNullable<EnvironmentThreadShell["runtime"]>;
+  expect(reason({ ...idle, runtime }, true)).toBe("busy");
 });

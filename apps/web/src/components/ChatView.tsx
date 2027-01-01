@@ -90,6 +90,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { WorkspaceTurnResult } from "@t3tools/plugin-api/ui";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -3745,6 +3746,18 @@ export default function ChatView(props: ChatViewProps) {
     onCompact: onCompactContext,
     sendStandaloneCommand,
   });
+  const startPanelTurn = useStableCallback(
+    async (request: { readonly text: string }): Promise<WorkspaceTurnResult> => {
+      if (!canOperateThread) return { status: "refused", reason: "permission-denied" };
+      if (!threadIdle || isWorking) return { status: "refused", reason: "busy" };
+      if (!composerThreadHost?.snapshot.canStartTurn)
+        return { status: "refused", reason: "unavailable" };
+      // The composer reports a message the server refused.
+      return {
+        status: (await composerThreadHost.actions.startTurn(request)) ? "completed" : "failed",
+      };
+    },
+  );
 
   const {
     getModelDisabledReason,
@@ -4171,6 +4184,7 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelContent = activeThreadRef ? (
     <ThreadRightPanelSurfaceContent
       followSession={followSession}
+      onStartPanelTurn={startPanelTurn}
       surface={renderedRightPanelSurface}
       surfaces={renderedRightPanelSurfaces}
       activeSurfaceId={activeRightPanelSurface?.id ?? null}

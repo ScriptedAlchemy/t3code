@@ -378,6 +378,41 @@ describe("workspace panel runtime", () => {
     expect(attached).toHaveLength(2);
   });
 
+  it("starts one turn at a time on the panel's own thread, only where the host offers it", async () => {
+    const sent: string[] = [];
+    let finish = (_: { readonly status: "completed" }) => {};
+    let shown = true;
+    const panel = { ...follow, turns: true as const };
+    const start = workspacePanelHandlers({
+      mount: panel,
+      access: () => access,
+      open: () => true,
+      readFile: async () => null,
+      isShown: () => shown,
+      startTurn: (text) => {
+        sent.push(text);
+        return new Promise((resolve) => (finish = resolve));
+      },
+    })["workspace.startTurn"]!;
+    const call = (text: string) => start({ text }, new AbortController().signal);
+    const first = call("  Run it ");
+    expect(await call("Run it")).toEqual({ status: "refused", reason: "busy" });
+    finish({ status: "completed" });
+    expect(await first).toEqual({ status: "completed" });
+    expect(await call(" ")).toEqual({ status: "refused", reason: "unavailable" });
+    shown = false;
+    expect(await call("Run it")).toEqual({ status: "refused", reason: "inactive" });
+    expect(sent).toEqual(["Run it"]);
+    const admits = (mount: WorkspacePanelMount) =>
+      workspacePanelCapability.admits(
+        mount,
+        "workspace.startTurn",
+        { text: "Run it" },
+        { latest: mount, commandSettled: false },
+      );
+    expect([admits(follow), admits(panel)]).toEqual([false, true]);
+  });
+
   it("opens nothing once the panel is no longer the screen shown, even after a read", async () => {
     const opened: WorkspaceResourceDestination[] = [];
     let shown = true;

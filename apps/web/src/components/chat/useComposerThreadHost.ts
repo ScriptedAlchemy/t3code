@@ -60,7 +60,7 @@ interface ComposerThreadHostInput {
   readonly sendStandaloneCommand: ReturnType<typeof useThreadLifecycle>["sendStandaloneCommand"];
 }
 
-/** The thread facts and actions that composer plugins get. Null while no plugin draws there. */
+/** The thread facts and actions that plugins get beside a chat. Null while no plugin uses them. */
 export function useComposerThreadHost(input: ComposerThreadHostInput): ComposerThreadHost | null {
   const { environmentId, activeThread, contextWindow } = input;
   const gt = useGT();
@@ -70,7 +70,10 @@ export function useComposerThreadHost(input: ComposerThreadHostInput): ComposerT
       snapshot.toolbar.length > 0 ||
       snapshot.decorators.length > 0 ||
       snapshot.replacement !== null ||
-      snapshot.layout !== null,
+      snapshot.layout !== null ||
+      // Both start turns without drawing in the composer.
+      snapshot.commands.length > 0 ||
+      snapshot.workspacePanels.length > 0,
   );
   const plan = useThreadStructureValue(wanted ? input.threadRef : null, selectProposedPlan);
   const createThread = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });

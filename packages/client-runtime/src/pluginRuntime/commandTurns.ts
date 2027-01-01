@@ -16,8 +16,10 @@ import type {
   DeleteThreadInput,
   StartThreadTurnInput,
 } from "../operations/index.ts";
+import { threadRuntimeIsActive, type EnvironmentThreadShell } from "../state/models.ts";
 import type { AtomCommandResult } from "../state/runtime.ts";
 import type { PluginTurn } from "./commandRules.ts";
+import type { WorkspaceTurnAnswer } from "./workspacePanelProtocol.ts";
 
 /**
  * The newest run's proposed plan while nothing has implemented it: the one plan a composer's
@@ -152,4 +154,24 @@ export async function startPluginTurn(input: {
   // Only an empty thread is removed: once a turn started, its thread has work in it.
   await input.remove({ environmentId, input: { threadId, onlyIfUnused: true } });
   return null;
+}
+
+/**
+ * Why a panel may not start a turn on its thread now, or null when it may: web's `canStartTurn`,
+ * read from the thread's row because a phone shows a panel without its composer.
+ */
+export function panelTurnRefusal(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "runtime" | "hasPendingApprovals" | "hasPendingUserInput"
+  > | null,
+  canOperate: boolean,
+): Extract<WorkspaceTurnAnswer, { readonly status: "refused" }> | null {
+  if (!canOperate) return { status: "refused", reason: "permission-denied" };
+  if (thread === null) return { status: "refused", reason: "unavailable" };
+  return threadRuntimeIsActive(thread.runtime) ||
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput
+    ? { status: "refused", reason: "busy" }
+    : null;
 }

@@ -34,6 +34,7 @@ export {
   WorkspaceOpenResult,
   WorkspacePanelMount,
   WorkspaceResourceText,
+  WorkspaceTurnAnswer,
 } from "./workspacePanelProtocol.ts";
 
 /**
@@ -1132,6 +1133,11 @@ export const PluginRuntimeMethods = {
   "workspace.openSource": {
     surfaces: ["workspace.panel"],
     params: Schema.Struct({ location: WorkspaceSourceLocationSchema }),
+  },
+  /** Sends a message on the panel's thread, as the user's own. */
+  "workspace.startTurn": {
+    surfaces: ["workspace.panel"],
+    params: Schema.Struct({ text: DraftText }),
   },
   "composer.appendText": {
     surfaces: ["command", "composer.surface"],

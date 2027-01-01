@@ -27,7 +27,9 @@ import {
   WorkspacePanelSurface,
   useWorkspacePanels,
   type ActivityScope,
+  type StartWorkspaceTurn,
   type WorkspaceActionResult,
+  type WorkspaceTurnResult,
   type WorkspaceObservation,
   type WorkspacePanelProps,
   type WorkspaceResource,
@@ -125,6 +127,7 @@ function WorkspacePanelInstance(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  readonly onStartTurn?: StartWorkspaceTurn | undefined;
   readonly followSession?: object | undefined;
   readonly connection: object | null;
 }) {
@@ -509,6 +512,11 @@ function WorkspacePanelInstance(props: {
       });
     return { status: "pending", result };
   };
+  const { onStartTurn } = props;
+  const startTurn = useStableCallback(
+    async (request: Parameters<StartWorkspaceTurn>[0]): Promise<WorkspaceTurnResult> =>
+      isCurrent() && onStartTurn ? onStartTurn(request) : { status: "refused", reason: "inactive" },
+  );
   const attachObservation = useStableCallback(
     (observation: WorkspaceObservation): WorkspaceActionResult => {
       if (!isCurrent()) return { status: "refused", reason: "inactive" };
@@ -792,6 +800,7 @@ function WorkspacePanelInstance(props: {
       openResource,
       canOpenResource,
       openSource,
+      ...(onStartTurn && { startTurn }),
     },
     labels,
   };
@@ -875,6 +884,7 @@ export function HostWorkspacePanel(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  readonly onStartTurn?: StartWorkspaceTurn | undefined;
   /** Opaque continuity identity for one chat view, kept across thread changes. */
   readonly followSession?: object | undefined;
 }) {

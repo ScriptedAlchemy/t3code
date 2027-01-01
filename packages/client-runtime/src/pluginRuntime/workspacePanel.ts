@@ -17,6 +17,7 @@ import {
   WORKSPACE_RESOURCE_TEXT_LIMIT,
   WorkspacePanelMount,
   type WorkspaceOpenResult,
+  type WorkspaceTurnAnswer,
   type WorkspaceResourceText,
 } from "./workspacePanelProtocol.ts";
 import type { WorkspaceActivityFailure, WorkspaceActivityRead } from "./workspacePanelActivity.ts";
@@ -30,6 +31,8 @@ import {
 /** Screens one panel may watch at once; each holds one frame in flight. */
 export const WORKSPACE_FRAME_MAX_WATCHES = 4;
 const frameWatches = new WeakMap<WorkspacePanelMount, number>();
+/** Panels whose turn the client is still sending. Clients rebuild handlers each render. */
+const turnsStarting = new WeakSet<WorkspacePanelMount>();
 
 const decodeMount = Schema.decodeUnknownSync(WorkspacePanelMount, { onExcessProperty: "error" });
 
@@ -59,6 +62,8 @@ export function workspacePanelMount(input: {
   readonly attach: { readonly maxBytes: number } | null;
   /** True when this client relays preview and device frames and the session may read screens. */
   readonly screens?: boolean;
+  /** True when this client can start a turn on the panel's thread. */
+  readonly turns?: boolean;
   readonly feature?: FeatureBridgeContext;
 }): WorkspacePanelMount | null {
   try {
@@ -71,6 +76,7 @@ export function workspacePanelMount(input: {
       canReadFiles: input.canReadFiles,
       attach: input.attach,
       ...(input.screens === true ? { screens: true } : {}),
+      ...(input.turns === true ? { turns: true } : {}),
       ...(input.feature ? { feature: input.feature } : {}),
     });
   } catch {
@@ -509,6 +515,8 @@ export function workspacePanelHandlers(input: {
     readonly capturedAt: string;
   }) => boolean | Promise<boolean>;
 
+  /** Sends a message on the panel's thread; the client checks the thread is idle as it sends. */
+  readonly startTurn?: (text: string) => Promise<WorkspaceTurnAnswer>;
   /** Reads a recorded change or a command's output for the panel's viewer. */
   readonly readActivity?: (
     resource: Extract<WorkspaceResource, { kind: "diff" | "command" }>,
@@ -706,6 +714,26 @@ export function workspacePanelHandlers(input: {
         return { status: "failed" };
       }
     },
+    "workspace.startTurn": async (
+      { text }: PluginRuntimeParams<"workspace.startTurn">,
+      signal,
+    ): Promise<WorkspaceTurnAnswer> => {
+      if (signal.aborted || input.isShown?.() === false)
+        return { status: "refused", reason: "inactive" };
+      const message = text.trim();
+      if (!input.startTurn || input.mount.scope.threadId === "" || message === "")
+        return { status: "refused", reason: "unavailable" };
+      // Two taps before the thread reads as busy would otherwise start two turns.
+      if (turnsStarting.has(input.mount)) return { status: "refused", reason: "busy" };
+      turnsStarting.add(input.mount);
+      try {
+        return await input.startTurn(message);
+      } catch {
+        return { status: "failed" };
+      } finally {
+        turnsStarting.delete(input.mount);
+      }
+    },
     "workspace.watchFrames": async ({ resource }, signal, feed) => {
       const frames = input.frames;
       if (resource.kind !== "preview" && resource.kind !== "device")
@@ -753,6 +781,7 @@ const WORKSPACE_METHODS = [
   "workspace.attachObservation",
   "workspace.imagePart",
   "workspace.openSource",
+  "workspace.startTurn",
 ] as const satisfies ReadonlyArray<PluginRuntimeMethod>;
 
 /**
@@ -767,6 +796,7 @@ function workspacePanelAdmits(
 ): boolean {
   if (mount.surface !== "workspace.panel") return false;
   const { environmentId } = mount.scope;
+  if (method === "workspace.startTurn") return mount.turns === true;
   if (method === "workspace.imagePart") {
     const { header } = params as PluginRuntimeParams<"workspace.imagePart">;
     return header === undefined || header.observation.resource.environmentId === environmentId;

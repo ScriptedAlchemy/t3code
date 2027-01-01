@@ -2,21 +2,27 @@ import type { PluginTurn } from "@t3tools/client-runtime/pluginRuntime/commandRu
 import {
   activeProposedPlan,
   commandProposedPlan,
+  panelTurnRefusal,
   startPluginTurn,
 } from "@t3tools/client-runtime/pluginRuntime/commandTurns";
+import type { WorkspaceTurnAnswer } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { readEnvironmentScope } from "../../state/session";
 import {
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
 
 const command =
   <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>
@@ -55,4 +61,31 @@ export function startCommandTurn(input: {
     startTurn: command(threadEnvironment.startTurn),
     remove: command(threadEnvironment.delete),
   });
+}
+
+/** Sends a panel's message on its idle thread, with the model and mode its composer shows. */
+export async function startPanelTurn(
+  ref: ScopedThreadRef,
+  text: string,
+): Promise<WorkspaceTurnAnswer> {
+  const shell = readThreadShell(ref);
+  const refusal = panelTurnRefusal(
+    shell,
+    readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope),
+  );
+  if (refusal !== null || shell === null)
+    return refusal ?? { status: "refused", reason: "unavailable" };
+  const draft = getComposerDraftSnapshot(scopedThreadKey(ref.environmentId, ref.threadId));
+  const started = await startCommandTurn({
+    ref,
+    turn: {
+      text,
+      interactionMode: draft.interactionMode ?? null,
+      implementsPlanId: null,
+      newThreadTitle: null,
+    },
+    modelSelection: draft.modelSelection ?? shell.modelSelection,
+    runtimeMode: draft.runtimeMode ?? shell.runtimeMode,
+  });
+  return { status: started === null ? "failed" : "completed" };
 }

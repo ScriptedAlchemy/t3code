@@ -70,6 +70,19 @@ export type WorkspaceActionResult =
     }
   | { readonly status: "failed" };
 
+export type WorkspaceTurnResult =
+  | { readonly status: "completed" }
+  | {
+      readonly status: "refused";
+      /** Busy while the thread's agent works or waits for the user. */
+      readonly reason: "inactive" | "busy" | "permission-denied" | "unavailable";
+    }
+  | { readonly status: "failed" };
+
+export type StartWorkspaceTurn = (request: {
+  readonly text: string;
+}) => Promise<WorkspaceTurnResult>;
+
 export interface PluginProjectDestination {
   readonly projectId: string;
   readonly label: string;
@@ -190,6 +203,11 @@ export interface WorkspacePanelProps {
     ) =>
       | WorkspaceActionResult
       | { readonly status: "pending"; readonly result: Promise<WorkspaceSourceResult> };
+    /**
+     * Sends `text` to this panel's thread as the user's own message and leaves the draft alone.
+     * Call it only when the user asks. Absent on a host that cannot, so offer another way.
+     */
+    readonly startTurn?: StartWorkspaceTurn;
   };
   readonly labels: WorkspaceLabels;
 }
@@ -282,7 +300,7 @@ export function scopeWorkspacePanelProps(
   entry: RegisteredWorkspacePanel,
 ): WorkspacePanelProps {
   const current = () => isCurrentPanel(registry, entry);
-  const openSource = props.actions.openSource;
+  const { openSource, startTurn } = props.actions;
   const projectNavigation =
     props.projectNavigation &&
     scopeProjectNavigation(props.projectNavigation, registry, entry, current);
@@ -315,6 +333,11 @@ export function scopeWorkspacePanelProps(
           const result = await openSource(location);
           return current() ? result : inactive;
         },
+      }),
+      // A turn that started has started, whatever became of the panel since.
+      ...(startTurn && {
+        startTurn: async (request: { readonly text: string }) =>
+          current() ? startTurn(request) : inactive,
       }),
       openResource: (resource: WorkspaceResource) => {
         if (!current()) return inactive;

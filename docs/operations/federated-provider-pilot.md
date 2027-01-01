@@ -465,6 +465,8 @@ A panel can open a pending request in its own thread or a descendant in Activity
 
 For an unloaded owner, `actions.canOpenResource` indicates that the host can attempt a lookup. Opening checks the live session and `orchestration:read`. The host verifies both threads belong to the project before and after loading the owner, then checks that the exact approval or question is still pending.
 
+A panel can also start work in its own thread. `actions.startTurn({ text })` sends the text as the user's message and leaves the draft alone. Call it only when the user presses something that says so. It is refused as `busy` while the agent works or waits for the user. Older clients lack it, so show another way when it is absent.
+
 The host reveals the existing composer controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
 
 ### Keep a scene across panels, pages and projects

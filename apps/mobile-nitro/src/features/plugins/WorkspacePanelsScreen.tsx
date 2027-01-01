@@ -35,6 +35,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { PluginRuntimeView } from "./PluginRuntimeView.tsx";
+import { startPanelTurn } from "./pluginCommandTurns.ts";
 import { useFeatureBridge } from "./useFeatureBridge.ts";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions.ts";
 import {
@@ -89,6 +90,7 @@ export function WorkspacePanelsScreen() {
     threadId !== "" && canOperate && canRead && maxUploadBytes !== undefined
       ? { maxBytes: clampFileAttachmentUploadBytes(maxUploadBytes) }
       : null;
+  const turns = threadId !== "" && canOperate;
   // The panel reads only its own plugin's operations, in this project.
   const bridge = useFeatureBridge(
     { environmentId, projectId, threadId: threadId === "" ? null : threadId },
@@ -103,6 +105,7 @@ export function WorkspacePanelsScreen() {
         scope,
         canReadFiles,
         attach,
+        turns,
         canRead,
         bridge.context ?? null,
       ])
@@ -123,6 +126,7 @@ export function WorkspacePanelsScreen() {
             attach,
             // Frames are relayed from this client's own streams; the page never opens one.
             screens: canRead,
+            turns,
             ...(bridge.context ? { feature: bridge.context } : {}),
           })
         : null,
@@ -258,6 +262,8 @@ export function WorkspacePanelsScreen() {
                 access: () => ({ sourceThreadIds: activity.sourceThreadIds, canReadFiles, attach }),
                 open,
                 isShown: () => navigation.isFocused(),
+                startTurn: (text) =>
+                  startPanelTurn({ environmentId, threadId: ThreadId.make(threadId) }, text),
                 media,
                 readFile: async (resource, signal) => {
                   const cwd = checkoutOf(resource.threadId);
