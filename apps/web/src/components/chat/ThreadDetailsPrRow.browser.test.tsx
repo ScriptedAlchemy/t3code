@@ -12,6 +12,7 @@ import "~/index.css";
 
 const state = rs.hoisted(() => ({
   title: "Test PR",
+  queries: new Set<unknown>(),
   issuesSupported: false,
   isDraft: false,
   unresolvedThreadsBlockMerge: false,
@@ -83,8 +84,11 @@ const queryData = () => ({
 });
 rs.mock(import("~/state/query"), () => ({
   ...rs.requireActual<typeof import("~/state/query")>("~/state/query"),
-  useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
-    select(AsyncResult.success(queryData()))) as never,
+  useEnvironmentQuerySelector: ((atom: unknown, select: (result: unknown) => unknown) => {
+    if (atom === null) return select(AsyncResult.initial());
+    state.queries.add(atom);
+    return select(AsyncResult.success(queryData()));
+  }) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: rs.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
@@ -282,6 +286,7 @@ async function setup() {
   state.status = "success";
   state.extraStatus = null;
   state.mergeMethods = ["merge"];
+  state.queries.clear();
   state.projects = [];
   state.pullRequests = [];
   state.projectMergeMethods = {};
@@ -352,10 +357,42 @@ it.each([
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
     );
   });
-  await clickButton(screen.container, "Merge");
+  await screen.getByRole("button", { name: "Merge" }).click();
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+});
+
+it("expands 155 linked PRs without subscribing to details for the history", async () => {
+  await using screen = await setup();
+  state.projects = [repositoryProject];
+  const linkedAt = "2026-10-30T00:00:00.000Z";
+  state.pullRequests = Array.from({ length: 155 }, (_, index) => ({
+    host: "github.com",
+    repository: "owner/repo",
+    number: index + 1,
+    url: `https://github.com/owner/repo/pull/${index + 1}`,
+    source: "manual",
+    linkedAt,
+    snapshot: {
+      state: index === 0 ? "open" : index % 2 ? "merged" : "closed",
+      title: `Saved ${index + 1}`,
+      headBranch: `feature-${index}`,
+      baseBranch: "main",
+      isDraft: false,
+      syncedAt: linkedAt,
+      updatedAt: linkedAt,
+    },
+    stack: null,
+  }));
+  await screen.rerender(
+    <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Merge" })).toBeVisible();
+  await clickButton(screen.container, "Show 154 more");
+  expect(screen.container.querySelectorAll("[data-operator-number]")).toHaveLength(155);
+  expect(screen.container.textContent).toContain("Saved 155");
+  expect(state.queries.size).toBe(1);
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {

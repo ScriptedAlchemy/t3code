@@ -25,6 +25,8 @@ import { useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
+import { isWindowInView, subscribeWindowInView } from "~/lib/documentActivity";
+import { observeIntersection } from "~/lib/observeIntersection";
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -94,6 +96,7 @@ export function ThreadDetailsPrRow({
   pr,
   number,
   reference: linkedReference,
+  additional = false,
   status,
   project,
   label,
@@ -106,6 +109,7 @@ export function ThreadDetailsPrRow({
   pr: ThreadPr;
   number: number;
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
+  additional?: boolean;
   status: PrStatusIndicator | null;
   project: EnvironmentProject | null;
   label: string;
@@ -129,8 +133,15 @@ export function ThreadDetailsPrRow({
           ? { projectId: project.id as ProjectId, repository, number }
           : null
       : null;
+  // Mounting detail also starts its refresh timer. History already has the shared summary,
+  // and opening any row explicitly loads the full panel. Only the primary row bootstraps
+  // a missing snapshot so a newly linked pull request can still offer inline actions.
+  const [confirmingMerge, setConfirmingMerge] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const needsDetail = pr === null ? !additional : pr.state === "open";
+  const live = needsDetail && (!linkedReference || visible || confirmingMerge);
   const detailAtom =
-    reference === null
+    reference === null || !live
       ? null
       : pullRequestEnvironment.detail({
           environmentId,
@@ -142,7 +153,7 @@ export function ThreadDetailsPrRow({
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
   const checksAtom =
-    supportsChecks && reference !== null && detailData !== null
+    supportsChecks && reference !== null && detailData?.state === "open"
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
       : null;
   const checksData = useEnvironmentQuerySelector(checksAtom, selectEnvironmentQueryData);
@@ -154,7 +165,7 @@ export function ThreadDetailsPrRow({
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;
   const term = changeRequestTermKind(terminology);
-  const open = reference !== null && (detail?.state ?? pr?.state) === "open";
+  const open = detailAtom !== null && (detail?.state ?? pr?.state) === "open";
   const refreshKey = `${environmentId}:${project?.id}:${reference?.host}:${reference?.repository}:${number}`;
   useLiveRefresh(
     () => {
@@ -191,7 +202,6 @@ export function ThreadDetailsPrRow({
     environmentId,
     (project?.id as ProjectId | undefined) ?? null,
   );
-  const [confirmingMerge, setConfirmingMerge] = useState(false);
 
   const rowAction =
     pendingAction === "ready" || pendingAction === "merge"
@@ -591,7 +601,7 @@ export function ThreadDetailsPrRow({
 
   const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
 
-  return (
+  const row = (
     <>
       {detail !== null && (showChecks || trailingAction !== null || watching) ? (
         <div className="pb-1.5">
@@ -693,5 +703,37 @@ export function ThreadDetailsPrRow({
         </AlertDialog>
       ) : null}
     </>
+  );
+  if (!linkedReference) return row;
+  return (
+    <div
+      className="flex min-w-0 flex-col"
+      ref={
+        needsDetail
+          ? (node) => {
+              if (!node) return;
+              const view = node.ownerDocument.defaultView ?? window;
+              let intersecting = typeof IntersectionObserver === "undefined";
+              const update = () => setVisible(intersecting && isWindowInView(view));
+              const unobserve = observeIntersection(
+                node,
+                (entry) => {
+                  intersecting = entry.isIntersecting;
+                  update();
+                },
+                { root: node.ownerDocument.documentElement },
+              );
+              const unsubscribe = subscribeWindowInView(update, view);
+              if (intersecting) update();
+              return () => {
+                unobserve();
+                unsubscribe();
+              };
+            }
+          : undefined
+      }
+    >
+      {row}
+    </div>
   );
 }
