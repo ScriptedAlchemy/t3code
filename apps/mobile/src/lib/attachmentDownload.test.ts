@@ -62,6 +62,7 @@ rs.mock("expo-file-system", () => {
 });
 
 rs.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+rs.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 rs.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,

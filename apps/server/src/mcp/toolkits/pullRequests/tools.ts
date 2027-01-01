@@ -301,7 +301,7 @@ export const CHILD_PULL_REQUEST_REPORT_NEXT =
 
 /** Small models link despite the standing instructions, but act on what a call just returned. */
 export const OPENED_PULL_REQUEST_NEXT =
-  "T3 linked this PR to the thread, so do not call link_pull_request. If the user wants this thread open after merges, make both calls before merging: unlink_pull_request, then t3_thread_organize unsettle. If they want no PR links, call unlink_pull_request.";
+  "Already linked. Use unlink_pull_request only if the user wants no links. To keep the thread open, pass settleThread:false on pull_request_merge.";
 
 export const LinkPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
@@ -329,7 +329,7 @@ export type LinkPullRequestsResult = typeof LinkPullRequestsResult.Type;
 
 /** A PR opened from a CLI never shows OPENED_PULL_REQUEST_NEXT. */
 export const UNLINKED_PULL_REQUEST_NEXT =
-  "Do not link it again. Its merge can still settle this thread: if the user wants the thread open, call t3_thread_organize unsettle before merging.";
+  "Do not relink. A branch merge can still settle this thread. To keep it open, pass settleThread:false on pull_request_merge.";
 
 export const UnlinkPullRequestResult = Schema.Struct({
   host: Schema.String,
@@ -465,7 +465,7 @@ const UnlinkPullRequestTool = Tool.make("unlink_pull_request", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkPullRequestsTool = Tool.make("unlink_pull_requests", {
-  description: "Batch-unlink this thread's PRs by last known state; keep unknown states.",
+  description: "Bulk unlink PRs by last known state. Unknown states stay linked.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Default: this thread." })),
@@ -983,11 +983,12 @@ const ReviewPullRequestTool = Tool.make("pull_request_review", {
 
 const MergePullRequestTool = Tool.make("pull_request_merge", {
   description:
-    "Merge a PR only if its head still matches expectedHeadSha (pull_request_read.headSha).",
+    "Merge a PR. Copy expectedHeadSha from pull_request_read headSha. Set settleThread false for work left, questions or a keep-open request, true when done.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     expectedHeadSha: TrimmedNonEmptyString,
     method: Schema.optional(PullRequestMergeMethod),
+    settleThread: Schema.optional(Schema.Boolean),
     auto: Schema.optional(
       Schema.Boolean.annotate({
         description: "Merge when required checks pass. GitLab: a push cancels.",
@@ -995,7 +996,7 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
     ),
     stack: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Merge this PR and every open stack layer below it at once.",
+        description: "Include all open layers below this PR.",
       }),
     ),
   }),

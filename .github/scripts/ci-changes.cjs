@@ -42,6 +42,10 @@ const EXTRA_OWNERS = [
     /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
     ["@t3tools/mobile-nitro"],
   ],
+  [
+    /^apps\/mobile\/modules\/t3-native-controls\/android\/src\/main\/java\/com\/t3tools\/media\//,
+    ["@t3tools/mobile-nitro"],
+  ],
 ];
 // scripts/tla*.test.ts check every `*.tla.ts` model against the production code it imports.
 const MODEL_ROOTS = ["tla", "apps", "packages"];
