@@ -5,6 +5,7 @@ import { pluginPaletteScope } from "./plugins/pluginPageNavigation";
 import { usePluginPaletteItems } from "./plugins/usePluginPaletteItems";
 import { usePluginCommandItems } from "./plugins/PluginCommands";
 import { useWorkspacePanelActions } from "./plugins/useFollowWorkspacePanel";
+import { promptLinkRepositoryOf } from "@t3tools/client-runtime/prompt-links";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
@@ -129,11 +130,7 @@ import {
   queueWorkspaceFocusFromPalette,
   restoreWorkspaceFocusFromPalette,
 } from "../lib/workspaceFocus";
-import {
-  composerPromptLink,
-  copyPromptLink,
-  promptLinkRepositoryOf,
-} from "./promptLinks/copyPromptLink";
+import { composerPromptLink, copyPromptLink } from "./promptLinks/copyPromptLink";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
@@ -1758,7 +1755,7 @@ function OpenCommandPaletteDialog(props: {
       icon: <LinkIcon className={ITEM_ICON_CLASS} />,
       run: () => copyPromptLink(plainPromptLink),
     });
-    if (promptLinkRepositoryOf(promptLinkInput.project) !== null) {
+    if (promptLinkRepositoryOf(promptLinkInput.project?.repositoryIdentity) !== null) {
       actionItems.push({
         kind: "action",
         value: "action:copy-prompt-link-with-context",

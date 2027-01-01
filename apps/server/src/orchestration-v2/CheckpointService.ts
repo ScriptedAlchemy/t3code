@@ -276,6 +276,11 @@ export interface CheckpointServiceV2Shape {
     }>,
     CheckpointServiceV2Error
   >;
+  /** Whether a folder holds a checkpoint's snapshot; false when that cannot be read. */
+  readonly hasSnapshot: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+  }) => Effect.Effect<boolean>;
   /**
    * Checks that every target checkpoint is ready, its ref exists, and its Git index is unlocked,
    * before a rewind mutates the provider conversation.
@@ -1103,6 +1108,9 @@ export const layer: Layer.Layer<
       );
     });
 
+    const hasSnapshot: CheckpointServiceV2Shape["hasSnapshot"] = (input) =>
+      checkpointStore.hasCheckpointRef(input).pipe(Effect.orElseSucceed(() => false));
+
     const validateRestore: CheckpointServiceV2Shape["validateRestore"] = Effect.fn(
       "CheckpointService.validateRestore",
     )(function* (input) {
@@ -1595,6 +1603,7 @@ export const layer: Layer.Layer<
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       hitSizeLimit: ({ id, scopeId }) => Effect.sync(() => sizeLimitHits.get(scopeId) === id),
       captureRepository,
+      hasSnapshot,
       validateRestore,
       restore,
       deleteStaleRefs,

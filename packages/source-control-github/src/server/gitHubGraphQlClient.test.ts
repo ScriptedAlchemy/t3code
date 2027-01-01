@@ -360,6 +360,39 @@ describe("GitHubGraphQlAuth", () => {
     }).pipe(Effect.provide(layer), Effect.withTracer(tracer));
   });
 
+  it.effect("backs off across APIs on secondary limits while primary quota remains", () => {
+    const { layer } = harness(() =>
+      json(
+        { message: "You have exceeded a secondary rate limit." },
+        {
+          status: 403,
+          headers: {
+            ...exhausted("graphql"),
+            "x-ratelimit-remaining": "4900",
+            "x-ratelimit-reset": String(NOW / 1000 + 2400),
+          },
+        },
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const host = "github.com";
+      const api = yield* GitHubRest.GitHubRest;
+      const rest = api.rest({ host, operation: "user", path: "user" });
+      for (const retryAt of [NOW + 60_000, NOW + 180_000]) {
+        expect(yield* Effect.flip(readStats(host))).toMatchObject({
+          _tag: "GitHubApiRateLimitError",
+          retryAt,
+        });
+        expect(yield* Effect.flip(rest)).toMatchObject({
+          _tag: "SourceControlRateLimitPausedError",
+          retryAt,
+        });
+        yield* TestClock.setTime(retryAt);
+      }
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect.each([
     { status: 403, remaining: "282" },
     { status: 200, remaining: "282" },
@@ -416,7 +449,7 @@ describe("GitHubGraphQlAuth", () => {
     const answers = [
       json(
         { data: null, errors: [{ message: "You have exceeded a secondary rate limit." }] },
-        { status: 403, headers: { "retry-after": "60" } },
+        { status: 403, headers: { ...exhausted("graphql"), "retry-after": "90" } },
       ),
       json(
         { message: "You have exceeded a secondary rate limit." },
@@ -428,13 +461,16 @@ describe("GitHubGraphQlAuth", () => {
       yield* TestClock.setTime(NOW);
       expect(yield* Effect.flip(readStats("github.acme.test"))).toMatchObject({
         _tag: "GitHubApiRateLimitError",
-        retryAt: NOW + 60_000,
+        retryAt: NOW + 90_000,
       });
       const host = "github.secondary.test";
       expect((yield* Effect.flip(readStats(host)))._tag).toBe("GitHubApiRateLimitError");
       const api = yield* GitHubRest.GitHubRest;
       const rest = api.rest({ host, operation: "user", path: "user" });
-      expect((yield* Effect.flip(rest))._tag).toBe("SourceControlRateLimitPausedError");
+      expect(yield* Effect.flip(rest)).toMatchObject({
+        _tag: "SourceControlRateLimitPausedError",
+        retryAt: NOW + 60_000,
+      });
     }).pipe(Effect.provide(layer));
   });
 
