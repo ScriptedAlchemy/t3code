@@ -2862,8 +2862,8 @@ export const layer: Layer.Layer<
                           ),
                         )));
                   const interruptUnconfirmed = openRootTurnId !== null && !turnStopped;
-                  // A failed interrupt leaves the turn open for recovery. Preserve a terminal
-                  // snapshot if its original write failed.
+                  // After a failed interrupt, only replay a running snapshot to recover usage.
+                  // Preserve a terminal snapshot if its original write failed.
                   const abandonedProviderTurn =
                     terminal !== null && endedTurn !== null
                       ? {
@@ -2872,7 +2872,8 @@ export const layer: Layer.Layer<
                           completedAt,
                           ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
                         }
-                      : openRootTurnId === null
+                      : openRootTurnId === null ||
+                          (interruptUnconfirmed && !rootProviderTurn?.tokenUsage)
                         ? (pendingTurn ?? null)
                         : !turnStopped ||
                             rootProviderTurn === null ||
