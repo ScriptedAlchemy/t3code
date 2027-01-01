@@ -1049,7 +1049,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             const stateDirOwned = exitCode === SERVER_EXIT_CODE_STATE_DIR_OWNED;
             const incompatibleDatabase = exitCode === SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
             const restartRequested = isRestartRequest(exitCode, SERVER_EXIT_CODE_RESTART_REQUESTED);
-            yield* mutex.withPermits(1)(
+            const refusedOwnedHome = yield* mutex.withPermits(1)(
               Effect.gen(function* () {
                 const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
                   yield* SubscriptionRef.modify(
@@ -1125,22 +1125,17 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                       ...latest,
                       desiredRunning: false,
                     }));
-                    if (stateDirOwned) {
-                      yield* (spec.onStateDirOwned?.(config.value) ?? Effect.void).pipe(
-                        Effect.ignore,
-                      );
-                    } else {
-                      yield* logInstanceError("backend refused incompatible database", { reason });
-                      yield* reportStartupFailure(
-                        m(
-                          msg(
-                            "This version of T3 Code does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
-                          ),
+                    if (stateDirOwned) return true;
+                    yield* logInstanceError("backend refused incompatible database", { reason });
+                    yield* reportStartupFailure(
+                      m(
+                        msg(
+                          "This version of T3 Code does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
                         ),
-                        "incompatible-database",
-                      );
-                    }
-                    return;
+                      ),
+                      "incompatible-database",
+                    );
+                    return false;
                   }
                   if (
                     restartRequested &&
@@ -1159,8 +1154,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                       : undefined;
                   yield* scheduleRestart(reason, exitCode, port);
                 }
+                return false;
               }),
             );
+            // Outside the lock: this waits for the user's answer, and quitting needs the lock to stop.
+            if (refusedOwnedHome) {
+              yield* (spec.onStateDirOwned?.(config.value) ?? Effect.void).pipe(Effect.ignore);
+            }
           });
 
           const program = runBackendProcess({

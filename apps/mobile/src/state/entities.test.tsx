@@ -14,6 +14,7 @@ rs.mock("./orchestration", () => ({
     threadLinkMetadata: () => Atom.make(AsyncResult.success({})),
   },
 }));
+rs.mock("./peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
 rs.mock("./projects", () => ({ environmentProjects: {} }));
 rs.mock("./server", () => ({
   environmentServerConfigsAtom: Atom.make(new Map()),
@@ -46,7 +47,8 @@ rs.mock("./threads", () => {
 });
 
 import { appAtomRegistry } from "./atom-registry";
-import { resolveThreadLink, useLiveThreadLinkLabels } from "./entities";
+import { resolveThreadLink } from "./entities";
+import { useLiveThreadLinkLabels } from "../features/threads/useLiveThreadLinkLabels";
 import { environmentThreadShells } from "./threads";
 
 const childId = ThreadId.make("thread:delegated-task:command%3Amcp%3Achild");
