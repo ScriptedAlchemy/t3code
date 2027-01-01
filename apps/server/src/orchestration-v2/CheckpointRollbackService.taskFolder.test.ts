@@ -75,6 +75,7 @@ interface State extends TaskFoldersTestState {
   readonly opened: Array<string | undefined>;
   readonly providerRewinds: Array<ProviderAdapter.ProviderAdapterRollbackThreadInput>;
   onRollbackThread?: () => Effect.Effect<void>;
+  beforeRestore?: () => Effect.Effect<void>;
 }
 
 const layerFor = (state: State) => {
@@ -155,6 +156,17 @@ const layerFor = (state: State) => {
       ),
     ),
   );
+  // A retry after a failed restore skips the already-rewound provider.
+  const layerRestore = Layer.effect(
+    CheckpointService.CheckpointServiceV2,
+    Effect.map(CheckpointService.CheckpointServiceV2, (checkpoints) => ({
+      ...checkpoints,
+      restore: (input) =>
+        Effect.suspend(() => state.beforeRestore?.() ?? Effect.void).pipe(
+          Effect.andThen(checkpoints.restore(input)),
+        ),
+    })),
+  ).pipe(Layer.provide(layerCheckpoints));
   const { committed } = state;
   const layerEventSink = Layer.effect(
     EventSink.EventSinkV2,
@@ -208,7 +220,7 @@ const layerFor = (state: State) => {
       Layer.provide(
         Layer.mergeAll(
           layerRuntime,
-          layerCheckpoints,
+          layerRestore,
           layerEventSink,
           layerWorkflow,
           IdAllocator.layer,
@@ -485,6 +497,9 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    beforeRestore: (hook: () => Effect.Effect<void>) => {
+      state.beforeRestore = hook;
+    },
     onRollbackThread: (hook: () => Effect.Effect<void>) => {
       state.onRollbackThread = hook;
     },
@@ -745,14 +760,14 @@ it.live("a failed rewind keeps edits made after an earlier rewind that could not
       yield* thread.turn(1, edit("1"));
       yield* thread.turn(2, edit("2"));
       // Locked after preflight, web can be neither restored nor put back.
-      thread.onRollbackThread(() => write(webLock, ""));
+      thread.beforeRestore(() => write(webLock, ""));
       yield* thread.rewind(1, CommandId.make("command:rewind:first")).pipe(Effect.flip);
       yield* fileSystem.remove(webLock);
       assert.equal(yield* read(file), "2");
 
       yield* write(file, "newer edit");
       yield* write(newer, "newer file");
-      thread.onRollbackThread(() => write(apiLock, ""));
+      thread.beforeRestore(() => write(apiLock, ""));
       yield* thread.rewind(1, CommandId.make("command:rewind:second")).pipe(Effect.flip);
 
       assert.deepEqual(yield* Effect.all([read(file), read(newer)]), ["newer edit", "newer file"]);
@@ -766,7 +781,7 @@ it.live("a failed rewind keeps edits made after an earlier rewind that could not
         );
       assert.deepEqual(yield* preRewindFiles, ["2"]);
       yield* fileSystem.remove(apiLock);
-      thread.onRollbackThread(() => Effect.void);
+      thread.beforeRestore(() => Effect.void);
       yield* thread.rewind(1, CommandId.make("command:rewind:third"));
       assert.deepEqual(yield* Effect.all([read(file), read(newer)]), ["1", null]);
       assert.deepEqual(yield* preRewindFiles, []);
@@ -799,7 +814,7 @@ const fileAfterSecondFailure = (options: {
       yield* thread.turn(2, edit("2"));
       const requestId = CommandId.make("command:rewind:retried");
       const requestedAt = yield* DateTime.now;
-      thread.onRollbackThread(() => write(firstLock, ""));
+      thread.beforeRestore(() => write(firstLock, ""));
       // Older servers named the snapshot without the request, as a rewind without an id does.
       yield* thread
         .rewind(1, options.firstByOlderServer ? undefined : requestId, requestedAt)
@@ -808,7 +823,7 @@ const fileAfterSecondFailure = (options: {
 
       // Stands in for a folder the first attempt left partly restored.
       yield* write(file, "partly restored");
-      thread.onRollbackThread(() => write(lastLock, ""));
+      thread.beforeRestore(() => write(lastLock, ""));
       yield* thread
         .rewind(
           1,
