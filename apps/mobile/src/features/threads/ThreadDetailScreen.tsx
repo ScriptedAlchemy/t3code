@@ -390,6 +390,8 @@ export interface ThreadDetailScreenProps {
   ) => Promise<MessageId | null>;
   /** Sets the draft's interaction mode, for a plugin command that asks to. */
   readonly onChooseInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
+  /** A new thread's draft: where a plugin command's model pick goes, by the option's key. */
+  readonly onChooseModelKey?: (key: string) => void;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
   readonly onUpdateThreadInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
@@ -2507,6 +2509,9 @@ function ThreadDetailBody(
                         onSendCommand={props.onSendCommand}
                         {...(props.onChooseInteractionMode
                           ? { onChooseInteractionMode: props.onChooseInteractionMode }
+                          : {})}
+                        {...(props.onChooseModelKey
+                          ? { onChooseModelKey: props.onChooseModelKey }
                           : {})}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}

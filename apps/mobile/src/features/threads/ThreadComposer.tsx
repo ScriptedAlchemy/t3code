@@ -263,6 +263,11 @@ export interface ThreadComposerProps {
   ) => Promise<MessageId | null>;
   /** Sets the draft's interaction mode, for a plugin command that asks to. */
   readonly onChooseInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
+  /**
+   * A new thread's draft keeps its model in its own flow, not on a thread, so a plugin command's
+   * pick goes there, by the model option's key.
+   */
+  readonly onChooseModelKey?: (key: string) => void;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -1106,6 +1111,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               selection.instanceId === choice.instanceId && selection.model === choice.model,
           );
           if (option === undefined) return false;
+          if (props.onChooseModelKey) {
+            props.onChooseModelKey(option.key);
+            return true;
+          }
           selectThreadModel(
             {
               environmentId: props.environmentId,

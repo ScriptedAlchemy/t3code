@@ -1252,6 +1252,7 @@ export function NewTaskDraftScreen(props: {
         // A plugin command picks the draft's mode as web's does. Plan is still refused unless the
         // composer offers it (the host checks `planModeAvailable` first); default always applies.
         onChooseInteractionMode={flow.setInteractionMode}
+        onChooseModelKey={flow.setSelectedModelKey}
         onRespondToApproval={async () => {}}
         onSelectUserInputOption={() => {}}
         onChangeUserInputCustomAnswer={() => {}}
