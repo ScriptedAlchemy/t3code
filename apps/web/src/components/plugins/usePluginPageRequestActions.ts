@@ -39,6 +39,7 @@ import {
   type PluginPageActionHost,
 } from "./pluginPageActions";
 import { loadRequestThread, type PluginRequestView } from "./PluginRequestDialog";
+import { isRegistered } from "./registration";
 import type { AdmitProject, ProjectAdmission } from "./useProjectNavigation";
 import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
 import {
@@ -147,9 +148,7 @@ export function usePluginPageRequestActions(
       project.archivedAt == null &&
       readPreparedConnection(environmentId) === connection &&
       readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
-      getUiComposition()
-        .getSnapshot()
-        .pages.some((entry) => entry.id === page.id && entry.instanceId === page.instanceId) &&
+      isRegistered(getUiComposition(), page) &&
       workspaceRuntimeRequestGeneration(
         appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
         { environmentId },
