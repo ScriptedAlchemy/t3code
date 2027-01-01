@@ -443,3 +443,58 @@ it("returns the picked model with the edit's text when the run starts", () => {
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
   expect(setComposerModelSelection).toHaveBeenCalledWith(target, pickedModel);
 });
+
+it("keeps a new chat's picked file while a hidden version of the chat still names it", async () => {
+  const { composerDraftVersions, composerDraftVersionsAtom } =
+    await import("./composerDraftVersions.ts");
+  const { discardAttachmentFiles } = await import("./attachmentCache.ts");
+  const { appAtomRegistry } = await import("./registry.ts");
+  const { createNativeDraftHistory } =
+    await import("@t3tools/client-runtime/state/native-draft-versions");
+  await waitForComposerDraftsLoaded();
+  const versions = composerDraftVersions()!;
+  const target = {
+    environmentId: EnvironmentId.make("kept"),
+    threadId: ThreadId.make("chat"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  const photo = {
+    id: "kept-photo",
+    path: "composer-attachments/kept-photo.png",
+    name: "kept-photo.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+    kind: "image" as const,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  };
+  setNewChatTarget(target, { attachments: [photo] });
+  setComposerDraftText("kept:chat", "With the photo");
+  versions.sync();
+  // A new chat's picks are its version's files, so the version holds the photo.
+  expect(versions.contentsIn("kept")["kept:chat"]?.attachments).toEqual([photo]);
+
+  // Another version of the chat, as a plugin history or another writer keeps, is shown instead.
+  // Saved later than anything the app wrote: a fixed epoch in 2100.
+  createNativeDraftHistory(() => 4_102_444_800_000).saveDraftVersion(
+    versions.storageOf("kept"),
+    () => false,
+    { draftKey: "kept:chat", content: { text: "Without it", attachments: [] }, after: [] },
+  );
+  versions.sync();
+  const other = appAtomRegistry.get(composerDraftVersionsAtom)["kept:chat"]!;
+  versions.showOther("kept:chat", other.id);
+
+  // Discarding the photo keeps its file: the hidden version with the photo can still be shown.
+  removeCacheFiles.mockClear();
+  discardAttachmentFiles([photo]);
+  expect(removeCacheFiles).not.toHaveBeenCalledWith(photo.path);
+  // A file no version names is released.
+  discardAttachmentFiles([{ ...photo, path: "composer-attachments/loose.png" }]);
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/loose.png");
+});
