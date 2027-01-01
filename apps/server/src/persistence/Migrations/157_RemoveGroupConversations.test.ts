@@ -22,6 +22,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { federationEntries, federationTable } from "../FederationMigrations.ts";
 import { runMigrations } from "../Migrations.ts";
 import * as OrchestrationEventStore from "../OrchestrationEventStore.ts";
+import subagentThreadIndex from "./216_SubagentThreadIndex.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 const stores = Layer.mergeAll(
@@ -353,6 +354,8 @@ layer("157_RemoveGroupConversations", (it) => {
         WHERE thread_id = ${hostId}
       `;
       const countBefore = yield* itemCount;
+      // The current projection reader names this index explicitly on both sides of migration 157.
+      yield* subagentThreadIndex;
       const read = Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const eventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
