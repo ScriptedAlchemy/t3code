@@ -106,7 +106,6 @@ Keep these host responsibilities when taking upstream changes.
 
 - Agents can [fill one approved browser field](../user/secrets.md#approve-a-browser-fill). The host binds the approval to the captured field and the requesting run.
 - Linked environments can use an SSH address (`ssh://user@host`). Some machines are linked only this way, so removing it cuts them off. Upstream accepts HTTP and HTTPS only.
-- Mobile can forget a linked environment. Upstream offers this on web only.
 - The web, desktop and React Native thread lists honor the saved offline filter. On mobile, selecting a machine shows its threads even when it is offline. A delegated task remains visible when its parent is outside the list.
 - The host asks providers it starts to [disable optional telemetry](../user/telemetry.md#telemetry-from-providers). This has to happen before the provider process starts.
 - GitHub reads share a limit on concurrent requests. A secondary limit pauses both REST and GraphQL. Exhausting one primary quota leaves the other available.
