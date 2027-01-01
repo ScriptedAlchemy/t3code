@@ -1996,10 +1996,33 @@ function codexMcpServerNames(config: {
   };
 }
 
+// Codex may exec a second zsh after applying its shell snapshot. Even zsh -c reads
+// .zshenv, where a package manager can move its own binaries ahead of plugin commands.
+// Run the user's normal startup files, then move only the inherited launcher back to
+// the front. Leave interactive shells and profiles that choose their own ZDOTDIR alone.
+const prepareCodexZsh = Effect.fn("CodexAdapter.prepareCodexZsh")(function* (
+  fs: FileSystem.FileSystem,
+) {
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-zsh-" });
+  for (const file of [".zshenv", ".zprofile", ".zlogin"]) {
+    yield* fs.writeFileString(
+      `${directory}/${file}`,
+      `unset ZDOTDIR
+if [[ -n "$HOME" && -r "$HOME/${file}" ]]; then source "$HOME/${file}"; fi
+if [[ ! -o interactive && ! -v ZDOTDIR && -n "$T3_AGENT_COMMANDS_DIR" ]] && (( \${path[(Ie)$T3_AGENT_COMMANDS_DIR]} )); then
+  path=("$T3_AGENT_COMMANDS_DIR" "\${(@)path:#"$T3_AGENT_COMMANDS_DIR"}")
+  ${file === ".zlogin" ? "" : 'export ZDOTDIR="${${(%):-%x}:h}"'}
+fi
+`,
+    );
+  }
+  return directory;
+});
+
 function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
-  readonly environment: NodeJS.ProcessEnv;
+  readonly shellConfig: Readonly<Record<string, string>>;
   readonly mcpServerNames?: CodexMcpServerNames;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
@@ -2013,12 +2036,6 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession, threadId } = input;
-  const managedPath =
-    input.environment[AGENT_COMMANDS_DIR_ENV] === undefined
-      ? undefined
-      : input.environment[
-          Object.keys(input.environment).find((key) => key.toUpperCase() === "PATH") ?? "PATH"
-        ];
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -2058,7 +2075,7 @@ function codexThreadRuntimeParams(input: {
       ...CODEX_THREAD_CONFIG,
       // Reapply the hydrated startup PATH after Codex's snapshot, retaining startup profile
       // tools and the plugin commands. Login profiles stay enabled. Explicit user PATH config wins.
-      ...(managedPath === undefined ? {} : { "shell_environment_policy.set.PATH": managedPath }),
+      ...input.shellConfig,
       ...(input.mcpToolRefresh ? CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
       ...(!input.backgroundCompaction
         ? {}
@@ -2985,7 +3002,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }),
             );
         const now = yield* DateTime.now;
-        const configuredShellPaths = yield* Ref.make(new Set<string>());
+        const managedPath =
+          environment[AGENT_COMMANDS_DIR_ENV] === undefined
+            ? undefined
+            : environment[
+                Object.keys(environment).find((key) => key.toUpperCase() === "PATH") ?? "PATH"
+              ];
+        const zshDirectory =
+          managedPath !== undefined &&
+          environment.SHELL?.endsWith("/zsh") &&
+          environment.ZDOTDIR === undefined
+            ? yield* prepareCodexZsh(fileSystem)
+            : undefined;
+        const configuredShellPaths = yield* Ref.make(new Map<string, ReadonlySet<string>>());
         const readThreadConfig = (
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | null = input.runtimePolicy,
           optional = false,
@@ -3000,14 +3029,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.flatMap(Schema.decodeUnknownEffect(CodexSchema.V2ConfigReadResponse)),
             Effect.tap((response) =>
               Ref.update(configuredShellPaths, (current) => {
-                const next = new Set(current);
+                const next = new Map(current);
                 const configured = decodeCodexShellEnvironment(response.config);
-                const hasPath =
-                  Option.isSome(configured) &&
-                  Object.keys(configured.value.shell_environment_policy.set).some(
-                    (key) => key.toUpperCase() === "PATH",
-                  );
-                if (hasPath) next.add(runtimePolicy?.cwd ?? "");
+                const names = Option.isSome(configured)
+                  ? Object.keys(configured.value.shell_environment_policy.set)
+                  : [];
+                const overrides = new Set(names.map((name) => name.toUpperCase()));
+                if (overrides.has("PATH") || overrides.has("ZDOTDIR"))
+                  next.set(runtimePolicy?.cwd ?? "", overrides);
                 else next.delete(runtimePolicy?.cwd ?? "");
                 return next;
               }),
@@ -3037,11 +3066,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               !session?.tools?.disabledAgentMcpServers?.length,
           );
         });
-        const threadEnvironment = (runtimePolicy = input.runtimePolicy) =>
+        const threadShellConfig = (runtimePolicy = input.runtimePolicy) =>
           Ref.get(configuredShellPaths).pipe(
-            Effect.map((configured) =>
-              configured.has(runtimePolicy.cwd ?? "") ? {} : environment,
-            ),
+            Effect.map((configured): Record<string, string> => {
+              const keys = configured.get(runtimePolicy.cwd ?? "");
+              if (
+                managedPath === undefined ||
+                keys?.has("PATH") ||
+                runtimePolicy.environment?.PATH !== undefined
+              )
+                return {};
+              return {
+                "shell_environment_policy.set.PATH": managedPath,
+                ...(zshDirectory !== undefined &&
+                !keys?.has("ZDOTDIR") &&
+                runtimePolicy.environment?.ZDOTDIR === undefined
+                  ? { "shell_environment_policy.set.ZDOTDIR": zshDirectory }
+                  : {}),
+              };
+            }),
           );
         // An administrator can allow servers by command, which Codex sees only if it starts them.
         const unmanaged = yield* Effect.cached(
@@ -9826,7 +9869,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* resumeNativeThread(threadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
-                  environment: yield* threadEnvironment(turnInput.runtimePolicy),
+                  shellConfig: yield* threadShellConfig(turnInput.runtimePolicy),
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   mcpToolRefresh: supportsMcpToolRefresh,
@@ -10294,7 +10337,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return yield* resumeNativeThread(threadId, mcpServerNames, {
             excludeTurns: true,
             ...codexThreadRuntimeParams({
-              environment: {},
+              shellConfig: {},
               lateBackgroundCompaction: supportsCompactionThreshold,
               backgroundCompaction: yield* backgroundCompactionEnabled,
               mcpToolRefresh: supportsMcpToolRefresh,
@@ -10638,16 +10681,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
               Effect.flatMap(({ mcpSession, mcpServerNames }) =>
                 Effect.all([
-                  threadEnvironment(threadInput.runtimePolicy),
+                  threadShellConfig(threadInput.runtimePolicy),
                   backgroundCompactionEnabled,
                   adapterOptions.models ?? Effect.succeed([]),
                 ]).pipe(
-                  Effect.flatMap(([environment, backgroundCompaction, models]) =>
+                  Effect.flatMap(([shellConfig, backgroundCompaction, models]) =>
                     client
                       .request("thread/start", {
                         ...codexThreadRuntimeParams({
                           threadId: threadInput.threadId,
-                          environment,
+                          shellConfig,
                           mcpToolRefresh: supportsMcpToolRefresh,
                           backgroundCompaction,
                           lateBackgroundCompaction: supportsCompactionThreshold,
@@ -10717,7 +10760,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
-                  environment: yield* threadEnvironment(threadInput.runtimePolicy),
+                  shellConfig: yield* threadShellConfig(threadInput.runtimePolicy),
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   mcpToolRefresh: supportsMcpToolRefresh,
                   threadId: appThreadId,
@@ -12195,7 +12238,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
-                  environment: yield* threadEnvironment(threadInput.runtimePolicy),
+                  shellConfig: yield* threadShellConfig(threadInput.runtimePolicy),
                   backgroundCompaction: forkBackgroundCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   mcpToolRefresh: supportsMcpToolRefresh,

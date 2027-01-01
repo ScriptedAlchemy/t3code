@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- exercise zsh startup with the shell settings sent to Codex.
+import * as NodeChildProcess from "node:child_process";
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
@@ -4140,6 +4142,67 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         `resume for ${explicitThreadId}`,
         null,
       ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps plugin commands ahead of zsh startup tools unless Codex has its own path", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3 shell [test] " });
+      const launcher = `${home}/commands`;
+      const environment = {
+        SHELL: "/bin/zsh",
+        T3_AGENT_COMMANDS_DIR: launcher,
+        PATH: `${launcher}:/usr/bin:/bin`,
+      };
+      const start = Effect.fnUntraced(function* (set: Record<string, string>) {
+        const { controller } = yield* openCodexHarness({
+          scenario: "codex-zsh",
+          environment,
+          client: {
+            onRequest: (method, _params, _controller, fallback) =>
+              method === "config/read"
+                ? Effect.succeed({ config: { shell_environment_policy: { set } }, origins: {} })
+                : fallback(),
+          },
+        });
+        const { config } = controller.requests().find((r) => r.method === "thread/start")!
+          .params as {
+          config: Record<string, string>;
+        };
+        return config;
+      });
+      const pathKey = "shell_environment_policy.set.PATH";
+      const dirKey = "shell_environment_policy.set.ZDOTDIR";
+      const explicit = yield* start({ PATH: "/custom" });
+      assert.notProperty(explicit, pathKey);
+      assert.notProperty(explicit, dirKey);
+      assert.notProperty(yield* start({ ZDOTDIR: "/profiles" }), dirKey);
+      const managed = yield* start({});
+      assert.equal(managed[pathKey], environment.PATH);
+      assert.isString(managed[dirKey]);
+      if (!(yield* fs.exists(environment.SHELL))) return;
+      for (const dir of [launcher, `${home}/tools`]) {
+        yield* fs.makeDirectory(dir);
+        yield* fs.writeFileString(`${dir}/gh`, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      }
+      for (const file of [".zshenv", ".zprofile", ".zlogin"]) {
+        yield* fs.writeFileString(
+          `${home}/${file}`,
+          `export PATH="$HOME/tools:$PATH"
+export FILES="$FILES${file}"
+`,
+        );
+      }
+      const run = (flag: string, script: string) =>
+        NodeChildProcess.execFileSync(environment.SHELL, [flag, script], {
+          env: { ...environment, HOME: home, ZDOTDIR: managed[dirKey] },
+          encoding: "utf8",
+        }).trim();
+      const probe = 'echo "$FILES"; command -v gh';
+      assert.equal(run("-c", probe), `.zshenv\n${launcher}/gh`);
+      assert.equal(run("-lc", probe), `.zshenv.zprofile.zlogin\n${launcher}/gh`);
+      assert.equal(run("-c", `exec /bin/zsh -c '${probe}'`), `.zshenv.zshenv\n${launcher}/gh`);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
