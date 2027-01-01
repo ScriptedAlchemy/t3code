@@ -113,7 +113,7 @@ it.effect("continues whole-word searches after a filtered grep page", () =>
         truncated: false,
       });
       expect(grep).toHaveBeenCalledTimes(2);
-      expect(grep.mock.calls[0]?.[0]).toBe(String.raw`(?-u)\bneedle\b`);
+      expect(grep.mock.calls[0]?.[0]).toBe(String.raw`\x00{0}(?-u)\bneedle\b`);
       expect(grep.mock.calls[0]?.[1]?.mode).toBe("regex");
       expect(grep.mock.calls[1]?.[1]?.cursor).toBe(nextCursor);
       expect(grep.mock.calls[0]?.[1]?.enforceTimeBudget).toBe(true);

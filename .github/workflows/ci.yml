@@ -68,9 +68,10 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
-  # Always runs, and only reads: a fork archive ships only when the fork's own CI built it.
+  # Read-only on every CI run: a fork archive ships only when the fork's own CI built it.
   fork_archives:
     name: Fork archives
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
