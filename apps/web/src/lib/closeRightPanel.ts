@@ -5,6 +5,7 @@ import {
   floatPanelSurfaceOnClose,
   panelSurfaceMiniPlayerSource,
 } from "../components/preview/agentOpenedPreviews";
+import { uncoverChat } from "../components/plugins/screenViewNavigation";
 import { getClientSettings } from "../hooks/useSettings";
 import { readThreadPreviewState } from "../previewStateStore";
 import { type RightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -29,5 +30,6 @@ export function closeRightPanel(
   closeThreadDevTools(threadRef);
   const panels = useRightPanelStore.getState();
   panels.setMaximized(threadRef, false);
+  uncoverChat(threadRef);
   panels.close(threadRef);
 }

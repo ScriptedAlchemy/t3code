@@ -5,7 +5,6 @@ import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PluginPageProps, PluginPageScope } from "@t3tools/plugin-api/ui";
-import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
@@ -39,7 +38,7 @@ import {
   type PluginPageActionHost,
 } from "./pluginPageActions";
 import { loadRequestThread, type PluginRequestView } from "./PluginRequestDialog";
-import { isRegistered } from "./registration";
+import { isRegistered, type RegisteredSurface } from "./registration";
 import type { AdmitProject, ProjectAdmission } from "./useProjectNavigation";
 import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
 import {
@@ -74,17 +73,30 @@ function startPageFocus(key: string) {
   return { signal: controller.signal, finish };
 }
 
+/** A surface the user stays on, such as a screen's live view, which opens other threads over itself. */
+export interface RequestOverlay {
+  readonly window: Window;
+  /** The chat beside or under the surface, which answers its own thread's requests. */
+  readonly chat: {
+    readonly threadRef: ScopedThreadRef;
+    readonly projectId: ProjectId;
+    readonly uncover: () => void;
+  } | null;
+}
+
 /**
  * Project page actions for a page whose release has a current server feature in the page's
  * environment. Sources open over the page, so closing one returns to the page's own selection.
  */
 export function usePluginPageRequestActions(
-  page: RegisteredPluginPage | undefined,
+  page: RegisteredSurface | undefined,
   scope: PluginPageScope,
+  /** Where the page is. Empty for an overlay, which no route moves. */
   href: string,
   /** A retained page outlives its project, but its actions and open source must not. */
   visit: object,
   admitProject: AdmitProject,
+  overlay?: RequestOverlay,
 ): {
   readonly actions: PluginPageProps["actions"];
   /** Another project's request, shown over the page. */
@@ -92,6 +104,7 @@ export function usePluginPageRequestActions(
 } {
   const gt = useGT();
   const router = useRouter();
+  const view = overlay?.window ?? window;
   const environmentId = isEnvironmentId(scope.environmentId) ? scope.environmentId : null;
   const projectId = isProjectId(scope.projectId) ? scope.projectId : null;
   const sourceThreadId = scope.threadId;
@@ -117,7 +130,7 @@ export function usePluginPageRequestActions(
       mounted.current?.instanceId === instanceId &&
       mounted.current.href === href &&
       mounted.current.visit === visit &&
-      router.latestLocation.href === href,
+      (overlay !== undefined || router.latestLocation.href === href),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fences in-flight request lookups when the page, its location or its host binding changes
   useLayoutEffect(() => {
@@ -187,9 +200,9 @@ export function usePluginPageRequestActions(
     ...(sourceThreadId !== undefined && { sourceThreadId }),
     entry: page,
     generation,
-    view: window,
+    view,
     navigation: () => {
-      supersedePendingSource(window);
+      supersedePendingSource(view);
       return navigation;
     },
     startFocus: () =>
@@ -223,7 +236,7 @@ export function usePluginPageRequestActions(
     project: Extract<ProjectAdmission, { status: "admitted" }>,
     isTyping: () => boolean,
   ) => {
-    const { invoker } = captureSourceOrigin({ view: window, projectId, panel: null });
+    const { invoker } = captureSourceOrigin({ view, projectId, panel: null });
     const admitted = () => hostIsCurrent() && project.isCurrent();
     let opened: PluginRequestView | undefined;
     const open = createPageRequestAction({
@@ -268,17 +281,38 @@ export function usePluginPageRequestActions(
       return result;
     };
   };
+  const openInChat = (chat: NonNullable<RequestOverlay["chat"]>) =>
+    createPageRequestAction({
+      ...requestHost,
+      keepsPage: true,
+      projectId: chat.projectId,
+      sourceProjectId: projectId,
+      prepareThread: () => undefined,
+      // The chat is already in this window, so it never has to be found in another one.
+      popout: (target) => {
+        const popout = threadPopoutWindow(target);
+        return popout === view ? undefined : popout;
+      },
+      threadRoute: () => ({
+        reveal: chat.uncover,
+        atOrigin: pageIsCurrent,
+        isCurrent: pageIsCurrent,
+        back: () => undefined,
+      }),
+    });
   const openRuntimeRequest: typeof openOwnRequest = async (resource) => {
     const request = { ...resource };
-    if (
-      request.projectId === undefined ||
-      request.projectId === projectId ||
-      request.environmentId !== environmentId
-    )
-      return openOwnRequest(request);
-    const project = admitProject(request.projectId);
+    if (request.environmentId !== environmentId) return openOwnRequest(request);
+    const chat = overlay?.chat;
+    if (chat && chat.threadRef.threadId === request.threadId) return openInChat(chat)(request);
+    const other = request.projectId === projectId ? undefined : request.projectId;
+    if (other === undefined && !overlay) return openOwnRequest(request);
+    const project =
+      other === undefined
+        ? ({ status: "admitted", projectId, isCurrent: hostIsCurrent } as const)
+        : admitProject(other);
     if (project.status === "refused") return project;
-    const typing = watchTyping(window.document);
+    const typing = watchTyping(view.document);
     const open = openOtherRequest(project, typing.isTyping);
     // Claimed before the viewer loads, so a later choice on this page replaces this one.
     const claimed = requestHost.navigation();
@@ -305,7 +339,7 @@ export function usePluginPageRequestActions(
     allowed: hostIsCurrent,
     navigation: () => navigation,
     surface: visit,
-    view: window,
+    view,
     destination: () => ({
       reveal: () => undefined,
       isCurrent: pageIsCurrent,
