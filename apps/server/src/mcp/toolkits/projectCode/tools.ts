@@ -45,9 +45,10 @@ export const ProjectCodeToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "Query code graph before broad reads. External/remote: give projectId. Branches do not select checkouts. List via query.operation worktrees (nextOffset to offset), then pass worktreeId or use repositoryId for folders. Static edges are candidates. Check index.state and changedFiles. dead-code needs filePath.",
+      "Query code graph before broad reads. External/remote: give projectId. Branches do not select checkouts. List via query.operation worktrees (nextOffset to offset), then pass worktreeId or use repositoryId for folders. Static edges are candidates. Threads get compact graph summaries. Use format json for full records. dead-code needs filePath.",
     parameters: Schema.Struct({
       ...ProjectCodeQueryInput.fields,
+      format: Schema.optional(Schema.Literals(["text", "json"])),
       projectId: Schema.optional(ProjectCodeQueryInput.fields.projectId),
       query: Schema.Union([
         ...ProjectCodeQueryInput.fields.query.members,
@@ -76,6 +77,7 @@ export const ProjectCodeToolkit = Toolkit.make(
         revisionMismatch: Schema.optionalKey(Schema.Boolean),
       })),
       worktrees,
+      Schema.Struct({ summary: Schema.String }),
     ]),
   })
     .annotate(Tool.Readonly, true)

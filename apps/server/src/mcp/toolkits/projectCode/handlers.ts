@@ -9,8 +9,10 @@ import {
   warnUnusableThreadCodePlugin,
 } from "../../../project/knowledge/threadCodeReader.ts";
 import * as FileHistory from "../../../project/knowledge/FileHistory.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
+import { presentCode } from "./summary.ts";
 import { ProjectCodeToolkit } from "./tools.ts";
 import { worktreePage } from "./worktreePage.ts";
 
@@ -67,129 +69,141 @@ const queryFailure = (
 const handlers = (
   reader: Effect.Success<typeof selectedThreadCodeReader>,
 ): McpToolAccess.Handlers<typeof ProjectCodeToolkit.tools> => ({
-  t3_project_code_query: McpToolAccess.readsWithCapability(
-    {
-      capability: "project-code",
-      denied: "This credential does not have filesystem:read access for project code queries.",
-    },
-    (input) =>
-      Effect.gen(function* () {
-        const { scope, caller } = yield* readCaller();
-        if (
-          scope.thread !== undefined &&
-          input.threadId !== undefined &&
-          input.threadId !== scope.thread.threadId
-        ) {
-          return yield* new OrchestratorMcpFailure({
-            code: "thread_not_found",
-            message: "The selected thread is not available to this credential.",
-          });
-        }
-        const code = yield* CodeIntelligence.CodeIntelligence;
-        if (reader.pluginId === undefined) {
-          return yield* new OrchestratorMcpFailure({
-            code: "orchestration_error",
-            message: installCodePlugin(),
-          });
-        }
-        const projectId = input.projectId ?? caller?.projectId;
-        if (projectId === undefined) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "Supply projectId when querying code outside a T3 thread.",
-          });
-        }
-        if (caller && (caller.projectId !== projectId || caller.archivedAt !== null)) {
-          return yield* new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message:
-              "A thread session can only query its own active project. Omit projectId and threadId for this thread’s checkout.",
-          });
-        }
-        const sessionId = scope.client?.sessionId ?? scope.thread?.providerSessionId;
-        if (!sessionId || (scope.client?.linked === true && scope.isSessionCurrent === undefined)) {
-          return yield* new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message: "A plugin code query requires an authenticated caller.",
-          });
-        }
-        const codeReader = reader.bind(
-          scope.environmentId,
-          {
-            sessionId,
-            scopes: scope.capabilities.has("orchestration")
-              ? [AuthFilesystemReadScope, AuthOrchestrationReadScope]
-              : [AuthFilesystemReadScope],
-          },
-          scope.isSessionCurrent,
-        );
-        const threadId = input.threadId ?? (input.projectId === undefined ? caller?.id : undefined);
-        const { query, worktreeId, repositoryId } = input;
-        if (
-          (worktreeId && repositoryId) ||
-          (query.operation === "worktrees" && (worktreeId || repositoryId))
-        )
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message:
-              "List worktrees without selectors. For graph reads, choose either worktreeId or repositoryId.",
-          });
-        if (query.operation === "worktrees") {
-          const listing = yield* codeReader.repositories.worktrees({ projectId, threadId }).pipe(
-            Effect.mapError((error) =>
-              error._tag === "FeatureServiceError"
-                ? new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: "The selected plugin or session cannot list this project's worktrees.",
-                  })
-                : queryFailure(error),
-            ),
+  t3_project_code_query: McpToolAccess.afterForwarding(
+    McpToolAccess.readsWithCapability(
+      {
+        capability: "project-code",
+        denied: "This credential does not have filesystem:read access for project code queries.",
+      },
+      (input) =>
+        Effect.gen(function* () {
+          const { scope, caller } = yield* readCaller();
+          if (
+            scope.thread !== undefined &&
+            input.threadId !== undefined &&
+            input.threadId !== scope.thread.threadId
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "thread_not_found",
+              message: "The selected thread is not available to this credential.",
+            });
+          }
+          const code = yield* CodeIntelligence.CodeIntelligence;
+          if (reader.pluginId === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: installCodePlugin(),
+            });
+          }
+          const projectId = input.projectId ?? caller?.projectId;
+          if (projectId === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Supply projectId when querying code outside a T3 thread.",
+            });
+          }
+          if (caller && (caller.projectId !== projectId || caller.archivedAt !== null)) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message:
+                "A thread session can only query its own active project. Omit projectId and threadId for this thread’s checkout.",
+            });
+          }
+          const sessionId = scope.client?.sessionId ?? scope.thread?.providerSessionId;
+          if (
+            !sessionId ||
+            (scope.client?.linked === true && scope.isSessionCurrent === undefined)
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "A plugin code query requires an authenticated caller.",
+            });
+          }
+          const codeReader = reader.bind(
+            scope.environmentId,
+            {
+              sessionId,
+              scopes: scope.capabilities.has("orchestration")
+                ? [AuthFilesystemReadScope, AuthOrchestrationReadScope]
+                : [AuthFilesystemReadScope],
+            },
+            scope.isSessionCurrent,
           );
-          const { end, nextOffset } = worktreePage(
-            listing.worktrees.length,
-            query.offset,
-            query.limit,
-          );
-          return {
-            ...listing,
-            operation: "worktrees" as const,
-            worktrees: listing.worktrees.slice(query.offset ?? 0, end),
-            nextOffset,
-          };
-        }
-        const read = code
-          .query({ ...input, query, projectId, threadId, includeCheckout: true }, codeReader)
-          .pipe(Effect.mapError(queryFailure));
-        const result = yield* worktreeId
-          ? read.pipe(
-              Effect.timeoutOrElse({
-                duration: PLUGIN_OPERATION_MAX_DEADLINE_MS,
-                orElse: () =>
-                  Effect.fail(
-                    new OrchestratorMcpFailure({
+          const threadId =
+            input.threadId ?? (input.projectId === undefined ? caller?.id : undefined);
+          const { query, worktreeId, repositoryId } = input;
+          if (
+            (worktreeId && repositoryId) ||
+            (query.operation === "worktrees" && (worktreeId || repositoryId))
+          )
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "List worktrees without selectors. For graph reads, choose either worktreeId or repositoryId.",
+            });
+          if (query.operation === "worktrees") {
+            const listing = yield* codeReader.repositories.worktrees({ projectId, threadId }).pipe(
+              Effect.mapError((error) =>
+                error._tag === "FeatureServiceError"
+                  ? new OrchestratorMcpFailure({
                       code: "orchestration_error",
                       message:
-                        "The linked checkout query timed out. Check freshness or narrow the query.",
-                    }),
-                  ),
+                        "The selected plugin or session cannot list this project's worktrees.",
+                    })
+                  : queryFailure(error),
+              ),
+            );
+            const { end, nextOffset } = worktreePage(
+              listing.worktrees.length,
+              query.offset,
+              query.limit,
+            );
+            return {
+              ...listing,
+              operation: "worktrees" as const,
+              worktrees: listing.worktrees.slice(query.offset ?? 0, end),
+              nextOffset,
+            };
+          }
+          const read = code
+            .query({ ...input, query, projectId, threadId, includeCheckout: true }, codeReader)
+            .pipe(Effect.mapError(queryFailure));
+          const result = yield* worktreeId
+            ? read.pipe(
+                Effect.timeoutOrElse({
+                  duration: PLUGIN_OPERATION_MAX_DEADLINE_MS,
+                  orElse: () =>
+                    Effect.fail(
+                      new OrchestratorMcpFailure({
+                        code: "orchestration_error",
+                        message:
+                          "The linked checkout query timed out. Check freshness or narrow the query.",
+                      }),
+                    ),
+                }),
+              )
+            : read;
+          // Digests are most of a large answer and agents never compare them. The empty string keeps
+          // the result valid for a linked server that decodes it with the full schema.
+          const answer = {
+            ...result,
+            ...(worktreeId && { worktreeId }),
+            ...(result.index?.headCommit &&
+              result.index.indexedCommit &&
+              result.index.headCommit !== result.index.indexedCommit && {
+                revisionMismatch: true,
               }),
-            )
-          : read;
-        // Digests are most of a large answer and agents never compare them. The empty string keeps
-        // the result valid for a linked server that decodes it with the full schema.
-        return {
-          ...result,
-          ...(worktreeId && { worktreeId }),
-          ...(result.index?.headCommit &&
-            result.index.indexedCommit &&
-            result.index.headCommit !== result.index.indexedCommit && {
-              revisionMismatch: true,
-            }),
-          sourceDigests: result.sourceDigests
-            .filter(({ verified }) => !verified)
-            .map((source) => ({ ...source, digest: "" })),
-        };
-      }),
+            sourceDigests: result.sourceDigests
+              .filter(({ verified }) => !verified)
+              .map((source) => ({ ...source, digest: "" })),
+          };
+          return scope.client?.linked ? answer : presentCode(answer, input.format, !!scope.thread);
+        }),
+    ),
+    (input, _environmentId, result) =>
+      Effect.map(McpInvocationContext.McpInvocationContext, (scope) =>
+        presentCode(result, input.format, !!scope.thread),
+      ),
   ),
   t3_project_file_history: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
