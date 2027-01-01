@@ -52,6 +52,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { pluginControls } from "../plugins/PluginControls";
 import { openPluginScreen } from "../plugins/pluginScreenNavigation";
 import { pluginPageLink } from "../plugins/pluginPageNavigation";
+import { PluginRequestDialog } from "../plugins/PluginRequestDialog";
 import { workspaceRuntimeRequestGeneration } from "../plugins/workspaceRuntimeRequests";
 import {
   AlertDialog,
@@ -67,8 +68,9 @@ import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
-import { PluginPresentedItem } from "./PluginPresentedItem";
+import { PluginPresentedItem, type PluginScreenLink } from "./PluginPresentedItem";
 import { ScalarControl } from "./PluginSettingsForm";
+import { usePluginScreenRequest } from "./usePluginScreenRequest";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 
@@ -320,6 +322,15 @@ function ScreenPanel({
     failed: query.error !== null,
   });
   const unanswered = useAtomValue(pluginScreenChange.unansweredAtom(recordKey));
+  const requests = usePluginScreenRequest({
+    environmentId,
+    projectId: screen.scope === "project" ? projectId : null,
+    source: screen.source,
+  });
+  const followLink = ({ request, screenId, parameters: next = {} }: PluginScreenLink) => {
+    if (request && requests.open) void requests.open(request);
+    else onLink({ screenId, parameters: next });
+  };
   return (
     <>
       <DialogHeader>
@@ -401,7 +412,7 @@ function ScreenPanel({
                       // While it reads on, another search can take over.
                       pending={query.isPending && view.continues === undefined}
                       onChange={change}
-                      onLink={onLink}
+                      onLink={followLink}
                       onSubmit={(fixed) => submit(view, fixed)}
                       onCommand={
                         canChange && !running && item.kind === "command"
@@ -437,6 +448,7 @@ function ScreenPanel({
           ) : null}
         </div>
       </DialogPanel>
+      {requests.shown ? <PluginRequestDialog request={requests.shown} /> : null}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogPopup>
           <AlertDialogHeader>
@@ -482,7 +494,7 @@ function ScreenItem({
   /** Return in a field of the same section presses it. */
   readonly primary: boolean;
   readonly onChange: (id: string, value: string | boolean) => void;
-  readonly onLink: (screen: OpenScreen) => void;
+  readonly onLink: (link: PluginScreenLink) => void;
   readonly onSubmit: (parameters: PluginScreenParameters | undefined) => void;
   /** Undefined while it cannot run. */
   readonly onCommand: (() => void) | undefined;
@@ -511,7 +523,7 @@ function ScreenItem({
         <button
           type="button"
           className="flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left hover:bg-accent"
-          onClick={() => onLink({ screenId: item.screenId, parameters: item.parameters ?? {} })}
+          onClick={() => onLink(item)}
         >
           <span className="min-w-0 flex-1">
             <span className="block text-sm wrap-anywhere">{item.label}</span>

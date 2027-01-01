@@ -91,6 +91,7 @@ const PROBES: { readonly [K in PluginSurfaceKind]: () => ReadonlyArray<Release> 
   "screen.placement:composer-actions": () => [
     { ...base, screens: [{ localId: "probe", placements: ["composer-actions"] }] },
   ],
+  "screen.view": () => [{ ...base, screens: [{ localId: "probe", view: true }] }],
   "settings.model-role": () => [{ ...base, modelRoles: [{ localId: "probe" }] }],
   provider: () => [{ ...base, format: 2, providers: [{ localId: "probe" }] }],
   "provider.preparation": () => [{ ...base, format: 2, preparations: [{ localId: "probe" }] }],

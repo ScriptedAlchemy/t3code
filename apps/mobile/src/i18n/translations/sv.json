@@ -7845,6 +7845,8 @@
   "1a44cc4807868526": ["Stäng ", ["panel"]],
   "5933fca88a9e6e44": "Kontext",
   "b29bc47817b5012c": "Utdrag",
+  "d53e9aac03804383": ["Det gick inte att öppna ", ["panel"]],
+  "c05f6360c861f7c7": "Den här versionen av T3 Code kan inte läsa panelens uppgifter från den här miljön. Uppdatera T3 Code här och i miljön och försök sedan igen.",
   "99e6677e37da4eb1": "Inga arbetsytepaneler här",
   "cd1e4fcde661c81e": "Inget av de plugins som körs i den här miljön har en arbetsytepanel.",
   "b45f7845b836192d": "Bas",

@@ -7585,6 +7585,8 @@
   "1a44cc4807868526": ["Close ", ["panel"]],
   "5933fca88a9e6e44": "Context",
   "b29bc47817b5012c": "Excerpt",
+  "d53e9aac03804383": ["Couldn't open ", ["panel"]],
+  "c05f6360c861f7c7": "This version of T3 Code can't read the panel's details from this environment. Update T3 Code here and on the environment, then try again.",
   "99e6677e37da4eb1": "No workspace panels here",
   "cd1e4fcde661c81e": "None of the plugins this environment runs has a workspace panel.",
   "b45f7845b836192d": "Base",

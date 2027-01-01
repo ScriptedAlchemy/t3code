@@ -44,6 +44,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useAppearance, useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
+import { TextButton } from "../forge/ForgeUI.tsx";
 import { pluginRuntimeWebViewEvents } from "./runtimeWebViewEvents.ts";
 
 /**
@@ -88,6 +89,8 @@ export function PluginRuntimeView(props: {
   readonly onDraftsChannel?: (channel: DraftsChannel | null) => void;
   /** The page could not load or run, or this environment has no runtime page. */
   readonly onFailed?: () => void;
+  /** Mounts a fresh page under a new key; a full page that failed offers it. */
+  readonly onRetry?: () => void;
   /** A file preview's quoted lines, already checked against the text the mount carries. */
   readonly onQuote?: (range: FilePreviewQuoteRange) => void;
   /** What a browser mount's tab now shows and allows; sent whenever it changes. */
@@ -340,6 +343,13 @@ export function PluginRuntimeView(props: {
                     msg`${{ name: props.label }} couldn't load. Check that the plugin is running and try again.`,
                   )}
         </Text>
+        {runtimeUrl !== null && props.onRetry ? (
+          <TextButton
+            label={m(msg("Try again"))}
+            onPress={props.onRetry}
+            color={theme.primaryText}
+          />
+        ) : null}
       </View>
     );
   return (

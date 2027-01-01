@@ -1,16 +1,19 @@
 import * as Effect from "effect/Effect";
+import { PluginScreenDeclaration } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { describe, expect, it } from "@rstest/core";
 
+import { BrowserFeatureSelection } from "./browserSelection.ts";
 import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
 import { defineFeatureService, implementFeatureService } from "./featureServices.ts";
 import { createComposerUiRegistry } from "./uiRegistry.ts";
 import {
+  BrowserUiPluginRelease,
   decodeBrowserUiPluginSelection,
   decodeUiPluginSelection,
   validateUiPluginIdentity,
   validateUiReleaseCompatibility,
-  type BrowserUiPluginRelease,
   type UiPluginRelease,
 } from "./uiRelease.ts";
 
@@ -520,6 +523,108 @@ describe("feature browser projection", () => {
         message,
       );
     }
+  });
+});
+
+describe("screen views", () => {
+  const screen = {
+    localId: "world",
+    title: "World",
+    operationId: "world-screen",
+    placements: ["sidebar"],
+    view: true,
+  } as const;
+  const list = { localId: "symbols", title: "Symbols", operationId: "symbols" } as const;
+  const feature = {
+    ...traceDecayFeature,
+    contributions: [traceDecayContributions[1], traceDecayContributions[3]],
+    screens: [screen, list],
+  };
+  const follow = {
+    ...traceDecayFeature,
+    pluginId: "t3/follow",
+    contributions: [
+      { kind: "workspace.panel", localId: "pane", title: "Follow", order: 20 },
+    ] as const,
+  };
+  const projected = projectFeatureUiRelease(feature)!;
+  const exporting = (views: unknown) => {
+    const { uiPlugin } = traceDecayModule();
+    const contributions = uiPlugin.contributions.filter(({ localId }) =>
+      feature.contributions.some((entry) => entry.localId === localId),
+    );
+    return { uiPlugin: { ...uiPlugin, contributions, views } };
+  };
+  const World = () => null;
+
+  it("projects only screens with a view, and a release may have nothing else", () => {
+    expect(projected.views).toEqual(["world"]);
+    expect(projectFeatureUiRelease({ ...feature, screens: [list] })).not.toHaveProperty("views");
+    const alone = projectFeatureUiRelease({ ...feature, contributions: [] });
+    expect(alone).toMatchObject({ contributions: [], views: ["world"] });
+    const selection = { format: 1, plugins: [{ enabled: true, release: alone }] };
+    expect(decodeBrowserUiPluginSelection(selection).plugins[0]?.release).toEqual(alone);
+  });
+
+  it("requires each declared view's component and refuses an undeclared one", () => {
+    const module = exporting({ world: { Component: World } });
+    expect(validateUiPluginIdentity(module, projected).views?.world?.Component).toBe(World);
+    for (const views of [undefined, {}, { world: {} }, { world: { Component: {} } }])
+      expect(() => validateUiPluginIdentity(exporting(views), projected)).toThrow(
+        "must export a component for its screen view 'world'",
+      );
+    for (const views of [
+      { world: { Component: World }, symbols: { Component: World } },
+      { World: { Component: World } },
+    ])
+      expect(() => validateUiPluginIdentity(exporting(views), projected)).toThrow(
+        "undeclared screen view",
+      );
+    const without = projectFeatureUiRelease({ ...feature, screens: [list] })!;
+    expect(() => validateUiPluginIdentity(module, without)).toThrow("undeclared screen view");
+  });
+
+  it("refuses a view that shares its ID with a contribution", () => {
+    const release = { ...projected, views: ["file-relationships"] };
+    expect(() =>
+      decodeBrowserUiPluginSelection({ format: 1, plugins: [{ enabled: true, release }] }),
+    ).toThrow("duplicated");
+  });
+
+  it("leaves a client released before views with every plugin, where a new kind would not", () => {
+    // That client's schemas, which ignore fields they do not know.
+    const { views: _, ...release } = BrowserUiPluginRelease.fields;
+    const effectVersion = Schema.String;
+    const installed = Schema.decodeUnknownSync(
+      Schema.Struct({
+        ...BrowserFeatureSelection.fields,
+        plugins: Schema.Array(
+          Schema.Struct({
+            enabled: Schema.Boolean,
+            release: Schema.Struct({ ...release, effectVersion }),
+          }),
+        ),
+      }),
+    );
+    const serve = (...releases: ReadonlyArray<BrowserUiPluginRelease>) => ({
+      format: 1,
+      plugins: releases.map((entry) => ({
+        enabled: true,
+        release: { ...entry, effectVersion: "4" },
+      })),
+    });
+    const other = projectFeatureUiRelease(follow)!;
+    const { views: __, ...known } = projected;
+    expect(installed(serve(projected, other))).toEqual(serve(known, other));
+    const kind = { localId: "world", kind: "workspace.view", title: "World", order: 0 };
+    const withKind = { ...known, contributions: [...known.contributions, kind] };
+    expect(() => installed(serve(withKind as unknown as BrowserUiPluginRelease, other))).toThrow();
+
+    const screens = Schema.decodeUnknownSync(
+      Schema.Array(PluginScreenDeclaration.mapFields(Struct.omit(["view"]))),
+    );
+    const { view: ___, ...drawn } = screen;
+    expect(screens([screen, list])).toEqual([drawn, list]);
   });
 });
 

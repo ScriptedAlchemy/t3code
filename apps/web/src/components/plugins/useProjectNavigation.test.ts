@@ -5,6 +5,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import type { ProjectNavigationProject } from "@t3tools/client-runtime/pluginRuntime/projectNavigation";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import * as FeatureOperations from "@t3tools/client-runtime/rpc/feature-operations";
 import * as Runtime from "@t3tools/client-runtime/state/runtime";
@@ -20,7 +21,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, rs } from "@rstest/core";
 
 import { createHostFeatureClient } from "~/federation/featureClient";
-import { validatePluginPageSearch, type ProjectNavigationProject } from "./pluginPageNavigation";
+import { validatePluginPageSearch } from "./pluginPageNavigation";
 import { bindProjectNavigation } from "./useProjectNavigation";
 
 const environmentId = EnvironmentId.make("owned");

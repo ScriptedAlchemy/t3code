@@ -84,12 +84,14 @@ const MOUNT_PLACEMENTS = (PluginRuntimeMount.members as ReadonlyArray<MountMembe
 );
 /**
  * Placements of a mount the runtime accepts but no client hosts yet: the batched rows page, until
- * both apps' lists render it on device. Nothing may list them as hosted meanwhile.
+ * both apps' lists render it on device, and a screen's live view, until both apps' plugin screens
+ * open it. Nothing may list them as hosted meanwhile.
  */
 const PENDING_PLACEMENTS: ReadonlySet<string> = new Set([
   "view:timeline.message",
   "view:timeline.actions",
   "view:sidebar.thread",
+  "screen.view",
 ]);
 const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");

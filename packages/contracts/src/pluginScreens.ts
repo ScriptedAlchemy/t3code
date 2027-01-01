@@ -1,7 +1,13 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import { ForwardCompatibleArray, ForwardCompatibleUnionArray } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleArray,
+  ForwardCompatibleUnionArray,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 const LocalId = Schema.String.check(
@@ -73,6 +79,8 @@ export const PluginScreenDeclaration = Schema.Struct({
   ),
   /** Opened only by a link that carries its parameters, so the plugin's page does not list it. */
   linkOnly: Schema.optionalKey(Schema.Literal(true)),
+  /** The release's web remote exports a live view for this screen. A client without one draws the screen. */
+  view: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PluginScreenDeclaration = typeof PluginScreenDeclaration.Type;
 
@@ -154,6 +162,15 @@ export const PluginScreenPresentation = Schema.Struct({
 });
 export type PluginScreenPresentation = typeof PluginScreenPresentation.Type;
 
+/** A pending request that T3 opens in its own controls, where the user answers it. */
+export const PluginScreenRuntimeRequest = Schema.Struct({
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  /** The thread's project, when that is not the screen's own. */
+  projectId: Schema.optionalKey(ProjectId),
+});
+export type PluginScreenRuntimeRequest = typeof PluginScreenRuntimeRequest.Type;
+
 export const PluginScreenItem = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("text"),
@@ -169,6 +186,11 @@ export const PluginScreenItem = Schema.Union([
     detail: Schema.optionalKey(Line),
     screenId: LocalId,
     parameters: Schema.optionalKey(PluginScreenParameters),
+    /**
+     * Opens this request instead of the screen. A client that cannot open it, or that was released
+     * before this field, follows the link, so the screen must say what waits and where.
+     */
+    request: Schema.optionalKey(PluginScreenRuntimeRequest),
   }),
   Schema.Struct({
     kind: Schema.Literal("text-input"),

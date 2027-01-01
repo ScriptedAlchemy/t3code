@@ -1,3 +1,5 @@
+import type { ActivitySnapshot } from "@t3tools/plugin-api/activity";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { FeatureBridgeContext, RuntimeId as Id } from "./featureBridge.ts";
@@ -105,6 +107,29 @@ export const ActivitySnapshotSchema = Schema.Struct({
   entries: Schema.Array(ActivityEntry).check(Schema.isMaxLength(128)),
   truncated: Schema.Boolean,
 });
+
+const strict = { onExcessProperty: "error" } as const;
+const readSnapshot = Schema.decodeUnknownOption(ActivitySnapshotSchema, strict);
+const readActor = Schema.decodeUnknownOption(ActivityActor, strict);
+const readEntry = Schema.decodeUnknownOption(ActivityEntry, strict);
+
+/**
+ * The activity a panel can be sent. An actor or entry the bridge cannot carry is left out, and the
+ * snapshot says it is truncated: one unreadable item must not cost the whole panel.
+ */
+export function bridgedActivity(snapshot: ActivitySnapshot): ActivitySnapshot {
+  if (Option.isSome(readSnapshot(snapshot))) return snapshot;
+  const lostActors = new Set<string>();
+  const actors = snapshot.actors.filter((actor) => {
+    if (Option.isSome(readActor(actor))) return true;
+    lostActors.add(actor.id);
+    return false;
+  });
+  const entries = snapshot.entries.filter(
+    (entry) => !lostActors.has(entry.actorId) && Option.isSome(readEntry(entry)),
+  );
+  return { ...snapshot, actors, entries, truncated: true };
+}
 
 /**
  * One plugin's workspace panel in one project. The host pushes each new activity snapshot; the page
