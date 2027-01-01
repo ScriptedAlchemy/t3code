@@ -72,10 +72,6 @@ export function ThreadHeader(props: {
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const indexAction = useCodeIndexAction(serverConfig, props.draft ? null : props.thread);
-  const pluginActions = useThreadPluginActions(serverConfig, "thread-actions", {
-    environmentId,
-    projectId: props.projectId,
-  });
   const navigation = useNavigation();
   const hasThreadDetails = useHasThreadDetailsPlugins(environmentId);
   const pluginSearch = usePluginSearchAction(
@@ -87,6 +83,12 @@ export function ThreadHeader(props: {
     environmentId,
     props.projectId,
     props.draft ? undefined : props.thread?.id,
+  );
+  const pluginActions = useThreadPluginActions(
+    serverConfig,
+    "thread-actions",
+    { environmentId, projectId: props.projectId },
+    workspacePanels.panelOf,
   );
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
@@ -223,7 +225,7 @@ export function ThreadHeader(props: {
   }
   moreItems.push(...pluginActions);
   if (pluginSearch) moreItems.push(pluginSearch);
-  if (workspacePanels) moreItems.push(workspacePanels);
+  if (workspacePanels.menuItem) moreItems.push(workspacePanels.menuItem);
   if (moreItems.length) menus.push({ title: gt`More actions`, icon: "ellipsis", items: moreItems });
 
   const bar = (

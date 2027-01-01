@@ -12,10 +12,12 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { useProject } from "../../state/entities";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 
+/** `panelOf` opens a plugin beside this thread where its sidebar screen would leave the thread. */
 export function useThreadPluginActions(
   config: ServerConfig | null | undefined,
   placement: "thread-actions" | "composer-actions",
   scope: ScopedProjectRef | null,
+  panelOf?: (pluginId: string) => (() => void) | undefined,
 ) {
   const closeInspectorSheet = use(InspectorSheetContext);
   const project = useProject(scope);
@@ -29,8 +31,9 @@ export function useThreadPluginActions(
     icon: "puzzlepiece.extension",
     onPress: () => {
       Keyboard.dismiss();
-      const open = () =>
-        rootNavigationRef.dispatch(StackActions.push("SettingsPluginScreen", target));
+      const open =
+        (target.placement === "sidebar" && panelOf?.(target.pluginId)) ||
+        (() => rootNavigationRef.dispatch(StackActions.push("SettingsPluginScreen", target)));
       if (closeInspectorSheet) closeInspectorSheet(open);
       else open();
     },

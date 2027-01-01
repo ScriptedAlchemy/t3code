@@ -16,10 +16,12 @@ import { PLUGIN_ICON } from "../settings/PluginIcon.tsx";
 
 const noEnvironment = Atom.make(null);
 
+/** `panelOf` opens a plugin beside this thread where its sidebar screen would leave the thread. */
 export function useThreadPluginActions(
   placement: "thread-actions" | "composer-actions",
   environmentId: EnvironmentId | null,
   project: EnvironmentProject | null,
+  panelOf?: (pluginId: string) => (() => void) | undefined,
 ): ReadonlyArray<MenuItem> {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const config = useAtomValue(
@@ -37,9 +39,11 @@ export function useThreadPluginActions(
               id,
               title,
               icon: PLUGIN_ICON,
-              onPress: () => navigation.push("PluginView", target),
+              onPress:
+                (target.placement === "sidebar" && panelOf?.(target.pluginId)) ||
+                (() => navigation.push("PluginView", target)),
             }),
           ),
-    [config, environmentId, navigation, placement, projectId],
+    [config, environmentId, navigation, panelOf, placement, projectId],
   );
 }

@@ -46,7 +46,12 @@ import type { PluginRuntimeHandlers } from "./host.ts";
 
 export { ownsFeatureReadScope, ownsFeatureScope, ownsFeatureThread };
 
-const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
+/**
+ * Any ID on the wire to a runtime page. T3 builds activity, run and child thread IDs from other
+ * IDs, so a checkpoint's is already past 256 characters in an ordinary thread.
+ */
+export const RuntimeId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048));
+const Id = RuntimeId;
 const Identity = Schema.Struct({ pluginId: Id, releaseId: Id, hostApiVersion: Id });
 const Cursor = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048));
 
