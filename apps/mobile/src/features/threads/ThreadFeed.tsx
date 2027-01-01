@@ -125,7 +125,6 @@ import {
   hostedThreadLink,
   parseThreadLinkHref,
   trimThreadAutolinkPadding,
-  threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
@@ -392,14 +391,13 @@ import {
 import {
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
-  useLiveThreadLinkLabels,
   useQuietThreadShellSelector,
 } from "../../state/entities";
+import { useLiveThreadLinkLabels } from "./useLiveThreadLinkLabels";
 import { useThreadChipIcons } from "./useThreadChipIcons";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
-import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -462,11 +460,6 @@ import { PluginRowScope, ScopedPluginRowFrame, usePluginRows } from "../plugins/
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
 // composer, so a drag toward older messages dismisses it explicitly.
 const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
-
-const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
-  hasThreadLinks(markdown)
-    ? threadLinkRefs(markdown, environmentId).map((ref) => ref.environmentId)
-    : [];
 
 const WIDE_MARKDOWN_BLOCK_OPTIONS = {
   // iOS blockquotes and selectable text measure separately; definite bubble width matches UIKit's drawing width.
@@ -1534,10 +1527,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const liveMarkdown = useLiveThreadLinkLabels(
     trimThreadAutolinkPadding(props.markdown),
     props.environmentId,
-    useLinkedEnvironments(
-      hasThreadLinks(props.markdown) ? props.environmentId : null,
-      linkedThreadEnvironmentIds(props.markdown, props.environmentId),
-    ),
   );
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
@@ -3369,14 +3358,7 @@ function UserMessageContent(props: UserMessageContentProps) {
   const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
   const { selectedThread } = useThreadSelection();
-  const liveText = useLiveThreadLinkLabels(
-    props.text,
-    props.environmentId,
-    useLinkedEnvironments(
-      hasThreadLinks(props.text) ? props.environmentId : null,
-      linkedThreadEnvironmentIds(props.text, props.environmentId),
-    ),
-  );
+  const liveText = useLiveThreadLinkLabels(props.text, props.environmentId);
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const checkpoints = useFileLinkCheckpoints(props.text, props.linkHandlers, props.reply);
   const displayLabel = (label: string, contextId: string) => {

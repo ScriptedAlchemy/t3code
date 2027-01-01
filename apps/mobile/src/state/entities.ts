@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect } from "react";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -8,7 +7,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
@@ -16,21 +15,16 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
-  hasThreadLinks,
   threadLinkCandidates,
-  threadLinkRefs,
   type ThreadLink,
 } from "@t3tools/shared/threadLinks";
-import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
-import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, useGT, useMessages } from "gt-react-native";
 
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
   Atom.withLabel("mobile-project:empty"),
@@ -47,48 +41,6 @@ const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null).pipe(
 const EMPTY_THREAD_OUTLINE_ATOM = Atom.make<EnvironmentThreadOutline | null>(null).pipe(
   Atom.withLabel("mobile-thread-reported-model:empty"),
 );
-/** Stands for the localized fallback title, resolved where the link renders. */
-const FALLBACK_THREAD_TITLE = Symbol("fallback-thread-title");
-type ThreadLinkTitle = string | typeof FALLBACK_THREAD_TITLE;
-
-const EMPTY_THREAD_LINK_TITLES_ATOM = Atom.make<ReadonlyMap<string, ThreadLinkTitle>>(
-  new Map(),
-).pipe(Atom.withLabel("mobile-thread-link-titles:empty"));
-
-const decodeThreadKey = Schema.decodeUnknownSync(Schema.Tuple([EnvironmentId, ThreadId]));
-const threadKey = (ref: ScopedThreadRef) => JSON.stringify([ref.environmentId, ref.threadId]);
-
-// Omitted and archived targets need only a metadata lookup, not their conversation history.
-const threadTitleAtom = Atom.family((key: string) => {
-  const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(key)));
-  return Atom.make((get): ThreadLinkTitle | null => {
-    const shell = get(environmentThreadShells.threadShellAtom(ref));
-    if (shell !== null) return shell.title;
-    const titles = get(
-      orchestrationEnvironment.threadLinkMetadata({
-        environmentId: ref.environmentId,
-        input: { threadIds: [ref.threadId] },
-      }),
-    );
-    return AsyncResult.isSuccess(titles)
-      ? (titles.value[ref.threadId]?.title ?? (titles.waiting ? FALLBACK_THREAD_TITLE : null))
-      : FALLBACK_THREAD_TITLE;
-  }).pipe(Atom.withLabel(`mobile-thread-title:${key}`));
-});
-
-const decodeThreadKeys = Schema.decodeUnknownSync(Schema.Array(Schema.String));
-
-const threadLinkTitlesAtom = Atom.family((key: string) => {
-  const refKeys = decodeThreadKeys(JSON.parse(key));
-  return Atom.make((get) => {
-    const titles = new Map<string, ThreadLinkTitle>();
-    for (const refKey of refKeys) {
-      const title = get(threadTitleAtom(refKey));
-      if (title !== null) titles.set(refKey, title);
-    }
-    return titles;
-  }).pipe(Atom.withLabel(`mobile-thread-link-titles:${key}`));
-});
 
 export function waitForProject(
   ref: ScopedProjectRef,
@@ -200,50 +152,6 @@ const EMPTY_SIDE_CHATS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 
 export function useSideChats(ref: ScopedThreadRef | null) {
   return useAtomValue(ref === null ? EMPTY_SIDE_CHATS : environmentThreadShells.sideChatsAtom(ref));
-}
-
-const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
-
-/** `linked` names the machines `environmentId` links to, whose threads open read-only. */
-export function useLiveThreadLinkLabels(
-  markdown: string,
-  environmentId: EnvironmentId,
-  linked = NO_LINKED_ENVIRONMENTS,
-): string {
-  const refs = hasThreadLinks(markdown) ? threadLinkRefs(markdown, environmentId) : [];
-  const refsKey = JSON.stringify(refs.map(threadKey));
-  const resolve = useMessages();
-  const gt = useGT();
-  const titles = useAtomValue(
-    refs.length === 0 ? EMPTY_THREAD_LINK_TITLES_ATOM : threadLinkTitlesAtom(refsKey),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps cited rows mounted for the message's lifetime, independently of the family data it loads
-  useEffect(() => {
-    const releases = decodeThreadKeys(JSON.parse(refsKey)).map((key) => {
-      const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(key)));
-      return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId, {
-        onlyWhenMissing: true,
-      });
-    });
-    return () => {
-      for (const release of releases) release();
-    };
-  }, [refsKey]);
-  return relabelThreadLinks(
-    markdown,
-    environmentId,
-    (ref, label) => {
-      const title = titles.get(threadKey(ref));
-      if (typeof title === "string") return title;
-      // A thread only the message's environment can reach keeps its written name.
-      const machine = linked.get(ref.environmentId);
-      if (machine !== undefined) {
-        return label?.trim() || gt`Thread on ${{ label: machine }}`;
-      }
-      return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
-    },
-    resolve,
-  );
 }
 
 /** Keyed reads; every thread is read only to place a v1 link its message's environment lacks. */

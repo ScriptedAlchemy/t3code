@@ -47,6 +47,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
 
 const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
@@ -169,13 +170,12 @@ export const layer = Layer.effect(
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const { primaryBackendStartup, databaseMigrationProgress, heldProviderPlugins, quitting } =
       yield* DesktopState.DesktopState;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-    const lifecycleContext =
-      yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
@@ -188,6 +188,8 @@ export const layer = Layer.effect(
       | SecureRandom.SecureRandom
       | ChildProcessSpawner.ChildProcessSpawner
     >();
+    const lifecycleContext =
+      yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
 
     const updateMarkerPath = environment.path.join(
       environment.baseDir,
@@ -323,36 +325,56 @@ export const layer = Layer.effect(
       Effect.provideContext(homeOwnerContext),
       Effect.withSpan("desktop.backendPool.followHomeOwner"),
     );
-    const connectToHomeOwner = Effect.gen(function* () {
-      const owner = yield* DesktopHomeOwner.awaitLiveHomeOwner();
-      const session = Option.isSome(owner) ? yield* logInToHomeOwner(owner.value) : Option.none();
-      if (yield* Ref.get(quitting)) return false;
-      if (Option.isNone(session)) {
-        if (Option.isSome(owner) && owner.value.serviceManaged) {
-          const { response } = yield* electronDialog.showMessageBox(
-            DesktopHomeOwner.serviceOwnedHomePrompt(),
-          );
-          if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
-            yield* appSettings.setLocalEnvironmentEnabled(false);
-            return false;
-          }
+    const offerTurnOffLocalEnvironment = Effect.fn("desktop.backendPool.offerTurnOff")(
+      function* () {
+        const mainWindow = Option.getOrUndefined(yield* electronWindow.main);
+        if (mainWindow !== undefined) yield* electronWindow.reveal(mainWindow);
+        const { response } = yield* electronDialog.showMessageBox(
+          DesktopHomeOwner.serviceOwnedHomePrompt(),
+          mainWindow,
+        );
+        if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
+          yield* appSettings.setLocalEnvironmentEnabled(false);
         } else {
+          yield* electronApp.quit;
+        }
+      },
+    );
+    const connectToHomeOwner = Effect.fn("desktop.backendPool.connectToHomeOwner")(
+      function* (afterRefusal: boolean) {
+        const owner = yield* DesktopHomeOwner.awaitLiveHomeOwner();
+        const session = Option.isSome(owner) ? yield* logInToHomeOwner(owner.value) : Option.none();
+        if (yield* Ref.get(quitting)) return false;
+        if (Option.isNone(session)) {
+          if (
+            Option.isSome(owner) &&
+            owner.value.serviceManaged &&
+            (!afterRefusal || (yield* DesktopHomeOwner.isHomeOwnershipLocked()))
+          ) {
+            const answered = yield* offerTurnOffLocalEnvironment().pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                logBackendPoolWarning("failed to turn off local environment for running service", {
+                  error: error.message,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+            if (answered) return false;
+          }
           yield* electronDialog.showErrorBox(
             m(msg("This T3 home is unavailable")),
             DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
           );
+          yield* electronApp.quit;
+          return false;
         }
-        yield* electronApp.quit;
-        return false;
-      }
-      yield* reloadStaleMain;
-      yield* desktopWindow.handleBackendReady(new URL(`http://127.0.0.1:${session.value.port}/`));
-      yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" });
-      return true;
-    }).pipe(
+        yield* reloadStaleMain;
+        yield* desktopWindow.handleBackendReady(new URL(`http://127.0.0.1:${session.value.port}/`));
+        yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" });
+        return true;
+      },
       Effect.provideContext(homeOwnerContext),
       Effect.orDie,
-      Effect.withSpan("desktop.backendPool.connectToHomeOwner"),
     );
 
     let portMoves = 0;
@@ -442,7 +464,7 @@ export const layer = Layer.effect(
         if (run.runningDistro === undefined) {
           reloadMainOnReady = true;
           return startOwnerLook(
-            connectToHomeOwner.pipe(
+            connectToHomeOwner(true).pipe(
               Effect.andThen(appSettings.get),
               // The window already waits for a backend that will not come, so start over without one.
               Effect.flatMap((settings) =>
@@ -613,7 +635,7 @@ export const layer = Layer.effect(
       ),
       primary: Effect.succeed(primary),
       attachedHomeOwner: Ref.get(attachedHomeOwner),
-      connectToHomeOwner,
+      connectToHomeOwner: connectToHomeOwner(false),
       followHomeOwner,
       register,
       unregister,

@@ -81,7 +81,7 @@ import {
   type StoredSidebarRowLayout,
 } from "@t3tools/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   buildCodexAdditionalContext,
   NATIVE_INPUT_INSTRUCTIONS,
@@ -2343,15 +2343,13 @@ const withProductFields = (
   const linked = (thread: unknown, idKey = "threadId") => {
     if (!isRecord(thread) || thread.link !== undefined) return thread;
     const id = thread[idKey] ?? thread.id;
-    return typeof id === "string"
-      ? {
-          ...thread,
-          link: formatThreadLink(
-            { environmentId: EVAL_ENVIRONMENT_ID, threadId: ThreadId.make(id) },
-            typeof thread.title === "string" ? thread.title : undefined,
-          ),
-        }
-      : thread;
+    if (typeof id !== "string") return thread;
+    const ref = { environmentId: EVAL_ENVIRONMENT_ID, threadId: ThreadId.make(id) };
+    const link =
+      name === "t3_thread_list"
+        ? bareThreadLinkHref(ref)
+        : formatThreadLink(ref, typeof thread.title === "string" ? thread.title : undefined);
+    return { ...thread, link };
   };
   const listed = (key: string) =>
     Array.isArray(value[key])

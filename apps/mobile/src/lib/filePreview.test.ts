@@ -216,8 +216,10 @@ rs.mock("../state/threads", () => {
   return { environmentThreadShells: { threadShellAtom: () => noShell }, threadEnvironment: {} };
 });
 rs.mock("../features/threads/useThreadChipIcons", () => ({ useThreadChipIcons: () => new Map() }));
-rs.mock("../state/entities", () => ({
+rs.mock("../features/threads/useLiveThreadLinkLabels", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
+}));
+rs.mock("../state/entities", () => ({
   useEnvironmentPreviewTunnelOff: () => false,
 }));
 rs.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));

@@ -163,6 +163,30 @@ async function pressModT() {
 }
 
 describe("add surface launcher", () => {
+  it("opens the surface the arrow keys moved to, also from an unavailable one", async () => {
+    const onAddTerminal = rs.fn();
+    const onAddFiles = rs.fn();
+    await using screen = await render(
+      panel(DIFF_SURFACE, [], {
+        open: true,
+        activeSurfaceId: null,
+        children: null,
+        browserAvailable: false,
+        onAddTerminal,
+        onAddFiles,
+      }),
+    );
+    const launcher = screen.getByRole("group", { name: "Open a surface" });
+    within(document.body).getByRole("group", { name: "Open a surface" }).focus();
+    await pressKeys("{Tab}");
+    await expect.element(launcher.getByRole("button", { name: /^Browser/ })).toBeFocused();
+    await pressKeys("{ArrowDown}");
+    await expect.element(launcher.getByRole("button", { name: /^Terminal/ })).toBeFocused();
+    await pressKeys("{ArrowDown}{Enter}");
+    expect(onAddTerminal).not.toHaveBeenCalled();
+    expect(onAddFiles).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
     using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = rs.fn();
