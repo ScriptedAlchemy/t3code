@@ -26,7 +26,6 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import * as Atom from "effect/reactivity/Atom";
 import { Fragment, useEffect, useState } from "react";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -38,7 +37,7 @@ import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { eraseThreadRewindCopies } from "../../state/rewindCopies.ts";
-import { readEnvironmentScope } from "../../state/server.ts";
+import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -58,12 +57,9 @@ const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime,
 const archivedSnapshotAtom = (environmentId: EnvironmentId) =>
   orchestration.archivedShellSnapshot({ environmentId, input: {} });
 
-// The trial has no thread-tag filter setting, so no tag hides a thread.
-const NO_HIDDEN_TAGS = Atom.make<ReadonlyArray<string> | null>(null);
-
 const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
   getSnapshotAtom: archivedSnapshotAtom,
-  hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
   liveThreadRefsAtom: environmentThreadShells.threadRefsAtom,
   anyEnvironmentHidingAtom: environmentThreadShells.anyEnvironmentHidingAtom,

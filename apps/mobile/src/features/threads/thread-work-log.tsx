@@ -1635,7 +1635,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </View>
             ) : (
               <WorkLogLabel
-                wrap={expandedRetry || (isSystemNotice && mcpSignInTarget === null)}
+                wrap={
+                  expandedRetry ||
+                  notifiedSubagentThreadId !== undefined ||
+                  (isSystemNotice && mcpSignInTarget === null)
+                }
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
               >
                 {displayText}

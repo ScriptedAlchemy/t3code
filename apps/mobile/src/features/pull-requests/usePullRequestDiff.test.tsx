@@ -12,6 +12,9 @@ import { createRoot } from "react-dom/client";
 import { expect, it, rs } from "@rstest/core";
 
 const mocks = rs.hoisted(() => ({ diff: rs.fn() }));
+rs.mock("../../state/diff-preferences", () => {
+  return { diffIgnoreWhitespaceAtom: Atom.make(false) };
+});
 rs.mock("../../state/pull-requests", () => ({ composerPullRequests: { diff: mocks.diff } }));
 
 import { usePullRequestDiff, usePullRequestDiffEntry } from "./usePullRequestDiff";

@@ -242,6 +242,10 @@ describe("WorkflowInbox", () => {
     expect(state.commands).toEqual([]);
     await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
 
+    // Enter leaves the filter. Holding it must not answer the armed question.
+    await pressKeys("/{Enter>}{Enter}{/Enter}");
+    expect(state.commands).toEqual([]);
+
     await pressKeys("{Enter}");
     await expect
       .element(screen.getByText("This question is no longer open", { exact: false }))

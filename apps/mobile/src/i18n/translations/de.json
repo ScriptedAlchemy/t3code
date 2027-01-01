@@ -9481,5 +9481,15 @@
   "14a0796d7ef21fbc": "Gastlink",
   "314add0fae19ebf9": "Freigabe beenden",
   "041a3af25f4040ad": [["environment"], " hinzufügen"],
-  "00c12f8344d62e35": "Verwaltet"
+  "00c12f8344d62e35": "Verwaltet",
+  "aa0ab5e60ad6bd78": "Leerzeichen ignorieren",
+  "2c6680d736cab92a": "Dateien einklappen",
+  "7be755d463d8e89c": "Diff-Farben",
+  "f3a2a928169c154f": "Diffs",
+  "fe215b38cb1b07f6": "Rot & Grün",
+  "18b4948181700915": "Blau & Orange",
+  "9ccddfede1724878": "Leerzeichen",
+  "e3b04ad131fd5924": "Dateien einklappen",
+  "427c3fd406560dff": "farbenblind",
+  "3e97b85dbe7cd3ff": "Review"
 }

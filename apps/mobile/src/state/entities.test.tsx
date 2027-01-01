@@ -55,6 +55,8 @@ const childId = ThreadId.make("thread:delegated-task:command%3Amcp%3Achild");
 
 it("keeps a linked child title mounted until the message stops citing it", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  // Keep parsing in one time slice so the subscription assertions do not race a native timer.
+  using _clock = rs.spyOn(performance, "now").mockReturnValue(0);
   const container = document.createElement("div");
   const root = createRoot(container);
   let renders = 0;
