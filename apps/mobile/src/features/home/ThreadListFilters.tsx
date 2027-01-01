@@ -35,7 +35,7 @@ export function ThreadListFilters(props: {
       horizontal
       showsHorizontalScrollIndicator={false}
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
-      contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
+      contentContainerStyle={{ paddingHorizontal: 20, alignItems: "center", minHeight: 44, gap: 8 }}
     >
       <ListFilterMenu
         label={
@@ -82,7 +82,7 @@ export function ThreadListFilters(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
-          className="h-8 w-8 items-center justify-center"
+          className="h-[44px] w-[44px] items-center justify-center"
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
@@ -92,15 +92,21 @@ export function ThreadListFilters(props: {
         </Pressable>
       ) : null}
       {props.onToggleSelectionMode ? (
-        <Chip
-          label={gt({ context: "verb, enters multi-select mode for threads" })`Select`}
+        <Pressable
+          accessibilityRole="button"
           accessibilityLabel={props.selectionActive ? gt`Cancel selection` : gt`Select threads`}
-          icon="checkmark.circle"
-          selected={props.selectionActive}
-          glass
-          colorScheme={themeAppearance}
+          accessibilityState={{ selected: props.selectionActive }}
+          className="min-h-[44px] justify-center active:opacity-70"
           onPress={props.onToggleSelectionMode}
-        />
+        >
+          <Chip
+            label={gt({ context: "verb, enters multi-select mode for threads" })`Select`}
+            icon="checkmark.circle"
+            selected={props.selectionActive}
+            glass
+            colorScheme={themeAppearance}
+          />
+        </Pressable>
       ) : null}
     </ScrollView>
   );

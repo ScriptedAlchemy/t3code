@@ -136,11 +136,11 @@ export function WorkspaceConnectionTitle(props: {
         accessibilityLiveRegion={status.syncing ? "polite" : undefined}
         accessibilityRole={status.syncing ? "text" : "button"}
         disabled={props.onPress === undefined}
-        hitSlop={8}
+        hitSlop={{ left: 8, right: 8 }}
         onPress={status.syncing ? undefined : props.onPress}
         className="flex-row items-center gap-2"
         style={[
-          { flexShrink: 1, marginLeft: props.statusOffset ?? 0 },
+          { flexShrink: 1, marginLeft: props.statusOffset ?? 0, minHeight: 44 },
           Platform.OS === "android" && { gap: 7 * scale },
         ]}
       >
