@@ -468,7 +468,7 @@ function EvaluationSettings(props: {
         label={label}
         value={value}
         wrap
-        chevron="down"
+        chevron="menu"
         disabled={disabled || (selected === null && models.length === 0)}
         menu={
           <MenuOverlay

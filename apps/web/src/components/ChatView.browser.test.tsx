@@ -72,6 +72,7 @@ import { commands, page } from "@rstest/browser";
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
+import { isModelPickerOpen } from "~/modelPickerVisibility";
 import {
   clearComposerDraftsEnvironment,
   COMPOSER_DRAFT_STORAGE_KEY,
@@ -4841,9 +4842,24 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const trigger = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
   if (!trigger) throw new Error("composer model picker trigger missing");
-  await asLocator(trigger).click();
   const search = page.getByPlaceholder("Search models...");
-  await expect.element(search).toBeVisible();
+  const beforeFocus = document.activeElement;
+  await asLocator(trigger).hover();
+  await expect.element(search).toBeAttached();
+  await expect.element(search).not.toBeVisible();
+  expect(isModelPickerOpen()).toBe(false);
+  expect(document.activeElement).toBe(beforeFocus);
+  const preparedInput = document.querySelector('input[placeholder="Search models..."]');
+  await commands.pointerDown();
+  try {
+    await expect.element(search).toBeVisible();
+    expect(document.querySelector('input[placeholder="Search models..."]')).toBe(preparedInput);
+    // In a short window the menu can open under the mouse before release.
+    await page.getByRole("option").first().hover({ force: true });
+  } finally {
+    await commands.pointerUp();
+  }
+  await expect.element(search).toBeFocused();
 
   await pressKeys("{ControlOrMeta>}b{/ControlOrMeta}");
   await rs.waitFor(() =>
