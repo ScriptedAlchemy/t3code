@@ -79,6 +79,7 @@ rs.mock("../features/read-aloud/playback", () => ({
     subscribe: () => () => {},
     isReading: () => false,
     stop: rs.fn(),
+    stopMatching: rs.fn(),
   },
 }));
 rs.mock("expo-audio", () => ({
