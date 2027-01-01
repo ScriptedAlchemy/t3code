@@ -452,7 +452,11 @@ it.effect.each([true, false])(
         const events = yield* broker.connect({ clientId: "mcp-save-client", environmentId });
         yield* Stream.runForEach(events, (event) => {
           if (event.type === "connected") return Deferred.succeed(connected, undefined);
-          expect(event.request.input).toEqual({ fullScreenshot: true });
+          expect(event.request.input).toEqual(
+            includeImage
+              ? { fullScreenshot: true }
+              : { fullScreenshot: true, pageDetailsRequired: false },
+          );
           return broker.respond({
             clientId: "mcp-save-client",
             connectionId: event.connectionId,
