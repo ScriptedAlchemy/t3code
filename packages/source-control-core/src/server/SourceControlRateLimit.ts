@@ -92,9 +92,10 @@ export class SourceControlRateLimit extends Context.Service<
     readonly recordRateLimit: (
       input: RateLimitLease & {
         readonly retryAt?: number | undefined;
-        readonly minimumCooldownMs?: number | undefined;
+        /** The first cooldown when `retryAt` is unknown; each further limit doubles it. */
+        readonly initialCooldown?: Duration.Duration | undefined;
       },
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<number | undefined>;
     readonly recordSuccess: (input: RateLimitLease) => Effect.Effect<void>;
   }
 >()("@t3tools/source-control-core/server/SourceControlRateLimit") {}
@@ -103,12 +104,9 @@ function normalizedKey(key: RateLimitKey, scope: string): string {
   return `${key.provider}\0${key.host.trim().toLowerCase()}\0${scope}\0${key.resource ?? ""}`;
 }
 
-function fallbackCooldownMs(
-  attempt: number,
-  minimum = Duration.toMillis(FALLBACK_COOLDOWN),
-): number {
+function fallbackCooldownMs(attempt: number, initial = FALLBACK_COOLDOWN): number {
   return Math.min(
-    Math.max(Duration.toMillis(FALLBACK_COOLDOWN), minimum) * 2 ** Math.max(0, attempt - 1),
+    Duration.toMillis(initial) * 2 ** Math.max(0, attempt - 1),
     Duration.toMillis(MAX_FALLBACK_COOLDOWN),
   );
 }
@@ -152,17 +150,19 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const now = yield* Clock.currentTimeMillis;
     const key = normalizedKey(input, yield* CredentialScope);
-    yield* Ref.update(entries, (current) => {
+    const updated = yield* Ref.updateAndGet(entries, (current) => {
       const previous = current.get(key);
       if (previous !== undefined && previous.generation > input.lease) {
-        if (previous.retryAt <= now && (input.retryAt === undefined || input.retryAt <= now)) {
-          return current;
+        let retryAt = input.retryAt;
+        if (
+          retryAt === undefined &&
+          previous.retryAt <= now &&
+          input.initialCooldown !== undefined
+        ) {
+          // Concurrent refusals share an attempt, even if the first pause has expired.
+          retryAt = now + fallbackCooldownMs(previous.attempt, input.initialCooldown);
         }
-        const retryAt =
-          input.retryAt !== undefined && input.retryAt > previous.retryAt
-            ? input.retryAt
-            : previous.retryAt;
-        if (retryAt === previous.retryAt) return current;
+        if (retryAt === undefined || retryAt <= now || retryAt <= previous.retryAt) return current;
         const next = new Map(current);
         next.set(key, { ...previous, retryAt });
         return next;
@@ -172,7 +172,7 @@ export const make = Effect.gen(function* () {
       const proposedRetryAt =
         input.retryAt !== undefined && input.retryAt > now
           ? input.retryAt
-          : now + fallbackCooldownMs(attempt, input.minimumCooldownMs);
+          : now + fallbackCooldownMs(attempt, input.initialCooldown);
       const retryAt =
         previous !== undefined && previous.retryAt > now
           ? Math.max(previous.retryAt, proposedRetryAt)
@@ -185,6 +185,8 @@ export const make = Effect.gen(function* () {
       });
       return next;
     });
+    const retryAt = updated.get(key)?.retryAt;
+    return retryAt !== undefined && retryAt > now ? retryAt : undefined;
   });
 
   const recordSuccess: SourceControlRateLimit["Service"]["recordSuccess"] = Effect.fn(

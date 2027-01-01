@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
+import * as CliError from "effect/cli/CliError";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -243,6 +244,7 @@ const migrationEntries = [
   [213, "LatestCompactionIndex", migrationProgram("core", 213)],
   [214, "SharedSessionSubagentIndexes", migrationProgram("core", 214)],
   [215, "LaunchNotices", migrationProgram("core", 215)],
+  [216, "SubagentThreadIndex", migrationProgram("core", 216)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -446,6 +448,7 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   212,
   214,
   215,
+  216,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(
@@ -621,6 +624,16 @@ export function checkMigrationHistory(
   return { history, latest, preview: history !== recorded, reconcile: undefined };
 }
 
+/**
+ * Callers check the tag of Effect's error, so this extends it. The message says which build to
+ * start, so the CLI prints it without a stack trace.
+ */
+class UnsupportedMigrationHistoryError extends Migrator.MigrationError {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
   // One snapshot: another process can commit a migration between the schema and ledger reads.
@@ -642,7 +655,10 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   if (error) return yield* error;
   const result = checkMigrationHistory(recorded, throughId);
   if (result.reason !== undefined) {
-    return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
+    return yield* new UnsupportedMigrationHistoryError({
+      kind: "BadState",
+      message: result.reason,
+    });
   }
   const divergent = result.history
     .filter(({ id }) => id < FIRST_V2_MIGRATION_ID)

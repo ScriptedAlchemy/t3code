@@ -213,6 +213,7 @@ import m212 from "./Migrations/212_RefreshMultilineInlineCodeSearchText.ts";
 import m213 from "./Migrations/213_LatestCompactionIndex.ts";
 import m214 from "./Migrations/214_SharedSessionSubagentIndexes.ts";
 import m215 from "./Migrations/215_LaunchNotices.ts";
+import m216 from "./Migrations/216_SubagentThreadIndex.ts";
 import f134 from "./FederationMigrations/134_FeaturePluginState.ts";
 import f135 from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import f136 from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
@@ -456,6 +457,7 @@ export const core = new Map([
   [213, m213],
   [214, m214],
   [215, m215],
+  [216, m216],
 ]);
 
 export const federation = new Map([

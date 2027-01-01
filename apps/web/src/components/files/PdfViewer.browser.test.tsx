@@ -181,6 +181,10 @@ it("uses Shift+Enter to go backward through matching PDF pages", async () => {
     await expect.element(status).toHaveText("1/3");
     await pressKeys("{Enter}");
     await expect.element(status).toHaveText("2/3");
+    await pressKeys("{ControlOrMeta>}g{/ControlOrMeta}");
+    await expect.element(status).toHaveText("3/3");
+    await pressKeys("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+    await expect.element(status).toHaveText("2/3");
   } finally {
     URL.revokeObjectURL(url);
   }

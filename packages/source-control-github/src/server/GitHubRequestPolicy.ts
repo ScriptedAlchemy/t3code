@@ -573,7 +573,7 @@ export const make = Effect.gen(function* () {
               ...resourceKey,
               lease: leases.resource,
               retryAt: proposedRetryAt,
-              minimumCooldownMs: MINIMUM_RATE_LIMIT_COOLDOWN_MS,
+              initialCooldown: Duration.minutes(1),
             });
           }
           if (secondary) {
@@ -583,7 +583,7 @@ export const make = Effect.gen(function* () {
               retryAt: primary
                 ? SourceControlRateLimit.retryAtFromHeader(answer.headers["retry-after"], now)
                 : proposedRetryAt,
-              minimumCooldownMs: MINIMUM_RATE_LIMIT_COOLDOWN_MS,
+              initialCooldown: Duration.minutes(1),
             });
           }
           const retryAt = yield* limits.check(secondary ? key : resourceKey).pipe(

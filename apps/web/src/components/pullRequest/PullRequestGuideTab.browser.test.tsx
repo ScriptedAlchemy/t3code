@@ -7,7 +7,6 @@ import type { FileDiffMetadata } from "@pierre/diffs";
 import { expect, it, rs } from "@rstest/core";
 
 const guideDiffFiles = rs.hoisted(() => new Map<string, FileDiffMetadata>());
-rs.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: rs.fn() }));
 rs.mock(import("./guide/useGuideDiffFiles"), () => ({
   useGuideDiffFiles: () => ({
     files: guideDiffFiles,
@@ -23,7 +22,6 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { useChatShortcuts } from "../chat/useChatShortcuts";
-import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 
 const reference: PullRequestRef = {
@@ -45,6 +43,15 @@ const threeStopGuide: PullRequestReviewGuide = {
     notes: [],
     questions: [],
   })),
+};
+
+const writer = {
+  isPending: false,
+  error: null,
+  data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
+  running: false,
+  canWrite: false,
+  write: async () => {},
 };
 
 const getShortcutContext = () => ({
@@ -87,13 +94,6 @@ function ChatBeside({
 }
 
 it("steps with J and K beside a chat, also after a stop button or while the chat is maximized away", async () => {
-  rs.mocked(useReviewGuideWriter).mockReturnValue({
-    query: { isPending: false, error: null } as never,
-    data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
-    running: false,
-    canWrite: false,
-    write: async () => {},
-  });
   const composerKeys: string[] = [];
 
   const tree = (maximizedAway: boolean) => (
@@ -102,7 +102,7 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
       <PullRequestGuideTab
         environmentId={EnvironmentId.make("environment")}
         reference={reference}
-        title="Test pull request"
+        writer={writer}
         workspaceRoot="/workspace"
         active
         getShortcutContext={getShortcutContext}
@@ -149,13 +149,6 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
 });
 
 it("leaves a non-Latin key to a shortcut configured on it", async () => {
-  rs.mocked(useReviewGuideWriter).mockReturnValue({
-    query: { isPending: false, error: null } as never,
-    data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
-    running: false,
-    canWrite: false,
-    write: async () => {},
-  });
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "j", command: "thread.jump.1", when: "rightPanelOpen" },
   ]);
@@ -168,7 +161,7 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
     <PullRequestGuideTab
       environmentId={EnvironmentId.make("environment")}
       reference={{ ...reference, number: 2 }}
-      title="Test pull request"
+      writer={writer}
       workspaceRoot="/workspace"
       active
       getShortcutContext={() => ({ ...getShortcutContext(), rightPanelOpen: true })}

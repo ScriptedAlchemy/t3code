@@ -22,6 +22,7 @@ const loadNative = () =>
 // On Linux, isolate the rebind from parallel tests taking ephemeral ports on 127.0.0.1.
 const childCode = `
   import { createServer } from "node:net";
+  process.send("up");
   process.once("message", () => {
     const listener = createServer();
     const host = process.platform === "linux"
@@ -49,7 +50,9 @@ const launcherCode = `
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     detached: true,
   });
-  await once(backend, "spawn");
+  // Vite+ file tracking runs children through its loader, which shows as the
+  // executable for a moment after "spawn"; the backend's first message comes from node.
+  await once(backend, "message");
   const record = await recovery.track(backend.pid);
   if (!record) throw new Error("Backend fixture was not recorded");
   const listening = once(backend, "message");
@@ -147,6 +150,20 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       await orphan.stopLauncher();
       await expect(checkPortIsFree(orphan.endpoint)).rejects.toMatchObject({ code: "EADDRINUSE" });
 
+      // The frozen backend cannot accept this connection. Its reset tells us the kernel
+      // has torn down the listener, which can lag behind the process disappearing.
+      const probe = NodeNet.createConnection(orphan.endpoint.port, orphan.endpoint.address);
+      cleanup.defer(() => {
+        probe.destroy();
+      });
+      await NodeEvents.EventEmitter.once(probe, "connect");
+      const disconnected = new Promise<void>((resolve) => {
+        probe.once("error", (error: NodeJS.ErrnoException) => {
+          if (error.code !== "ECONNRESET") errors.push(error);
+        });
+        probe.once("close", () => resolve());
+      });
+
       const wrongVersion = Buffer.from(live.token, "hex");
       wrongVersion[28] = wrongVersion[28]! ^ 1;
       native.signal(wrongVersion.toString("hex"), "SIGKILL");
@@ -172,9 +189,10 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
         await NodeFSP.chmod(NodePath.join(records, name), 0o600);
 
       await recovery.recover();
-      assert.deepEqual(errors, []);
       assert.deepEqual(recovered, [orphan.pid]);
       assert.isUndefined(native.read(orphan.pid));
+      await disconnected;
+      assert.deepEqual(errors, []);
       await checkPortIsFree(orphan.endpoint);
       assert.equal(native.read(live.pid), live.token);
     });

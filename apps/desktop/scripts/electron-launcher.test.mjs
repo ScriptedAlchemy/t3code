@@ -1,5 +1,4 @@
 import * as NodeChildProcess from "node:child_process";
-import * as NodeEvents from "node:events";
 import * as NodeOS from "node:os";
 
 import { assert, it } from "@rstest/core";
@@ -8,12 +7,12 @@ import { devAppPattern } from "./dev-app-cleanup.ts";
 import { makeDevelopmentEnvironmentScript } from "./electron-launcher.mjs";
 
 it
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Native pgrep is unavailable on Windows.
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- POSIX grep is unavailable on Windows.
   .skipIf(NodeOS.platform() === "win32")
   .each([
     "/tmp/t3-feature.one/apps/desktop",
     "/tmp/t3-feature.one [two](three)+?^${four}|back\\slash*/apps/desktop",
-  ])("dev cleanup matches only the literal root argument: %s", async (desktopDir) => {
+  ])("dev cleanup matches only the literal root argument: %s", (desktopDir) => {
   const pattern = devAppPattern(desktopDir);
   const flag = `--t3code-dev-root=${desktopDir}`;
   const argvCases = [
@@ -24,38 +23,14 @@ it
     [`prefix${flag}`],
     [`--t3code-dev-root=/other${desktopDir}`],
   ];
-  const children = [];
-  try {
-    for (const args of argvCases) {
-      // Only argv matters. Keep each fixture alive on stdin without starting a Node runtime.
-      const child = NodeChildProcess.spawn("/bin/sh", ["-c", "read -r line", "fixture", ...args], {
-        stdio: ["pipe", "ignore", "inherit"],
-      });
-      await NodeEvents.once(child, "spawn");
-      children.push(child);
-    }
-    // Use the native ERE engine, but never execute the launcher's signal-producing command.
-    const result = NodeChildProcess.spawnSync(
-      "pgrep",
-      ["-P", String(process.pid), "-f", "--", pattern],
-      { encoding: "utf8" },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    const matches = result.stdout.trim().split(/\s+/).map(Number);
-    assert.sameMembers(
-      matches,
-      children.slice(0, 2).map((child) => child.pid),
-    );
-  } finally {
-    await Promise.all(
-      children.map(async (child) => {
-        if (child.exitCode !== null || child.signalCode !== null) return;
-        const exited = NodeEvents.once(child, "exit");
-        child.stdin.end();
-        await exited;
-      }),
-    );
-  }
+  // Exercise the same POSIX ERE as pgrep without depending on the live process table.
+  const commands = argvCases.map((args) => ["electron", ...args].join(" "));
+  const result = NodeChildProcess.spawnSync("grep", ["-E", "-e", pattern], {
+    input: commands.join("\n") + "\n",
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trimEnd().split("\n"), commands.slice(0, 2));
 });
 
 it("dev environment script carries the desktop user data override into link cold starts", () => {

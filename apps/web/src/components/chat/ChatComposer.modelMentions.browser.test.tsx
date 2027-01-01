@@ -118,6 +118,7 @@ function setup() {
   };
   const noop = () => {};
   const props: ChatComposerProps = {
+    embedded: false,
     composerDraftTarget: target,
     getShortcutContext: () => ({
       terminalFocus: false,
