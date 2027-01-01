@@ -301,6 +301,13 @@ describe("format 29 feature declarations", () => {
       expect(() => decode(wrong)).toThrow("declared stop operation");
     expect(() => decode({ ...declares, format: 28 })).toThrow("manifest format 29");
     expect(() => decode({ ...declares, nativeInput: { preview: preview.localId } })).toThrow();
+    // A plugin may say a steer continues the user's request. The host knows no other continuation.
+    const steers = { ...declares, nativeInput: { ...declares.nativeInput, continues: ["steer"] } };
+    expect(decode(steers)).toEqual(selection(steers));
+    for (const continues of [[], ["restart"], ["steer", "steer"], "steer", true])
+      expect(() =>
+        decode({ ...declares, nativeInput: { ...declares.nativeInput, continues } }),
+      ).toThrow();
     expect(() => decode({ ...release, nativeInput: declares.nativeInput })).toThrow();
   });
 

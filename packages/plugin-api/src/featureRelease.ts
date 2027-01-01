@@ -145,13 +145,24 @@ export const FeatureToolDeclaration = Schema.Union([
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 /**
+ * What else keeps a user's request for native input open, beyond the message that started the run.
+ * "steer" is a message the user sends from web or mobile into a turn that is already running.
+ */
+export const FeatureNativeInputContinuation = Schema.Literal("steer");
+export type FeatureNativeInputContinuation = typeof FeatureNativeInputContinuation.Type;
+
+/**
  * This plugin captures and clicks native windows of the execution host through the named preview,
  * and the named operation ends its session. The host keeps the user's access for every plugin that
  * declares it, and admits its operations only while that access and a user's request allow them.
+ * A request is the user's message that started the run, unless `continues` names more.
  */
 export const FeatureNativeInputDeclaration = Schema.Struct({
   preview: PluginPreviewDeclaration.fields.localId,
   stop: PluginOperationDeclaration.fields.localId,
+  continues: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureNativeInputContinuation).check(Schema.isMaxLength(1)),
+  ),
 });
 export type FeatureNativeInputDeclaration = typeof FeatureNativeInputDeclaration.Type;
 

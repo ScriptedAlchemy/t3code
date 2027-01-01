@@ -32,6 +32,7 @@ import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import type * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import type { FeatureToolBinding, ToolDispatch } from "../../../plugins/FeatureToolDispatch.ts";
 import { isPluginDataTool } from "../../../plugins/PluginDataTools.ts";
+import { servesRequest } from "../../../plugins/nativeInputRequestDecisions.ts";
 import type * as NativeInputAccess from "../../../plugins/NativeInputAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -73,6 +74,18 @@ const nativeInputAccessOff = (title: string) =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
     message: `${title} access is off on this Mac. Tell the user they can turn it on in Settings > Plugins > ${title}. Do not switch backends.`,
+  });
+
+// A plugin that declares steers is told the truth about them. Every other plugin reads the strict rule.
+const nativeInputRequestRequired = ({
+  title,
+  continues,
+}: NonNullable<FeatureToolBinding["nativeInput"]>) =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: continues?.includes("steer")
+      ? `${title} needs a message from the user in the current run. Ask the user to send one from web or mobile in this thread. They can send it while this run is working. After a Stop or a change of ${title} access, only the user's next message allows ${title} again.`
+      : `${title} requires a new user turn. Ask the user to wait for the current run to finish, then send a new message from web or mobile in this thread. Steering or restarting the current run cannot restore access.`,
   });
 
 const featureUnavailableToLink = new OrchestratorMcpFailure({
@@ -517,14 +530,12 @@ export const make = (
           const request = runId && requests?.get(runId);
           if (
             !request ||
+            !servesRequest(nativeInput.continues, request.continues) ||
             !invocation.isSessionCurrent ||
             !invocation.thread.nativeInputSessionActive ||
             previews?.nativeInputRequests(threadId)?.get(request.runId) !== request
           )
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: `${nativeInput.title} requires a new user turn. Ask the user to wait for the current run to finish, then send a new message from web or mobile in this thread. Steering or restarting the current run cannot restore access.`,
-            });
+            return yield* nativeInputRequestRequired(nativeInput);
           const threads = caller.threads;
           const { providerInstanceId, nativeInputSessionActive } = invocation.thread;
           const stopping = nativeInput.stop;

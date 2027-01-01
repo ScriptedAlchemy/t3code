@@ -23,6 +23,7 @@ import {
   FeaturePreviews as PublicFeaturePreviews,
   type FeaturePreviewImplementation,
 } from "@t3tools/plugin-api/feature-preview";
+import type { FeatureNativeInputContinuation } from "@t3tools/plugin-api/feature-release";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -40,11 +41,14 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as NativeInputAccess from "./NativeInputAccess.ts";
+import { carriesRequest, isPersonsMessage, isPersonsSteer } from "./nativeInputRequestDecisions.ts";
 import { validPreviewImage } from "./previewImage.ts";
 
 export interface NativeInputRequest {
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  /** What opened it, unless the user's message started the run. It serves only plugins that declare this. */
+  readonly continues?: FeatureNativeInputContinuation;
   readonly selectionScope: object;
   readonly cancelled: Deferred.Deferred<void>;
 }
@@ -783,11 +787,56 @@ const make = Effect.gen(function* () {
     previewEvents: Effect.fn("FeaturePreviews.previewEvents")(function* (events, commandType) {
       // Requests are admitted only while a plugin's declared native preview is registered.
       if (![...registrations.values()].some(isNativePreview)) return;
+      const open = (
+        threadId: ThreadId,
+        runId: RunId,
+        continues?: FeatureNativeInputContinuation,
+      ) => {
+        const turns = new Map(requests.get(threadId));
+        turns.set(runId, {
+          threadId,
+          runId,
+          ...(continues && { continues }),
+          selectionScope: Object.freeze({}),
+          cancelled: Deferred.makeUnsafe<void>(),
+        });
+        requests.set(threadId, turns);
+      };
+      // A steer joins the run's open request. With none, it opens one for plugins that declare steers.
+      const steer = (threadId: ThreadId, runId: RunId) => {
+        if (!requests.get(threadId)?.has(runId)) open(threadId, runId, "steer");
+      };
       for (const { event } of events) {
         const threadId = event.threadId;
         if (event.type === "run.updated" && event.payload.completedAt !== null) {
-          const request = requests.get(threadId)?.get(event.payload.id);
+          const { id: ended, userMessageId } = event.payload;
+          const request = requests.get(threadId)?.get(ended);
           if (request) yield* stopSessions(threadId, false, request);
+          // A queued message sent on as a steer takes its request to the run it joins.
+          for (const { event: moved } of events)
+            if (
+              moved.type === "message.updated" &&
+              moved.threadId === threadId &&
+              moved.payload.id === userMessageId &&
+              moved.payload.runId !== null &&
+              moved.payload.runId !== ended &&
+              carriesRequest(request !== undefined, moved.payload)
+            )
+              steer(threadId, moved.payload.runId);
+          continue;
+        }
+        if (event.type === "message.updated") {
+          const joined = event.payload.runId;
+          // A person's message into a run that this commit did not create is a steer.
+          if (
+            joined !== null &&
+            isPersonsSteer(commandType, event.payload) &&
+            !events.some(
+              ({ event: created }) =>
+                created.type === "run.created" && created.payload.id === joined,
+            )
+          )
+            steer(threadId, joined);
           continue;
         }
         // A committed user dispatch can be queued. MCP must also prove this run is active.
@@ -804,28 +853,11 @@ const make = Effect.gen(function* () {
               message.threadId === threadId &&
               message.payload.runId === runId &&
               message.payload.id === userMessageId &&
-              message.payload.role === "user" &&
-              message.payload.createdBy === "user" &&
-              (message.payload.creationSource === "web" ||
-                message.payload.creationSource === "mobile") &&
-              !message.payload.scheduledTaskId &&
-              !message.payload.senderThreadId &&
-              !message.payload.linkedSender &&
-              !message.payload.idleCompaction &&
-              !message.payload.notification &&
-              !message.payload.delegatedCompletion &&
-              !message.payload.workflowScript,
+              isPersonsMessage(message.payload),
           )
         )
           continue;
-        const turns = new Map(requests.get(threadId));
-        turns.set(runId, {
-          threadId,
-          runId,
-          selectionScope: Object.freeze({}),
-          cancelled: Deferred.makeUnsafe<void>(),
-        });
-        requests.set(threadId, turns);
+        open(threadId, runId);
       }
     }),
     watch: (requestedEnvironment, principal) => {
