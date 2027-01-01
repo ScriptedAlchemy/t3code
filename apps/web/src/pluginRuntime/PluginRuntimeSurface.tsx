@@ -68,6 +68,7 @@ import { admittedComposerParts, MOUNT_PARTS } from "./composerPartViews";
 import { ComposerSurfaceRuntime } from "./ComposerSurfaceRuntime";
 import { RowsRuntime } from "./RowsRuntime";
 import { startRuntimeSearch } from "./runtimeSearch";
+import { ScreenViewRuntime } from "./ScreenViewRuntime";
 import { SettingsSectionRuntime } from "./SettingsSectionRuntime";
 import { WorkspacePanelRuntime } from "./WorkspacePanelRuntime";
 import { OriginalReporter } from "./OriginalReporter";
@@ -87,6 +88,7 @@ type Bridge = Pick<
   | "onViewPreferences"
   | "onComposerUpdate"
   | "onActivity"
+  | "onView"
   | "onOriginalHeight"
   | "onSectionBody"
   | "onRows"
@@ -353,6 +355,23 @@ export function PluginRuntimeSurface(props: {
               registry={props.registry}
               fallback={<Unavailable bridge={props.bridge} />}
             />
+          </Mounted>
+        </Boundary>
+      );
+    }
+    case "screen.view": {
+      // The view renders from exactly the admitted release its screen was listed from.
+      const view = snapshot.screenViews.find(
+        (entry) =>
+          entry.id === mount.contributionId &&
+          entry.pluginId === mount.release.pluginId &&
+          entry.releaseId === mount.release.releaseId,
+      );
+      if (!view) return <Unavailable bridge={props.bridge} />;
+      return (
+        <Boundary bridge={props.bridge}>
+          <Mounted bridge={props.bridge}>
+            <ScreenViewRuntime bridge={props.bridge} mount={mount} View={view.Component} />
           </Mounted>
         </Boundary>
       );

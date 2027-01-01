@@ -64,6 +64,66 @@ const watchEnded = (answer: unknown): FeatureSubscriptionResult => {
 const updateSignal = (signal: AbortSignal | undefined) => signal ?? new AbortController().signal;
 
 /**
+ * A page's reads over one bridge method: its own client's, or a screen view's of another project. The
+ * page encodes the input and decodes the answer with the plugin's own schemas.
+ */
+export function bridgedInvoke(
+  bridge: Pick<PluginRuntimeClient, "request">,
+  method: "feature.invoke" | "screenView.readProject",
+): FeatureClient["invoke"] {
+  return async (identity, operation, input, options) => {
+    const failed = { ok: false, code: "invalid-input", retryable: false } as const;
+    let encoded: unknown;
+    try {
+      encoded = codec(operation.input as Codec).encode(input);
+    } catch {
+      return failed;
+    }
+    const answer = await bridge.request(
+      method,
+      {
+        identity: {
+          pluginId: identity.pluginId,
+          releaseId: identity.releaseId,
+          hostApiVersion: identity.hostApiVersion,
+        },
+        operation: {
+          localId: operation.localId,
+          version: operation.version,
+          scope: operation.scope,
+          access: operation.access,
+          ...(operation.requiresCheckout === undefined
+            ? {}
+            : { requiresCheckout: operation.requiresCheckout }),
+        },
+        input: encoded,
+        // The host decodes and checks the scope again.
+        scope: options.scope as PluginRuntimeParams<"feature.invoke">["scope"],
+        ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+      },
+      options.signal,
+    );
+    if (!isResult(answer)) return { ok: false, code: "unavailable", retryable: false };
+    if (!answer.ok) {
+      if (answer.pluginError === undefined) return answer as never;
+      try {
+        return {
+          ...answer,
+          pluginError: codec(operation.error as Codec).decode(answer.pluginError) as never,
+        };
+      } catch {
+        return { ok: false, code: "unavailable", retryable: false };
+      }
+    }
+    try {
+      return { ok: true, value: codec(operation.output as Codec).decode(answer.value) as never };
+    } catch {
+      return { ok: false, code: "unavailable", retryable: false };
+    }
+  };
+}
+
+/**
  * The runtime page's feature client. Availability is answered from the host's snapshot; each read
  * crosses the bridge, where the host checks it again before it reaches the server.
  */
@@ -77,56 +137,7 @@ export function createBridgedFeatureClient(
       const available = featureBridgeAvailability(context, identity, operation, scope);
       return available.available ? { available: true } : available;
     },
-    invoke: async (identity, operation, input, options) => {
-      const failed = { ok: false, code: "invalid-input", retryable: false } as const;
-      let encoded: unknown;
-      try {
-        encoded = codec(operation.input as Codec).encode(input);
-      } catch {
-        return failed;
-      }
-      const answer = await bridge.request(
-        "feature.invoke",
-        {
-          identity: {
-            pluginId: identity.pluginId,
-            releaseId: identity.releaseId,
-            hostApiVersion: identity.hostApiVersion,
-          },
-          operation: {
-            localId: operation.localId,
-            version: operation.version,
-            scope: operation.scope,
-            access: operation.access,
-            ...(operation.requiresCheckout === undefined
-              ? {}
-              : { requiresCheckout: operation.requiresCheckout }),
-          },
-          input: encoded,
-          // The host decodes and checks the scope again.
-          scope: options.scope as PluginRuntimeParams<"feature.invoke">["scope"],
-          ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
-        },
-        options.signal,
-      );
-      if (!isResult(answer)) return { ok: false, code: "unavailable", retryable: false };
-      if (!answer.ok) {
-        if (answer.pluginError === undefined) return answer as never;
-        try {
-          return {
-            ...answer,
-            pluginError: codec(operation.error as Codec).decode(answer.pluginError) as never,
-          };
-        } catch {
-          return { ok: false, code: "unavailable", retryable: false };
-        }
-      }
-      try {
-        return { ok: true, value: codec(operation.output as Codec).decode(answer.value) as never };
-      } catch {
-        return { ok: false, code: "unavailable", retryable: false };
-      }
-    },
+    invoke: bridgedInvoke(bridge, "feature.invoke"),
     commandAvailability: (identity, domainId, command, scope) =>
       availability(featureBridgeCommandAvailability(context, identity, domainId, command, scope)),
     command: async (identity, domainId, command, input, options) => {
