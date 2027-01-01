@@ -49,6 +49,7 @@ import { sectionOffers } from "./settingsSectionRules.ts";
 import { capabilityAdmission } from "./capabilities.ts";
 import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
 import type { ViewPreferenceSnapshot } from "./viewPreferences.ts";
+import { bridgedActivity } from "./workspacePanelProtocol.ts";
 import {
   nextPageLoad,
   type PageLoad,
@@ -546,8 +547,9 @@ export function createPluginRuntimeHost(input: {
         snapshot.scope.threadId !== scope.threadId
       )
         return;
-      latest = { ...latest, activity: snapshot };
-      if (ready) send({ _tag: "activity", snapshot });
+      const activity = bridgedActivity(snapshot);
+      latest = { ...latest, activity };
+      if (ready) send({ _tag: "activity", snapshot: activity });
     },
     /** Sends a mounted settings page what now applies, after a save from this client or another. */
     settings(values: SettingsPageMount["values"]) {

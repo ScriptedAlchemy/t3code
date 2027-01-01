@@ -8084,6 +8084,8 @@
   "1a44cc4807868526": ["Cerrar ", ["panel"]],
   "5933fca88a9e6e44": "Contexto",
   "b29bc47817b5012c": "Fragmento",
+  "d53e9aac03804383": ["No se pudo abrir ", ["panel"]],
+  "c05f6360c861f7c7": "Esta versión de T3 Code no puede leer los datos del panel de este entorno. Actualiza T3 Code aquí y en el entorno, y vuelve a intentarlo.",
   "99e6677e37da4eb1": "Aquí no hay paneles de trabajo",
   "cd1e4fcde661c81e": "Ninguno de los plugins que ejecuta este entorno tiene un panel de trabajo.",
   "b45f7845b836192d": "Base",

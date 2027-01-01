@@ -47,6 +47,12 @@ import type { PluginRuntimeHandlers } from "./host.ts";
 export { ownsFeatureReadScope, ownsFeatureScope, ownsFeatureThread };
 
 const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
+/**
+ * An environment, project, thread or item id as the host allocates it. Hosts set no length limit: a
+ * delegated thread's ids carry its parent's, percent-encoded again at each level, so they pass 256
+ * characters in ordinary use.
+ */
+export const HostId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
 const Identity = Schema.Struct({ pluginId: Id, releaseId: Id, hostApiVersion: Id });
 const Cursor = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048));
 
@@ -57,12 +63,12 @@ const Cursor = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)
  */
 export const FeatureBridgeContext = Schema.Struct({
   owner: Schema.Struct({
-    environmentId: Id,
-    projectId: Schema.NullOr(Id),
-    threadId: Schema.NullOr(Id),
+    environmentId: HostId,
+    projectId: Schema.NullOr(HostId),
+    threadId: Schema.NullOr(HostId),
   }),
   config: Schema.Struct({
-    environment: Schema.Struct({ environmentId: Id }),
+    environment: Schema.Struct({ environmentId: HostId }),
     featurePlugins: Schema.Array(ServerFeaturePlugin).check(Schema.isMaxLength(64)),
   }),
   canRead: Schema.Boolean,

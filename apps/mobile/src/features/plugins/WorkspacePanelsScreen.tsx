@@ -103,8 +103,11 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
     { environmentId, projectId, threadId: threadId === "" ? null : threadId },
     active ? [{ pluginId: active.pluginId, releaseId: active.releaseId }] : [],
   );
-  // The page mounts once per panel, release, scope and grant. Activity reaches it as updates, so a
-  // reconnect or new work never remounts it and the plugin's own state, such as a paused Follow, stays.
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt((count) => count + 1);
+  // The page mounts once per panel, release, scope, grant and retry. Activity reaches it as updates,
+  // so a reconnect or new work never remounts it and the plugin's own state, such as a paused
+  // Follow, stays.
   const identity = active
     ? JSON.stringify([
         active.id,
@@ -114,6 +117,7 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
         attach,
         canRead,
         bridge.context ?? null,
+        attempt,
       ])
     : null;
   const [mounted, setMounted] = useState<{
@@ -247,6 +251,7 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
           environmentId={environmentId}
           mount={mount}
           label={active.title}
+          onRetry={retry}
           activity={activity.snapshot}
           handlers={{
             ...bridge.handlers,
@@ -309,6 +314,18 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
         />
       );
     }
+    if (active)
+      return (
+        <View className="flex-1 items-center justify-center px-6">
+          <EmptyState
+            title={gt`Couldn't open ${{ panel: active.title }}`}
+            detail={gt`This version of T3 Code can't read the panel's details from this environment. Update T3 Code here and on the environment, then try again.`}
+            actionLabel={gt`Try again`}
+            onAction={retry}
+            variant="plain"
+          />
+        </View>
+      );
     if (panels.length === 0)
       return (
         <EmptyState

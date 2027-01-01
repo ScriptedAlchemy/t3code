@@ -8048,6 +8048,8 @@
   "1a44cc4807868526": ["Fechar ", ["panel"]],
   "5933fca88a9e6e44": "Contexto",
   "b29bc47817b5012c": "Trecho",
+  "d53e9aac03804383": ["Não foi possível abrir ", ["panel"]],
+  "c05f6360c861f7c7": "Esta versão do T3 Code não consegue ler os dados do painel deste ambiente. Atualize o T3 Code aqui e no ambiente e tente novamente.",
   "99e6677e37da4eb1": "Nenhum painel do workspace aqui",
   "cd1e4fcde661c81e": "Nenhum dos plugins que este ambiente executa tem um painel do workspace.",
   "b45f7845b836192d": "Base",
