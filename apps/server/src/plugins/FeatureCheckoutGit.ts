@@ -136,17 +136,16 @@ type RefRow = Snapshot["refs"][number] & { symref: string; upstream: string };
 
 const defaultRef = (
   refs: ReadonlyMap<string, RefRow>,
-  remotes: ReadonlyArray<string>,
+  primary: string | undefined,
 ): Snapshot["defaultRef"] => {
   const remoteHead = (name: string) => {
     const prefix = `refs/remotes/${name}/`;
-    const target = refs.get(prefix + "HEAD")?.symref;
-    const tip =
-      target?.startsWith(prefix) && target !== prefix + "HEAD" ? refs.get(target) : undefined;
-    return tip ? { ref: tip.ref, oid: tip.oid, source: "remote-head" as const } : null;
+    const tip = refs.get(prefix + "HEAD");
+    // Git resolves a symbolic ref's object and omits dangling refs.
+    return tip?.symref.startsWith(prefix) && tip.symref !== tip.ref
+      ? { ref: tip.symref, oid: tip.oid, source: "remote-head" as const }
+      : null;
   };
-  // This is the driver's origin-first rule, including its first-remote fallback without origin.
-  const primary = remotes.includes("origin") ? "origin" : remotes[0];
   const remoteDefault = primary ? (remoteHead("origin") ?? remoteHead(primary)) : null;
   if (remoteDefault) return remoteDefault;
   const prefix = primary ? `refs/remotes/${primary}/` : "refs/heads/";
@@ -214,7 +213,15 @@ const make = Effect.gen(function* () {
 
   const bind: FeatureCheckoutGit["Service"]["bind"] = (root, scope) => {
     type Checkout = CheckoutOwnership.Checkout;
-    let saved: { checkout: Checkout; stamp: string; refStamp: string; data: Snapshot } | undefined;
+    let saved:
+      | {
+          checkout: Checkout;
+          stamp: string;
+          refStamp: string;
+          remoteRefs: ReadonlyArray<string>;
+          data: Snapshot;
+        }
+      | undefined;
     let invalidated = false;
     const comparisons = new Map<
       string,
@@ -298,13 +305,12 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(Effect.map((parts) => parts.join("\0")));
 
-    const readRefs = (checkout: Checkout, dates: boolean) =>
+    const readRefs = (checkout: Checkout, dates: boolean, patterns: ReadonlyArray<string>) =>
       run(checkout, [
         "for-each-ref",
         "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)" +
           (dates ? "%00%(committerdate:unix)" : ""),
-        "refs/heads",
-        "refs/remotes",
+        ...patterns,
       ]).pipe(Effect.filterOrFail(complete, () => unavailable));
 
     const observe = ownership.resolveOwnCheckout(root, "identity");
@@ -313,9 +319,10 @@ const make = Effect.gen(function* () {
       const snapshot = saved;
       if (!snapshot) return;
       const checkout = yield* observe;
-      const [stamp, refs] = yield* Effect.all([getStamp(checkout), readRefs(checkout, false)], {
-        concurrency: 2,
-      });
+      const [stamp, refs] = yield* Effect.all(
+        [getStamp(checkout), readRefs(checkout, false, ["refs/heads", ...snapshot.remoteRefs])],
+        { concurrency: 2 },
+      );
       if (
         checkout.root.identity !== snapshot.checkout.root.identity ||
         checkout.gitDirectory.identity !== snapshot.checkout.gitDirectory.identity ||
@@ -345,6 +352,13 @@ const make = Effect.gen(function* () {
 
     // The user's filters are commands, so a file that needs one makes the status incomplete.
     const readStatus = Effect.fn("FeatureCheckoutGit.status")(function* (checkout: Checkout) {
+      const filters = yield* run(
+        checkout,
+        ["config", "--name-only", "--get-regexp", "^filter\\."],
+        16_384,
+      );
+      if (filters.exitCode !== 1 || filters.stdout || filters.stderr)
+        return { status: undefined, partial: true };
       const { known, entries, settings } = yield* readUserConfig(checkout);
       const [status, unfiltered] = yield* Effect.all(
         [
@@ -387,16 +401,17 @@ const make = Effect.gen(function* () {
       yield* current();
       const checkout = yield* observe;
       const stamp = yield* getStamp(checkout);
-      const [refs, remoteOutput, headFile, shallowResult, filterConfig] = yield* Effect.all(
-        [
-          readRefs(checkout, true),
-          run(checkout, ["remote"], 32_768),
-          fs.readFileString(path.join(checkout.gitDirectory.path, "HEAD")),
-          run(checkout, ["rev-parse", "--is-shallow-repository"], 128),
-          run(checkout, ["config", "--name-only", "--get-regexp", "^filter\\."], 16_384),
-        ],
-        { concurrency: "unbounded" },
-      );
+      const [refs, remoteOutput, headFile, shallowResult, { status, partial: statusPartial }] =
+        yield* Effect.all(
+          [
+            readRefs(checkout, true, ["refs/heads"]),
+            run(checkout, ["remote"], 32_768),
+            fs.readFileString(path.join(checkout.gitDirectory.path, "HEAD")),
+            run(checkout, ["rev-parse", "--is-shallow-repository"], 128),
+            readStatus(checkout),
+          ],
+          { concurrency: "unbounded" },
+        );
       if (!complete(shallowResult) || !/^(?:true|false)\n$/.test(shallowResult.stdout))
         return yield* unavailable;
       const shallow = shallowResult.stdout === "true\n";
@@ -405,6 +420,23 @@ const make = Effect.gen(function* () {
       if (headRef === null && !OID.test(headContent)) return yield* unavailable;
       const byName = new Map<string, RefRow>();
       const rawRows = records(refs.stdout, "\n");
+      const remotes = complete(remoteOutput) ? records(remoteOutput.stdout, "\n") : [];
+      const primary = remotes.includes("origin") ? "origin" : remotes[0];
+      // Only the default and current upstream affect this snapshot. Include missing
+      // candidates in every verification so creating one invalidates the cursor.
+      const remoteRefs = new Set<string>();
+      if (primary) {
+        remoteRefs.add("refs/remotes/origin/HEAD");
+        for (const name of ["HEAD", ...DEFAULT_NAMES])
+          remoteRefs.add(`refs/remotes/${primary}/${name}`);
+      }
+      const tracking =
+        headRef && rawRows.find((row) => row.startsWith(headRef + "\0"))?.split("\0")[3];
+      if (tracking?.startsWith("refs/remotes/")) remoteRefs.add(tracking);
+      if (remoteRefs.size) {
+        const selected = yield* readRefs(checkout, true, [...remoteRefs]);
+        rawRows.push(...records(selected.stdout, "\n"));
+      }
       const refKeys: Array<string> = [];
       let partial = !complete(remoteOutput);
       for (const row of rawRows) {
@@ -420,9 +452,7 @@ const make = Effect.gen(function* () {
         ref: headRef,
         oid: headRef === null ? headContent : (byName.get(headRef)?.oid ?? null),
       };
-      const base = complete(remoteOutput)
-        ? defaultRef(byName, records(remoteOutput.stdout, "\n"))
-        : null;
+      const base = complete(remoteOutput) ? defaultRef(byName, primary) : null;
       const upstream = headRef === null ? "" : (byName.get(headRef)?.upstream ?? "");
       const target = upstream ? byName.get(upstream) : base;
       let divergence: Snapshot["divergence"] = null;
@@ -436,11 +466,6 @@ const make = Effect.gen(function* () {
         if (match)
           divergence = { ref: target.ref, ahead: Number(match[1]), behind: Number(match[2]) };
       }
-      // Custom clean filters are executables. There is no safe completeness claim for them.
-      const { status, partial: statusPartial } =
-        filterConfig.exitCode === 1 && !filterConfig.stdout && !filterConfig.stderr
-          ? yield* readStatus(checkout)
-          : { status: undefined, partial: true };
       const working = status ? changedPaths(status) : { changes: [], partial: true };
       const statusOid = status && /^# branch\.oid ([^\0]+)/.exec(status.stdout)?.[1];
       if (statusOid && statusOid !== (head.oid ?? "(initial)")) return yield* stale;
@@ -459,7 +484,7 @@ const make = Effect.gen(function* () {
         changes: working.changes,
         partial: partial || statusPartial || working.partial,
       };
-      saved = { checkout, stamp, refStamp: refKeys.join(""), data };
+      saved = { checkout, stamp, refStamp: refKeys.join(""), remoteRefs: [...remoteRefs], data };
       yield* current();
       return saved;
     });

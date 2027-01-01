@@ -155,8 +155,17 @@ it.live(
       yield* git("commit", "-m", "rename");
       const tip = yield* git("rev-parse", "HEAD");
       expect(yield* reader.verify).toBe(false);
+      yield* git("update-ref", "refs/remotes/upstream/review", base);
+      yield* git("branch", "--set-upstream-to=upstream/review", "main");
       const after = api.bind(root, scope);
       const pinned = ready(yield* after.read(snapshot, 32_000));
+      expect(pinned.divergence).toEqual({
+        ref: "refs/remotes/upstream/review",
+        ahead: 1,
+        behind: 0,
+      });
+      yield* git("update-ref", "refs/remotes/upstream/unrelated", tip);
+      expect(yield* after.verify).toBe(true);
       const query = {
         version: 1,
         kind: "compare",
@@ -190,6 +199,12 @@ it.live(
       expect(
         calls.every(({ env, args }) => env?.GIT_NO_LAZY_FETCH === "1" && !args.includes("fetch")),
       ).toBe(true);
+      yield* git("update-ref", "refs/remotes/upstream/review", tip);
+      expect(yield* after.verify).toBe(false);
+      const moved = api.bind(root, scope);
+      expect(ready(yield* moved.read(snapshot, 32_000)).defaultRef?.oid).toBe(base);
+      yield* git("update-ref", "refs/remotes/upstream/trunk", tip);
+      expect(yield* moved.verify).toBe(false);
     }).pipe(Effect.provide(fixtureLayer)),
 );
 
