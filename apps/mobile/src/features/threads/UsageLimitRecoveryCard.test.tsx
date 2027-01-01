@@ -23,7 +23,7 @@ rs.mock("react-native", () => ({
     <div className={className}>{children}</div>
   ),
 }));
-rs.mock("expo-clipboard", () => ({ setStringAsync: rs.fn() }));
+rs.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: rs.fn() }));
 rs.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children, className }: { children: ReactNode; className?: string }) => (

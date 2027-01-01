@@ -1754,6 +1754,7 @@ function preserveRunRecordedFields(
     current.restartCancelledBackgroundWork !== undefined
       ? { restartCancelledBackgroundWork: current.restartCancelledBackgroundWork }
       : {}),
+    ...(current.restartNoteRead === true ? { restartNoteRead: true as const } : {}),
     ...(next.explicitQueue === undefined && current.explicitQueue !== undefined
       ? { explicitQueue: current.explicitQueue }
       : {}),
@@ -4229,15 +4230,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     keepRecordedRunField(
                       keepRecordedRunField(
                         keepRecordedRunField(
-                          sql`json_patch(excluded.payload_json, json_object('routingCoordinator',
+                          keepRecordedRunField(
+                            sql`json_patch(excluded.payload_json, json_object('routingCoordinator',
                             CASE WHEN orchestration_v2_projection_runs.thread_id = excluded.thread_id
                             AND json_extract(orchestration_v2_projection_runs.payload_json, '$.userMessageId') IS json_extract(excluded.payload_json, '$.userMessageId')
                             THEN orchestration_v2_projection_runs.payload_json -> '$.routingCoordinator' END))`,
-                          "$.delegatedCompletion",
+                            "$.delegatedCompletion",
+                          ),
+                          "$.restartCancelledBackgroundWork",
                         ),
-                        "$.restartCancelledBackgroundWork",
+                        "$.explicitQueue",
                       ),
-                      "$.explicitQueue",
+                      "$.restartNoteRead",
                     ),
                   ),
                 )}
