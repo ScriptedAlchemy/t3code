@@ -24,6 +24,7 @@ import {
   PreviewAutomationSetColorSchemeResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotPixels,
   PreviewAutomationStatus,
   PreviewAutomationTabTargetInput,
   PreviewAutomationWaitForInput,
@@ -187,6 +188,7 @@ export const PreviewSnapshotTool = safeBrowserTool(
     success: Schema.Union([
       Schema.Struct({ ...PreviewAutomationSnapshot.fields, ...presentationFields }),
       Schema.Struct({ ...PreviewAutomationSnapshotMetadata.fields, ...presentationFields }),
+      Schema.Struct({ ...PreviewAutomationSnapshotPixels.fields, ...presentationFields }),
     ]),
     failure: PreviewToolFailure,
     dependencies,

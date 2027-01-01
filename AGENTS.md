@@ -75,6 +75,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Process lifecycle:** Start dev servers, Metro, and builds from your own shell so they exit with your session—never detach with `systemd-run`, `nohup`, `setsid`, or `tmux` unless asked. Stop background tasks with your harness's own stop (`pnpm` does not forward SIGTERM to child web/server processes).
 - **Sharing (`pnpm run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
+- **Fresh history:** Stop the target dev server and check free disk space before replacing the destination database. Run `pnpm run migrate-dev-db` in a linked worktree. In a plain clone or main checkout, run `pnpm run migrate-dev-db --base-dir .t3` then `pnpm run dev --home-dir .t3` from the repo root.
 - **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
 
 ## Heavy work runs on the fleet
