@@ -106,6 +106,11 @@ export type PluginRuntimeHostState =
       readonly reason: "unavailable" | "incompatible" | "load-failed" | "crashed";
     };
 
+/** Why a page draws nothing. `offline`: this client has no connection to load it from. */
+export type PluginRuntimeFailure =
+  | Extract<PluginRuntimeHostState, { readonly status: "failed" }>["reason"]
+  | "offline";
+
 /** Bounds the work one page can hold open on the host at once. */
 const MAX_IN_FLIGHT = 32;
 

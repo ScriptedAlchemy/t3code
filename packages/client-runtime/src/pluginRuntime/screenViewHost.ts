@@ -2,7 +2,10 @@ import type { ActivitySnapshot } from "@t3tools/plugin-api/activity";
 import type { PluginProjectDestination, WorkspaceActionResult } from "@t3tools/plugin-api/ui";
 import * as Schema from "effect/Schema";
 
+import type { PluginScreen } from "../pluginCatalog/screens.ts";
+import { featureContributionGeneration } from "./admission.ts";
 import type { PluginCapability } from "./capabilities.ts";
+import type { PluginRuntimeContribution } from "./contributions.ts";
 import { answerFeatureInvoke, type FeatureBridgeContext } from "./featureBridge.ts";
 import type { PluginRuntimeMethod, PluginRuntimeParams } from "./protocol.ts";
 import type { bindProjectAccess, ProjectAccess, ProjectAdmission } from "./projectNavigation.ts";
@@ -16,6 +19,31 @@ import {
   ScreenViewState,
 } from "./screenViewProtocol.ts";
 import { bridgedActivity } from "./workspacePanelProtocol.ts";
+
+/**
+ * The live view of a plugin screen, from exactly the release this environment runs, or null when
+ * the screen declares none or this environment does not serve it. The client then draws the screen.
+ */
+export function admittedScreenView(
+  config: Parameters<typeof featureContributionGeneration>[0],
+  environmentId: string,
+  contributions: ReadonlyArray<PluginRuntimeContribution>,
+  screen: Pick<PluginScreen, "localId" | "source" | "view">,
+): PluginRuntimeContribution | null {
+  const { pluginId, releaseId, generation } = screen.source;
+  if (
+    !screen.view ||
+    featureContributionGeneration(config, environmentId, screen.source) !== generation
+  )
+    return null;
+  const served = contributions.find(
+    (entry) =>
+      entry.surface === "screen.view" &&
+      entry.id === `${pluginId}/${screen.localId}` &&
+      entry.releaseId === releaseId,
+  );
+  return served ?? null;
+}
 
 const strict = { onExcessProperty: "error" } as const;
 const readState = Schema.decodeUnknownOption(ScreenViewState, strict);
@@ -96,6 +124,15 @@ export function screenViewState(input: ScreenViewStateInput): ScreenViewState | 
   });
   return state._tag === "Some" ? state.value : null;
 }
+
+/**
+ * Equal for two states that differ only in the thread's activity, which a page is sent by itself as
+ * it changes. Send the page the whole state only when this changes.
+ */
+export const screenViewUpdateKey = (state: ScreenViewState): string =>
+  JSON.stringify(
+    state.hand.at === "here" ? { ...state, hand: { ...state.hand, activity: null } } : state,
+  );
 
 /** What a phone mounts for a screen's live view. Null when it would not pass the bridge. */
 export function screenViewMount(input: {

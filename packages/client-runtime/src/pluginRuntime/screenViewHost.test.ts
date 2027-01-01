@@ -10,7 +10,12 @@ import { bindProjectAccess, type ProjectNavigationProject } from "./projectNavig
 import { pluginRuntimeDelivery, type ScreenViewState } from "./protocol.ts";
 import { advanceScreenView, CLOSED_SCREEN_VIEW } from "./screenView.ts";
 import { viewOwner } from "./screenViewBridgeRules.ts";
-import { bridgedProjectReads, screenViewMount, screenViewState } from "./screenViewHost.ts";
+import {
+  admittedScreenView,
+  bridgedProjectReads,
+  screenViewMount,
+  screenViewState,
+} from "./screenViewHost.ts";
 import type { ThreadConversation, ViewEvent } from "./screenViewRules.ts";
 import type { WorkspaceResourceDestination } from "./workspacePanel.ts";
 
@@ -390,4 +395,33 @@ describe("a screen view on a phone", () => {
     const closed = { view: CLOSED_SCREEN_VIEW, projects: [], activity: null, attach: null };
     expect(screenViewState({ ...closed, canReadFiles: true })).toBeNull();
   });
+});
+
+it("hosts a screen's live view only from the running release that serves it", () => {
+  const source = { ...identity, generation: "g", operationVersion: "1" };
+  const screen = { localId: "world", view: true as const, source };
+  const running = (change: object = {}) =>
+    ({
+      environment: { environmentId },
+      featurePlugins: [{ ...source, available: true, operations: [], ...change }],
+    }) as unknown as Parameters<typeof admittedScreenView>[0];
+  const serves = (views: ReadonlyArray<string>, releaseId = "1") =>
+    views.map((localId) => ({
+      id: `acme/world/${localId}`,
+      pluginId: "acme/world",
+      releaseId,
+      surface: "screen.view" as const,
+      title: localId,
+      order: 0,
+    }));
+  const served = serves(["world"]);
+  expect(admittedScreenView(running(), "env", served, screen)).toEqual(served[0]);
+  for (const refused of [
+    admittedScreenView(running(), "env", serves(["other"]), screen),
+    admittedScreenView(running(), "env", serves(["world"], "2"), screen),
+    admittedScreenView(running({ generation: "later" }), "env", served, screen),
+    admittedScreenView(running(), "elsewhere", served, screen),
+    admittedScreenView(running(), "env", served, { localId: "world", source }),
+  ])
+    expect(refused).toBeNull();
 });

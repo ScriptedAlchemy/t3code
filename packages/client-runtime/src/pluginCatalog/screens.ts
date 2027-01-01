@@ -1,4 +1,9 @@
-import { CommandId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { PluginCatalogEntry } from "@t3tools/contracts/pluginCatalog";
 import {
   PLUGIN_OPERATION_MAX_DEADLINE_MS,
@@ -96,6 +101,9 @@ export type PluginScreenTarget = ScreenAddress & {
   readonly generation: string;
   readonly placement?: PluginScreenPlacement;
   readonly parameters?: PluginScreenParameters;
+  /** The thread a screen's live view opens with, and a search result of that thread. */
+  readonly threadId?: ThreadId;
+  readonly resultKey?: string;
 };
 
 /** Saved app links resolve the current root. In-app navigation stays on the release that opened it. */
@@ -106,6 +114,8 @@ export type PluginScreenRoute =
       readonly generation?: never;
       readonly placement?: never;
       readonly parameters?: never;
+      readonly threadId?: never;
+      readonly resultKey?: never;
     });
 
 export function pluginSettingsTarget(
@@ -144,6 +154,8 @@ export interface PluginScreenEntry {
   readonly id: string;
   readonly title: string;
   readonly target: PluginScreenTarget & { readonly placement: PluginScreenPlacement };
+  /** The screen has a live view. It opens there, so no panel stands in for it. */
+  readonly view?: true;
 }
 
 type PluginScreenConfig =
@@ -268,12 +280,14 @@ const offeredAt = (screen: PluginScreenDeclaration, placement: PluginScreenPlace
 interface PluginScreenContext {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
+  /** The thread whose menu this is. */
+  readonly threadId?: ThreadId | undefined;
 }
 
 export function pluginScreenEntries(
   config: PluginScreenConfig,
   placement: PluginScreenPlacement,
-  { environmentId, projectId }: PluginScreenContext,
+  { environmentId, projectId, threadId }: PluginScreenContext,
 ): ReadonlyArray<PluginScreenEntry> {
   if (
     !config?.featurePlugins ||
@@ -305,7 +319,9 @@ export function pluginScreenEntries(
           releaseId,
           generation,
           placement,
+          ...(screen.view && threadId !== undefined && { threadId }),
         },
+        ...(screen.view && { view: true as const }),
       });
     }
   }
@@ -380,6 +396,60 @@ export function pluginThreadMenuEntries(
         ),
     ),
   );
+}
+
+/** Whether a route shows the screen itself, with its live view if it has one, and not a page of it. */
+export const isPluginScreenRoot = (route: Pick<PluginScreenRoute, "parameters">): boolean =>
+  route.parameters === undefined;
+
+/** A native stack's navigation state, as far as opening a screen on it needs. */
+export interface PluginScreenStack {
+  readonly routes: ReadonlyArray<{ readonly name: string; readonly params?: object | undefined }>;
+  readonly index: number;
+}
+
+/**
+ * The stack after a screen with a live view is asked for again: the one it already shows takes the
+ * new thread and comes forward, so a stack never holds two. Null when the stack shows none.
+ */
+export function reopenPluginScreen<Stack extends PluginScreenStack>(
+  stack: Stack,
+  name: string,
+  target: PluginScreenTarget,
+): Stack | null {
+  const index = stack.routes.findLastIndex((route) => {
+    const params = route.params as PluginScreenRoute | undefined;
+    return (
+      route.name === name &&
+      params?.pluginId === target.pluginId &&
+      params.screenId === target.screenId &&
+      isPluginScreenRoot(params)
+    );
+  });
+  if (index < 0) return null;
+  const routes = stack.routes
+    .slice(0, index + 1)
+    .map((route, at) => (at === index ? { ...route, params: target } : route));
+  return { ...stack, index, routes };
+}
+
+/**
+ * The thread a list row's pending request waits in, which a phone opens so the user can answer it
+ * there. Null when this client does not list that thread in that project; the row then follows its
+ * link. `projectOf` is the project this client lists a thread in.
+ */
+export function pluginRequestThread(
+  route: ScreenAddress,
+  link: Pick<Extract<PluginScreenItem, { readonly kind: "link" }>, "request">,
+  projectOf: (threadId: ThreadId) => string | null,
+): { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null {
+  const { request } = link;
+  const projectId = request?.projectId ?? route.projectId;
+  return request !== undefined &&
+    projectId !== undefined &&
+    projectOf(request.threadId) === projectId
+    ? { environmentId: route.environmentId, threadId: request.threadId }
+    : null;
 }
 
 export function pluginScreenForTarget(

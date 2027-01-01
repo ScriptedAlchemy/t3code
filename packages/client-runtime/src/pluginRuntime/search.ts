@@ -1,5 +1,11 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 
+import {
+  pluginHostSurface,
+  pluginSettingsTarget,
+  type PluginScreenTarget,
+} from "../pluginCatalog/screens.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
 import { admittedRuntimeReleases } from "./admission.ts";
@@ -162,7 +168,8 @@ export function addPluginSearchResults(
 
 /**
  * The hits a client can open, in source order. A result whose page is not a served
- * `navigation.page` of the source's own release is dropped. Empty messages show only without hits.
+ * `navigation.page` or live view of the source's own release is dropped. Empty messages show only
+ * without hits.
  */
 export function pluginSearchHits(
   state: PluginSearchState,
@@ -194,7 +201,7 @@ export function pluginSearchHits(
       if (ids.has(result.id) || !ownedBy(result.pageId, source.pluginId)) continue;
       const page = contributions.find(
         (entry) =>
-          entry.surface === "navigation.page" &&
+          (entry.surface === "navigation.page" || entry.surface === "screen.view") &&
           entry.id === result.pageId &&
           entry.pluginId === source.pluginId &&
           entry.releaseId === source.releaseId,
@@ -221,5 +228,26 @@ export function pluginSearchHits(
     emptyMessages: hits.length === 0 ? emptyMessages : [],
     pending,
     failed: state.failed,
+  };
+}
+
+/** The plugin screen a hit opens in its live view, or null for a hit that opens a page. */
+export function pluginSearchHitScreen(
+  config: Config,
+  { page, target }: PluginSearchHit,
+): { readonly title: string; readonly target: PluginScreenTarget } | null {
+  const { environmentId, projectId, threadId } = target.scope;
+  if (page.surface !== "screen.view" || projectId === undefined) return null;
+  const screen = pluginHostSurface(config, target.pluginId).screens.find(
+    ({ localId, source }) => localId === target.pageId && source.releaseId === page.releaseId,
+  );
+  if (screen === undefined) return null;
+  return {
+    title: screen.title,
+    target: {
+      ...pluginSettingsTarget(screen, EnvironmentId.make(environmentId), ProjectId.make(projectId)),
+      ...(threadId !== undefined && { threadId: ThreadId.make(threadId) }),
+      ...(target.resultKey !== undefined && { resultKey: target.resultKey }),
+    },
   };
 }

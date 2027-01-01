@@ -45,6 +45,19 @@ export function standingOf(view: ScreenView): ViewStanding | null {
 export const keepsPage = (shown: ViewStanding, next: ViewStanding): boolean =>
   shown.scene === next.scene;
 
+/**
+ * Names the web view that shows a standing: mount another one when this changes, and only then.
+ * `attempt` counts the pages the user asked for again.
+ */
+export const screenViewPageKey = (
+  page: {
+    readonly contributionId: string;
+    readonly releaseId: string;
+    readonly attempt: number;
+  },
+  { environmentId, scene }: Pick<ViewStanding, "environmentId" | "scene">,
+): string => `${environmentId}|${page.contributionId}|${page.releaseId}|${scene}|${page.attempt}`;
+
 /** Who the page's plugin code asks as: its stay, and the thread while that is here. */
 export const viewOwner = ({ environmentId, hand, place }: ViewStanding): ViewClient => ({
   environmentId,

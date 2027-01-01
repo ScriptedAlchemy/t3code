@@ -22,6 +22,7 @@ import {
   pluginSearchAdmitted,
   pluginSearchFor,
   pluginSearchHits,
+  pluginSearchHitScreen,
   pluginSearchMount,
   pluginSearchProject,
 } from "./search.ts";
@@ -59,7 +60,7 @@ const config = (...plugins: ServerFeaturePlugin[]) => ({
 const entry = (
   pluginId: string,
   localId: string,
-  surface: "search.source" | "navigation.page",
+  surface: "search.source" | "navigation.page" | "screen.view",
   releaseId = "1",
 ): PluginRuntimeContribution => ({
   id: `${pluginId}/${localId}`,
@@ -146,6 +147,44 @@ describe("plugin search", () => {
     ).not.toBeNull();
     // The flat route params a hit pushes read back as the same target on both mobile page screens.
     expect(navigationPageTarget(navigationPageRouteParams(target))).toEqual(target);
+  });
+
+  it("opens a result in a screen's live view with the searched thread", () => {
+    const served = [...contributions, entry("tracedecay/workspace", "world", "screen.view")];
+    const world = {
+      ...plugin("tracedecay/workspace"),
+      operations: [{ localId: "read", version: "1", scope: "project", access: "read" }],
+      screens: [{ localId: "world", title: "World", operationId: "read", view: true }],
+    } as ServerFeaturePlugin;
+    const running = config(world);
+    const result = { id: "d1", title: "Decision", pageId: "tracedecay/workspace/world" };
+    const { hits } = pluginSearchHits(
+      addPluginSearchResults(emptyPluginSearch("roads"), {
+        seq: 0,
+        sourceId: "tracedecay/workspace/decision-search",
+        results: [{ ...result, resultKey: "decision:3" }],
+        done: true,
+      }),
+      mountFor(running)!,
+      served,
+    );
+    expect(hits.map((hit) => pluginSearchHitScreen(running, hit))).toEqual([
+      {
+        title: "World",
+        target: {
+          environmentId: "env",
+          projectId: "p",
+          threadId: "t",
+          pluginId: "tracedecay/workspace",
+          screenId: "world",
+          releaseId: "1",
+          generation: "tracedecay/workspace@1",
+          resultKey: "decision:3",
+        },
+      },
+    ]);
+    const page = { ...hits[0]!, page: contributions[1]! };
+    expect(pluginSearchHitScreen(running, page)).toBeNull();
   });
 
   it("stops waiting when the runtime page fails, until a page answers again", () => {

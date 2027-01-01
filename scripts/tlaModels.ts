@@ -3740,6 +3740,59 @@ export const guards: ReadonlyArray<Guard> = [
     property: "theWorkShownIsTheThreadsOwn",
     steps: ["userOpens", 'viewLeaves("q")', "tripEnds(TRUE)", "accessChanges", 'threadWorks("a")'],
   },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewFaces.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        "{ environmentId, scene }",
+        "{ environmentId, place }",
+      ],
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewBridgeRules.ts",
+        "|${scene}|",
+        "|${place.stay}|",
+      ],
+    ],
+    property: "aViewUpdateNeverChangesTheWebView",
+    steps: ["userOpens", 'viewLeaves("q")', "tripEnds(TRUE)"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewFaces.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewFaceRules.ts",
+        'return face === "list" ? faces : { ...faces, face: "list" };',
+        "return faces;",
+      ],
+    ],
+    property: "theListIsAtMostOneActionAway",
+    steps: ["userOpens", "pageDraws"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewFaces.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewFaceRules.ts",
+        'return page === "loading" && face !== "list" ? { ...faces, face: "list" } : faces;',
+        "return faces;",
+      ],
+    ],
+    property: "aListInUseStays",
+    steps: ["userOpens", "userUsesTheList", "pageDraws"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewFaces.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewFaceRules.ts",
+        'page === "ready" && face !== "list"',
+        'face !== "list"',
+      ],
+    ],
+    property: "onlyADrawnWorldShows",
+    steps: [],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.
@@ -3751,6 +3804,9 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
   "apps/server/src/orchestration-v2/twoSteers.tla.ts": { maxStoredValues: 2_000_000 },
   "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts": {
     maxStoredValues: 2_000_000,
+  },
+  "packages/client-runtime/src/pluginRuntime/screenViewFaces.tla.ts": {
+    maxStoredValues: 1_000_000,
   },
   "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts": {
     maxStoredValues: 1_000_000,
