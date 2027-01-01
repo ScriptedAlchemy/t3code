@@ -72,6 +72,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   text: Schema.String,
   restoreToDraft: Schema.optional(Schema.Boolean),
   context: Schema.optional(OrchestrationMessageContext),
+  draftContext: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
@@ -112,6 +113,12 @@ export interface QueuedThreadMessage {
   readonly text: string;
   readonly restoreToDraft?: boolean;
   readonly context?: OrchestrationMessageContext;
+  /**
+   * The draft's own context when a plugin codec prepared this send: `context` then holds the
+   * receipts that go out, and a message handed back to the composer takes these records instead,
+   * so the next send reads them through their codecs again.
+   */
+  readonly draftContext?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly modelSelection?: ModelSelectionType;
   readonly runtimeMode?: RuntimeModeType;

@@ -1032,6 +1032,8 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: sendContext,
+      // A rejected or handed-back send restores the draft's records, never the receipts.
+      ...(preparedContext?.forContext ? { draftContext: preparedContext.forContext } : {}),
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: sendInteractionMode,

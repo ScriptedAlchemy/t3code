@@ -422,7 +422,8 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
       yield* storage("hand-back-to-draft", kept.messageId, () =>
         mergeComposerDraftContent(draftKey, {
           text: kept.text,
-          context: kept.context,
+          // The draft's own records, not the receipts a plugin codec prepared for this send.
+          context: kept.draftContext ?? kept.context,
           attachments: [],
         }),
       );
@@ -542,7 +543,8 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       yield* storage("restore-to-draft", queuedMessage.messageId, () =>
         mergeComposerDraftContent(draftKey, {
           text: queuedMessage.text,
-          context: queuedMessage.context,
+          // The draft's own records, not the receipts a plugin codec prepared for this send.
+          context: queuedMessage.draftContext ?? queuedMessage.context,
           attachments: queuedMessage.attachments,
         }),
       ).pipe(
