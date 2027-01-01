@@ -1,8 +1,5 @@
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
@@ -10,44 +7,6 @@ import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
 
 import type { ThreadRouteTarget } from "~/threadRoutes";
-import { randomUUID } from "~/lib/utils";
-
-export type ProjectNavigationProject = Pick<
-  EnvironmentProject,
-  "environmentId" | "id" | "title" | "archivedAt" | "isScratch" | "workspaceRoot" | "createdAt"
->;
-
-type ProjectIncarnation = Pick<ProjectNavigationProject, "workspaceRoot" | "createdAt"> & {
-  readonly generation: string;
-};
-
-export function projectNavigationDestinations(
-  environmentId: EnvironmentId,
-  projects: ReadonlyArray<ProjectNavigationProject>,
-  known: ReadonlyMap<string, ProjectIncarnation> = new Map(),
-) {
-  const incarnations = new Map<string, ProjectIncarnation>();
-  const destinations = projects
-    .filter(
-      (project) =>
-        project.environmentId === environmentId && !project.isScratch && project.archivedAt == null,
-    )
-    .map((project) => {
-      const prior = known.get(project.id);
-      const incarnation =
-        prior?.workspaceRoot === project.workspaceRoot && prior.createdAt === project.createdAt
-          ? prior
-          : {
-              workspaceRoot: project.workspaceRoot,
-              createdAt: project.createdAt,
-              generation: randomUUID(),
-            };
-      incarnations.set(project.id, incarnation);
-      return { projectId: project.id, label: project.title, generation: incarnation.generation };
-    })
-    .sort((a, b) => a.label.localeCompare(b.label) || a.projectId.localeCompare(b.projectId));
-  return { destinations, incarnations };
-}
 
 /** Null means the project's root. Undefined means the thread cannot vouch for a checkout. */
 export function livePluginWorktree(
