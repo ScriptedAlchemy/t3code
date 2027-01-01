@@ -2,15 +2,13 @@ import type { ActivitySnapshot } from "@t3tools/plugin-api/activity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { FeatureBridgeContext, HostId } from "./featureBridge.ts";
+import { FeatureBridgeContext, HostId, HostIds } from "./featureBridge.ts";
 
 /**
  * Wire shapes for a workspace panel in the runtime page. They mirror `@t3tools/plugin-api/activity`
  * and stay inside the bounds `derivePluginActivity` and the entry merge already keep.
  */
 const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
-/** An activity id: several host ids joined as JSON. */
-const ActivityId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(16_384));
 const Text = Schema.String.check(Schema.isMaxLength(256));
 const Location = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
 const Line = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
@@ -66,17 +64,17 @@ export const WorkspaceResourceSchema = Schema.Union([
 ]);
 
 const ActivityActor = Schema.Struct({
-  id: ActivityId,
+  id: HostIds,
   label: Text,
   environmentId: HostId,
   sourceThreadId: HostId,
-  parentId: Schema.optionalKey(ActivityId),
+  parentId: Schema.optionalKey(HostIds),
 });
 
 const ActivityEntry = Schema.Struct({
-  id: ActivityId,
+  id: HostIds,
   itemId: HostId,
-  actorId: ActivityId,
+  actorId: HostIds,
   runId: Schema.NullOr(HostId),
   kind: Schema.Literals([
     "file_change",

@@ -53,6 +53,8 @@ const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
  * characters in ordinary use.
  */
 export const HostId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
+/** Several host ids joined into one key, such as an activity id or a thread's draft key. */
+export const HostIds = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(16_384));
 const Identity = Schema.Struct({ pluginId: Id, releaseId: Id, hostApiVersion: Id });
 const Cursor = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048));
 

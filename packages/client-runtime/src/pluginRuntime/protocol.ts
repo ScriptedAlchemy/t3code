@@ -17,6 +17,8 @@ import {
   FeatureCommandParams,
   FeatureInvokeParams,
   FeatureWatchParams,
+  HostId,
+  HostIds,
 } from "./featureBridge.ts";
 import { HOST_DRAFT_ATTACHMENTS_MAX, isHostThumbnail } from "./hostThumbnails.ts";
 import {
@@ -46,6 +48,7 @@ const PLUGIN_RUNTIME_MESSAGE_LIMIT = 2 * 1024 * 1024;
 export const SIDEBAR_COLLECTION_MAX_THREADS = 2000;
 export const SIDEBAR_COLLECTION_MAX_TITLE = 256;
 
+/** A plugin, release, contribution or tab id. What the host allocates is a `HostId`. */
 const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
 const Path = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
 const Oid = Schema.NullOr(Schema.String.check(Schema.isMaxLength(64)));
@@ -72,7 +75,7 @@ export const PullRequestCodeViewMount = Schema.Struct({
   /** `<pluginId>/<localId>` of the contribution to render. */
   contributionId: Id,
   props: Schema.Struct({
-    environmentId: Id,
+    environmentId: HostId,
     url: Schema.String.check(Schema.isMaxLength(2048)),
     headOid: Oid,
     commitOid: Oid,
@@ -92,7 +95,7 @@ export const PullRequestCodeViewMount = Schema.Struct({
   }),
   featureContext: Schema.NullOr(
     Schema.Struct({
-      scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+      scope: Schema.Struct({ environmentId: HostId, projectId: HostId, threadId: HostId }),
       operations: Schema.Array(PluginRuntimeOperation).check(Schema.isMaxLength(256)),
     }),
   ),
@@ -103,7 +106,7 @@ export type PullRequestCodeViewMount = typeof PullRequestCodeViewMount.Type;
 export const LinkedItemsViewData = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
-      id: Id,
+      id: HostId,
       title: Schema.String.check(Schema.isMaxLength(1024)),
       kind: Schema.Literals(["thread", "pull-request", "issue"]),
       url: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
@@ -132,9 +135,9 @@ const hostViewMount = <V extends string, D extends Schema.Top>(view: V, data: D)
     surface: Schema.Literal("view"),
     view: Schema.Literal(view),
     scope: Schema.Struct({
-      environmentId: Id,
-      projectId: Schema.NullOr(Id),
-      threadId: Schema.NullOr(Id),
+      environmentId: HostId,
+      projectId: Schema.NullOr(HostId),
+      threadId: Schema.NullOr(HostId),
     }),
     data,
     /** Releases the host admits for this scope; the page renders no other plugin's view. */
@@ -168,7 +171,7 @@ export const SettingsPageMount = Schema.Struct({
   surface: Schema.Literal("settings.page"),
   /** `<pluginId>/<localId>` of the page, which also keys its saved values. */
   contributionId: Id,
-  scope: Schema.Struct({ environmentId: Id, projectId: Schema.NullOr(Id) }),
+  scope: Schema.Struct({ environmentId: HostId, projectId: Schema.NullOr(HostId) }),
   fields: Schema.Array(PluginSettingField).check(Schema.isMaxLength(64)),
   /** Each declared field's value as the host resolved it when the page opened. */
   values: Schema.Record(Id, PluginSettingState),
@@ -181,9 +184,9 @@ export type SettingsPageMount = typeof SettingsPageMount.Type;
 
 /** Where a navigation page runs. A runtime page always belongs to one connected environment. */
 export const NavigationPageScope = Schema.Struct({
-  environmentId: Id,
-  projectId: Schema.optionalKey(Id),
-  threadId: Schema.optionalKey(Id),
+  environmentId: HostId,
+  projectId: Schema.optionalKey(HostId),
+  threadId: Schema.optionalKey(HostId),
 });
 export type NavigationPageScope = typeof NavigationPageScope.Type;
 
@@ -225,7 +228,7 @@ export type FilePreviewActionsViewData = typeof FilePreviewActionsViewData.Type;
 export const FilePreviewActionsMount = Schema.Struct({
   surface: Schema.Literal("view"),
   view: Schema.Literals(["file.preview", "file.preview.actions"]),
-  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+  scope: Schema.Struct({ environmentId: HostId, projectId: HostId, threadId: HostId }),
   data: FilePreviewActionsViewData,
   selection: Schema.Struct({ contributionId: Id, pluginId: Id, releaseId: Id }),
   feature: Schema.optionalKey(FeatureBridgeContext),
@@ -247,7 +250,7 @@ export type FilePreviewViewData = typeof FilePreviewViewData.Type;
 export const FilePreviewMount = Schema.Struct({
   surface: Schema.Literal("file.preview"),
   view: Schema.Literal("file.preview"),
-  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+  scope: Schema.Struct({ environmentId: HostId, projectId: HostId, threadId: HostId }),
   data: FilePreviewViewData,
   views: Schema.Array(Schema.Struct({ contributionId: Id, pluginId: Id, releaseId: Id })).check(
     Schema.isNonEmpty(),
@@ -272,7 +275,7 @@ const SectionAccount = Schema.Struct({
 export const FilePreviewActionsComposedMount = Schema.Struct({
   surface: Schema.Literal("file.preview.actions"),
   view: Schema.Literal("file.preview.actions"),
-  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+  scope: Schema.Struct({ environmentId: HostId, projectId: HostId, threadId: HostId }),
   data: FilePreviewActionsViewData,
   views: Schema.Array(Schema.Struct({ contributionId: Id, pluginId: Id, releaseId: Id })).check(
     Schema.isNonEmpty(),
@@ -345,7 +348,7 @@ export type SettingsSectionAction = typeof SettingsSectionAction.Type;
 export const SettingsSectionMount = Schema.Struct({
   surface: Schema.Literal("view"),
   view: Schema.Literal("settings.section"),
-  scope: Schema.Struct({ environmentId: Id, projectId: Schema.NullOr(Id) }),
+  scope: Schema.Struct({ environmentId: HostId, projectId: Schema.NullOr(HostId) }),
   data: Schema.Struct({ sectionId: Id }),
   /** Releases the host admits for this scope; the page renders no other plugin's view. */
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
@@ -373,14 +376,14 @@ export const PluginRuntimeComposerThread = Schema.Struct({
   canStartTurn: Schema.Boolean,
   /** The thread's active proposed plan while it is idle; the only plan a command may implement. */
   proposedPlan: Schema.NullOr(
-    Schema.Struct({ id: Id, title: Schema.NullOr(Label), markdown: DraftText }),
+    Schema.Struct({ id: HostId, title: Schema.NullOr(Label), markdown: DraftText }),
   ),
 });
 export type PluginRuntimeComposerThread = typeof PluginRuntimeComposerThread.Type;
 
 /** The host composer a command may edit, as it was when the command started. */
 export const PluginRuntimeComposer = Schema.Struct({
-  draftKey: Id,
+  draftKey: HostIds,
   revision: Schema.Int,
   text: DraftText,
   attachmentCount: Schema.Int,
@@ -406,9 +409,9 @@ export const CommandMount = Schema.Struct({
   /** `<pluginId>/<localId>` of the command to run. */
   contributionId: Id,
   scope: Schema.Struct({
-    environmentId: Id,
-    projectId: Schema.NullOr(Id),
-    threadId: Schema.NullOr(Id),
+    environmentId: HostId,
+    projectId: Schema.NullOr(HostId),
+    threadId: Schema.NullOr(HostId),
   }),
   /** Null when no composer is open for this scope; composer calls are then refused. */
   composer: Schema.NullOr(PluginRuntimeComposer),
@@ -421,8 +424,7 @@ export const CommandMount = Schema.Struct({
 });
 export type CommandMount = typeof CommandMount.Type;
 
-const Key = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024));
-const Keys = Schema.Array(Key).check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_THREADS));
+const Keys = Schema.Array(HostIds).check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_THREADS));
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** The loaded threads a sidebar collection policy sees, tagged so a late answer can be dropped. */
@@ -432,16 +434,16 @@ export const SidebarCollectionRuntimeInput = Schema.Struct({
   revision: Revision,
   threads: Schema.Array(
     Schema.Struct({
-      key: Key,
-      environmentId: Id,
-      projectId: Id,
-      threadId: Id,
+      key: HostIds,
+      environmentId: HostId,
+      projectId: HostId,
+      threadId: HostId,
       title: Schema.String.check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_TITLE)),
-      parentThreadId: Schema.NullOr(Id),
+      parentThreadId: Schema.NullOr(HostId),
       policy: Schema.NullOr(Schema.Struct({ pluginId: Id, localId: Id })),
     }),
   ).check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_THREADS)),
-  protectedKeys: Schema.Array(Key).check(Schema.isMaxLength(16)),
+  protectedKeys: Schema.Array(HostIds).check(Schema.isMaxLength(16)),
   hasUnloadedSettledThreads: Schema.Boolean,
 });
 export type SidebarCollectionRuntimeInput = typeof SidebarCollectionRuntimeInput.Type;
@@ -465,7 +467,7 @@ export type SidebarCollectionRuntimeResult = typeof SidebarCollectionRuntimeResu
  */
 export const SidebarCollectionMount = Schema.Struct({
   surface: Schema.Literal("sidebar.collection"),
-  environmentId: Id,
+  environmentId: HostId,
   /** Releases the host admits for this environment; the page runs no other plugin's policy. */
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
     Schema.isMaxLength(64),
@@ -480,7 +482,11 @@ export type SidebarCollectionMount = typeof SidebarCollectionMount.Type;
  */
 export const SearchMount = Schema.Struct({
   surface: Schema.Literal("search.source"),
-  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Schema.optionalKey(Id) }),
+  scope: Schema.Struct({
+    environmentId: HostId,
+    projectId: HostId,
+    threadId: Schema.optionalKey(HostId),
+  }),
   /** Releases this environment runs as served; the page queries no other plugin's source. */
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
     Schema.isMaxLength(64),
@@ -539,7 +545,11 @@ export type BrowserViewData = typeof BrowserViewData.Type;
  */
 export const BrowserMount = Schema.Struct({
   surface: Schema.Literal("browser"),
-  scope: Schema.Struct({ environmentId: Id, projectId: Schema.NullOr(Id), threadId: Id }),
+  scope: Schema.Struct({
+    environmentId: HostId,
+    projectId: Schema.NullOr(HostId),
+    threadId: HostId,
+  }),
   target: Schema.Struct({ tabId: Id, generation: Id }),
   data: BrowserViewData,
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
@@ -557,9 +567,9 @@ const DispatchMode = Schema.Literals(["auto", "queue", "steer", "restart"]);
 export const ComposerIntentMount = Schema.Struct({
   surface: Schema.Literal("composer.intent"),
   scope: Schema.Struct({
-    environmentId: Id,
-    projectId: Schema.NullOr(Id),
-    threadId: Schema.NullOr(Id),
+    environmentId: HostId,
+    projectId: Schema.NullOr(HostId),
+    threadId: Schema.NullOr(HostId),
   }),
   composer: PluginRuntimeComposer,
   submissionTarget: Schema.Literals(["provider-turn", "pending-user-input"]),
@@ -626,9 +636,9 @@ export const ComposerSurfaceMount = Schema.Struct({
   /** `composer`: the whole composer, which decorators, a replacement or a layout wrap. */
   part: Schema.Literals(["toolbar", "editor", "composer"]),
   scope: Schema.Struct({
-    environmentId: Id,
-    projectId: Schema.NullOr(Id),
-    threadId: Schema.NullOr(Id),
+    environmentId: HostId,
+    projectId: Schema.NullOr(HostId),
+    threadId: Schema.NullOr(HostId),
   }),
   composer: PluginRuntimeComposer,
   thread: Schema.NullOr(PluginRuntimeComposerThread),
@@ -661,7 +671,7 @@ export type PluginContextChoice = typeof ContextChoice.Type;
  */
 export const ComposerDraftsMount = Schema.Struct({
   surface: Schema.Literal("composer.drafts"),
-  environmentId: Id,
+  environmentId: HostId,
   /**
    * The releases with a composer.drafts history this environment serves. The page runs the one its
    * registry selects, as web does, and only if it is one of these; every answer names it.
@@ -672,23 +682,22 @@ export const ComposerDraftsMount = Schema.Struct({
 });
 export type ComposerDraftsMount = typeof ComposerDraftsMount.Type;
 
-const DraftKey = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024));
 const DraftsOp = Schema.Union([
   Schema.Struct({ kind: Schema.Literals(["open", "sync", "edited"]) }),
-  Schema.Struct({ kind: Schema.Literals(["showOther", "discard"]), key: DraftKey, id: Id }),
+  Schema.Struct({ kind: Schema.Literals(["showOther", "discard"]), key: HostIds, id: HostId }),
   Schema.Struct({
     kind: Schema.Literal("erase"),
-    keys: Schema.Array(DraftKey).check(Schema.isMaxLength(1000)),
+    keys: Schema.Array(HostIds).check(Schema.isMaxLength(1000)),
   }),
   /** A message entered or left the client's outbox; the history hears of it, the outbox sends. */
-  Schema.Struct({ kind: Schema.Literals(["beginSend", "endSend"]), id: Id }),
+  Schema.Struct({ kind: Schema.Literals(["beginSend", "endSend"]), id: HostId }),
   /**
    * A message the outbox already held when the app started: the history's own recovery runs for
    * it. Its answer is reported as `draftsSettle`; the outbox stays the only sender either way.
    */
   Schema.Struct({
     kind: Schema.Literal("recoverSend"),
-    id: Id,
+    id: HostId,
     timeout: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 600_000 })),
   }),
 ]);
@@ -699,8 +708,8 @@ export const DraftsTick = Schema.Struct({
   seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   op: DraftsOp,
   /** Each draft's content as a version would hold it; an empty composer is absent. */
-  drafts: Schema.Record(DraftKey, Schema.Unknown),
-  entries: Schema.Record(Schema.String.check(Schema.isMaxLength(1024)), Schema.String),
+  drafts: Schema.Record(HostIds, Schema.Unknown),
+  entries: Schema.Record(HostIds, Schema.String),
   now: Schema.Number,
 });
 export type DraftsTick = typeof DraftsTick.Type;
@@ -710,22 +719,19 @@ export const DraftsResult = Schema.Struct({
   seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** The release whose history decided this answer. */
   owner: Schema.Struct({ pluginId: Id, releaseId: Id }),
-  writes: Schema.Record(
-    Schema.String.check(Schema.isMaxLength(1024)),
-    Schema.NullOr(Schema.String),
-  ),
-  shown: Schema.Array(Schema.Struct({ key: DraftKey, content: Schema.Unknown })).check(
+  writes: Schema.Record(HostIds, Schema.NullOr(Schema.String)),
+  shown: Schema.Array(Schema.Struct({ key: HostIds, content: Schema.Unknown })).check(
     Schema.isMaxLength(1000),
   ),
-  offered: Schema.Record(DraftKey, Schema.Unknown),
+  offered: Schema.Record(HostIds, Schema.Unknown),
 });
 export type DraftsResult = typeof DraftsResult.Type;
 
 /** A rewind copy as a page sees it: the message, never its files, which the host keeps. */
 const RewindCardCopy = Schema.Struct({
-  commandId: Id,
-  environmentId: Id,
-  threadId: Id,
+  commandId: HostId,
+  environmentId: HostId,
+  threadId: HostId,
   message: Schema.Unknown,
 });
 /**
@@ -739,8 +745,8 @@ export const DraftsRewind = Schema.Struct({
     Schema.Struct({
       kind: Schema.Literal("cards"),
       copies: Schema.Array(RewindCardCopy).check(Schema.isMaxLength(500)),
-      inHand: Schema.Array(Id).check(Schema.isMaxLength(500)),
-      thread: Schema.Struct({ environmentId: Id, threadId: Id }),
+      inHand: Schema.Array(HostId).check(Schema.isMaxLength(500)),
+      thread: Schema.Struct({ environmentId: HostId, threadId: HostId }),
     }),
     Schema.Struct({
       kind: Schema.Literals(["use", "discard"]),
@@ -758,7 +764,7 @@ export const DraftsRewindResult = Schema.Struct({
   owner: Schema.Struct({ pluginId: Id, releaseId: Id }),
   /** For `cards`: the copies to show, each with whether it can be put back. */
   cards: Schema.NullOr(
-    Schema.Array(Schema.Struct({ commandId: Id, usable: Schema.Boolean })).check(
+    Schema.Array(Schema.Struct({ commandId: HostId, usable: Schema.Boolean })).check(
       Schema.isMaxLength(500),
     ),
   ),
@@ -770,7 +776,7 @@ export type DraftsRewindResult = typeof DraftsRewindResult.Type;
 export const ComposerContextMount = Schema.Struct({
   surface: Schema.Literal("composer.context"),
   /** A codec reads a thread: web binds it only to a project's live thread. */
-  scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+  scope: Schema.Struct({ environmentId: HostId, projectId: HostId, threadId: HostId }),
   /** Releases the host admits for this scope; the page runs no other plugin's codec. */
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
     Schema.isMaxLength(64),
@@ -838,7 +844,7 @@ const RowRect = Schema.Struct({
 });
 
 const MessageRowData = Schema.Struct({
-  messageId: Id,
+  messageId: HostId,
   role: Schema.Literals(["user", "assistant", "system"]),
   text: Schema.String.check(Schema.isMaxLength(PLUGIN_ROW_TEXT_MAX)),
   streaming: Schema.Boolean,
@@ -858,7 +864,7 @@ export const PluginRowsLayout = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   rows: Schema.Array(
     Schema.Struct({
-      id: Id,
+      id: HostId,
       rect: RowRect,
       /** The host's own row height; the page leaves exactly this much room wherever it shows. */
       originalHeight: RowLength,
@@ -867,7 +873,7 @@ export const PluginRowsLayout = Schema.Struct({
        * message and its actions do. The mount's view otherwise.
        */
       view: Schema.optionalKey(RowView),
-      scope: Schema.Struct({ projectId: Schema.NullOr(Id), threadId: Schema.NullOr(Id) }),
+      scope: Schema.Struct({ projectId: Schema.NullOr(HostId), threadId: Schema.NullOr(HostId) }),
       data: Schema.Union([MessageRowData, SidebarThreadRowData]),
     }),
   ).check(Schema.isMaxLength(PLUGIN_ROWS_MAX)),
@@ -881,7 +887,7 @@ export type PluginRowsLayout = typeof PluginRowsLayout.Type;
 export const RowsMount = Schema.Struct({
   surface: Schema.Literal("rows"),
   view: RowView,
-  environmentId: Id,
+  environmentId: HostId,
   /** Releases the host admits for this environment; the page renders no other plugin's view. */
   admitted: Schema.Array(Schema.Struct({ pluginId: Id, releaseId: Id })).check(
     Schema.isMaxLength(64),
@@ -897,7 +903,12 @@ export type RowsMount = typeof RowsMount.Type;
 export const PluginRowSizes = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   rows: Schema.Array(
-    Schema.Struct({ id: Id, height: RowLength, original: Schema.Boolean, originalTop: RowLength }),
+    Schema.Struct({
+      id: HostId,
+      height: RowLength,
+      original: Schema.Boolean,
+      originalTop: RowLength,
+    }),
   ).check(Schema.isMaxLength(PLUGIN_ROWS_MAX)),
 });
 export type PluginRowSizes = typeof PluginRowSizes.Type;
@@ -988,8 +999,8 @@ export function pluginRuntimeRoutes<const T extends PluginRuntimePlacements<stri
 }
 
 const Arrangement = Schema.Struct({
-  hiddenIds: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(1000))),
-  orderedIds: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(1000))),
+  hiddenIds: Schema.optionalKey(Schema.Array(HostId).check(Schema.isMaxLength(1000))),
+  orderedIds: Schema.optionalKey(Schema.Array(HostId).check(Schema.isMaxLength(1000))),
   revision: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
 });
 export type PluginRuntimeArrangement = typeof Arrangement.Type;
@@ -1024,18 +1035,18 @@ export const PluginRuntimeMethods = {
   /** Whether the outbox no longer holds a message: it arrived, or the outbox settled it. */
   "drafts.askDelivery": {
     surfaces: ["composer.drafts"],
-    params: Schema.Struct({ id: Id }),
+    params: Schema.Struct({ id: HostId }),
   },
   /** Puts back a rewind copy of the mount's environment; answers the error to show, or null. */
   "drafts.rewindPutBack": {
     surfaces: ["composer.drafts"],
     /** The copy by command and thread; the mount's environment is the only one it may name. */
-    params: Schema.Struct({ commandId: Id, threadId: Id }),
+    params: Schema.Struct({ commandId: HostId, threadId: HostId }),
   },
   /** Removes a rewind copy of the mount's environment; fails when it could not. */
   "drafts.rewindDiscard": {
     surfaces: ["composer.drafts"],
-    params: Schema.Struct({ commandId: Id, threadId: Id }),
+    params: Schema.Struct({ commandId: HostId, threadId: HostId }),
   },
   "feature.invoke": {
     surfaces: [
@@ -1181,7 +1192,7 @@ export const PluginRuntimeMethods = {
     params: Schema.Struct({
       text: DraftText,
       interactionMode: Schema.optionalKey(InteractionMode),
-      implementsPlanId: Schema.optionalKey(Id),
+      implementsPlanId: Schema.optionalKey(HostId),
       newThread: Schema.optionalKey(Schema.Struct({ title: Label })),
     }),
   },
@@ -1265,7 +1276,7 @@ export const PluginRuntimeOutbound = Schema.Union([
   /** How the codecs answered a composer context mount, once. */
   Schema.TaggedStruct("contextResult", { result: ComposerContextAnswer }),
   /** How a drafts history's recovery of one outbox message ended. Nothing is sent because of it. */
-  Schema.TaggedStruct("draftsSettle", { id: Id, arrived: Schema.Boolean }),
+  Schema.TaggedStruct("draftsSettle", { id: HostId, arrived: Schema.Boolean }),
   /** A drafts mount's answer to one step, by its `seq`. */
   Schema.TaggedStruct("draftsResult", DraftsResult.fields),
   /** A drafts mount's answer to one rewind question, by its `seq`. */
