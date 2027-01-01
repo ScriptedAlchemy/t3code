@@ -37,6 +37,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
+import { isHiddenSettingsPhrase } from "@t3tools/client-runtime/hidden-settings";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
@@ -44,6 +45,7 @@ import { T, useGT, useMessages, part, plural } from "gt-react";
 
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -251,14 +253,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setCompactSearchOpen(false);
     void navigate({ ...pluginSettingsPageLink(page), replace: true });
   };
-  const handleSearchResultClick = (item: SettingsSearchItem | RegisteredSettingsPage) => {
-    if (!("to" in item)) {
-      openSettingsPage(item);
-      return;
-    }
+  const openSettingsTarget = (
+    item: Pick<SettingsSearchItem, "to" | "pluginId" | "machine">,
+    targetId: string,
+  ) => {
     setCompactSearchOpen(false);
-    const targetId = item.targetId ?? item.id;
-    revealSettingsSearchTarget(targetId);
     if (!item.pluginId && pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
       scrollToSettingsTarget(targetId);
       return;
@@ -270,6 +269,26 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       hashScrollIntoView: false,
       state: { settingsTargetHighlight: true },
     });
+  };
+  const handleSearchResultClick = (item: SettingsSearchItem | RegisteredSettingsPage) => {
+    if (!("to" in item)) {
+      openSettingsPage(item);
+      return;
+    }
+    const targetId = item.targetId ?? item.id;
+    revealSettingsSearchTarget(targetId);
+    openSettingsTarget(item, targetId);
+  };
+  const handleQueryChange = (value: string) => {
+    if (isHiddenSettingsPhrase(value)) {
+      void updateClientSettings({ hiddenSettingsUnlocked: true });
+      clearSearch();
+      openSettingsTarget({ to: "/settings/labs" }, "hidden-settings");
+      return;
+    }
+    setQuery(value);
+    setScrollActiveResult(true);
+    setActiveResultIndex(0);
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -368,11 +387,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 nativeInput
                 type="text"
                 value={query}
-                onChange={(event) => {
-                  setQuery(event.currentTarget.value);
-                  setScrollActiveResult(true);
-                  setActiveResultIndex(0);
-                }}
+                onChange={(event) => handleQueryChange(event.currentTarget.value)}
                 onKeyDown={handleSearchKeyDown}
                 onFocus={() => setCompactSearchOpen(true)}
                 placeholder={gt`Search`}
