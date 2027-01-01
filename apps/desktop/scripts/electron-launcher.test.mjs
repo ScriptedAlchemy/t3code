@@ -27,18 +27,12 @@ it
   const children = [];
   try {
     for (const args of argvCases) {
-      const child = NodeChildProcess.spawn(
-        process.execPath,
-        ["-e", "process.send('ready'); setInterval(() => {}, 1000)", "--", ...args],
-        { stdio: ["ignore", "ignore", "inherit", "ipc"] },
-      );
+      // Only argv matters. Keep each fixture alive on stdin without starting a Node runtime.
+      const child = NodeChildProcess.spawn("/bin/sh", ["-c", "read -r line", "fixture", ...args], {
+        stdio: ["pipe", "ignore", "inherit"],
+      });
+      await NodeEvents.once(child, "spawn");
       children.push(child);
-      await Promise.race([
-        NodeEvents.once(child, "message"),
-        NodeEvents.once(child, "exit").then(() => {
-          throw new Error("Fixture exited before readiness");
-        }),
-      ]);
     }
     // Use the native ERE engine, but never execute the launcher's signal-producing command.
     const result = NodeChildProcess.spawnSync(
@@ -57,7 +51,7 @@ it
       children.map(async (child) => {
         if (child.exitCode !== null || child.signalCode !== null) return;
         const exited = NodeEvents.once(child, "exit");
-        child.kill("SIGTERM");
+        child.stdin.end();
         await exited;
       }),
     );

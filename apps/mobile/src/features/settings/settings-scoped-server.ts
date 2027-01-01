@@ -1,7 +1,7 @@
+import { patchProjectOverrides } from "@t3tools/client-runtime/scoped-settings";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
-  isNullableProjectSettingsOverride,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
@@ -9,12 +9,15 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { pluginGenerationPatchFor } from "@t3tools/client-runtime/pluginGeneration";
+import * as Equal from "effect/Equal";
 import {
   clearProjectSettingsOverrides,
   projectOverridesPatch,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
 
+import { environmentWorktreeCleanupPatch } from "@t3tools/client-runtime/worktree-cleanup-settings";
+import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -76,7 +79,10 @@ export function planMobileScopedSettingsPatch(
 ) {
   if (!projectSelected) {
     return targets.flatMap(({ environment: { environmentId, serverConfig } }) => {
-      const accepted = pluginGenerationPatchFor(serverConfig, patch);
+      const accepted = pluginGenerationPatchFor(
+        serverConfig,
+        environmentWorktreeCleanupPatch(serverConfig.settings, patch),
+      );
       return Object.keys(accepted).length > 0 ? [{ environmentId, patch: accepted }] : [];
     });
   }
@@ -90,21 +96,12 @@ export function planMobileScopedSettingsPatch(
   const writes = new Map<EnvironmentId, Record<ProjectId, ProjectSettingsOverrides | null>>();
   for (const target of targets) {
     if (target.projectId === null) continue;
-    const current =
-      target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId] ?? {};
-    const next: Record<string, unknown> = { ...current };
-    for (const [key, value] of Object.entries(patch)) {
-      if (
-        value === null &&
-        !isNullableProjectSettingsOverride(key as ProjectScopedServerSettingKey)
-      ) {
-        delete next[key];
-      } else {
-        next[key] = value;
-      }
-    }
     const overrides = writes.get(target.environment.environmentId) ?? {};
-    overrides[target.projectId] = next as ProjectSettingsOverrides;
+    overrides[target.projectId] = patchProjectOverrides(
+      target.environment.serverConfig.settings,
+      target.projectId,
+      patch,
+    );
     writes.set(target.environment.environmentId, overrides);
   }
   return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
@@ -123,7 +120,7 @@ export function uniformMobileSetting<K extends keyof ServerSettings>(
   const reference = targets[0];
   if (!reference) return null;
   const value = reference.settings[key];
-  return targets.every((target) => target.settings[key] === value) ? value : null;
+  return targets.every((target) => Equal.equals(target.settings[key], value)) ? value : null;
 }
 
 export function planMobileScopedSettingsClear(
@@ -145,4 +142,31 @@ export function planMobileScopedSettingsClear(
     environmentId,
     patch: projectOverridesPatch(projectSettingsOverrides, keys) as ServerSettingsPatch,
   }));
+}
+
+// Only servers with thread auto-settlement store these, so other targets get the rest of a patch.
+const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
+  "sidebarAutoSettleOnMerge",
+  "sidebarAutoSettleAfterDays",
+  "sidebarAutoSettleKeepPullRequests",
+  "autoResumeLimitedThreads",
+  "snoozeLimitedThreads",
+]);
+
+export function planServerSettingsWrites(
+  targets: readonly ScopedMobileSettingsTarget[],
+  projectSelected: boolean,
+  patch: ServerSettingsPatch,
+) {
+  const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
+  const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
+  const othersPatch = Object.fromEntries(
+    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
+  ) as ServerSettingsPatch;
+  return [
+    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
+    ...(Object.keys(othersPatch).length > 0
+      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
+      : []),
+  ];
 }
