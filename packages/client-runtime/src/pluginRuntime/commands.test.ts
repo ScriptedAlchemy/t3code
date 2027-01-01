@@ -426,6 +426,39 @@ describe("plugin runtime commands", () => {
     ).toEqual(forbidden);
   });
 
+  it("lets a new thread's draft choose its mode and model, but never compact or start a turn", async () => {
+    // A draft the native composer reports as able to compact and start turns: no thread still wins.
+    const draft = run({
+      hasThread: false,
+      compaction: { disabledReason: null },
+      canStartTurn: true,
+    });
+    expect(
+      await draft.client.request("composer.requestModelSelection", {
+        choice: { instanceId: "codex", model: "gpt-6-mini" },
+      }),
+    ).toEqual(ok);
+    // Plan follows the legacy plan-mode preference the composer reports, as it does in a thread.
+    expect(await draft.client.request("composer.requestInteractionMode", { mode: "plan" })).toEqual(
+      ok,
+    );
+    expect(await draft.client.request("composer.requestCompact", {})).toEqual(forbidden);
+    expect(await draft.client.request("composer.startTurn", { text: "Go" })).toEqual(forbidden);
+    expect(draft.calls).toEqual([
+      ["model", "gpt-6-mini"],
+      ["mode", "plan"],
+    ]);
+    // A draft whose composer cannot hold plan mode takes only the default mode.
+    const noPlan = run({ hasThread: false, planModeAvailable: false });
+    expect(
+      await noPlan.client.request("composer.requestInteractionMode", { mode: "plan" }),
+    ).toEqual(refused);
+    expect(
+      await noPlan.client.request("composer.requestInteractionMode", { mode: "default" }),
+    ).toEqual(ok);
+    expect(noPlan.calls).toEqual([["mode", "default"]]);
+  });
+
   it("refuses an action the native composer has no control for", async () => {
     const native = nativeComposer();
     const bare = nativeCommandComposer({

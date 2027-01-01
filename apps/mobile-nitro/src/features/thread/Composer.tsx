@@ -1759,11 +1759,15 @@ export const Composer = memo(function Composer(props: {
           isRunning: running,
           // Messages here take the thread's own mode, which a command sets on the server.
           interactionMode: mode,
-          planModeAvailable: planModeOffered({
-            preference: readPreferences().planModeEnabled,
-            providerCanPlan: local.provider?.showInteractionModeToggle !== false,
-            interactionMode: mode,
-          }),
+          // A new chat here starts in the default mode and holds no other until it has a thread,
+          // so only a thread offers plan mode, by the legacy preference.
+          planModeAvailable:
+            hasThread &&
+            planModeOffered({
+              preference: readPreferences().planModeEnabled,
+              providerCanPlan: local.provider?.showInteractionModeToggle !== false,
+              interactionMode: mode,
+            }),
           modelSelection: picks.selection && {
             instanceId: picks.selection.instanceId,
             model: picks.selection.model,
