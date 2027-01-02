@@ -7,7 +7,7 @@ import { defineInlineProject } from "rstack/test";
 import { sharedConfig, sharedTest } from "../../rstack.shared.ts";
 
 const reactTests = [
-  "src/features/connection/LinkedEnvironmentsSection.test.tsx",
+  "src/features/connection/LinkedEnvironmentsList.test.tsx",
   "src/features/home/home-list-options.test.tsx",
   "src/state/entities.test.tsx",
   "src/features/external-history/ExternalHistoryRouteScreen.test.tsx",

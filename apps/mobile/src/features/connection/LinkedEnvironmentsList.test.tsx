@@ -39,6 +39,7 @@ rs.mock("@react-navigation/native", () => ({
 const appState = rs.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
 
 rs.mock("react-native", () => ({
+  StyleSheet: { hairlineWidth: 1 },
   AppState: {
     addEventListener: (_event: "change", listener: (state: string) => void) => {
       appState.listeners.add(listener);
@@ -71,9 +72,23 @@ rs.mock("../../components/ui/ListRow", () => ({
   ),
 }));
 rs.mock("../../components/ui/Dialog", () => ({ confirm: mocks.confirm, alert: mocks.alert }));
-rs.mock("../settings/components/SettingsSection", () => ({
-  SettingsSection: ({ children }: { children?: ReactNode }) => children,
+rs.mock("@legendapp/list/react-native", () => ({
+  LegendList: <Item,>({
+    data,
+    renderItem,
+    keyExtractor,
+  }: {
+    data: readonly Item[];
+    keyExtractor: (item: Item) => string;
+    renderItem: (props: { item: Item; index: number }) => ReactNode;
+  }) =>
+    data.map((item, index) => <div key={keyExtractor(item)}>{renderItem({ item, index })}</div>),
 }));
+rs.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+rs.mock("../../components/ui/ListSection", () => ({ LIST_SECTION_RADIUS: 12 }));
+rs.mock("../../components/ui/ScreenScrollView", () => ({ useScreenScrollBottomInset: () => 0 }));
+rs.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
+rs.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 rs.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({
     environment: { capabilities: { peerLinks: true } },
@@ -112,7 +127,7 @@ rs.mock("../../state/peerLinks", () => {
   };
 });
 
-import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
+import { LinkedEnvironmentsList } from "./LinkedEnvironmentsList";
 import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
 import * as effectData from "effect/Data" with { rstest: "importActual" };
@@ -164,7 +179,7 @@ function setup(
     root.render(
       <RegistryContext.Provider value={registry}>
         <NavigationContext.Provider value={navigation.value}>
-          <LinkedEnvironmentsSection
+          <LinkedEnvironmentsList
             environmentId={EnvironmentId.make("mac")}
             environmentLabel="Mac"
             onLink={rs.fn()}
