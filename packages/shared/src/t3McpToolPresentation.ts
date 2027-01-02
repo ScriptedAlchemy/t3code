@@ -40,6 +40,8 @@ export type T3McpToolSummaryAction =
   | "question-list"
   | "question-read"
   | "question-respond"
+  | "question-ask"
+  | "question-withdraw"
   | "secret-request"
   | "worktree-handoff"
   | "worktree-list"
@@ -418,6 +420,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Answer", "Answering", "Answered", "pending questions"],
     "question-respond",
   ),
+  t3_pending_request_withdraw: tool(
+    ["Withdraw", "Withdrawing", "Withdrew", "a question"],
+    "question-withdraw",
+  ),
+  ask_user: tool(["Ask", "Asking", "Asked", "the user a question"], "question-ask"),
   t3_thread_configuration: tool(
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",

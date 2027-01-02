@@ -19,6 +19,7 @@ import type {
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useGT } from "gt-react";
 import { PlugIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { shallow } from "zustand/shallow";
@@ -52,6 +53,7 @@ import {
 const noSession = Atom.make(AsyncResult.success(Option.none<RpcSession>()));
 const noConfig = Atom.make(null);
 const noThread = Atom.make(null);
+const NO_PLUGINS: ReadonlySet<string> = new Set();
 
 type Scope = Omit<ReturnType<typeof validatePluginPageSearch>, "resultKey">;
 
@@ -138,7 +140,13 @@ function releaseIsCurrent(
   );
 }
 
-export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
+/** `panels` are the workspace panels the palette also lists, so a page can say it is the other one. */
+export function usePluginPaletteItems(
+  input: string,
+  scope: Scope | undefined,
+  panels: ReadonlyArray<{ readonly pluginId: string }>,
+) {
+  const gt = useGT();
   const registry = useUiComposition();
   const { pages, settingsPages, searchSources, screenViews } = useSyncExternalStore(
     registry.subscribe,
@@ -345,7 +353,7 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   }
 
   if (!owner) {
-    return { pageItems: [], searchItems: [], emptyMessages: [] };
+    return { pageItems: [], pagePluginIds: NO_PLUGINS, searchItems: [], emptyMessages: [] };
   }
   const visible = (entry: Pick<RegisteredPluginPage, "pluginId" | "releaseId">) =>
     generation(owner.config, owner.environmentId, entry) !== null;
@@ -361,10 +369,13 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
     ...visiblePages.map((entry) => ({ kind: "pages" as const, entry })),
     ...settingsPages.filter(visible).map((entry) => ({ kind: "settingsPages" as const, entry })),
   ];
+  const pageDescription = (pluginId: string) =>
+    panels.some((panel) => panel.pluginId === pluginId) ? { description: gt`Full page` } : {};
   const remotePages = visiblePages.map<CommandPaletteActionItem>((page) => ({
     kind: "action",
     value: `plugin-page:${page.id}`,
     title: page.title,
+    ...pageDescription(page.pluginId),
     searchTerms: [
       page.title,
       ...(owner.config?.featurePlugins?.find((plugin) => plugin.pluginId === page.pluginId)
@@ -376,35 +387,35 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   const threadScreens = owner.threadId
     ? pluginScreenEntries(owner.config, "thread-actions", owner)
     : [];
-  const pageItems = remotePages.concat(
-    views
-      .concat(
-        threadScreens.filter(
-          ({ target }) =>
-            ![...visiblePages, ...views].some(
-              ({ id }) => id === `${target.pluginId}/${target.screenId}`,
-            ),
+  const screens = views.concat(
+    threadScreens.filter(
+      ({ target }) =>
+        ![...visiblePages, ...views].some(
+          ({ id }) => id === `${target.pluginId}/${target.screenId}`,
         ),
-      )
-      .map<CommandPaletteActionItem>(({ id, title, target }) => ({
-        kind: "action",
-        value: `plugin-screen:${id}`,
-        title,
-        searchTerms: [title],
-        icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-        run: async () => {
-          if (
-            committed.current === owner &&
-            ownerIsCurrent(owner, router.latestLocation.href) &&
-            pluginScreenForTarget(
-              appAtomRegistry.get(serverEnvironment.configValueAtom(owner.environmentId)),
-              target,
-            )
-          ) {
-            openPluginScreen(target, router);
-          }
-        },
-      })),
+    ),
+  );
+  const pageItems = remotePages.concat(
+    screens.map<CommandPaletteActionItem>(({ id, title, target }) => ({
+      kind: "action",
+      value: `plugin-screen:${id}`,
+      title,
+      ...pageDescription(target.pluginId),
+      searchTerms: [title],
+      icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        if (
+          committed.current === owner &&
+          ownerIsCurrent(owner, router.latestLocation.href) &&
+          pluginScreenForTarget(
+            appAtomRegistry.get(serverEnvironment.configValueAtom(owner.environmentId)),
+            target,
+          )
+        ) {
+          openPluginScreen(target, router);
+        }
+      },
+    })),
   );
   const searchItems =
     batch?.owner !== owner
@@ -441,5 +452,9 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
     batch?.owner !== owner
       ? []
       : searchSources.flatMap((source) => batch.emptyMessages.get(source.id) ?? []);
-  return { pageItems, searchItems, emptyMessages };
+  const pagePluginIds = new Set([
+    ...visiblePages.map((page) => page.pluginId),
+    ...screens.map(({ target }) => target.pluginId),
+  ]);
+  return { pageItems, pagePluginIds, searchItems, emptyMessages };
 }

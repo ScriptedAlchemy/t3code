@@ -414,6 +414,78 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ["finishWork", 'dispatchWake("new")', "endRun(TRUE)"],
   },
   {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        "[pluginId, wake.threadId, wake.key]",
+        "[pluginId, wake.threadId, wake.text]",
+      ],
+    ],
+    property: "oneKeyWakesOnce",
+    steps: ["saveFirst(FALSE)", 'saveSecond("a",TRUE)', "deliverFirst", "deliverSecond"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        "  effect.id;",
+        "  `${effect.id}:${effect.attemptCount}`;",
+      ],
+    ],
+    property: "oneKeyWakesOnce",
+    steps: ["saveFirst(TRUE)", "deliverFirst", "crash", "deliverFirst"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        '  if (thread.queued) return "queued";\n',
+        "",
+      ],
+    ],
+    property: "aQueuedRunIsEnough",
+    steps: ["saveFirst(FALSE)", "personWrites", "personWrites", "deliverFirst"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        "!wake.byPerson || thread.stoppedAt > wake.requestedAt",
+        "wake.byPerson && thread.stoppedAt > wake.requestedAt",
+      ],
+    ],
+    property: "nothingStartsAfterStop",
+    steps: ["saveFirst(FALSE)", "personStops", "deliverFirst"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        "!wake.byPerson || thread.stoppedAt > wake.requestedAt",
+        "!wake.byPerson",
+      ],
+    ],
+    property: "nothingStartsAfterStop",
+    steps: ["saveFirst(TRUE)", "personStops", "deliverFirst"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        ">= PLUGIN_WAKE_LIMIT",
+        "> PLUGIN_WAKE_LIMIT",
+      ],
+    ],
+    property: "wakesInARowAreLimited",
+    steps: ["saveFirst(FALSE)", 'saveSecond("b",FALSE)', "deliverFirst", "deliverSecond"],
+  },
+  {
     model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
     edits: [
       [
@@ -3272,8 +3344,8 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
-        '    case "hide":\n    case "revoke":\n      return withoutTrip(location);',
-        '    case "hide":\n    case "revoke":\n      return location;',
+        '    case "hide":\n    case "revoke":\n    case "renew":\n      return withoutTrip(location);',
+        '    case "hide":\n    case "revoke":\n    case "renew":\n      return location;',
       ],
     ],
     property: "noStaleArrival",
@@ -3385,8 +3457,8 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
-        'event.type === "revoke" ? endScene(stage) : stage',
-        "stage",
+        '  if (event.type === "revoke") return endScene(stage);\n',
+        "",
       ],
     ],
     property: "aRevokedSceneEnds",
@@ -3666,7 +3738,7 @@ export const guards: ReadonlyArray<Guard> = [
       ],
     ],
     property: "noStandChangeIsAMount",
-    steps: ["userOpens", 'viewLeaves("q")', "tripEnds(TRUE)"],
+    steps: ["userOpens", "phoneReconnects"],
   },
   {
     model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
@@ -3755,7 +3827,7 @@ export const guards: ReadonlyArray<Guard> = [
       ],
     ],
     property: "aViewUpdateNeverChangesTheWebView",
-    steps: ["userOpens", 'viewLeaves("q")', "tripEnds(TRUE)"],
+    steps: ["userOpens", "phoneReconnects"],
   },
   {
     model: "packages/client-runtime/src/pluginRuntime/screenViewFaces.tla.ts",
@@ -3805,6 +3877,149 @@ export const guards: ReadonlyArray<Guard> = [
     property: "aSceneRunsOnlyInASlot",
     steps: ['userOpens("p")', "slotAppears", "viewClosesInItsSlot", 'userOpens("p")'],
   },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "a.session === b.session && a.grants",
+        "a.grants",
+      ],
+    ],
+    property: "onlyCurrentAnswersAreShown",
+    steps: [
+      'userOpens("p")',
+      "slotAppears",
+      "pluginAsks",
+      'phoneAccessChanges("session")',
+      "answerComes",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return event.type === "renew" ? startStay(stage) : stage;',
+        "return stage;",
+      ],
+    ],
+    property: "onlyCurrentAnswersAreShown",
+    steps: [
+      'userOpens("p")',
+      "slotAppears",
+      "pluginAsks",
+      'phoneAccessChanges("session")',
+      "answerComes",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "(from.grants !== null && from.grants !== to.grants)",
+        "false",
+      ],
+    ],
+    property: "aRevokedSceneEnds",
+    steps: ['userOpens("p")', "slotAppears", 'phoneAccessChanges("grants")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'type: replaced ? "revoke" : "renew"',
+        'type: "revoke"',
+      ],
+    ],
+    property: "theSceneIsKept",
+    steps: ['userOpens("p")', "slotAppears", 'phoneAccessChanges("session")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return event.type === "renew" ? startStay(stage) : stage;',
+        "return stage;",
+      ],
+    ],
+    property: "aReconnectIsAnotherStay",
+    steps: ["userOpens", "phoneReconnects"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        " || thread.archivedAt !== null",
+        "",
+      ],
+    ],
+    property: "aGoneThreadIsLetGo",
+    steps: ["userOpensResult", 'threadIsArchived("a")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCalls.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "asked.stay === now.stay && asked.threadId === now.threadId",
+        "asked.stay === now.stay",
+      ],
+    ],
+    property: "aKeptActionOpensNothing",
+    steps: ["userOpens", "pluginKeepsItsActions", 'userPicksThread("b")', "pluginCallsAKeptAction"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "!generations.has(projectId) || generations",
+        "generations.has(projectId) && generations",
+      ],
+    ],
+    property: "everyProjectIsListed",
+    steps: ['userOpens("q")', "projectIsRemoved"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "generations.get(projectId) !== generation",
+        "false",
+      ],
+    ],
+    property: "noStaleArrival",
+    steps: [
+      'userOpens("p")',
+      'userTravels("q")',
+      "projectIsReplaced",
+      'hostAnswers("newest",TRUE)',
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewResult.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "asked.stay === now.stay && asked.threadId === now.threadId",
+        "asked.stay === now.stay",
+      ],
+    ],
+    property: "onlyItsOwnThreadClosesAResult",
+    steps: [
+      "userOpens",
+      'userOpensResult("a")',
+      "pluginKeepsClose",
+      'userOpensResult("b")',
+      "pluginCloses",
+    ],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.
@@ -3812,6 +4027,7 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
   "apps/desktop/src/backend/DesktopBackendPort.tla.ts": { maxStoredValues: 4_000_000 },
   "apps/desktop/src/backend/DesktopOwnServer.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/plugins/codeSearchChoice.tla.ts": { maxStoredValues: 1_000_000 },
+  "apps/server/src/orchestration-v2/pluginWake.tla.ts": { maxStoredValues: 1_500_000 },
   "apps/server/src/orchestration-v2/steerDelivery.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/twoSteers.tla.ts": { maxStoredValues: 2_000_000 },
   "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts": {
@@ -3821,7 +4037,7 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
     maxStoredValues: 1_000_000,
   },
   "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts": {
-    maxStoredValues: 1_000_000,
+    maxStoredValues: 2_000_000,
   },
   "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts": { maxStoredValues: 500_000 },
   "tla/linked-items-arrangement.tla.ts": { maxStoredValues: 1_500_000 },

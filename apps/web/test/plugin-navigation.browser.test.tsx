@@ -905,3 +905,91 @@ it("registers extension settings pages, palette commands and sidebar collections
   await expect(settings.set("strict", false)).resolves.toBe(false);
   await expect.element(screen.getByText(hidden.title).first()).toBeAttached();
 });
+
+/**
+ * A thread of a plugin named Board, which has a page and, when asked, a panel for the thread. Each
+ * test names its own thread: an open panel is remembered for the thread and hides the details card.
+ */
+async function openBoardThread(stack: AsyncDisposableStack, name: string, withPanel: boolean) {
+  await page.viewport(1360, 900);
+  const boardPage = { ...overview, localId: "board", title: "Board" } as const;
+  const boardPanel = { ...squad, localId: "panel", title: "Board" } as const;
+  const boardRelease = {
+    ...release,
+    contributions: withPanel ? [boardPage, boardPanel] : [boardPage],
+  } as const;
+  const thread = threadWithHistory(name, 1);
+  stack.use(
+    installFakeEnvironment([thread], {
+      featurePlugins: [{ ...plugin, title: "Board", operations: [] }],
+    }),
+  );
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release: boardRelease }],
+  });
+  registry.register(boardRelease, {
+    uiPlugin: {
+      ...boardRelease,
+      target: "web",
+      contributions: [
+        { ...boardPage, Component: () => <p>The whole board</p> },
+        ...(withPanel
+          ? [{ ...boardPanel, Component: () => <p>The board beside the chat</p> }]
+          : []),
+      ],
+    },
+  });
+  stack.defer(installUiComposition(registry));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const chat = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [chat] }));
+  await router.load();
+  const screen = await render(<AppRoot router={router} />, {
+    container: Object.assign(document.createElement("div"), { id: "root" }),
+    router: false,
+  });
+  return { screen, router, chat };
+}
+
+it("opens a plugin's panel beside the chat from the thread details card", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { screen: rendered, router, chat } = await openBoardThread(stack, "board-card-panel", true);
+  await using screen = rendered;
+  await screen.getByRole("button", { name: "Board", exact: true }).click();
+  await expect.element(screen.getByText("The board beside the chat")).toBeVisible();
+  expect(router.history.location.pathname).toBe(chat);
+});
+
+it("opens the page of a plugin that has no panel from the thread details card", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { screen: rendered, router, chat } = await openBoardThread(stack, "board-card-page", false);
+  await using screen = rendered;
+  await screen.getByRole("button", { name: "Board", exact: true }).click();
+  await expect.element(screen.getByText("The whole board")).toBeVisible();
+  expect(router.history.location.pathname).not.toBe(chat);
+});
+
+it("tells a plugin's panel and its page apart in the command palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { screen: rendered } = await openBoardThread(stack, "board-palette-both", true);
+  await using screen = rendered;
+  await act(() => openCommandPalette());
+  await page.getByRole("dialog").getByRole("combobox").fill("board");
+  await expect.element(page.getByText("Beside this thread")).toBeVisible();
+  await page.getByText("Full page").click();
+  await expect.element(screen.getByText("The whole board")).toBeVisible();
+});
+
+it("adds nothing to the only palette entry of a plugin that has no panel", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { screen: rendered } = await openBoardThread(stack, "board-palette-page", false);
+  await using _screen = rendered;
+  await act(() => openCommandPalette());
+  await page.getByRole("dialog").getByRole("combobox").fill("board");
+  await expect.element(page.getByRole("option", { name: "Board" })).toBeVisible();
+  await expect.element(page.getByText("Full page")).not.toBeAttached();
+});

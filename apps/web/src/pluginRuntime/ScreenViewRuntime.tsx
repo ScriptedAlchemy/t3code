@@ -59,7 +59,7 @@ function createProjectList(initial: ReadonlyArray<PluginProjectDestination>) {
 
 /**
  * A plugin screen's live view in the runtime page, mounted once. The native client sends the whole
- * view each time its place, thread, trip or grants change; the plugin hears of it as new props.
+ * view each time its place, thread, trip or connection changes; the plugin hears of it as new props.
  */
 export function ScreenViewRuntime(props: {
   readonly bridge: Bridge;

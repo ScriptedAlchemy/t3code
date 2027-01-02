@@ -2,7 +2,14 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import type { PluginProjectDestination } from "@t3tools/plugin-api/ui";
 
 import { advanceScreenView, type ScreenView } from "./screenView.ts";
-import { placeOf, type ThreadConversation, type ViewEvent } from "./screenViewRules.ts";
+import {
+  accessEvent,
+  placeOf,
+  projectListEvents,
+  type ThreadConversation,
+  type ViewAccess,
+  type ViewEvent,
+} from "./screenViewRules.ts";
 
 /** Where a phone's route opens a plugin screen's live view, and with which thread in hand. */
 export interface ScreenViewRoute {
@@ -40,19 +47,19 @@ export const travelScreenView = (view: ScreenView, to: ProjectId): ScreenView =>
   });
 
 /** The view once the projects it may visit changed from `before` to `after`. */
-export function relistScreenView(
+export const relistScreenView = (
   view: ScreenView,
   environmentId: EnvironmentId,
   before: ReadonlyArray<PluginProjectDestination>,
   after: ReadonlyArray<PluginProjectDestination>,
+): ScreenView => projectListEvents(environmentId, before, after).reduce(advanceScreenView, view);
+
+/** The view once its access changed from `before` to `after`. A phone's page outlives a reconnect. */
+export function reaccessScreenView(
+  view: ScreenView,
+  before: ViewAccess,
+  after: ViewAccess,
 ): ScreenView {
-  const generations = new Map(after.map((project) => [project.projectId, project.generation]));
-  return before.reduce((current, { projectId, generation }) => {
-    const place = { environmentId, projectId: projectId as ProjectId };
-    if (!generations.has(projectId))
-      return advanceScreenView(current, { type: "projectGone", place });
-    return generations.get(projectId) === generation
-      ? current
-      : advanceScreenView(current, { type: "projectReplaced", place });
-  }, view);
+  const event = accessEvent(before, after);
+  return event === null ? view : advanceScreenView(view, event);
 }

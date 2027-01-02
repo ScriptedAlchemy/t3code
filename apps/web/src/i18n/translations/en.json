@@ -293,6 +293,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "one": ["Tried to read ", ["count"], " pending question request"], "other": ["Tried to read ", ["count"], " pending question requests"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "one": ["Answered ", ["count"], " pending question request"], "other": ["Answered ", ["count"], " pending question requests"] }]],
   "157f65eb61ba8724": [["count", "plural", { "one": ["Tried to answer ", ["count"], " pending question request"], "other": ["Tried to answer ", ["count"], " pending question requests"] }]],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Asked the user ", ["count"], " time"], "other": ["Asked the user ", ["count"], " times"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Tried to ask the user ", ["count"], " time"], "other": ["Tried to ask the user ", ["count"], " times"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": ["Withdrew ", ["count"], " question"], "other": ["Withdrew ", ["count"], " questions"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Tried to withdraw ", ["count"], " question"], "other": ["Tried to withdraw ", ["count"], " questions"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "one": ["Asked for ", ["count"], " secret"], "other": ["Asked for ", ["count"], " secrets"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "one": ["Tried to ask for ", ["count"], " secret"], "other": ["Tried to ask for ", ["count"], " secrets"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "one": ["Handed off to ", ["count"], " worktree"], "other": ["Handed off to ", ["count"], " worktrees"] }]],
@@ -1640,6 +1644,10 @@
   "96134ae75e3f865b": [
     ["status", "select", { "completed": "Handled pending questions", "declined": "Declined to handle pending questions", "failed": "Failed to handle pending questions", "inProgress": "Handling pending questions", "other": "Handling pending questions", "stopped": "Stopped handling pending questions" }]
   ],
+  "03d11f27385cea9d": [
+    ["status", "select", { "completed": "Asked the user a question", "declined": "Declined to ask the user a question", "failed": "Failed to ask the user a question", "inProgress": "Asking the user a question", "other": "Asking the user a question", "stopped": "Stopped asking the user a question" }]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Withdrew a question", "declined": "Declined to withdraw a question", "failed": "Failed to withdraw a question", "inProgress": "Withdrawing a question", "other": "Withdrawing a question", "stopped": "Stopped withdrawing a question" }]],
   "7407fd6fe6fc2f8e": [["status", "select", { "completed": "Listed queued messages", "declined": "Declined to list queued messages", "failed": "Failed to list queued messages", "inProgress": "Listing queued messages", "other": "Listing queued messages", "stopped": "Stopped listing queued messages" }]],
   "3513ebe78553861d": [["status", "select", { "completed": "Read a queued message", "declined": "Declined to read a queued message", "failed": "Failed to read a queued message", "inProgress": "Reading a queued message", "other": "Reading a queued message", "stopped": "Stopped reading a queued message" }]],
   "d939d78e94ce6bfa": [["status", "select", { "completed": "Edited a queued message", "declined": "Declined to edit a queued message", "failed": "Failed to edit a queued message", "inProgress": "Editing a queued message", "other": "Editing a queued message", "stopped": "Stopped editing a queued message" }]],
@@ -2555,6 +2563,7 @@
   "646a8bc95b317f8c": "Copy thread",
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
+  "1a910d8168d06445": "Beside this thread",
   "ee6c5844f9bfa854": "Share with guest",
   "2d3d7b18b952105e": "Restart agent session",
   "9f8126ae246984b2": "Agent session will restart",
@@ -2930,7 +2939,6 @@
   "ba27e7c4e7a7e907": "Unable to open keybindings file",
   "36c667ef3056f8c7": "Unknown error opening file.",
   "72a2da9567734e5e": ["Open ", { "i": 1, "v": "v" }],
-  "e7f16bdbdf14c95c": "Invalid keybindings configuration",
   "5f1cce2a6ac695db": "Restoring your threads…",
   "a1c67239ce1621a9": [["count", "plural", { "one": ["Migrating ", ["total"], " thread from the previous version. You can keep working while this finishes."], "other": ["Migrating ", ["total"], " threads from the previous version. You can keep working while this finishes."] }]],
   "2a4f4579de5fe8cc": ["This environment is managed by ", { "i": 1, "v": "v" }, "."],
@@ -11185,6 +11193,7 @@
   "484db23ee133ff4e": "This activity has no supported resource view.",
   "5f872cd2e1cd61fa": "This resource is outside the active workspace.",
   "83079e8e35f81bb8": "This workspace is disconnected.",
+  "6fb4f47b66e712fb": "Full page",
   "65a048caa6108aa4": "Browser extensions",
   "5199bc8a488fdb07": "Hide extension panels",
   "8775ad5c9c02aa75": "Show extension panels",
@@ -13611,5 +13620,21 @@
   "55be8820dd368b5b": "Hide again",
   "6bf140af465efa9f": "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar has no Working section.",
   "2db8b2975c00e338": "folders project tree classic sidebar",
-  "8a659046b81efb3c": "fast worktree checkout clone apfs copy-on-write cache macos speed"
+  "8a659046b81efb3c": "fast worktree checkout clone apfs copy-on-write cache macos speed",
+  "b5fa95a459dfe3be": "The file is not a valid JSON list, so the default shortcuts are in use.",
+  "1b876df1fd637e68": "This version of T3 Code has no command with this name.",
+  "579b0da24c1396aa": "This is not a valid key combination.",
+  "ebc3309f59fae7d9": "The “when” condition is not valid.",
+  "2ecc9d24e7f62de7": "This entry is not a valid keybinding.",
+  "d76d3850d22344f5": "A keybinding needs both a key and a command.",
+  "3bfbac24e037f28e": ["Entry ", ["position"]],
+  "4d76c55c33a91e34": [["count"], " more"],
+  "b7a65aa632e54eb0": "Show in Settings",
+  "9907cee303e52631": "Couldn’t read your keybindings",
+  "5aa493a690b9b832": "Some keybindings were ignored",
+  "c2a743b8e7c80e56": "T3 Code ignores these entries in keybindings.json until they are fixed or removed.",
+  "090873a9148d7a14": "Use 48 characters or fewer.",
+  "e16b34af251301d1": "Another theme has this name.",
+  "b1735c6043d3add0": ["Enter a color such as ", ["example"], "."],
+  "563cc9b14501eed8": "This file is too large to be a theme."
 }

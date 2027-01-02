@@ -120,6 +120,14 @@ export function accessChanges() {
   send({ type: "revoke" });
 }
 
+/** The phone connects again with the grants and the release it had. */
+export function phoneReconnects() {
+  if (host === null || full() || stage.last >= IDS) return;
+  const before = host.place.stay;
+  send({ type: "renew" });
+  requireThat(host.place.stay !== before, "aReconnectIsAnotherStay");
+}
+
 /** A thread works: one of the two, one of the same id on another machine, or one that was moved. */
 export function threadWorks(which: "a" | "b" | "far" | "moved") {
   if (host === null || full()) return;
@@ -177,8 +185,10 @@ export function pageHears() {
     requireThat(sameOwner(message.asked, page), "anAnswerReachesOnlyItsAsker");
 }
 
-/** Travel, another thread and a refused trip all reach the page that is mounted. */
+/** Travel, another thread, a refused trip and a reconnect all reach the page that is mounted. */
 export const noStandChangeIsAMount = () => broke !== "noStandChangeIsAMount";
+/** The page's plugin hears of it, and the calls of its earlier clients are not the view's. */
+export const aReconnectIsAnotherStay = () => broke !== "aReconnectIsAnotherStay";
 export const noCallRunsInALaterPlace = () => broke !== "noCallRunsInALaterPlace";
 export const anAnswerReachesOnlyItsAsker = () => broke !== "anAnswerReachesOnlyItsAsker";
 export const theWorkShownIsTheThreadsOwn = () => broke !== "theWorkShownIsTheThreadsOwn";

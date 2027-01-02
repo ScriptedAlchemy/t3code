@@ -109,8 +109,10 @@ export type ViewEvent =
   | { readonly type: "hide" }
   /** The view has been held without a slot for as long as the host allows. */
   | { readonly type: "expire" }
-  /** The session, the grants or the release changed. */
+  /** The view's access changed: its session, its grants or its release. */
   | { readonly type: "revoke" }
+  /** The same, where `accessEvent` lets a page outlive it. The scene stays, in another stay. */
+  | { readonly type: "renew" }
   | { readonly type: "close" };
 
 export const NOWHERE: ViewLocation = { on: "nothing" };
@@ -272,6 +274,7 @@ export function move(location: ViewLocation, event: ViewEvent): ViewLocation {
       return location.on === "nothing" ? location : withoutTripTo(location, event.place);
     case "hide":
     case "revoke":
+    case "renew":
       return withoutTrip(location);
     case "show":
     case "expire":
@@ -333,12 +336,21 @@ const startScene = ({ last }: ViewStage, place: ViewPlace): ViewStage => ({
 
 const endScene = ({ last }: ViewStage): ViewStage => ({ is: "none", last });
 
+const startStay = (stage: ViewStage): ViewStage =>
+  stage.is === "none" ? stage : { ...stage, stay: stage.last + 1, last: stage.last + 1 };
+
+/** The stage once the access it was made with is over. */
+const afterAccess = (stage: ViewStage, event: ViewEvent): ViewStage => {
+  if (event.type === "revoke") return endScene(stage);
+  return event.type === "renew" ? startStay(stage) : stage;
+};
+
 /** The stage after `event` moved the view to `location`. */
 export function stageAfter(stage: ViewStage, event: ViewEvent, location: ViewLocation): ViewStage {
   if (event.type === "expire") return stage.is === "held" ? endScene(stage) : stage;
   const shown = event.type === "show" || (stage.is === "live" && event.type !== "hide");
   const place = placeOf(location);
-  const kept = event.type === "revoke" ? endScene(stage) : stage;
+  const kept = afterAccess(stage, event);
   if (kept.is === "none") return shown && place !== null ? startScene(kept, place) : kept;
   if (place === null) return { ...kept, is: "held" };
   if (kept.place.environmentId !== place.environmentId)
@@ -377,3 +389,63 @@ export const admitsAnswer = (
   asked: Pick<ViewClient, "stay" | "threadId">,
   now: ViewClient | null,
 ): boolean => now !== null && asked.stay === now.stay && asked.threadId === now.threadId;
+
+/** What a view's clients reach the environment with. A null part is missing or not known yet. */
+export interface ViewAccess {
+  /** One connection's session, compared by identity. */
+  readonly session: unknown;
+  /** The signed-in session and everything it may do. */
+  readonly grants: string | null;
+  /** The running generation of the view's release. */
+  readonly generation: string | null;
+}
+
+export const sameAccess = (a: ViewAccess, b: ViewAccess): boolean =>
+  a.session === b.session && a.grants === b.grants && a.generation === b.generation;
+
+/**
+ * What a change of access does to a view whose page can outlive a connection, or null when nothing
+ * changed. Lost or replaced grants and another release end the scene. A reconnect, or a first
+ * answer to what the view may do, only starts another stay.
+ */
+export function accessEvent(from: ViewAccess, to: ViewAccess): ViewEvent | null {
+  if (sameAccess(from, to)) return null;
+  const replaced =
+    (from.grants !== null && from.grants !== to.grants) ||
+    (from.generation !== null && from.generation !== to.generation);
+  return { type: replaced ? "revoke" : "renew" };
+}
+
+/** Whether a thread is deleted or archived, which is when a view lets go of it. */
+export const threadIsGone = (
+  deleted: boolean,
+  thread: { readonly deletedAt: unknown; readonly archivedAt: unknown } | null,
+): boolean =>
+  deleted || (thread !== null && (thread.deletedAt !== null || thread.archivedAt !== null));
+
+/** A project a view may stand in or travel to. Its generation changes with its root. */
+export interface ListedProject {
+  readonly projectId: string;
+  readonly generation?: string | undefined;
+}
+
+/**
+ * What a new project list tells a view. Every listed project counts, so the view hears of the one
+ * it stands in, its way home and the end of a trip. `move` ignores the others.
+ */
+export const projectListEvents = (
+  environmentId: EnvironmentId,
+  before: ReadonlyArray<ListedProject>,
+  after: ReadonlyArray<ListedProject>,
+): ReadonlyArray<ViewEvent> => {
+  const generations = new Map(after.map((project) => [project.projectId, project.generation]));
+  return before
+    .filter(
+      ({ projectId, generation }) =>
+        !generations.has(projectId) || generations.get(projectId) !== generation,
+    )
+    .map(({ projectId }) => ({
+      type: generations.has(projectId) ? "projectReplaced" : "projectGone",
+      place: { environmentId, projectId: projectId as ProjectId },
+    }));
+};

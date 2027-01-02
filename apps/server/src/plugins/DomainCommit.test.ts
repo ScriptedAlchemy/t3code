@@ -1159,6 +1159,177 @@ describe("domain command transactions", () => {
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
+  it.effect.each(["thread", "project"] as const)(
+    "a %s command saves a thread wake with its write, once per key",
+    (kind) =>
+      Effect.gen(function* () {
+        const registry = yield* DomainRegistry.DomainRegistry;
+        const commits = yield* DomainCommit.DomainCommit;
+        const sql = yield* SqlClient.SqlClient;
+        const projectStorage = bindValidationStorage(
+          yield* FeatureProjectStorageStore.FeatureProjectStorageStore,
+        );
+        const senders: unknown[] = [];
+        const WakeInput = Schema.Struct({
+          target: ThreadId,
+          key: Schema.String,
+          revision: Schema.Int,
+        });
+        const plan = ({ target, key, revision }: typeof WakeInput.Type) => ({
+          result: null,
+          intents: [
+            {
+              type: "thread.wake" as const,
+              threadId: target,
+              key,
+              summary: "Work is left",
+              text: "Go on.",
+            },
+          ],
+          projectWrites: [
+            {
+              collectionId: "facts",
+              mutationId: `save-${revision}`,
+              expectedRevision: revision,
+              changes: [{ type: "put" as const, key: "entry", value: { count: revision } }],
+            },
+          ] as const,
+        });
+        const definition = {
+          localId: "wake",
+          version: "1",
+          input: WakeInput,
+          output: Schema.Null,
+          error: Schema.Never,
+        } as const;
+        const wake =
+          kind === "project"
+            ? implementFeatureProjectCommand(
+                { ...definition, scope: "project" },
+                ({ command, principal }) => {
+                  senders.push(principal);
+                  return Result.succeed(plan(command));
+                },
+              )
+            : defineFeatureDomainCommand({
+                ...definition,
+                decide: ({ command, principal, snapshot }) => {
+                  senders.push(principal);
+                  return Result.succeed({
+                    ...plan(command),
+                    state: snapshot.state,
+                    events: [],
+                    jobs: [],
+                  });
+                },
+              });
+        const original = domain();
+        const declaration = {
+          ...original.declaration,
+          commands: [
+            {
+              localId: "wake",
+              version: "1",
+              ...(kind === "project" ? { scope: "project" as const } : {}),
+            },
+          ],
+        };
+        const registerWake = (wakesThreads: boolean) =>
+          registry.register({
+            pluginId,
+            releaseId: "domain-v1",
+            generation,
+            projectStorage,
+            wakesThreads,
+            domain: validateFeatureDomainImplementation(
+              { ...original, declaration, commands: [wake] },
+              declaration,
+            ),
+          });
+        yield* seedThreads;
+        const run = (
+          id: string,
+          input: typeof WakeInput.Type,
+          caller: Parameters<typeof commits.execute>[1] = principal,
+          options?: Parameters<typeof commits.execute>[2],
+        ) =>
+          commits.execute(
+            command(
+              id,
+              {},
+              {
+                commandName: "wake",
+                input,
+                ...(kind === "project"
+                  ? { scope: { type: "project" as const, environmentId, projectId } }
+                  : {}),
+              },
+            ),
+            caller,
+            options,
+          );
+        const saved = Effect.gen(function* () {
+          const wakes = yield* sql<{ thread_id: string; payload_json: string }>`
+            SELECT thread_id, payload_json FROM orchestration_v2_effect_outbox
+            WHERE effect_type = 'plugin.wake' ORDER BY rowid`;
+          const [collection] = yield* sql<{ revision: number }>`
+            SELECT revision FROM plugin_project_collections WHERE collection_id = 'facts'`;
+          return {
+            revision: collection?.revision ?? 0,
+            wakes: wakes.map(({ thread_id, payload_json }) => {
+              // No thread waits behind the row, so a version that cannot read it blocks nothing.
+              expect(thread_id).toMatch(/^plugin-wake:/);
+              return JSON.parse(payload_json) as Record<string, unknown>;
+            }),
+          };
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* registerWake(false);
+            const undeclared = { target: relatedThreadId, key: "a", revision: 0 };
+            expect(yield* run("undeclared", undeclared).pipe(Effect.flip)).toMatchObject({
+              code: "invalid-input",
+            });
+          }),
+        );
+        yield* registerWake(true);
+        expect(
+          yield* run("elsewhere", { target: otherThreadId, key: "a", revision: 0 }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ code: "invalid-scope" });
+        expect(yield* saved).toEqual({ revision: 0, wakes: [] });
+
+        // An agent's command, then a person's, then the agent's key again.
+        const agent = { ...principal, callerThreadId: otherThreadId };
+        yield* run("agent", { target: relatedThreadId, key: "a", revision: 0 }, agent);
+        yield* run("person", { target: relatedThreadId, key: "b", revision: 1 }, principal, {
+          requestedByPerson: true,
+        });
+        yield* run("again", { target: relatedThreadId, key: "a", revision: 2 }, agent);
+        const request = {
+          type: "plugin.wake",
+          threadId: relatedThreadId,
+          projectId,
+          pluginId,
+          summary: "Work is left",
+          text: "Go on.",
+          requestedAt: expect.any(String),
+        };
+        expect(yield* saved).toEqual({
+          revision: 3,
+          wakes: [request, { ...request, requestedByPerson: true }],
+        });
+        const { sessionId } = principal;
+        expect(senders.slice(-3)).toEqual([
+          { sessionId, threadId: otherThreadId },
+          { sessionId },
+          { sessionId, threadId: otherThreadId },
+        ]);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
   it.effect("a command can refuse when its plugin has no such record", () =>
     Effect.gen(function* () {
       const registry = yield* DomainRegistry.DomainRegistry;
@@ -1908,13 +2079,22 @@ describe("durable domain tasks", () => {
     );
   });
 
-  it.effect.each(["host action", "related thread"] as const)(
+  it.effect.each(["host action", "related thread", "thread wake"] as const)(
     "keeps the %s guard when a model answer can outlive its own thread revision",
     (guard) =>
       Effect.gen(function* () {
         const commits = yield* DomainCommit.DomainCommit;
         const sink = yield* EventSink.EventSinkV2;
-        yield* (yield* TaskRegistry.TaskRegistry).register(yield* register());
+        const registry = yield* DomainRegistry.DomainRegistry;
+        yield* (yield* TaskRegistry.TaskRegistry).register(
+          yield* registry.register({
+            pluginId,
+            releaseId: "domain-v1",
+            generation,
+            domain: domain(),
+            wakesThreads: true,
+          }),
+        );
         yield* seedThreads;
         yield* commits.execute(command("pending"), principal);
         const claim = yield* claimTask();
@@ -1932,12 +2112,33 @@ describe("durable domain tasks", () => {
           ],
         });
         const plan = completionPlan(preparation.snapshot, "Should not appear");
+        const wake = {
+          type: "thread.wake",
+          threadId,
+          key: "left",
+          summary: "Work is left",
+          text: "Go on.",
+        } as const;
         const complete = commits.completeTask({
           ...preparation,
           claim,
           allowThreadAdvance: true,
-          plan: guard === "host action" ? plan : { ...plan, intents: [] },
+          plan:
+            guard === "host action"
+              ? plan
+              : { ...plan, intents: guard === "related thread" ? [] : [wake] },
         });
+        if (guard === "thread wake") {
+          // A wake writes nothing in the task's own thread, so that thread may have moved on.
+          expect(yield* complete).toBe(true);
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const saved = Option.getOrThrow(
+            yield* outbox.claimNext({ workerId: "w", lane: "turns" }),
+          );
+          expect(saved.request).toMatchObject({ type: "plugin.wake", threadId, pluginId });
+          expect(saved.request).not.toHaveProperty("requestedByPerson");
+          return;
+        }
         if (guard === "host action") expect(yield* complete).toBe(false);
         else expect(yield* complete.pipe(Effect.flip)).toMatchObject({ reason: "conflict" });
         expect((yield* commits.snapshot({ pluginId, domainId, scope })).revision).toBe(1);

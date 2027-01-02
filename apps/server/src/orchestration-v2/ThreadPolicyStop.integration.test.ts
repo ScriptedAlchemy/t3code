@@ -783,30 +783,31 @@ it.effect.each(["never", "late"] as const)(
     scenario(
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
-        let first: RunId | undefined;
-        const { begin, launch, provider } = yield* setup({
+        const started = yield* Deferred.make<RunId>();
+        const interrupted = yield* Deferred.make<string>();
+        const { begin, launch } = yield* setup({
           supportsExact: false,
           answerStart: ({ runId, threadId }) => {
             if (threadId === ThreadId.make("policy-stop")) return Effect.void;
-            first ??= runId;
-            return runId === first ? Deferred.await(gate) : Effect.void;
+            return Deferred.succeed(started, runId).pipe(
+              Effect.flatMap((first) => (first ? Deferred.await(gate) : Effect.void)),
+            );
           },
+          onGeneric: ({ providerThread, providerTurnId }) =>
+            providerThread.appThreadId === ThreadId.make("policy-stop")
+              ? Effect.void
+              : Deferred.succeed(interrupted, String(providerTurnId)).pipe(Effect.asVoid),
         });
         yield* launch(
           Effect.gen(function* () {
             const { child, childRun, parent } = yield* begin;
             const starting = yield* Effect.forkChild(drain);
-            yield* awaitRun(child, (run) => run.id === childRun && run.status === "running");
+            assert.strictEqual(yield* Deferred.await(started), childRun);
             yield* stop(parent);
             yield* settle;
             assert.strictEqual((yield* runOf(child, childRun)).status, "interrupted");
             yield* Fiber.join(starting);
             const orphan = `child-work:turn:${(yield* runOf(child, childRun)).activeAttemptId}`;
-            const interrupted = Ref.get(provider.genericCalls).pipe(
-              Effect.map((calls) =>
-                calls.some(({ providerTurnId }) => String(providerTurnId) === orphan),
-              ),
-            );
             const next = send(child, "policy-stop:next", "Go on");
             yield* (yield* Orchestrator.OrchestratorV2).dispatch(next);
             yield* drain;
@@ -814,11 +815,10 @@ it.effect.each(["never", "late"] as const)(
               (run) => run.userMessageId === next.messageId,
             )!;
             yield* awaitProviderTurn(child, later.id);
-            assert.isFalse(yield* interrupted);
+            assert.isFalse(yield* Deferred.isDone(interrupted));
             if (answer === "late") {
               yield* Deferred.succeed(gate, undefined);
-              yield* settle;
-              assert.isTrue(yield* interrupted);
+              assert.strictEqual(yield* Deferred.await(interrupted), orphan);
             }
             assert.strictEqual((yield* runOf(child, childRun)).status, "interrupted");
             assert.strictEqual((yield* runOf(child, later.id)).status, "running");

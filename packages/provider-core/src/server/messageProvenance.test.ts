@@ -18,6 +18,18 @@ const remote = {
   delegatedFrom: sender,
 };
 
+it("names the plugin whose wake a message is, and calls it no instruction of the user", () => {
+  const message = {
+    createdBy: "agent",
+    creationSource: "server",
+    notification: { source: { kind: "plugin", pluginId: "t3/example" } },
+  } as const;
+  const text = formatMessageWithProvenance("Go on.", messageProvenance(message));
+  expect(text).toMatch(
+    /^\[T3 message source: plugin "t3\/example"\]\nThis is not a direct message/,
+  );
+});
+
 it.each([
   ["parent", { ...agent, senderThreadId: parent }, child, "delegated-assignment"],
   ["other thread", { ...agent, senderThreadId: ThreadId.make("peer") }, child, undefined],

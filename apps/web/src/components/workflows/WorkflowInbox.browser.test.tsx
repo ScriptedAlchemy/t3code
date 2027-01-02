@@ -242,6 +242,9 @@ describe("WorkflowInbox", () => {
     expect(state.commands).toEqual([]);
     await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
 
+    // Escape leaves the filter. Holding it must not disarm the choice, which the last Enter sends.
+    await pressKeys("/{Escape>}{Escape}{/Escape}");
+
     // Enter leaves the filter. Holding it must not answer the armed question.
     await pressKeys("/{Enter>}{Enter}{/Enter}");
     expect(state.commands).toEqual([]);

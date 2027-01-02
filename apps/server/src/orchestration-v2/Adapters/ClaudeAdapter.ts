@@ -3493,6 +3493,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__pull_request_list",
   "mcp__t3-code__ci_logs",
   "mcp__t3-code__send_to_user",
+  "mcp__t3-code__ask_user",
   "mcp__t3-code__t3_submit_output",
 ];
 

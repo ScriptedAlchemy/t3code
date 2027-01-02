@@ -289,6 +289,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "one": ["Försökte läsa ", ["count"], " väntande frågebegäran"], "other": ["Försökte läsa ", ["count"], " väntande frågebegäranden"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "one": ["Besvarade ", ["count"], " väntande frågebegäran"], "other": ["Besvarade ", ["count"], " väntande frågebegäranden"] }]],
   "157f65eb61ba8724": [["count", "plural", { "one": ["Försökte besvara ", ["count"], " väntande frågebegäran"], "other": ["Försökte besvara ", ["count"], " väntande frågebegäranden"] }]],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Frågade användaren ", ["count"], " gång"], "other": ["Frågade användaren ", ["count"], " gånger"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Försökte fråga användaren ", ["count"], " gång"], "other": ["Försökte fråga användaren ", ["count"], " gånger"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": ["Drog tillbaka ", ["count"], " fråga"], "other": ["Drog tillbaka ", ["count"], " frågor"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Försökte dra tillbaka ", ["count"], " fråga"], "other": ["Försökte dra tillbaka ", ["count"], " frågor"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "one": ["Bad om ", ["count"], " hemlighet"], "other": ["Bad om ", ["count"], " hemligheter"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "one": ["Försökte be om ", ["count"], " hemlighet"], "other": ["Försökte be om ", ["count"], " hemligheter"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "one": ["Lämnade över till ", ["count"], " worktree"], "other": ["Lämnade över till ", ["count"], " worktrees"] }]],
@@ -1848,6 +1852,14 @@
     ["status", "select", { "completed": "Hanterade köade meddelanden", "declined": "Avböjde att hantera köade meddelanden", "failed": "Kunde inte hantera köade meddelanden", "inProgress": "Hanterar köade meddelanden", "other": "Hanterar köade meddelanden", "stopped": "Slutade hantera köade meddelanden" }]
   ],
   "96134ae75e3f865b": [["status", "select", { "completed": "Hanterade väntande frågor", "declined": "Avböjde att hantera väntande frågor", "failed": "Kunde inte hantera väntande frågor", "inProgress": "Hanterar väntande frågor", "other": "Hanterar väntande frågor", "stopped": "Slutade hantera väntande frågor" }]],
+  "03d11f27385cea9d": [
+    [
+      "status",
+      "select",
+      { "completed": "Ställde en fråga till användaren", "declined": "Nekade att ställa en fråga till användaren", "failed": "Kunde inte ställa en fråga till användaren", "inProgress": "Ställer en fråga till användaren", "other": "Ställer en fråga till användaren", "stopped": "Slutade ställa en fråga till användaren" }
+    ]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Drog tillbaka en fråga", "declined": "Nekade att dra tillbaka en fråga", "failed": "Kunde inte dra tillbaka en fråga", "inProgress": "Drar tillbaka en fråga", "other": "Drar tillbaka en fråga", "stopped": "Slutade dra tillbaka en fråga" }]],
   "7407fd6fe6fc2f8e": [["status", "select", { "completed": "Listade köade meddelanden", "declined": "Avböjde att lista köade meddelanden", "failed": "Kunde inte lista köade meddelanden", "inProgress": "Listar köade meddelanden", "other": "Listar köade meddelanden", "stopped": "Slutade lista köade meddelanden" }]],
   "3513ebe78553861d": [["status", "select", { "completed": "Läste ett köat meddelande", "declined": "Avböjde att läsa ett köat meddelande", "failed": "Kunde inte läsa ett köat meddelande", "inProgress": "Läser ett köat meddelande", "other": "Läser ett köat meddelande", "stopped": "Slutade läsa ett köat meddelande" }]],
   "d939d78e94ce6bfa": [
@@ -2803,6 +2815,7 @@
   "646a8bc95b317f8c": "Kopiera tråd",
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
+  "1a910d8168d06445": "Bredvid den här tråden",
   "ee6c5844f9bfa854": "Dela med gäst",
   "2d3d7b18b952105e": "Starta om agentsessionen",
   "9f8126ae246984b2": "Agentsessionen startas om",
@@ -3178,7 +3191,6 @@
   "ba27e7c4e7a7e907": "Det gick inte att öppna filen med kortkommandon",
   "36c667ef3056f8c7": "Okänt fel när filen öppnades.",
   "72a2da9567734e5e": ["Öppna ", { "i": 1, "v": "v" }],
-  "e7f16bdbdf14c95c": "Ogiltig konfiguration av kortkommandon",
   "5f1cce2a6ac695db": "Återställer dina trådar…",
   "a1c67239ce1621a9": [["count", "plural", { "one": ["Migrerar ", ["total"], " tråd från den tidigare versionen. Du kan fortsätta arbeta medan det blir klart."], "other": ["Migrerar ", ["total"], " trådar från den tidigare versionen. Du kan fortsätta arbeta medan det blir klart."] }]],
   "2a4f4579de5fe8cc": ["Den här miljön hanteras av ", { "i": 1, "v": "v" }, "."],
@@ -11464,6 +11476,7 @@
   "484db23ee133ff4e": "Det finns ingen resursvy som stöds för den här aktiviteten.",
   "5f872cd2e1cd61fa": "Resursen finns utanför den aktiva arbetsytan.",
   "83079e8e35f81bb8": "Den här arbetsytan är frånkopplad.",
+  "6fb4f47b66e712fb": "Hel sida",
   "65a048caa6108aa4": "Webbläsartillägg",
   "5199bc8a488fdb07": "Dölj tilläggspaneler",
   "8775ad5c9c02aa75": "Visa tilläggspaneler",
@@ -13894,5 +13907,21 @@
   "55be8820dd368b5b": "Dölj igen",
   "6bf140af465efa9f": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i inkorgen när de behöver dig. Det enkla sidofältet har inget avsnitt Arbetar.",
   "2db8b2975c00e338": "mappar projektträd klassiskt sidofält",
-  "8a659046b81efb3c": "snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet"
+  "8a659046b81efb3c": "snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
+  "b5fa95a459dfe3be": "Filen är inte en giltig JSON-lista, så standardkortkommandona används.",
+  "1b876df1fd637e68": "Den här versionen av T3 Code har inget kommando med det här namnet.",
+  "579b0da24c1396aa": "Det här är inte en giltig tangentkombination.",
+  "ebc3309f59fae7d9": "Villkoret ”when” är ogiltigt.",
+  "2ecc9d24e7f62de7": "Den här posten är inte ett giltigt kortkommando.",
+  "d76d3850d22344f5": "Ett kortkommando behöver både en tangent och ett kommando.",
+  "3bfbac24e037f28e": ["Post ", ["position"]],
+  "4d76c55c33a91e34": [["count"], " till"],
+  "b7a65aa632e54eb0": "Visa i inställningarna",
+  "9907cee303e52631": "Det gick inte att läsa dina kortkommandon",
+  "5aa493a690b9b832": "Vissa kortkommandon ignorerades",
+  "c2a743b8e7c80e56": "T3 Code ignorerar de här posterna i keybindings.json tills de har rättats eller tagits bort.",
+  "090873a9148d7a14": "Använd högst 48 tecken.",
+  "e16b34af251301d1": "Ett annat tema har redan det namnet.",
+  "b1735c6043d3add0": ["Ange en färg, till exempel ", ["example"], "."],
+  "563cc9b14501eed8": "Filen är för stor för att vara ett tema."
 }

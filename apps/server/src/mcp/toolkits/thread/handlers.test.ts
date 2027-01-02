@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderSessionId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -12,6 +13,7 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
@@ -23,6 +25,9 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { layer as layerHandlers, normalizeAnswerKeys, queueEntry } from "./handlers.ts";
 import { ThreadToolkit } from "./tools.ts";
+
+const instanceId = ProviderInstanceId.make("codex");
+const model = "gpt-5";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
   const runId = RunId.make("run-1");
@@ -63,8 +68,6 @@ it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a que
 });
 
 it.effect("t3_queue edit keeps the context a person attached to the waiting message", () => {
-  const instanceId = ProviderInstanceId.make("codex");
-  const model = "gpt-5";
   const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
     instanceId,
     driver: ProviderDriverKind.make("codex"),
@@ -172,6 +175,115 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
     expect(yield* edit(" ")).toBe(`${build}, then ${tests}`);
     // Compaction runs only when the command is the whole text.
     expect(yield* edit("/compact")).toBe("/compact");
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(layerHandlers).pipe(Layer.provideMerge(layerDependencies)),
+    ),
+  );
+});
+
+it.effect("ask_user asks once per key, and only the asking thread can withdraw", () => {
+  const threadId = ThreadId.make("thread:ask");
+  const otherId = ThreadId.make("thread:ask-other");
+  const scope = (caller: ThreadId): McpInvocationContext.McpInvocationScope => ({
+    environmentId: EnvironmentId.make("env-local"),
+    requestNamespace: `thread:${caller}`,
+    thread: {
+      threadId: caller,
+      providerSessionId: ProviderSessionId.make(`session:${caller}`),
+      providerInstanceId: instanceId,
+    },
+    client: undefined,
+    issuedAt: 0,
+    capabilities: new Set(["orchestration" as const]),
+  });
+  const layerDependencies = Layer.mergeAll(
+    McpToolkitSupport.makeMcpTestBaseLayer({
+      name: "mcp-ask-user",
+      adapterRegistry: ProviderAdapterRegistry.layerSingle(
+        McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          model,
+          cwd: process.cwd(),
+          capabilities: CodexProviderCapabilities,
+          turns: [],
+        }),
+      ),
+    }),
+    ProviderRegistryMock.layer([]),
+  );
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const toolkit = yield* ThreadToolkit;
+    for (const id of [threadId, otherId]) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${id}`),
+        threadId: id,
+        projectId: ProjectId.make("project:ask"),
+        title: "Ask",
+        modelSelection: { instanceId, model },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send:${id}`),
+        threadId: id,
+        messageId: MessageId.make(`message:${id}`),
+        text: "Work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    const call = <Name extends "ask_user" | "t3_pending_request">(
+      name: Name,
+      input: Parameters<typeof toolkit.handle<Name>>[1],
+      caller = threadId,
+    ) =>
+      toolkit.handle(name, input).pipe(
+        Stream.unwrap,
+        Stream.runLast,
+        Effect.map((last) => Option.getOrThrow(last).result),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope(caller)),
+      );
+    const ask = (question: string, clientRequestId?: string) =>
+      call("ask_user", {
+        questions: [{ header: "Name", question, options: [] }],
+        ...(clientRequestId === undefined ? {} : { clientRequestId }),
+      });
+
+    const first = yield* ask("Which name?", "release-name");
+    expect(yield* ask("Which name?", "release-name")).toEqual(first);
+    expect(yield* ask("Which date?", "release-name")).toMatchObject({ code: "invalid_request" });
+    const pending = yield* orchestrator.getThreadProjection(threadId);
+    expect(pending.runtimeRequests).toMatchObject([
+      { status: "pending", kind: "user_input", responseCapability: { type: "message" } },
+    ]);
+    const requestId = pending.runtimeRequests[0]!.id;
+    expect(first).toMatchObject({ requestId });
+
+    expect(
+      yield* call("t3_pending_request", {
+        action: "respond",
+        requestId,
+        answers: { "0": "Foreman" },
+      }),
+    ).toMatchObject({ message: expect.stringContaining("its own thread") });
+    expect(
+      yield* call("t3_pending_request", { action: "withdraw", threadId, requestId }, otherId),
+    ).toMatchObject({ code: "invalid_request" });
+    yield* call("t3_pending_request", { action: "withdraw", requestId });
+    expect((yield* orchestrator.getThreadProjection(threadId)).runtimeRequests).toMatchObject([
+      { status: "resolved", respondedBy: { type: "agent", thread: { threadId } } },
+    ]);
   }).pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(layerHandlers).pipe(Layer.provideMerge(layerDependencies)),

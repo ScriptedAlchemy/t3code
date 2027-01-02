@@ -7,10 +7,9 @@ import {
   type ThreadConversation,
   type ViewPlace,
 } from "@t3tools/client-runtime/pluginRuntime/screenViewRules";
-import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
+import { threadHasLeft } from "@t3tools/client-runtime/pluginRuntime/screenViewWatch";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { RegisteredScreenView } from "@t3tools/plugin-api/ui-registry";
-import * as Option from "effect/Option";
 
 import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
 import { getUiComposition } from "~/federation/uiComposition";
@@ -86,15 +85,6 @@ function becameThread(draftId: string, thread: ThreadConversation) {
   return sent?.environmentId === thread.environmentId && sent.threadId === thread.threadId;
 }
 
-/** Deleted or archived, which is when its route leaves it too. */
-export function hasLeft(state: EnvironmentThreadState) {
-  const thread = Option.getOrNull(state.data)?.thread;
-  return (
-    state.status === "deleted" ||
-    (thread !== undefined && (thread.deletedAt !== null || thread.archivedAt !== null))
-  );
-}
-
 /** The thread beside the view is gone. A docked view goes with it, a full one keeps its project. */
 export function outliveThread(
   view: Window,
@@ -135,7 +125,7 @@ export function showConversation(
     // The app picked the next chat itself, so the view does not follow it there.
     if (
       beside?.kind === "thread" &&
-      hasLeft(
+      threadHasLeft(
         appAtomRegistry.get(
           environmentThreadDetails.stateAtom(scopeThreadRef(beside.environmentId, beside.threadId)),
         ),

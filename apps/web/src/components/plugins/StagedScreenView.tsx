@@ -15,10 +15,13 @@ import {
   type ViewClient,
   type ViewEvent,
   type ViewLocation,
-  type ViewPlace,
   type ViewStage,
 } from "@t3tools/client-runtime/pluginRuntime/screenViewRules";
-import { ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  threadHasLeft,
+  watchProjectList,
+} from "@t3tools/client-runtime/pluginRuntime/screenViewWatch";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PluginHostProvider,
   type ScreenViewThreadTools,
@@ -30,10 +33,11 @@ import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { getUiComposition, useUiCompositionValue } from "~/federation/uiComposition";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "~/rightPanelLayout";
 import { useRightPanelStore } from "~/rightPanelStore";
 import type { AppRouter } from "~/router";
-import { useProject } from "~/state/entities";
+import { readProjects, subscribeProjects } from "~/state/entities";
 import { usePreparedConnection } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { pluginControls } from "./PluginControls";
@@ -41,7 +45,7 @@ import { PageUnavailable, PluginPageBoundary } from "./PluginPageSurface";
 import { PluginRequestDialog } from "./PluginRequestDialog";
 import { pluginPageLink } from "./pluginPageNavigation";
 import { usePluginPresentation } from "./pluginPresentation";
-import { hasLeft, outliveThread } from "./screenViewNavigation";
+import { outliveThread } from "./screenViewNavigation";
 import { nextTrip, readScreenView, sendToScreenView } from "./screenViews";
 import { usePluginPageRequestActions } from "./usePluginPageRequestActions";
 import { useProjectNavigation } from "./useProjectNavigation";
@@ -113,20 +117,45 @@ function LiveView({
     if (view.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches)
       useRightPanelStore.getState().close(scopeThreadRef(chat.environmentId, chat.threadId));
   };
-  // Whatever the view opened over itself goes with the stay that opened it.
-  const [visit, setVisit] = useState({ stay: stage.stay });
-  if (visit.stay !== stage.stay) setVisit({ stay: stage.stay });
-  const { actions, request } = usePluginPageRequestActions(entry, scope, "", visit, admitProject, {
-    window: view,
-    chat: chat && {
-      threadRef: scopeThreadRef(chat.environmentId, chat.threadId),
-      projectId: chat.projectId,
-      uncover: uncoverChat,
-    },
+  // Every client and call is made for one stay and one thread, and hears or does nothing in another.
+  const bind = (asked: ViewClient | null) => ({
+    asked,
+    isCurrent: () => asked !== null && screenViewAdmits(read(), asked),
   });
+  const [bound, setBound] = useState(() => bind(asking));
+  if (bound.asked?.stay !== asking?.stay || bound.asked?.threadId !== asking?.threadId)
+    setBound(bind(asking));
+  // Whatever the view opened over itself goes with them too, but waits with a view out of sight.
+  const threadId = here?.thread.threadId ?? null;
+  const [visit, setVisit] = useState({ stay: stage.stay, threadId });
+  if (visit.stay !== stage.stay || visit.threadId !== threadId)
+    setVisit({ stay: stage.stay, threadId });
+  const { actions: pageActions, request } = usePluginPageRequestActions(
+    entry,
+    scope,
+    "",
+    visit,
+    admitProject,
+    {
+      window: view,
+      chat: chat && {
+        threadRef: scopeThreadRef(chat.environmentId, chat.threadId),
+        projectId: chat.projectId,
+        uncover: uncoverChat,
+      },
+    },
+  );
+  const whileHere =
+    <Input, Result>(call: (input: Input) => Promise<Result>) =>
+    async (input: Input) =>
+      bound.isCurrent() ? call(input) : inactive;
+  const actions = pageActions && {
+    openRuntimeRequest: whileHere(pageActions.openRuntimeRequest),
+    ...(pageActions.openSource && { openSource: whileHere(pageActions.openSource) }),
+  };
 
   // Without a thread here the tools stay idle: the activity of an empty thread ID has no sources.
-  const threadRef = scopeThreadRef(environmentId, here?.thread.threadId ?? ("" as ThreadId));
+  const threadRef = scopeThreadRef(environmentId, threadId ?? ("" as ThreadId));
   const threadScope = { ...scope, threadId: threadRef.threadId };
   const session = useThreadSession({ entry, scope: threadScope, connection });
   const thread = useThreadTools({
@@ -146,15 +175,6 @@ function LiveView({
   const { openSource: _openSource, ...threadActions } = thread.props.actions;
   const tools: ScreenViewThreadTools = { ...thread.props, actions: threadActions };
   Object.defineProperties(tools, thread.signals);
-
-  // Every client and call is made for one stay and one thread, and hears or does nothing in another.
-  const bind = (asked: ViewClient | null) => ({
-    asked,
-    isCurrent: () => asked !== null && screenViewAdmits(read(), asked),
-  });
-  const [bound, setBound] = useState(() => bind(asking));
-  if (bound.asked?.stay !== asking?.stay || bound.asked?.threadId !== asking?.threadId)
-    setBound(bind(asking));
 
   const go = async (to: string): Promise<WorkspaceActionResult> => {
     if (!bound.isCurrent()) return inactive;
@@ -194,7 +214,6 @@ function LiveView({
     ...scope,
     ...(here && { threadId: here.thread.threadId }),
   });
-  const home = location.on === "conversation" ? location.stand.conversation : null;
   return (
     <WorkspaceHostContext value={thread.resources}>
       <HostFeatureClientProvider
@@ -238,10 +257,7 @@ function LiveView({
         <WorkspaceSourceDialog host={visit} />
         {request && <PluginRequestDialog request={request} />}
       </HostFeatureClientProvider>
-      <ProjectWatch key={projectId} place={stage.place} send={send} />
-      {home && home.projectId !== projectId && (
-        <ProjectWatch key={home.projectId} place={home} send={send} />
-      )}
+      <ProjectListWatch environmentId={environmentId} send={send} />
       {chat && (
         <ThreadWatch
           key={chat.threadId}
@@ -258,31 +274,26 @@ const noProjects = {
   subscribe: () => () => undefined,
 };
 
-/** Tells the view when a project it stands in, or came from, is removed or gets a new root. */
-function ProjectWatch({
-  place,
+/** Tells the view what each change of its environment's project list means to it. */
+function ProjectListWatch({
+  environmentId,
   send,
 }: {
-  readonly place: ViewPlace;
+  readonly environmentId: EnvironmentId;
   readonly send: (event: ViewEvent) => ViewLocation;
 }) {
-  const { environmentId, projectId } = place;
-  const project = useProject({ environmentId, projectId });
-  const listed =
-    project && project.archivedAt == null && !project.isScratch
-      ? JSON.stringify([project.workspaceRoot, project.createdAt])
-      : null;
-  const known = useRef(listed);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a change in the server's project list to the view's store
-  useLayoutEffect(() => {
-    const before = known.current;
-    known.current = listed;
-    if (before === null || before === listed) return;
-    send({
-      type: listed === null ? "projectGone" : "projectReplaced",
-      place: { environmentId, projectId: ProjectId.make(projectId) },
-    });
-  });
+  const report = useStableCallback(send);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports changes in the server's project list to the view's store
+  useLayoutEffect(
+    () =>
+      watchProjectList({
+        environmentId,
+        readProjects,
+        subscribe: subscribeProjects,
+        send: report,
+      }),
+    [environmentId, report],
+  );
   return null;
 }
 
@@ -296,7 +307,7 @@ function ThreadWatch({
 }) {
   const gone = useAtomValue(
     environmentThreadDetails.stateAtom(scopeThreadRef(thread.environmentId, thread.threadId)),
-    hasLeft,
+    threadHasLeft,
   );
   const reported = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a server deletion to the view's store, after the route has left the thread

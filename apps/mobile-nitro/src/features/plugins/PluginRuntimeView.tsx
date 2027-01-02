@@ -292,9 +292,10 @@ export function PluginRuntimeView(props: {
   const moveScreenView = useEffectEvent(() => {
     if (props.screenView) host.current?.updateScreenView(props.screenView);
   });
-  // A mounted live view hears of its new place, thread and grants, and is never mounted again for
-  // them. Before its thread's activity, which the host takes only for the thread it stands with.
-  useEffect(() => {
+  // A mounted live view hears of its new place, thread and connection, and is never mounted again
+  // for them. In the commit that brings new handlers, so none of them runs a call of an earlier
+  // stay. Before its thread's activity, which the host takes only for the thread it stands with.
+  useLayoutEffect(() => {
     if (screenViewKey !== null) moveScreenView();
   }, [screenViewKey]);
   // The panel shows the project's work as it changes; the page keeps its own state.

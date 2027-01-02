@@ -1345,7 +1345,7 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("collection", { input: SidebarCollectionRuntimeInput }),
   /** A workspace panel's activity, each time the work it shows changes. */
   Schema.TaggedStruct("activity", { snapshot: ActivitySnapshotSchema }),
-  /** The whole state of a mounted screen view, each time its place, hand, trip or grants change. */
+  /** The whole state of a mounted screen view, each time its place, hand, trip or connection changes. */
   Schema.TaggedStruct("screenView", { state: ScreenViewState }),
   /** One step of a drafts mount, with the drafts and stored versions as they are now. */
   Schema.TaggedStruct("draftsTick", DraftsTick.fields),

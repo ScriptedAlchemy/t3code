@@ -170,8 +170,21 @@ export function withCreationProvenance(
       const { senderThreadId: _senderThreadId, linkedSender: _linkedSender, ...rest } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "message.dispatch": {
+      const {
+        senderThreadId: _senderThreadId,
+        linkedSender: _linkedSender,
+        scheduledTaskId: _scheduledTaskId,
+        notification: _notification,
+        ...rest
+      } = command;
+      return { ...rest, ...provenance };
+    }
     case "runtime-request.respond":
+    case "thread.user-input.dismiss": {
+      const { answeredBy: _answeredBy, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
     case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":
@@ -1009,12 +1022,16 @@ const make = Effect.gen(function* () {
               ),
             );
       case "message.dispatch":
+      case "thread.plugin-wake":
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
             assertProviderInstanceEnabled({
               projectId: projection.thread.projectId,
               commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+              instanceId: (
+                (command.type === "message.dispatch" ? command.modelSelection : undefined) ??
+                projection.thread.modelSelection
+              ).instanceId,
             }),
           ),
         );

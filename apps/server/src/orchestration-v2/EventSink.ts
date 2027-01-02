@@ -86,6 +86,7 @@ import { personalRunIds, policyChildRuns } from "./PolicyChildRuns.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { makeStreamingTextLinker } from "./streamingText.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   closingSignal,
@@ -639,6 +640,7 @@ const layerBase: Layer.Layer<
         .getThread(threadId)
         .pipe(Effect.map((thread) => thread.lineage.relationshipToParent === "subagent")),
     );
+    const linkStreamingText = makeStreamingTextLinker();
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -651,6 +653,13 @@ const layerBase: Layer.Layer<
         : Effect.void
       ).pipe(
         Effect.andThen(runOutcomes.record(outcomes.runs)),
+        Effect.andThen(
+          Effect.sync(() => {
+            // Links hold on to text, so a thread nobody is subscribed to gets none.
+            for (const { event } of events)
+              if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
+          }),
+        ),
         Effect.andThen(eventStore.publishCommitted(events)),
         Effect.andThen(publishLiveEvents(events)),
       );
@@ -3437,6 +3446,22 @@ const layerBase: Layer.Layer<
             });
           }
           const modeLimit = yield* DispatchModeLimit;
+          const refuseAboveModeLimit = Effect.fnUntraced(function* (
+            thread: OrchestrationV2AppThread,
+          ) {
+            if (modeLimit === undefined) return;
+            const mode = exceededDispatchModeLimit(modeLimit, thread);
+            if (mode === undefined) return;
+            if (modeLimit.refused !== undefined) {
+              yield* Ref.set(modeLimit.refused, {
+                threadId: thread.id,
+                mode,
+                runtimeMode: thread.runtimeMode,
+                interactionMode: thread.interactionMode,
+              });
+            }
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "refused" });
+          });
           for (const { threadId } of input.write.coreRevisions) {
             const thread = yield* projectionStore.findThread(threadId);
             if (
@@ -3449,25 +3474,20 @@ const layerBase: Layer.Layer<
                 reason: "invalid-scope",
               });
             }
-            if (threadId === input.write.scope.threadId && modeLimit !== undefined) {
-              const exceeded = exceededDispatchModeLimit(modeLimit, thread);
-              if (exceeded !== undefined) {
-                if (modeLimit.refused !== undefined) {
-                  yield* Ref.set(modeLimit.refused, {
-                    threadId,
-                    mode: exceeded,
-                    runtimeMode: thread.runtimeMode,
-                    interactionMode: thread.interactionMode,
-                  });
-                }
-                return yield* new DomainStore.DomainError({
-                  operation: "commit",
-                  reason: "refused",
-                });
-              }
-            }
+            if (threadId === input.write.scope.threadId) yield* refuseAboveModeLimit(thread);
           }
           for (const effect of input.effects) {
+            if (effect.request.type === "plugin.wake") {
+              // An archived or deleted thread is only skipped later, so the plugin's save still lands.
+              const target = yield* projectionStore.findThread(effect.request.threadId);
+              if (target === null || target.projectId !== scope.projectId)
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "invalid-scope",
+                });
+              yield* refuseAboveModeLimit(target);
+              continue;
+            }
             const existing = yield* effectOutbox.get(effect.id);
             if (Option.isNone(existing)) continue;
             if (

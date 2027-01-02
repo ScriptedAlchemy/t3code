@@ -295,6 +295,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "one": ["Versucht, ", ["count"], " offene Frage zu lesen"], "other": ["Versucht, ", ["count"], " offene Fragen zu lesen"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "one": [["count"], " offene Frage beantwortet"], "other": [["count"], " offene Fragen beantwortet"] }]],
   "157f65eb61ba8724": [["count", "plural", { "one": ["Versucht, ", ["count"], " offene Frage zu beantworten"], "other": ["Versucht, ", ["count"], " offene Fragen zu beantworten"] }]],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Den Nutzer ", ["count"], " Mal gefragt"], "other": ["Den Nutzer ", ["count"], " Mal gefragt"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Versucht, den Nutzer ", ["count"], " Mal zu fragen"], "other": ["Versucht, den Nutzer ", ["count"], " Mal zu fragen"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": [["count"], " Frage zurückgezogen"], "other": [["count"], " Fragen zurückgezogen"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Versucht, ", ["count"], " Frage zurückzuziehen"], "other": ["Versucht, ", ["count"], " Fragen zurückzuziehen"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "one": ["Nach ", ["count"], " Geheimnis gefragt"], "other": ["Nach ", ["count"], " Geheimnissen gefragt"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "one": ["Versucht, nach ", ["count"], " Geheimnis zu fragen"], "other": ["Versucht, nach ", ["count"], " Geheimnissen zu fragen"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "one": ["An ", ["count"], " Worktree übergeben"], "other": ["An ", ["count"], " Worktrees übergeben"] }]],
@@ -1964,6 +1968,14 @@
       { "completed": "Offene Fragen bearbeitet", "declined": "Bearbeiten offener Fragen abgelehnt", "failed": "Offene Fragen konnten nicht bearbeitet werden", "inProgress": "Offene Fragen werden bearbeitet", "other": "Offene Fragen werden bearbeitet", "stopped": "Bearbeiten offener Fragen abgebrochen" }
     ]
   ],
+  "03d11f27385cea9d": [
+    [
+      "status",
+      "select",
+      { "completed": "Dem Nutzer eine Frage gestellt", "declined": "Frage an den Nutzer abgelehnt", "failed": "Dem Nutzer konnte keine Frage gestellt werden", "inProgress": "Dem Nutzer wird eine Frage gestellt", "other": "Dem Nutzer wird eine Frage gestellt", "stopped": "Frage an den Nutzer abgebrochen" }
+    ]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Frage zurückgezogen", "declined": "Zurückziehen einer Frage abgelehnt", "failed": "Frage konnte nicht zurückgezogen werden", "inProgress": "Frage wird zurückgezogen", "other": "Frage wird zurückgezogen", "stopped": "Zurückziehen einer Frage abgebrochen" }]],
   "7407fd6fe6fc2f8e": [
     [
       "status",
@@ -3147,6 +3159,7 @@
   "646a8bc95b317f8c": "Thread kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
+  "1a910d8168d06445": "Neben diesem Thread",
   "ee6c5844f9bfa854": "Mit Gast teilen",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
@@ -3564,7 +3577,6 @@
   "ba27e7c4e7a7e907": "Tastenkürzel-Datei kann nicht geöffnet werden",
   "36c667ef3056f8c7": "Unbekannter Fehler beim Öffnen der Datei.",
   "72a2da9567734e5e": [{ "i": 1, "v": "v" }, " öffnen"],
-  "e7f16bdbdf14c95c": "Ungültige Tastenkürzel-Konfiguration",
   "5f1cce2a6ac695db": "Deine Threads werden wiederhergestellt…",
   "a1c67239ce1621a9": [["count", "plural", { "one": [["total"], " Thread wird aus der vorherigen Version migriert. Du kannst weiterarbeiten, während das läuft."], "other": [["total"], " Threads werden aus der vorherigen Version migriert. Du kannst weiterarbeiten, während das läuft."] }]],
   "2a4f4579de5fe8cc": ["Diese Umgebung wird von ", { "i": 1, "v": "v" }, " verwaltet."],
@@ -11964,6 +11976,7 @@
   "484db23ee133ff4e": "Für die Ressource dieser Aktivität gibt es keine unterstützte Ansicht.",
   "5f872cd2e1cd61fa": "Diese Ressource liegt außerhalb des aktiven Arbeitsbereichs.",
   "83079e8e35f81bb8": "Die Verbindung zu diesem Arbeitsbereich ist getrennt.",
+  "6fb4f47b66e712fb": "Ganze Seite",
   "65a048caa6108aa4": "Browsererweiterungen",
   "5199bc8a488fdb07": "Erweiterungsbereiche ausblenden",
   "8775ad5c9c02aa75": "Erweiterungsbereiche einblenden",
@@ -14406,5 +14419,21 @@
   "55be8820dd368b5b": "Wieder ausblenden",
   "6bf140af465efa9f": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken im Posteingang wieder nach oben, sobald sie dich brauchen. Die schlichte Seitenleiste hat keinen Bereich „In Arbeit“.",
   "2db8b2975c00e338": "ordner projektbaum klassische seitenleiste",
-  "8a659046b81efb3c": "schneller worktree checkout klonen apfs copy-on-write cache macos geschwindigkeit"
+  "8a659046b81efb3c": "schneller worktree checkout klonen apfs copy-on-write cache macos geschwindigkeit",
+  "b5fa95a459dfe3be": "Die Datei ist keine gültige JSON-Liste, daher gelten die Standard-Tastenkürzel.",
+  "1b876df1fd637e68": "Diese Version von T3 Code hat keinen Befehl mit diesem Namen.",
+  "579b0da24c1396aa": "Das ist keine gültige Tastenkombination.",
+  "ebc3309f59fae7d9": "Die „when“-Bedingung ist ungültig.",
+  "2ecc9d24e7f62de7": "Dieser Eintrag ist kein gültiges Tastenkürzel.",
+  "d76d3850d22344f5": "Ein Tastenkürzel braucht sowohl eine Taste als auch einen Befehl.",
+  "3bfbac24e037f28e": ["Eintrag ", ["position"]],
+  "4d76c55c33a91e34": [["count"], " weitere"],
+  "b7a65aa632e54eb0": "In den Einstellungen anzeigen",
+  "9907cee303e52631": "Deine Tastenkürzel konnten nicht gelesen werden",
+  "5aa493a690b9b832": "Einige Tastenkürzel wurden ignoriert",
+  "c2a743b8e7c80e56": "T3 Code ignoriert diese Einträge in keybindings.json, bis sie korrigiert oder entfernt werden.",
+  "090873a9148d7a14": "Verwende höchstens 48 Zeichen.",
+  "e16b34af251301d1": "Ein anderes Design hat diesen Namen.",
+  "b1735c6043d3add0": ["Gib eine Farbe ein, zum Beispiel ", ["example"], "."],
+  "563cc9b14501eed8": "Diese Datei ist zu groß für ein Design."
 }

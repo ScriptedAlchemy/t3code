@@ -145,6 +145,29 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect("a finished child wakes its parent while the parent's own question is open", () => {
+    const parent = Thread.ref("open-question-parent");
+    const child = Thread.ref("open-question-child");
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /review diff/),
+      askQuestion(parent, "color"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed"]),
+      Story.projection(parent, (p) => {
+        assert.deepEqual(
+          p.runtimeRequests.map((request) => request.status),
+          ["pending"],
+        );
+      }),
+    );
+  });
+
   it.effect(
     "batches sibling completions into one queued wake, rewrites on partial ack, and cancels once all are acked",
     () => {

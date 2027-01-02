@@ -1,4 +1,10 @@
-import { CommandId, EventId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  type ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2AppThread,
@@ -20,6 +26,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import type * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import { pluginWakeIdentity } from "../orchestration-v2/pluginWake.ts";
 import { canonicalJson, isStableId, stableId } from "./canonicalIdentity.ts";
 import type * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
@@ -146,6 +153,8 @@ export interface DomainPlanInput {
   readonly logicalTime: string;
   readonly plan: FeatureDomainPlan;
   readonly sessionId?: string;
+  /** A signed-in person sent this command through a T3 client. */
+  readonly requestedByPerson?: boolean | undefined;
   readonly taskClaim?: FeatureTaskClaim;
   readonly allowThreadAdvance?: boolean;
   readonly allowRelatedWork?: boolean;
@@ -214,6 +223,47 @@ function compileErasures(
       throw new Error("Receipt erasure requires a write to an already committed revision.");
   }
   return { resets, targets };
+}
+
+/**
+ * The wakes of a plan, saved in its commit. One thread gets one wake per key: the commit leaves out
+ * an effect it already holds.
+ */
+function compileWakes(
+  input: Pick<
+    DomainPlanInput,
+    "registration" | "commandId" | "logicalTime" | "sessionId" | "taskClaim"
+  > & {
+    readonly intents: FeatureDomainPlan["intents"];
+    readonly projectId: ProjectId;
+    readonly requestedByPerson?: boolean | undefined;
+  },
+): ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2> {
+  const { pluginId, wakesThreads } = input.registration;
+  return input.intents.flatMap((intent) => {
+    if (intent.type !== "thread.wake") return [];
+    if (!wakesThreads) throw new Error("Waking a thread requires the release to declare it.");
+    if (input.sessionId === undefined && input.taskClaim === undefined)
+      throw new Error("Only a command or a task can wake a thread.");
+    const id = stableId("thread-wake", ...pluginWakeIdentity(pluginId, intent));
+    return [
+      {
+        id,
+        commandId: CommandId.make(input.commandId),
+        threadId: ThreadId.make(`plugin-wake:${id}`),
+        request: {
+          type: "plugin.wake" as const,
+          threadId: intent.threadId,
+          projectId: input.projectId,
+          pluginId,
+          summary: intent.summary,
+          text: intent.text,
+          requestedAt: input.logicalTime,
+          ...(input.requestedByPerson ? { requestedByPerson: true as const } : {}),
+        },
+      },
+    ];
+  });
 }
 
 export function compile(input: DomainPlanInput): CompiledDomainPlan {
@@ -378,7 +428,11 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       expectedRevision: snapshot.revision,
       ...(resets.length === 0 ? {} : { resets }),
       coreRevisions: input.coreRevisions,
-      ...(input.taskClaim && input.allowThreadAdvance && !plan.intents.length && !plan.jobs.length
+      ...(input.taskClaim &&
+      input.allowThreadAdvance &&
+      // A wake changes nothing in the task's own thread.
+      plan.intents.every(({ type }) => type === "thread.wake") &&
+      !plan.jobs.length
         ? { allowThreadAdvance: true }
         : {}),
       ...(input.projectStorageRevisions === undefined
@@ -395,7 +449,14 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       plan,
     },
     events,
-    effects,
+    effects: [
+      ...effects,
+      ...compileWakes({
+        ...input,
+        intents: plan.intents,
+        projectId: snapshot.scope.projectId,
+      }),
+    ],
     isCurrent: () => registration.isCurrent() && targets.every((target) => target.isCurrent()),
     ...(input.taskClaim === undefined ? {} : { taskClaim: input.taskClaim }),
     ...(projectWrites === undefined ? {} : { projectWrites }),
@@ -414,6 +475,7 @@ export interface ThreadlessPlanInput extends Pick<
 > {
   readonly scope: ThreadlessScope;
   readonly sessionId: string;
+  readonly requestedByPerson?: boolean | undefined;
   readonly projectStorageRevisions: ReadonlyArray<DomainStore.ProjectStorageRevision>;
   /** Absent for the environment, which cannot be moved, archived or deleted. */
   readonly commandScopeFence?: DomainStore.CommandScopeFence;
@@ -449,7 +511,10 @@ export function compileThreadless(input: ThreadlessPlanInput): CompiledDomainPla
       plan: { state: null, events: [], jobs: [], intents, result },
     },
     events: [],
-    effects: [],
+    effects:
+      scope.type === "project"
+        ? compileWakes({ ...input, intents, projectId: scope.projectId })
+        : [],
     isCurrent: () => registration.isCurrent() && targets.every((target) => target.isCurrent()),
     ...(writes.length > 0 && {
       projectWrites: registration.projectStorage!.compileWrites(writes, {

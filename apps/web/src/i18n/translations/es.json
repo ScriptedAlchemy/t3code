@@ -295,6 +295,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "one": ["Intentó leer ", ["count"], " pregunta pendiente"], "other": ["Intentó leer ", ["count"], " preguntas pendientes"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "one": ["Respondió ", ["count"], " pregunta pendiente"], "other": ["Respondió ", ["count"], " preguntas pendientes"] }]],
   "157f65eb61ba8724": [["count", "plural", { "one": ["Intentó responder ", ["count"], " pregunta pendiente"], "other": ["Intentó responder ", ["count"], " preguntas pendientes"] }]],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Se preguntó al usuario ", ["count"], " vez"], "other": ["Se preguntó al usuario ", ["count"], " veces"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Se intentó preguntar al usuario ", ["count"], " vez"], "other": ["Se intentó preguntar al usuario ", ["count"], " veces"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": ["Se retiró ", ["count"], " pregunta"], "other": ["Se retiraron ", ["count"], " preguntas"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Se intentó retirar ", ["count"], " pregunta"], "other": ["Se intentó retirar ", ["count"], " preguntas"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "one": ["Pidió ", ["count"], " secreto"], "other": ["Pidió ", ["count"], " secretos"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "one": ["Intentó pedir ", ["count"], " secreto"], "other": ["Intentó pedir ", ["count"], " secretos"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "one": ["Traspasó a ", ["count"], " worktree"], "other": ["Traspasó a ", ["count"], " worktrees"] }]],
@@ -1923,6 +1927,14 @@
       { "completed": "Gestionó preguntas pendientes", "declined": "Se rechazó gestionar preguntas pendientes", "failed": "No se pudo gestionar preguntas pendientes", "inProgress": "Gestionando preguntas pendientes", "other": "Gestionando preguntas pendientes", "stopped": "Se dejó de gestionar preguntas pendientes" }
     ]
   ],
+  "03d11f27385cea9d": [
+    [
+      "status",
+      "select",
+      { "completed": "Se hizo una pregunta al usuario", "declined": "Se rechazó hacer una pregunta al usuario", "failed": "No se pudo hacer una pregunta al usuario", "inProgress": "Haciendo una pregunta al usuario", "other": "Haciendo una pregunta al usuario", "stopped": "Se dejó de hacer una pregunta al usuario" }
+    ]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Se retiró una pregunta", "declined": "Se rechazó retirar una pregunta", "failed": "No se pudo retirar una pregunta", "inProgress": "Retirando una pregunta", "other": "Retirando una pregunta", "stopped": "Se dejó de retirar una pregunta" }]],
   "7407fd6fe6fc2f8e": [["status", "select", { "completed": "Listó mensajes en cola", "declined": "Se rechazó listar mensajes en cola", "failed": "No se pudo listar mensajes en cola", "inProgress": "Listando mensajes en cola", "other": "Listando mensajes en cola", "stopped": "Se dejó de listar mensajes en cola" }]],
   "3513ebe78553861d": [["status", "select", { "completed": "Leyó un mensaje en cola", "declined": "Se rechazó leer un mensaje en cola", "failed": "No se pudo leer un mensaje en cola", "inProgress": "Leyendo un mensaje en cola", "other": "Leyendo un mensaje en cola", "stopped": "Se dejó de leer un mensaje en cola" }]],
   "d939d78e94ce6bfa": [
@@ -3033,6 +3045,7 @@
   "646a8bc95b317f8c": "Copiar hilo",
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
+  "1a910d8168d06445": "Junto a este hilo",
   "ee6c5844f9bfa854": "Compartir con un invitado",
   "2d3d7b18b952105e": "Reiniciar sesión del agente",
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
@@ -3408,7 +3421,6 @@
   "ba27e7c4e7a7e907": "No se puede abrir el archivo de atajos de teclado",
   "36c667ef3056f8c7": "Error desconocido al abrir el archivo.",
   "72a2da9567734e5e": ["Abrir ", { "i": 1, "v": "v" }],
-  "e7f16bdbdf14c95c": "Configuración de atajos de teclado no válida",
   "5f1cce2a6ac695db": "Restaurando tus hilos…",
   "a1c67239ce1621a9": [["count", "plural", { "one": ["Migrando ", ["total"], " hilo de la versión anterior. Puedes seguir trabajando mientras termina."], "other": ["Migrando ", ["total"], " hilos de la versión anterior. Puedes seguir trabajando mientras termina."] }]],
   "2a4f4579de5fe8cc": ["Este entorno lo gestiona ", { "i": 1, "v": "v" }, "."],
@@ -11723,6 +11735,7 @@
   "484db23ee133ff4e": "No hay una vista compatible para el recurso de esta actividad.",
   "5f872cd2e1cd61fa": "Este recurso está fuera del espacio de trabajo activo.",
   "83079e8e35f81bb8": "Este espacio de trabajo está desconectado.",
+  "6fb4f47b66e712fb": "Página completa",
   "65a048caa6108aa4": "Extensiones del navegador",
   "5199bc8a488fdb07": "Ocultar paneles de extensiones",
   "8775ad5c9c02aa75": "Mostrar paneles de extensiones",
@@ -14160,5 +14173,21 @@
   "55be8820dd368b5b": "Volver a ocultar",
   "6bf140af465efa9f": "Agrupa los hilos activos y en seguimiento en la sección En curso. Vuelven arriba de la bandeja de entrada cuando te necesitan. La barra lateral simple no tiene sección En curso.",
   "2db8b2975c00e338": "carpetas proyecto árbol barra lateral clásica",
-  "8a659046b81efb3c": "worktree rápido checkout clonar apfs copy-on-write caché macos velocidad"
+  "8a659046b81efb3c": "worktree rápido checkout clonar apfs copy-on-write caché macos velocidad",
+  "b5fa95a459dfe3be": "El archivo no es una lista JSON válida, así que se usan los atajos predeterminados.",
+  "1b876df1fd637e68": "Esta versión de T3 Code no tiene ningún comando con este nombre.",
+  "579b0da24c1396aa": "Esta combinación de teclas no es válida.",
+  "ebc3309f59fae7d9": "La condición «when» no es válida.",
+  "2ecc9d24e7f62de7": "Esta entrada no es un atajo de teclado válido.",
+  "d76d3850d22344f5": "Un atajo de teclado necesita una tecla y un comando.",
+  "3bfbac24e037f28e": ["Entrada ", ["position"]],
+  "4d76c55c33a91e34": [["count"], " más"],
+  "b7a65aa632e54eb0": "Mostrar en Ajustes",
+  "9907cee303e52631": "No se pudieron leer tus atajos de teclado",
+  "5aa493a690b9b832": "Se ignoraron algunos atajos de teclado",
+  "c2a743b8e7c80e56": "T3 Code ignora estas entradas de keybindings.json hasta que se corrijan o se quiten.",
+  "090873a9148d7a14": "Usa 48 caracteres o menos.",
+  "e16b34af251301d1": "Otro tema ya tiene este nombre.",
+  "b1735c6043d3add0": ["Introduce un color como ", ["example"], "."],
+  "563cc9b14501eed8": "Este archivo es demasiado grande para ser un tema."
 }

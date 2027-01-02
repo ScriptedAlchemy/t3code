@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import {
   isPluginScreenRoot,
@@ -14,6 +15,7 @@ import type { ScreenViewMount } from "@t3tools/client-runtime/pluginRuntime/prot
 import {
   advanceScreenView,
   CLOSED_SCREEN_VIEW,
+  readScreenView,
 } from "@t3tools/client-runtime/pluginRuntime/screenView";
 import {
   screenViewPageKey,
@@ -34,13 +36,22 @@ import {
   screenViewState,
 } from "@t3tools/client-runtime/pluginRuntime/screenViewHost";
 import {
+  reaccessScreenView,
   relistScreenView,
   routeScreenView,
   type ScreenViewRoute,
   travelScreenView,
 } from "@t3tools/client-runtime/pluginRuntime/screenViewRoute";
+import { sameAccess } from "@t3tools/client-runtime/pluginRuntime/screenViewRules";
+import {
+  createViewAccessAtom,
+  threadHasLeft,
+  underAccess,
+} from "@t3tools/client-runtime/pluginRuntime/screenViewWatch";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import { type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 
@@ -48,11 +59,20 @@ import { useAppForeground } from "../../lib/appState";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readThreadShell } from "../../state/entities";
 import { environmentProjects } from "../../state/projects";
+import { serverEnvironment } from "../../state/server";
+import { environmentSession } from "../../state/session";
+import { environmentThreadDetails } from "../../state/threads";
 import { PluginRuntimeView, usePluginRuntimeFailureText } from "./PluginRuntimeView";
 import { invokeFeature, readFeatureBridgeContext } from "./useFeatureBridge";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions";
 import { useWorkspaceSurface } from "./useWorkspaceSurface";
 import { useWorkspacePanelMedia } from "./workspacePanels";
+
+const viewAccessAtom = createViewAccessAtom({
+  ...environmentSession,
+  configValueAtom: serverEnvironment.configValueAtom,
+});
+const NO_THREAD = Atom.make(EMPTY_ENVIRONMENT_THREAD_STATE);
 
 /** A plugin screen that opens on its live view, in the project its route names. */
 export type WorldRoute = PluginScreenRoute & { readonly projectId: ProjectId };
@@ -77,7 +97,7 @@ export interface ScreenWorld {
 
 /**
  * Keeps the one live view of a plugin screen and its web view. A new route, a trip, other work and
- * other grants reach the mounted page as updates; only `screenViewPageKey` mounts another.
+ * a reconnect reach the mounted page as updates; only `screenViewPageKey` mounts another.
  */
 export function useScreenWorld(input: {
   readonly route: WorldRoute;
@@ -139,18 +159,23 @@ export function useScreenWorld(input: {
     setListed(projects);
     setView((current) => relistScreenView(current, environmentId, listed, projects));
   }
-  const { scope, status } = activity.snapshot;
-  if (status === "deleted" && threadId !== null && scope.threadId === threadId)
+  const [accessAtom] = useState(() => viewAccessAtom(environmentId, { pluginId, releaseId }));
+  const viewAccess = useAtomValue(accessAtom);
+  const [reached, setReached] = useState(viewAccess);
+  if (reached !== viewAccess) {
+    setReached(viewAccess);
+    setView((current) => reaccessScreenView(current, reached, viewAccess));
+  }
+  // Also while the view visits another project, where its thread is the way home.
+  const { hand } = readScreenView(view);
+  const chat = hand.at === "none" ? null : hand.thread;
+  const chatHasLeft = useAtomValue(
+    chat === null ? NO_THREAD : environmentThreadDetails.stateAtom(chat),
+    threadHasLeft,
+  );
+  if (chat !== null && chatHasLeft)
     setView((current) =>
-      advanceScreenView(current, {
-        type: "conversationGone",
-        conversation: {
-          kind: "thread",
-          environmentId,
-          projectId: route.projectId,
-          threadId: ThreadId.make(threadId),
-        },
-      }),
+      advanceScreenView(current, { type: "conversationGone", conversation: chat }),
     );
 
   const state =
@@ -231,35 +256,38 @@ export function useScreenWorld(input: {
             onLoading={() => turn("loading")}
             onScreenViewReady={() => turn("drawn")}
             onFailed={fail}
-            handlers={{
-              ...bridge.handlers,
-              ...capabilityHandlers(
-                { ...mount, state },
-                {
-                  workspace: {
-                    ...surface.services(media),
-                    access: () => ({
-                      sourceThreadIds: activity.sourceThreadIds,
-                      canReadFiles,
-                      attach,
-                      projectOf: (id) =>
-                        readThreadShell({ environmentId, threadId: ThreadId.make(id) })
-                          ?.projectId ?? null,
-                    }),
-                  },
-                  screenView: {
-                    access,
-                    go: (project) => {
-                      if (!project.isCurrent()) return { status: "refused", reason: "inactive" };
-                      setView((current) => travelScreenView(current, project.projectId));
-                      return { status: "completed" };
+            handlers={underAccess(
+              {
+                ...bridge.handlers,
+                ...capabilityHandlers(
+                  { ...mount, state },
+                  {
+                    workspace: {
+                      ...surface.services(media),
+                      access: () => ({
+                        sourceThreadIds: activity.sourceThreadIds,
+                        canReadFiles,
+                        attach,
+                        projectOf: (id) =>
+                          readThreadShell({ environmentId, threadId: ThreadId.make(id) })
+                            ?.projectId ?? null,
+                      }),
                     },
-                    closeResult: () =>
-                      setView((current) => advanceScreenView(current, { type: "closeResult" })),
+                    screenView: {
+                      access,
+                      go: (project) => {
+                        if (!project.isCurrent()) return { status: "refused", reason: "inactive" };
+                        setView((current) => travelScreenView(current, project.projectId));
+                        return { status: "completed" };
+                      },
+                      closeResult: () =>
+                        setView((current) => advanceScreenView(current, { type: "closeResult" })),
+                    },
                   },
-                },
-              ),
-            }}
+                ),
+              },
+              () => sameAccess(viewAccess, appAtomRegistry.get(accessAtom)),
+            )}
           />
         </View>
       ) : null,
