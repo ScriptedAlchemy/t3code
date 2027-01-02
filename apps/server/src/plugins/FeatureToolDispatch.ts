@@ -232,7 +232,7 @@ export function makeToolDispatch(
       const { threadId, projectId, peer } = input;
       const resolveScope = Effect.gen(function* () {
         if (tool.scope === "environment")
-          return projectId !== undefined || threadId !== undefined || peer !== undefined
+          return projectId !== undefined || threadId !== undefined || peer?.mode === "outgoing"
             ? yield* failure("invalid-scope")
             : { type: "environment" as const, environmentId };
         if (tool.scope === "project")

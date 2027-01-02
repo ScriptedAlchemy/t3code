@@ -386,17 +386,24 @@ const fixture = (options: Options = {}) =>
       label: there.label,
       urls: ["https://there.invalid"],
       access: "read-only" as const,
+      status: "reachable" as const,
+      linkedAt: epoch,
       lastReachedAt: null,
       lastError: null,
     };
     const links = Layer.succeed(PeerLinks.PeerLinks, {
       ...(yield* PeerLinks.PeerLinks),
       disabled: options.linksDisabled ? "Disabled by policy" : undefined,
-      names: Effect.sync(() =>
+      list: Effect.sync(() =>
         state.linked
           ? [
               { ...link, expiresAt: state.expiresAt },
-              { ...link, environmentId: here.environmentId, label: "Self" },
+              {
+                ...link,
+                expiresAt: state.expiresAt,
+                environmentId: here.environmentId,
+                label: "Self",
+              },
             ]
           : [],
       ),
@@ -581,7 +588,14 @@ it.layer(
       const result = yield* test.run();
       expect(result.isError, textOf(result)).not.toBe(true);
       expect(valueOf(result)).toEqual({
-        peers: [{ environmentId: there.environmentId, label: there.label }],
+        peers: [
+          {
+            environmentId: there.environmentId,
+            label: there.label,
+            status: "reachable",
+            access: "read-only",
+          },
+        ],
         value: remoteValue,
       });
       // The destination ran it as an incoming read under the link's own session, without peer access.
