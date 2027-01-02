@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts/providerPolicy";
 import { ThreadPolicyRunWork } from "@t3tools/contracts/threadPolicy";
 import {
+  FEATURE_TASK_MAX_TIMEOUT_MS,
   FeatureDomainDeclaration,
   FeatureDomainIdentifier,
   type FeatureTaskClaim,
@@ -1010,6 +1011,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           WHERE running_resource.effect_type = 'plugin.task' AND running_resource.status = 'running'
             AND json_extract(running_resource.payload_json, '$.policy.resourceClass')
               = json_extract(${taskJson("candidate")}, '$.policy.resourceClass')
+            -- A task declared to run longer than the short limit holds its place for minutes, so
+            -- long and short tasks of a class are counted apart: neither waits behind the other.
+            AND (json_extract(running_resource.payload_json, '$.policy.timeoutMs') > ${FEATURE_TASK_MAX_TIMEOUT_MS})
+              = (json_extract(${taskJson("candidate")}, '$.policy.timeoutMs') > ${FEATURE_TASK_MAX_TIMEOUT_MS})
         ) < json_extract(${JSON.stringify({ ...defaultTaskResourceLimits, ...maxRunningResources })},
           '$.' || COALESCE(json_extract(${taskJson("candidate")}, '$.policy.resourceClass'), 'general')))
       `;

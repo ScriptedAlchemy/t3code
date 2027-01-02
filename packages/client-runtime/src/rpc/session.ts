@@ -319,6 +319,11 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
+  /**
+   * Whether the socket broke instead of being closed by the host: an error, or an end with no
+   * close frame. The system does this to every socket of a route at once while the network works.
+   */
+  readonly broke?: Effect.Effect<boolean>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -596,11 +601,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
+    let broke = false;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
+      });
+      socket.addEventListener("error", () => {
+        broke = true;
+      });
+      socket.addEventListener("close", (event) => {
+        // 1006 is the code for an end without a close frame.
+        if (event.code === 1006) broke = true;
       });
       return socket;
     };
@@ -1180,6 +1193,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
+      broke: Effect.sync(() => broke),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

@@ -30,6 +30,9 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
   const updateListeners = new Set<
     (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void
   >();
+  type CodeViewData = Omit<Extract<PluginRuntimeInbound, { _tag: "codeView" }>, "_tag">;
+  const codeViewListeners = new Set<(data: CodeViewData) => void>();
+  let latestCodeView: CodeViewData | null = null;
   const themeListeners = new Set<(theme: "light" | "dark") => void>();
   const settingsListeners = new Set<
     (values: Extract<PluginRuntimeInbound, { _tag: "settings" }>["values"]) => void
@@ -136,6 +139,13 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
     onUpdate(listener: (data: Extract<PluginRuntimeInbound, { _tag: "update" }>["data"]) => void) {
       updateListeners.add(listener);
       return () => void updateListeners.delete(listener);
+    },
+    /** A mounted code view's review data and grants, each time the host's change. */
+    onCodeView(listener: (data: CodeViewData) => void) {
+      codeViewListeners.add(listener);
+      // The host may send data while the page still composes its plugins; the view starts from it.
+      if (latestCodeView !== null) listener(latestCodeView);
+      return () => void codeViewListeners.delete(listener);
     },
     /** What a mounted browser mount's tab now shows and allows. */
     onBrowser(
@@ -290,6 +300,12 @@ export function createPluginRuntimeClient(post: (message: PluginRuntimeOutbound)
       }
       if (message._tag === "update") {
         for (const listener of updateListeners) listener(message.data);
+        return;
+      }
+      if (message._tag === "codeView") {
+        const { _tag, ...data } = message;
+        latestCodeView = data;
+        for (const listener of codeViewListeners) listener(data);
         return;
       }
       if (message._tag === "feed") {

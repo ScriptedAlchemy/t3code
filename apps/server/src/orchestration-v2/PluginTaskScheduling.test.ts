@@ -241,6 +241,32 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "counts model-calling tasks that run for minutes apart from short ones, so neither waits behind the other",
+  () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const short: FeatureTaskDeclaration = {
+        ...policy,
+        localId: "score",
+        resourceClass: "generation",
+        timeoutMs: 30_000,
+      };
+      const long: FeatureTaskDeclaration = { ...short, localId: "map", timeoutMs: 600_000 };
+      const pluginTasks = [eligible(short), eligible(long)];
+      // Enqueued long first: two ten-minute tasks are already running when the short ones come.
+      yield* outbox.enqueue(["a", "b", "c"].map((name) => task(`long-${name}`, long)));
+      yield* outbox.enqueue(["a", "b", "c"].map((name) => task(`short-${name}`, short)));
+      const claimed: string[] = [];
+      for (const workerId of ["one", "two", "three", "four"])
+        claimed.push(Option.getOrThrow(yield* outbox.claimNext({ workerId, pluginTasks })).id);
+      expect(claimed).toEqual(["long-a", "long-b", "short-a", "short-b"]);
+      // Each kind is at its own limit of two; the third of each waits for one of its kind to end.
+      expect(Option.isNone(yield* outbox.claimNext({ workerId: "five", pluginTasks }))).toBe(true);
+      expect(Option.isNone(yield* outbox.nextClaimableAt({ pluginTasks }))).toBe(true);
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect("keeps a delayed retry ahead of its queue until cancellation, isolated by owner", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;

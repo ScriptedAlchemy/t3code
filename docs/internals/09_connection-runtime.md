@@ -6,6 +6,9 @@
 - Connect a better route before replacing a live one. On a network change, probe the live session
   and dial a replacement beside it at once. After suspension a socket can die silently, so a slow
   probe races a replacement too. A better route that connects beats one that is still dialing.
+- An OS offline report starts a route-appropriate probe; it does not cancel a live or dialing
+  session. A stable socket broken by the device can redial beside the last session without clearing
+  its displayed data. Explicit host closes and repeated short-lived sockets still use backoff.
 - Phone timers can stop at backgrounding. Send urgent updates on AppState changes.
   Suspend retries unless [background work](../../packages/client-runtime/src/connection/backgroundUse.ts)
   still needs the host.

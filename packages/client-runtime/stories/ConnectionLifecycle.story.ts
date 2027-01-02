@@ -2399,7 +2399,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "ignores in-flight wakeups during hung setup, times out at 15s, and cancels cleanly on offline",
+    "ignores in-flight wakeups during hung setup, times out at 15s, and runs on through an offline report",
     () => {
       const setupTimeoutBox = Story.Host.define("env-setup-timeout", {
         label: "Setup Timeout",
@@ -2436,7 +2436,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           httpRequests: { pathname: "/oauth/token", increased: true },
         }),
 
+        // The report is often wrong, so the attempt ends by its own limit and only then waits.
         Story.Network.setStatus("offline"),
+        Story.advance("5 seconds"),
+        Connection.expectState(setupTimeoutBox, { phase: "connecting" }),
+        Story.advance("20 seconds"),
         Story.Client.awaitPhase(setupTimeoutBox, "offline"),
         Connection.setOAuthTokenBehavior(setupTimeoutBox, "ok"),
         Story.Network.setStatus("online"),

@@ -371,6 +371,7 @@ import { DomainCommit } from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
+import * as ConnectionLog from "./observability/ConnectionLog.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -5845,7 +5846,13 @@ export const makeWsRoute = <E, R>(
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const url = requestUrl(request);
+      const connectionLog = yield* ConnectionLog.ConnectionLog;
+      const connectingClient = {
+        ...readClientAnalyticsProps(request),
+        userAgent: request.headers["user-agent"],
+      };
       if (Option.isNone(url) || !hasCompatibleOrchestrationProtocol(url.value)) {
+        yield* connectionLog.refused(connectingClient, 426, "orchestration_protocol_incompatible");
         return HttpServerResponse.jsonUnsafe(
           {
             code: "orchestration_protocol_incompatible",
@@ -5860,11 +5867,22 @@ export const makeWsRoute = <E, R>(
       const analytics = yield* AnalyticsService.AnalyticsService;
       const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
         Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-          failEnvironmentAuthInvalid(
-            EnvironmentAuth.serverAuthCredentialReason(error),
-            EnvironmentAuth.serverAuthDpopFailureReason(error),
-            EnvironmentAuth.serverAuthCredentialFailureReason(error),
-          ),
+          connectionLog
+            .refused(
+              connectingClient,
+              401,
+              EnvironmentAuth.serverAuthCredentialFailureReason(error) ??
+                EnvironmentAuth.serverAuthCredentialReason(error),
+            )
+            .pipe(
+              Effect.andThen(
+                failEnvironmentAuthInvalid(
+                  EnvironmentAuth.serverAuthCredentialReason(error),
+                  EnvironmentAuth.serverAuthDpopFailureReason(error),
+                  EnvironmentAuth.serverAuthCredentialFailureReason(error),
+                ),
+              ),
+            ),
         ),
         Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
           failEnvironmentInternal("internal_error", error),
@@ -5937,20 +5955,26 @@ export const makeWsRoute = <E, R>(
           }),
         ),
       );
-      return yield* Effect.acquireUseRelease(
-        sessions.markConnected(session.sessionId),
-        () =>
-          Effect.raceFirst(
-            framedRpcWebSocketHttpEffect,
-            sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint).pipe(
-              Effect.as(HttpServerResponse.empty()),
-              Effect.catchTags({
-                SessionCredentialVerificationError: (error) =>
-                  failEnvironmentInternal("internal_error", error),
-              }),
+      let ended: string | undefined;
+      return yield* connectionLog.during(
+        connectingClient,
+        () => ended,
+        Effect.acquireUseRelease(
+          sessions.markConnected(session.sessionId),
+          () =>
+            Effect.raceFirst(
+              framedRpcWebSocketHttpEffect,
+              sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint).pipe(
+                Effect.tap(() => Effect.sync(() => (ended = "session-ended"))),
+                Effect.as(HttpServerResponse.empty()),
+                Effect.catchTags({
+                  SessionCredentialVerificationError: (error) =>
+                    failEnvironmentInternal("internal_error", error),
+                }),
+              ),
             ),
-          ),
-        () => sessions.markDisconnected(session.sessionId),
+          () => sessions.markDisconnected(session.sessionId),
+        ),
       );
     }).pipe(
       Effect.catchTags({

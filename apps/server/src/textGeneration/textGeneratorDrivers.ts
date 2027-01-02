@@ -51,7 +51,8 @@ export interface TextGeneratorDriver {
   >;
 }
 
-const GENERATE_TIMEOUT = "2 minutes";
+/** How long a configured generator may take to answer. A plugin's request cannot wait longer. */
+export const GENERATE_TIMEOUT = "2 minutes";
 const LIST_MODELS_TIMEOUT = "25 seconds";
 const MAX_MODEL_PAGES = 10;
 const MAX_ERROR_DETAIL_LENGTH = 300;

@@ -15,11 +15,13 @@ import {
   type FilePreviewActionsComposedMount,
   type FilePreviewMount,
   type PluginRuntimeInbound,
+  type PullRequestCodeViewMount,
   type SettingsSectionAction,
   type SettingsSectionBody,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { extensionSettingKey } from "@t3tools/client-runtime/pluginCatalog/extensionSettings";
 import {
+  answerFeatureCommand,
   answerFeatureInvoke,
   featureBridgeContext,
 } from "@t3tools/client-runtime/pluginRuntime/featureBridge";
@@ -49,6 +51,7 @@ import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { type FeatureClient, useFeatureClient } from "@t3tools/plugin-api/feature-client";
 import type {
   PluginPageProps,
+  PullRequestCodeViewProps,
   UiCommandInvocation,
   UiViewCompositionProps,
   UiViewProps,
@@ -61,7 +64,7 @@ import type {
 import { describe, expect, it } from "@rstest/core";
 
 import * as Schema from "effect/Schema";
-import { useLayoutEffect, type ComponentType } from "react";
+import { useLayoutEffect, useState, type ComponentType } from "react";
 
 import { page as browserPage } from "@rstest/browser";
 
@@ -659,6 +662,214 @@ async function openSettingsPage(store: ReturnType<typeof server>, projectId: Pro
     settings: () => latest.current!.props.settings!,
   };
 }
+
+describe("plugin runtime code view", () => {
+  const VIEW = "t3/notes/review";
+  const map = {
+    ...release,
+    localId: "map",
+    version: "1",
+    scope: "project",
+    access: "read",
+  } as const;
+  const review: PullRequestCodeViewMount = {
+    surface: "pull-request.code-view",
+    contributionId: VIEW,
+    props: {
+      environmentId: "env",
+      url: "https://github.com/o/r/pull/1",
+      title: "Fix the cache",
+      description: "Why: the cache **leaks**.",
+      headOid: "a".repeat(40),
+      commitOid: null,
+      files: [{ path: "src/a.ts", additions: 1, deletions: 0, unresolvedThreads: 0 }],
+      hasMoreFiles: true,
+      reviewThreadsTruncated: false,
+    },
+    featureContext: null,
+    canQueryProjectCode: false,
+  };
+  const seen: { current: PullRequestCodeViewProps | null; features: FeatureClient | null } = {
+    current: null,
+    features: null,
+  };
+  function Review(props: PullRequestCodeViewProps) {
+    // What the reader chose in the view, which only a page that stays mounted keeps.
+    const [picked, setPicked] = useState("none");
+    const features = useFeatureClient();
+    useLayoutEffect(() => {
+      seen.current = props;
+      seen.features = features;
+    });
+    return (
+      <>
+        <button type="button" onClick={() => setPicked(props.files.at(-1)!.path)}>
+          Pick last file
+        </button>
+        <output aria-label="Review">{`${props.title}|${props.files.length}|${picked}`}</output>
+        {props.children}
+      </>
+    );
+  }
+
+  const write = {
+    localId: "write",
+    version: "1",
+    input: Schema.Struct({ head: Schema.String }),
+    output: Schema.Struct({ queued: Schema.Boolean }),
+    error: Schema.Never,
+  };
+  /** The bridge context a phone holds for the review once it is linked to thread `t`. */
+  const linked = featureBridgeContext({
+    owner: { environmentId: "env", projectId: "p", threadId: "t" },
+    config: {
+      environment: { environmentId: "env" },
+      featurePlugins: [
+        {
+          ...release,
+          available: true,
+          generation: "g1",
+          operations: [{ localId: "map", version: "1", scope: "project", access: "read" }],
+          domains: [
+            { localId: "maps", stateVersion: 1, commands: [{ localId: "write", version: "1" }] },
+          ],
+        },
+      ],
+    } as unknown as NonNullable<Parameters<typeof featureBridgeContext>[0]["config"]>,
+    admitted: [{ pluginId: release.pluginId, releaseId: release.releaseId }],
+    canRead: true,
+    canReadFiles: false,
+    canOperate: true,
+  })!;
+
+  it("takes more files and its plugin's reads as new props, and keeps what the reader picked", async () => {
+    const reads: unknown[] = [];
+    const commands: unknown[] = [];
+    let client: ReturnType<typeof createPluginRuntimeClient>;
+    const host = createPluginRuntimeHost({
+      mount: review,
+      theme: "light",
+      locale: "en",
+      handlers: () => ({
+        "feature.read": async ({ operation, input }) => {
+          reads.push([operation.localId, input]);
+          return { ok: true, value: "the map" };
+        },
+        "feature.command": (params, signal) =>
+          answerFeatureCommand(linked, params, signal, async (sent) => {
+            commands.push([sent.domainId, sent.command.localId, sent.input, sent.scope]);
+            return {
+              ok: true,
+              commandId: sent.commandId,
+              value: { queued: true },
+              revision: 1,
+              replayed: false,
+            };
+          }),
+      }),
+      send: (message: PluginRuntimeInbound) => {
+        const script = pluginRuntimeDelivery(message);
+        client.receive(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!));
+      },
+      onState: () => {},
+    });
+    client = createPluginRuntimeClient((message) => host.receive(JSON.stringify(message)));
+    client.post({ _tag: "ready" });
+    const registry = {
+      getSnapshot: () => ({
+        pullRequestCodeViews: [
+          { id: VIEW, pluginId: release.pluginId, label: "Review", Component: Review },
+        ],
+      }),
+    } as unknown as ComposerUiRegistry;
+    await using screen = await render(
+      <PluginRuntimeSurface bridge={client} mount={review} registry={registry} locale="en" />,
+    );
+    const shown = screen.getByRole("status", { name: "Review" });
+    await expect.element(shown).toHaveText("Fix the cache|1|none");
+    expect(seen.current!.description).toBe("Why: the cache **leaks**.");
+    expect(seen.current!.featureContext).toBeUndefined();
+    const thread = { environmentId: "env", projectId: "p", threadId: "t" };
+    // No context yet: the view's own feature client is closed, as web's is without a thread.
+    expect(seen.features!.commandAvailability(release, "maps", write, thread)).toEqual({
+      available: false,
+      code: "unavailable",
+    });
+    await screen.getByRole("button", { name: "Pick last file" }).click();
+    await expect.element(shown).toHaveText("Fix the cache|1|src/a.ts");
+
+    // The native client loads another page of files and reads which plugin reads are open.
+    const { surface: _surface, contributionId: _contributionId, ...data } = review;
+    await act(() =>
+      host.codeView({
+        ...data,
+        props: {
+          ...review.props,
+          files: [
+            ...review.props.files,
+            { path: "src/b.ts", additions: 2, deletions: 2, unresolvedThreads: 1 },
+          ],
+          hasMoreFiles: false,
+        },
+        featureContext: { scope: thread, operations: [map] },
+        feature: linked,
+      }),
+    );
+    await expect.element(shown).toHaveText("Fix the cache|2|src/a.ts");
+    await expect.element(screen.getByText("src/b.ts")).toBeVisible();
+    const context = seen.current!.featureContext!;
+    expect(context.scope).toEqual(thread);
+    const own = context.operations.find(
+      (entry) => entry.pluginId === release.pluginId && entry.localId === "map",
+    )!;
+    expect(await own.read({ q: 1 }, new AbortController().signal)).toEqual({
+      ok: true,
+      value: "the map",
+    });
+    expect(reads).toEqual([["map", { q: 1 }]]);
+
+    // The view asks for a map to be written: its own plugin's command, in the linked thread.
+    const features = seen.features!;
+    expect(features.commandAvailability(release, "maps", write, thread)).toEqual({
+      available: true,
+    });
+    expect(
+      await features.command(
+        release,
+        "maps",
+        write,
+        { head: "a".repeat(40) },
+        { scope: thread, commandId: "write-1" },
+      ),
+    ).toEqual({
+      ok: true,
+      commandId: "write-1",
+      value: { queued: true },
+      revision: 1,
+      replayed: false,
+    });
+    expect(commands).toEqual([["maps", "write", { head: "a".repeat(40) }, thread]]);
+    // The view reads and commands; no watch is offered to it.
+    expect(
+      features.subscriptionAvailability(
+        release,
+        { localId: "feed", version: "1", domainId: "maps" },
+        thread,
+      ),
+    ).toEqual({ available: false, code: "unavailable" });
+    // Another plugin's command is refused before the client is asked.
+    expect(
+      await features.command(
+        { ...release, pluginId: "t3/other" },
+        "maps",
+        write,
+        { head: "b" },
+        { scope: thread, commandId: "write-2" },
+      ),
+    ).toMatchObject({ ok: false, code: "forbidden" });
+    expect(commands).toHaveLength(1);
+  });
+});
 
 describe("plugin runtime settings pages", () => {
   it("saves, resets and reopens a project page, and shows another client's saves", async () => {

@@ -128,6 +128,60 @@ it.effect("advertises host-supplied context, and saved instructions only where t
   ),
 );
 
+it.effect("lets a request wait as long as its task may run, and no longer", () =>
+  Effect.gen(function* () {
+    const port = yield* GenerationPort.GenerationPort;
+    const bind = (task?: NonNullable<Parameters<typeof port.forTask>[0]["task"]>) =>
+      port.forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Effect.succeed(true),
+        ...(task && { task }),
+      });
+    const refused = (generation: Effect.Success<ReturnType<typeof bind>>, timeoutMs: number) =>
+      Effect.all([
+        Effect.flip(generation.generate({ ...request, timeoutMs })),
+        Effect.flip(generation.provider!.generate({ ...providerRequest, timeoutMs })),
+      ]).pipe(Effect.map((errors) => errors.map((error) => error.code)));
+    const both = ["invalid-input", "invalid-input"];
+
+    // A task that says nothing of its timing, and one of 30 seconds or less, is as it always was.
+    for (const task of [
+      undefined,
+      { lane: "maintenance", timeoutMs: 10_000 } as const,
+      { resourceClass: "generation", lane: "maintenance", timeoutMs: 30_000 } as const,
+      // A turn task holds its thread, so it gets no longer whatever it declares.
+      { resourceClass: "generation", lane: "turn", timeoutMs: 600_000 } as const,
+    ]) {
+      const generation = yield* bind(task);
+      const capabilities = yield* generation.capabilities(request.modelSelection);
+      assert.strictEqual(capabilities.maxTimeoutMs, 30_000);
+      assert.deepStrictEqual(yield* refused(generation, 30_001), both);
+    }
+
+    const long = yield* bind({
+      resourceClass: "generation",
+      lane: "maintenance",
+      timeoutMs: 600_000,
+    });
+    // A configured generator's driver answers within two minutes; a provider may take the task's ten.
+    assert.strictEqual((yield* long.capabilities(request.modelSelection)).maxTimeoutMs, 120_000);
+    assert.strictEqual(
+      (yield* Effect.flip(long.generate({ ...request, timeoutMs: 120_001 }))).code,
+      "invalid-input",
+    );
+    assert.deepStrictEqual(yield* refused(long, 600_001), both);
+    const minute = yield* bind({
+      resourceClass: "generation",
+      lane: "maintenance",
+      timeoutMs: 60_000,
+    });
+    assert.strictEqual((yield* minute.capabilities(request.modelSelection)).maxTimeoutMs, 60_000);
+    assert.deepStrictEqual(yield* refused(minute, 60_001), both);
+    yield* expectNothingReached;
+  }).pipe(Effect.scoped, Effect.provide(layer({}))),
+);
+
 it.effect.each<{
   readonly name: string;
   readonly change: Partial<typeof request> & Record<string, unknown>;
@@ -1512,6 +1566,41 @@ it.effect("an interrupted native send retains partial usage and blocks a configu
       );
     }).pipe(Effect.scoped, Effect.provide(transport));
   }),
+);
+
+it.effect(
+  "a long task's request is still waiting after 31 and 119 seconds, and its deadline leaves the claim held",
+  () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const port = yield* GenerationPort.GenerationPort;
+      const generation = yield* port.forTask({
+        claim,
+        task: { resourceClass: "generation", lane: "maintenance", timeoutMs: 600_000 },
+        isCurrent: () => true,
+        admitted: Effect.succeed(true),
+      });
+      const pending = yield* Effect.forkChild(
+        generation
+          .withDispatchAdmission(
+            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+            generation.generate(request),
+          )
+          .pipe(Effect.flip),
+      );
+      yield* Deferred.await(entered);
+      for (const elapsed of [31_000, 88_000, 999]) {
+        yield* TestClock.adjust(elapsed);
+        assert.strictEqual(pending.pollUnsafe(), undefined);
+      }
+      yield* TestClock.adjust(1);
+      assert.strictEqual((yield* Fiber.join(pending)).code, "deadline");
+      // The task's next attempt cannot send for the same command.
+      assert.strictEqual(
+        (yield* Effect.flip(generation.generate(request))).code,
+        "dispatch-already-claimed",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTransport({}))),
 );
 
 it.effect(

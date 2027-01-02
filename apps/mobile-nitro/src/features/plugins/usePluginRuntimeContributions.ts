@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { browserNavigationPolicy } from "@t3tools/client-runtime/pluginRuntime/browser";
 import {
-  readPluginRuntimeSelection,
+  readSharedPluginRuntimeSelection,
   type PluginRuntimeContribution,
   type PluginRuntimeSelection,
 } from "@t3tools/client-runtime/pluginRuntime/contributions";
@@ -50,18 +50,19 @@ export function usePluginRuntimeSelection(environmentId: EnvironmentId): {
   // Reads the server's public plugin selection over HTTP.
   useEffect(() => {
     if (httpBaseUrl === null) return;
-    const controller = new AbortController();
-    readPluginRuntimeSelection(httpBaseUrl, controller.signal).then(
+    let current = true;
+    // Shared with every other view on this server, so one config change is one read.
+    readSharedPluginRuntimeSelection(httpBaseUrl, key).then(
       ({ contributions, navigation }) => {
-        if (!controller.signal.aborted)
-          setRead({ key, url: httpBaseUrl, contributions, navigation });
+        if (current) setRead({ key, url: httpBaseUrl, contributions, navigation });
       },
       () => {
-        if (!controller.signal.aborted)
-          setRead({ key, url: httpBaseUrl, contributions: NONE, navigation: UNREAD });
+        if (current) setRead({ key, url: httpBaseUrl, contributions: NONE, navigation: UNREAD });
       },
     );
-    return () => controller.abort();
+    return () => {
+      current = false;
+    };
   }, [httpBaseUrl, key]);
   // Lists keep showing the last read while a new one loads; a single lookup waits for it.
   const status =

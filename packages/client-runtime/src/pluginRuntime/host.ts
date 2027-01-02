@@ -8,6 +8,12 @@ import {
 import * as Schema from "effect/Schema";
 
 import { filePreviewQuoteRange, type FilePreviewQuoteRange } from "./filePreviewQuote.ts";
+import {
+  codeViewOffers,
+  olderPageCodeView,
+  retriesAsOlderPage,
+  sameCodeViewReview,
+} from "./codeViewRules.ts";
 import { takesCommandResult } from "./commandRules.ts";
 import { takesContextAnswer } from "./contextRules.ts";
 import { mayCallFeature } from "./featureBridgeRules.ts";
@@ -32,8 +38,8 @@ import {
   type PluginRuntimeMethod,
   PluginRuntimeMethods,
   type PluginRuntimeMount,
-  type PluginRuntimeOperation,
   type PluginRuntimeParams,
+  type PullRequestCodeViewData,
   type SettingsPageMount,
   type SettingsSectionBody,
   type ComposerSurfaceMount,
@@ -49,6 +55,7 @@ import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts
 import { sectionOffers } from "./settingsSectionRules.ts";
 import { capabilityAdmission } from "./capabilities.ts";
 import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
+import { runtimePageAddress, runtimePageStatus } from "./pageKeepRules.ts";
 import type { ViewPreferenceSnapshot } from "./viewPreferences.ts";
 import {
   keepsPage,
@@ -67,6 +74,7 @@ import {
 
 /** How long a started page load may take to mount or fail. */
 export { PLUGIN_RUNTIME_READY_DEADLINE_MS };
+export { runtimePageAddress };
 
 /**
  * What a client does for each method its surface may call. The bridge has already checked surface
@@ -113,14 +121,6 @@ export type PluginRuntimeFailure =
 
 /** Bounds the work one page can hold open on the host at once. */
 const MAX_IN_FLIGHT = 32;
-
-const sameOperation = (a: PluginRuntimeOperation, b: PluginRuntimeOperation) =>
-  a.pluginId === b.pluginId &&
-  a.releaseId === b.releaseId &&
-  a.hostApiVersion === b.hostApiVersion &&
-  a.localId === b.localId &&
-  a.version === b.version &&
-  a.scope === b.scope;
 
 const decoders = Object.fromEntries(
   Object.entries(PluginRuntimeMethods).map(([method, { params }]) => [
@@ -172,6 +172,11 @@ export function createPluginRuntimeHost(input: {
   readonly onScreenViewReady?: () => void;
   /** A search mount's results, with the query they answer. Each opens a page of its own plugin. */
   readonly onSearchResults?: (results: SearchResults, query: string) => void;
+  /**
+   * The page shows data it cannot be sent a newer copy of, as an older server's code view page
+   * cannot: the view loads the page again, which mounts it with the data as it is now.
+   */
+  readonly onStale?: () => void;
 }) {
   const { mount, handlers, send } = input;
   // Only the linked-items view takes new rows and arranges the host's; file actions remount.
@@ -220,6 +225,9 @@ export function createPluginRuntimeHost(input: {
   // replayed by the view once the page mounts.
   let latest = mount;
   let ready = false;
+  // The server's page predates what this client mounts a code view with, so it is mounted and kept
+  // as that older page reads it.
+  let olderPage = false;
   // The app's latest appearance: sent to a mounted page as it changes, and to every later load.
   let theme = input.theme;
   /** The search query the host last sent. Results for any other are stale. */
@@ -263,9 +271,13 @@ export function createPluginRuntimeHost(input: {
   };
 
   const authorize = <M extends PluginRuntimeMethod>(method: M, params: PluginRuntimeParams<M>) => {
-    // A screen view changes place and thread while it is mounted, so its calls are judged by where
-    // it stands now. Every other surface keeps the scope it was mounted with.
-    const mount = input.mount.surface === "screen.view" ? latest : input.mount;
+    // A screen view changes place and thread while it is mounted, and a code view's grants arrive
+    // and change as data, so their calls are judged by what the host holds now. Every other surface
+    // keeps the scope it was mounted with.
+    const mount =
+      input.mount.surface === "screen.view" || input.mount.surface === "pull-request.code-view"
+        ? latest
+        : input.mount;
     if (!(PluginRuntimeMethods[method].surfaces as ReadonlyArray<string>).includes(mount.surface))
       return false;
     // A shared capability's own rule decides its calls; the host repeats none of them.
@@ -295,12 +307,11 @@ export function createPluginRuntimeHost(input: {
       mount.surface === "file.preview.actions"
     )
       return false;
+    // A code view calls only what the data the host last sent offers, so a read or grant withdrawn
+    // since the page mounted is refused here; the client checks its own again.
     if (method === "feature.read") {
       const { operation } = params as PluginRuntimeParams<"feature.read">;
-      return (
-        mount.surface === "pull-request.code-view" &&
-        mount.featureContext?.operations.some((entry) => sameOperation(entry, operation)) === true
-      );
+      return mount.surface === "pull-request.code-view" && codeViewOffers(mount, operation);
     }
     if (method === "projectCode.query")
       return mount.surface === "pull-request.code-view" && mount.canQueryProjectCode;
@@ -408,6 +419,27 @@ export function createPluginRuntimeHost(input: {
       if (disposed) return;
       const message = decodePluginRuntimeOutbound(raw);
       if (message === null || !pageMessageCounts(load)) return;
+      // An older server's page cannot read a code view's newer fields and refuses the mount. It
+      // gets the mount it could always read, so the view opens as it did before those fields; the
+      // load and its deadline go on.
+      if (
+        message._tag === "failed" &&
+        latest.surface === "pull-request.code-view" &&
+        retriesAsOlderPage({
+          reason: message.reason,
+          sentMount: ready,
+          mounted: load !== "waiting",
+          older: olderPage,
+        })
+      ) {
+        olderPage = true;
+        latest = {
+          surface: latest.surface,
+          contributionId: latest.contributionId,
+          ...olderPageCodeView(latest),
+        };
+        return send({ _tag: "mount", mount: latest, theme, locale: input.locale });
+      }
       const before = load;
       load = nextPageLoad(load, message._tag);
       if (load !== "waiting") stopDeadline();
@@ -525,6 +557,29 @@ export function createPluginRuntimeHost(input: {
       else if (latest.view === "thread.details" && !("items" in data)) latest = { ...latest, data };
       else return;
       send({ _tag: "update", data });
+    },
+    /**
+     * Sends a mounted code view its review data and grants as they are now. Data of another head or
+     * commit is dropped: that review needs a new page. A page that loads later mounts with the latest.
+     */
+    codeView({ props, featureContext, canQueryProjectCode, feature }: PullRequestCodeViewData) {
+      if (disposed || latest.surface !== "pull-request.code-view") return;
+      const data = { props, featureContext, canQueryProjectCode };
+      if (!sameCodeViewReview(latest, data)) return;
+      const { surface, contributionId } = latest;
+      if (olderPage) {
+        // An older page takes no data after its mount. When what it shows changed, the view loads
+        // it again, as a phone did for every such change before data could be sent.
+        const next = olderPageCodeView(data);
+        const changed = JSON.stringify(next) !== JSON.stringify(olderPageCodeView(latest));
+        latest = { surface, contributionId, ...next };
+        if (ready && changed) input.onStale?.();
+        return;
+      }
+      // Built whole: a feature context the host no longer gives is taken away, not left behind.
+      const next = { ...data, ...(feature ? { feature } : {}) };
+      latest = { surface, contributionId, ...next };
+      if (ready) send({ _tag: "codeView", ...next });
     },
     /** The native rows' height, for the placeholder a thread-details page keeps for them. */
     originalHeight(height: number) {
@@ -706,6 +761,18 @@ export function createPluginRuntimeHost(input: {
 }
 
 export type PluginRuntimeHost = ReturnType<typeof createPluginRuntimeHost>;
+
+/**
+ * The state a view records for what its host or web view reports. A failure while the environment
+ * is away is recorded as a page still to load, so the view lets the page go and loads it again on
+ * reconnect instead of calling the plugin broken.
+ */
+export function recordedPageState(
+  next: PluginRuntimeHostState,
+  connected: boolean,
+): PluginRuntimeHostState {
+  return runtimePageStatus(next.status, connected) === next.status ? next : { status: "loading" };
+}
 
 /**
  * How far the host pads the runtime page's native frame: clear of a bar above, and of the keyboard

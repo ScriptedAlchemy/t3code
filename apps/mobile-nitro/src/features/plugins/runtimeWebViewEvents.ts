@@ -1,6 +1,7 @@
 import {
   type PluginRuntimeHost,
   type PluginRuntimeHostState,
+  recordedPageState,
   runtimePageLoadFailure,
 } from "@t3tools/client-runtime/pluginRuntime/host";
 
@@ -16,10 +17,19 @@ export function pluginRuntimeWebViewEvents(input: {
 }) {
   let host: PluginRuntimeHost | null = null;
   let run: RunScript | null = null;
+  let connected = true;
+  const record = (state: PluginRuntimeHostState) =>
+    input.setState(recordedPageState(state, connected));
   // The host ends the load, so its deadline cannot later replace what the web view reported.
   const fail = (reason: Extract<PluginRuntimeHostState, { status: "failed" }>["reason"]) =>
-    host ? host.fail(reason) : input.setState({ status: "failed", reason });
+    host ? host.fail(reason) : record({ status: "failed", reason });
   return {
+    /** Records what the host reports of the page, as the view shows it. */
+    record,
+    /** Whether the environment is connected now. A page that fails while it is away loads again. */
+    setConnected: (next: boolean) => {
+      connected = next;
+    },
     /** The page's host while the view is mounted, or null once it has left. */
     setHost: (next: PluginRuntimeHost | null) => {
       host = next;
