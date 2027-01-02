@@ -548,7 +548,9 @@ export const FeatureLinkedPullRequest = Schema.Union([
 ]);
 export type FeatureLinkedPullRequest = typeof FeatureLinkedPullRequest.Type;
 
-/** Bound to an admitted invocation's environment, project and thread; no caller-selected scope. */
+/** Bound to an admitted invocation's environment, project and thread; no caller-selected scope.
+ * A read without a revision, cursor or watermark starts a snapshot: every step T3 shows is in it, with
+ * its node. Text still streaming into a step can trail until T3 saves it, 10 seconds by default. */
 export class FeatureEvidence extends Context.Service<
   FeatureEvidence,
   {
@@ -603,6 +605,7 @@ export class FeatureEvidence extends Context.Service<
     /**
      * Durable metadata catch-up through a fixed watermark, including deletion/workspace changes.
      * Version 3 includes coalesced execution-owner invalidations, not a replay of every mutation.
+     * A running turn's records appear once each, at their latest save.
      * Resync-required after pruning or incomplete coverage means rebuild before advancing.
      */
     readonly readChanges: (
@@ -673,7 +676,8 @@ export class FeatureProjectEvidence extends Context.Service<
       query: FeatureProjectEvidenceChangesQuery,
     ) => Effect.Effect<FeatureProjectEvidenceChanges, FeatureEvidenceError>;
     /**
-     * Interruptible, coalesced wake hint after a completed read. A hint may concern another
+     * Interruptible, coalesced wake hint after a completed read. A step that starts or changes
+     * status wakes it at once, streaming text only when T3 saves it. A hint may concern another
      * project: drain readChanges again and persist its cursor before waiting; never spin on it.
      */
     readonly awaitChange: (cursor: string) => Effect.Effect<void, FeatureEvidenceError>;

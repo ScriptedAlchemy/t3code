@@ -36,13 +36,16 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   makeDynamicToolItem,
+  makeMessage,
   makeRun,
   makeTurnItem,
   nodeUpdatedEvent,
@@ -927,6 +930,17 @@ describe("steps whose progress T3 saves in batches", () => {
       });
       return { nodeId, itemId };
     });
+    const say = (text: string) =>
+      ingest({
+        type: "message.updated",
+        driver: claude,
+        message: makeMessage(threadId, MessageId.make("answer"), now, {
+          runId,
+          role: "assistant",
+          streaming: true,
+          text,
+        }),
+      });
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
     const isCurrent = Effect.succeed(true);
@@ -934,6 +948,7 @@ describe("steps whose progress T3 saves in batches", () => {
     return {
       threadId,
       report,
+      say,
       startedAt: started.find(({ event }) => event.type === "run.created")!.sequence,
       /** T3's own thread view. It saves the thread's batch before it reads. */
       threadView: projections.getThreadProjection(threadId),
@@ -1037,6 +1052,52 @@ describe("steps whose progress T3 saves in batches", () => {
       const followed = yield* worker.readChanges({ cursor, limit: 100 });
       expect(followed.items.map(({ eventType }) => eventType)).toContain("turn-item.updated");
       expect(followed.completeness).toBe("complete");
+    }).pipe(Effect.provide(layerProgress)),
+  );
+
+  it.effect("shows a running edit before its batch is saved", () =>
+    Effect.gen(function* () {
+      const { report, evidence, bind, worker, threadId } = yield* claudeRun;
+      const itemsOf = (version: "2" | "3") =>
+        bind(version)
+          .query({ kind: "turn-item", limit: 100 })
+          .pipe(Effect.map(({ items }) => items.map(({ id }) => id)));
+      const edit = yield* report("edit", "file_change", "running");
+      expect(yield* itemsOf("3")).toEqual([edit.itemId]);
+
+      const before = yield* evidence.readWorkspace;
+      const command = yield* report("command", "command_execution", "running");
+      const after = yield* evidence.readWorkspace;
+      expect(after.revision).not.toBe(before.revision);
+      expect(yield* itemsOf("2")).toEqual([command.itemId, edit.itemId].toSorted());
+
+      const { cursor } = yield* worker.readChanges({ limit: 100 });
+      yield* report("edit", "file_change", "completed");
+      const changed = yield* evidence.readChanges({ afterSequence: after.watermark, limit: 100 });
+      expect(changed.items.map(({ entityId }) => entityId)).toContain(edit.itemId);
+      yield* report("command", "command_execution", "completed");
+      expect((yield* worker.readChanges({ cursor, limit: 100 })).items).toContainEqual(
+        expect.objectContaining({ threadId, eventType: "turn-item.updated" }),
+      );
+    }).pipe(Effect.provide(layerProgress)),
+  );
+
+  it.effect("wakes a waiting worker for a step, and not for text that streams", () =>
+    Effect.gen(function* () {
+      const { report, worker, evidence, say } = yield* claudeRun;
+      const first = yield* worker.readChanges({ limit: 100 });
+      const waiting = yield* worker.awaitChange(first.cursor).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* report("edit", "file_change", "running");
+      yield* Fiber.join(waiting).pipe(Effect.timeout("5 seconds"), TestClock.withLive);
+      const { cursor } = yield* worker.readChanges({ cursor: first.cursor, limit: 100 });
+
+      // Saving each delta would undo T3's batches, and the save would wake the worker that read it.
+      const { revision } = yield* evidence.readWorkspace;
+      yield* say("one");
+      yield* say("one two");
+      expect((yield* evidence.readWorkspace).revision).toBe(revision);
+      expect((yield* worker.readChanges({ cursor, limit: 100 })).items).toEqual([]);
     }).pipe(Effect.provide(layerProgress)),
   );
 });

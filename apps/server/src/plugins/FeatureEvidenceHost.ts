@@ -50,9 +50,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProgressBuffer from "../orchestration-v2/ProgressBuffer.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { recordSources } from "../orchestration-v2/stepEvidence.ts";
+import { recordSources, savesStepsFirst } from "../orchestration-v2/stepEvidence.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -729,6 +730,11 @@ const make = Effect.gen(function* () {
           Effect.map(freezeDecodedInput),
         );
 
+    const saveSteps = (read: { readonly boundToSnapshot: boolean }) =>
+      savesStepsFirst(read)
+        ? ProgressBuffer.flushSteps(sql, scope.threadId).pipe(mapEvidenceError)
+        : Effect.void;
+
     // The live thread payload also contains the branch and worktree path. Protect both its
     // chunks and their reported lengths, while leaving messages and tool history available.
     const readWorkspaceRecord = <A, E>(
@@ -1042,20 +1048,24 @@ const make = Effect.gen(function* () {
       ),
     );
     return FeatureEvidence.of({
-      readWorkspace: readWorkspaceRecord(true, (snapshot) =>
-        Effect.gen(function* () {
-          const {
-            prunedThrough: _prunedThrough,
-            coveredAfter: _coveredAfter,
-            ...workspace
-          } = snapshot;
-          if (version === "1") return yield* decodeWorkspace(workspace);
-          const linkedPullRequestRevision = OrchestrationEventStore.evidenceRevision(
-            yield* events.linkedPullRequestRevision(scope),
-            "linked-pr",
-          );
-          return yield* decodeWorkspace({ ...workspace, linkedPullRequestRevision });
-        }),
+      readWorkspace: saveSteps({ boundToSnapshot: false }).pipe(
+        Effect.andThen(
+          readWorkspaceRecord(true, (snapshot) =>
+            Effect.gen(function* () {
+              const {
+                prunedThrough: _prunedThrough,
+                coveredAfter: _coveredAfter,
+                ...workspace
+              } = snapshot;
+              if (version === "1") return yield* decodeWorkspace(workspace);
+              const linkedPullRequestRevision = OrchestrationEventStore.evidenceRevision(
+                yield* events.linkedPullRequestRevision(scope),
+                "linked-pr",
+              );
+              return yield* decodeWorkspace({ ...workspace, linkedPullRequestRevision });
+            }),
+          ),
+        ),
       ),
       readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")((revision) =>
         checkoutAtRevision(revision).pipe(Effect.map(({ identity }) => identity)),
@@ -1275,6 +1285,9 @@ const make = Effect.gen(function* () {
             (query.revision !== undefined && query.revision !== cursor.revision))
         )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+        yield* saveSteps({
+          boundToSnapshot: cursor !== undefined || query.revision !== undefined,
+        });
         return yield* readEvidence(query.kind)(false, (snapshot) =>
           Effect.gen(function* () {
             if (
@@ -1400,6 +1413,7 @@ const make = Effect.gen(function* () {
       }),
       readChanges: Effect.fn("FeatureEvidence.readChanges")(function* (input) {
         const query = yield* decodeChangesQuery(input).pipe(asInvalidEvidence("invalid-input"));
+        yield* saveSteps({ boundToSnapshot: query.throughSequence !== undefined });
         const observed = yield* read(true, (snapshot) =>
           Effect.gen(function* () {
             const throughSequence = query.throughSequence ?? snapshot.watermark;
@@ -1483,6 +1497,16 @@ const make = Effect.gen(function* () {
               : undefined;
           if (version === "2" && execution === undefined)
             return yield* new FeatureEvidenceError({ reason: "stale" });
+          // A worker must not sleep through a step until the window ends. Saving it wakes its project.
+          const saveEachStep = ProgressBuffer.awaitStep(sql).pipe(
+            Effect.andThen(ProgressBuffer.flushSteps(sql)),
+            Effect.forever,
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not save a step for a waiting plugin", { cause }).pipe(
+                Effect.andThen(Effect.never),
+              ),
+            ),
+          );
           const change = yield* events
             .awaitProjectChange({
               projectId,
@@ -1490,6 +1514,7 @@ const make = Effect.gen(function* () {
               ...(execution === undefined ? {} : { execution }),
             })
             .pipe(
+              Effect.raceFirst(saveEachStep),
               Effect.raceFirst(
                 awaitClosed.pipe(
                   Effect.andThen(Effect.fail(new FeatureEvidenceError({ reason: "stale" }))),
@@ -1534,6 +1559,8 @@ const make = Effect.gen(function* () {
               (version === "1" && cursor.evidenceVersion !== undefined))
           )
             return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+          if (savesStepsFirst({ boundToSnapshot: cursor?.throughSequence != null }))
+            yield* ProgressBuffer.flushSteps(sql).pipe(mapEvidenceError);
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
