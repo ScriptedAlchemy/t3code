@@ -59,7 +59,7 @@ const PEER_READ_TIMEOUT_MS = PLUGIN_OPERATION_DEFAULT_DEADLINE_MS - 2_000;
  * learns `not-enabled` or `other-version`, and a tool hidden from links answers as an absent one.
  * Those two texts come from the linked machine's MCP server, which may be an older T3 Code.
  */
-export const peerFailureOf = (
+const peerFailureOf = (
   error: unknown,
   read: { readonly tool: string; readonly threadId: ThreadId | undefined; readonly sent: boolean },
 ): FeaturePeerFailure | undefined => {
