@@ -5,6 +5,7 @@ import { mSource, msg } from "gt-react";
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
+import { electronErrorText } from "../../lib/electronError";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import type { AuthClientMetadata, ServerAuthPolicy } from "@t3tools/contracts/auth";
 import {
@@ -248,10 +249,7 @@ export function formatDesktopSshConnectionError(
   const fallback = resolve(msg("Failed to connect SSH host."));
   const rawMessage =
     error instanceof Error ? (thrownErrorMessage(error, resolve) ?? error.message) : fallback;
-  const withoutIpcPrefix = rawMessage.replace(
-    /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
-    "",
-  );
+  const withoutIpcPrefix = electronErrorText(rawMessage);
   const withoutTaggedErrorPrefix = withoutIpcPrefix.replace(/^Ssh[A-Za-z]+Error:\s*/u, "");
   const message = withoutTaggedErrorPrefix.trim() || fallback;
   return /no route to host|network is unreachable|operation not permitted/iu.test(message)

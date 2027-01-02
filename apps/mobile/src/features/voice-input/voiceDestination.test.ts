@@ -1,8 +1,14 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { expect, it, rs } from "@rstest/core";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  chooseVoiceDestination,
+  disconnectedVoiceDestinationAtom,
+  voiceGrantAtom,
+  voiceRouteAtom,
+} from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
 import * as effectHttp from "effect/http" with { rstest: "importActual" };
 import * as effectOption from "effect/Option" with { rstest: "importActual" };
@@ -42,11 +48,15 @@ rs.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async ()
 rs.mock("../../connection/runtime", () => ({
   connectionAtomRuntime: Atom.runtime(effectHttp.FetchHttpClient.layer),
 }));
+rs.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
+}));
 rs.mock("../../state/presentation", () => ({
   environmentPresentations: {
     presentationAtom: Atom.family((id: string) => {
       mocks.probe(id);
       return Atom.make({
+        entry: { target: { label: id } },
         connection: { phase: id === "offline" ? "offline" : "connected" },
         serverConfig: {
           environment: {
@@ -130,6 +140,9 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(mocks.probe).not.toHaveBeenCalled();
     chooseVoiceDestination(EnvironmentId.make("offline"));
     expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
+    // Its keys cannot be read while it is offline, which must not hide the mic.
+    chooseVoiceDestination(EnvironmentId.make("offline"), "openai");
+    expect(appAtomRegistry.get(disconnectedVoiceDestinationAtom)).toBe("offline");
     const host = EnvironmentId.make("my-server");
     chooseVoiceDestination(host);
     const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber;

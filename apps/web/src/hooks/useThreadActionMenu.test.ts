@@ -120,10 +120,13 @@ rs.mock("../sidebarProjectGrouping", () => ({
   buildPhysicalToLogicalProjectKeyMap: () => new Map(),
 }));
 rs.mock("../uiStateStore", () => ({
-  useUiStateStore: (select: (store: unknown) => unknown) =>
-    select({
-      markThreadUnread: () => recordEffect("mark-unread"),
-    }),
+  useUiStateStore: Object.assign(
+    (select: (store: unknown) => unknown) =>
+      select({
+        markThreadUnread: () => recordEffect("mark-unread"),
+      }),
+    { getState: () => ({ threadLastVisitedAtById: {} }) },
+  ),
 }));
 rs.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,

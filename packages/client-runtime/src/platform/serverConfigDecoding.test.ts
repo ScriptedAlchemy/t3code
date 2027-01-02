@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

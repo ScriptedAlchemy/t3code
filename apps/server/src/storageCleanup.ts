@@ -2651,8 +2651,15 @@ const make = Effect.gen(function* () {
         )
           return keep("contains a project checkout");
         // Moving a project breaks its worktrees' Git link, which would read as a changed branch.
-        if (!eligible && !(yield* fs.exists(path.resolve(project.workspaceRoot))))
-          return keep("project folder is missing");
+        if (!eligible) {
+          const root = yield* fs.stat(path.resolve(project.workspaceRoot)).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound" || errorCode(error) === "ENOTDIR",
+              () => Effect.succeed(null),
+            ),
+          );
+          if (root?.type !== "Directory") return keep("project folder is missing");
+        }
         // Sync only reads HEAD here and never writes a branch from another repository.
         const checkout = yield* worktreeBranches.sync({
           worktreePath,

@@ -21,6 +21,7 @@ rs.mock("gt-react", () => {
 rs.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 rs.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
 rs.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
+rs.mock("./state/environments", () => ({ readEnvironment: () => null }));
 rs.mock("./state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId),

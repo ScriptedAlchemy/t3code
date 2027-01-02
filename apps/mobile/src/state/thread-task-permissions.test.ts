@@ -170,6 +170,9 @@ rs.mock("@effect/atom-react", () => {
 rs.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 rs.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 rs.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
+rs.mock("./server", () => ({
+  environmentServerConfigsAtom: effectReactivity.Atom.make(new Map()),
+}));
 rs.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),

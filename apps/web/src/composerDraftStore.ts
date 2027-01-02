@@ -99,6 +99,7 @@ import {
   type AttachmentAddition,
   insertInAddedOrder,
 } from "@t3tools/client-runtime/state/attachments";
+import { createDraftSaveReporter } from "@t3tools/client-runtime/state/saved-drafts";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { readThreadPreviewState } from "./previewStateStore";
@@ -139,6 +140,7 @@ import {
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
+import { getMessages, msg } from "gt-react";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
 import {
@@ -319,6 +321,22 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   return text;
 }
 
+/** Set while a new picture is tried. If it does not fit, it is dropped and the text is saved alone. */
+let tryingNewPicture = false;
+const reportDraftSave = createDraftSaveReporter(() => {
+  // A static import closes a cycle through lib/utils that stops the app from starting.
+  void Promise.all([getMessages(), import("./components/ui/toast")]).then(([m, { toastManager }]) =>
+    toastManager.add({
+      type: "error",
+      title: m(msg("Draft not saved")),
+      description: m(
+        msg("Storage may be full. Copy your text before you reload or close T3 Code."),
+      ),
+      timeout: 0,
+    }),
+  );
+});
+
 const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
   {
     getItem: (name) => {
@@ -341,8 +359,12 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
         if (typeof window !== "undefined") {
           void window.desktopBridge?.flushLocalStorage?.().catch(() => undefined);
         }
+        if (!tryingNewPicture) reportDraftSave(useDraftVersionStore.getState().unsaved.size === 0);
+        return true;
       } catch {
         // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
+        if (!tryingNewPicture) reportDraftSave(false);
+        return false;
       }
     },
     removeItem: (name) => {
@@ -3077,10 +3099,12 @@ function verifyPersistedAttachments(
 ): boolean {
   let saved: ReadonlyArray<PersistedComposerImageAttachment> = [];
   let deferred = false;
+  tryingNewPicture = true;
   try {
-    deferred = !composerDebouncedStorage.flush();
+    deferred = composerDebouncedStorage.flush() === "deferred";
     if (!deferred) saved = draftSync.savedContents()[threadKey]?.attachments ?? [];
   } catch {}
+  tryingNewPicture = false;
   set((state) => {
     const current = state.draftsByThreadKey[threadKey];
     if (!current) {

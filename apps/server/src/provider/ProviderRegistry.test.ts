@@ -581,6 +581,7 @@ const layerDefaultCodexAndSecrets = Layer.mergeAll(
   ServerSecretStore.layer,
   CodexInstallation.CodexInstallation.layer.pipe(
     Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+    Layer.provide(ServerSettingsModule.layerTest()),
   ),
 ).pipe(
   Layer.provide(

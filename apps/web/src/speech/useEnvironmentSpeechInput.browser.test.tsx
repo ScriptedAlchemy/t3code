@@ -20,6 +20,7 @@ import type {
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
+import { toastManager } from "../components/ui/toast";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import {
   useEnvironmentSpeechInput,
@@ -39,6 +40,7 @@ const mocks = rs.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
   settings: {} as Record<string, unknown>,
   connected: new Set<string>(),
+  offline: new Set<string>(),
   voiceCapable: new Set<string>(),
   cloudVoiceCapable: new Set<string>(),
   canDictate: new Set<string>(),
@@ -99,6 +101,7 @@ rs.mock("../state/presentation", () => {
           mocks.connected.has(environmentId)
             ? {
                 entry: { target: { label: environmentId } },
+                connection: { phase: "connected" },
                 serverConfig: {
                   environment: {
                     capabilities: {
@@ -108,7 +111,13 @@ rs.mock("../state/presentation", () => {
                   },
                 },
               }
-            : null,
+            : mocks.offline.has(environmentId)
+              ? {
+                  entry: { target: { label: environmentId } },
+                  connection: { phase: "offline" },
+                  serverConfig: null,
+                }
+              : null,
         ),
     },
   };
@@ -265,6 +274,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.primaryEnvironmentId = "primary-env";
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.voiceCapable = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
+  mocks.offline.clear();
   mocks.cloudVoiceCapable.clear();
   mocks.canDictate = new Set(mocks.voiceCapable);
   mocks.prepared.clear();
@@ -308,6 +318,7 @@ function Probe(props: {
   readonly persistent?: boolean;
   readonly attachStoredAudio?: VoiceInputPersistentDraft["attachStoredAudio"];
   readonly acceptsAudio?: boolean;
+  readonly disabled?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -316,6 +327,7 @@ function Probe(props: {
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
     acceptsAudio: props.acceptsAudio === true,
+    disabled: props.disabled,
     attachAudio: mocks.committed,
     persistentDraft: props.persistent
       ? {
@@ -401,17 +413,28 @@ it.each([true])(
 );
 
 it.each([
-  ["is disconnected", () => mocks.connected.delete("env-a")],
-  ["cannot operate", () => mocks.canDictate.delete("env-a")],
+  [
+    "is disconnected",
+    () => {
+      mocks.connected.delete("env-a");
+      mocks.offline.add("env-a");
+    },
+    ["env-a is not connected."],
+  ],
+  ["cannot operate", () => mocks.canDictate.delete("env-a"), []],
 ])(
   "does not fall back to another environment when the chosen one %s",
-  async (_, breakDestination) => {
+  async (_, breakDestination, notices) => {
     setup({ destination: "env-a" });
+    rs.mocked(toastManager.add).mockClear();
     breakDestination();
-    await using _screen = await render(<Probe />);
+    // A thread on the disconnected machine disables its composer, and the press must still explain.
+    await using _screen = await render(<Probe disabled={notices.length > 0} />);
     await act(() => mocks.voice.start());
     expectNoAudioSent();
-    expect(mocks.voice.available).toBe(false);
+    // A mic that vanished with its machine left no way to learn why.
+    expect(mocks.voice.available).toBe(notices.length > 0);
+    expect(rs.mocked(toastManager.add).mock.calls.map(([toast]) => toast.title)).toEqual(notices);
   },
 );
 

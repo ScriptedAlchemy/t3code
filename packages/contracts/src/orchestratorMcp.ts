@@ -62,7 +62,10 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ModelEvaluationGuidance } from "./modelEvaluation.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
-const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+export const ORCHESTRATOR_MCP_TITLE_MAX_LENGTH = 512;
+const OrchestratorMcpTitle = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(ORCHESTRATOR_MCP_TITLE_MAX_LENGTH),
+);
 // Launch and its list lookup hash the JSON key directly, so both accept the same opaque keys.
 export const ThreadLaunchClientRequestId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(256),
@@ -1020,7 +1023,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   /** A No project move carries its folder as a pending tar upload instead of a project. */
   projectId: Schema.optional(ProjectId),
   scratch: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  title: OrchestratorMcpTitle,
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),

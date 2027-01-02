@@ -144,6 +144,7 @@ const upstreamHistory = [
     "SharedSessionSubagentIndexes",
     "LaunchNotices",
     "SubagentThreadIndex",
+    "RunInstanceExecutionOrder",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -509,6 +510,7 @@ describe("V2 preview upgrade", () => {
         [214, "SharedSessionSubagentIndexes"],
         [215, "LaunchNotices"],
         [216, "SubagentThreadIndex"],
+        [217, "RunInstanceExecutionOrder"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -522,7 +524,7 @@ describe("V2 preview upgrade", () => {
         for (const through of [
           102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
           161, 162, 163, 165, 168, 169, 170, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183,
-          184, 185, 186, 187, 188, 189, 190, 191,
+          184, 185, 186, 187, 188, 189, 190, 191, 192,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -588,6 +590,7 @@ describe("V2 preview upgrade", () => {
     { source: "upstream", through: 189 },
     { source: "upstream", through: 190 },
     { source: "upstream", through: 191 },
+    { source: "upstream", through: 192 },
     { source: "fork", through: 173 },
     { source: "fork", through: 184 },
     { source: "fork", through: 186 },
@@ -600,6 +603,7 @@ describe("V2 preview upgrade", () => {
     { source: "fork", through: 211 },
     { source: "fork", through: 213 },
     { source: "fork", through: 215 },
+    { source: "fork", through: 216 },
   ] as const)(
     "gives a $source database at $through the schema of a new one and keeps its rows on reopen",
     ({ source, through }) =>
@@ -693,7 +697,7 @@ describe("V2 preview upgrade", () => {
   );
 
   it("refuses an upstream database newer than the last reconciled migration", () => {
-    const next = [...upstreamHistory, { id: 192, name: "NotReconciledYet" }];
+    const next = [...upstreamHistory, { id: 193, name: "NotReconciledYet" }];
     assert.isDefined(checkMigrationHistory(next).reason);
   });
 

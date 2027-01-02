@@ -6,6 +6,7 @@ import {
   ThreadId,
   NodeId,
   RunId,
+  RunAttemptId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -122,7 +123,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage queued messages (default: this thread). list in send order with cursor/limit; read up to 16,000 chars; edit text without changing attachments; cancel; reorder before beforeRunId (null: end); promote_to_steer: steer with it now. Writes require a queued run.",
+    "Manage queued messages (default: this thread). list in send order with cursor/limit; read up to 16,000 chars; edit text without changing attachments; cancel; reorder before beforeRunId (null: end); promote_to_steer: steer with it now. Only if asked to interrupt for a skill, pass list's targetRunId and restartForSkillAttemptId. Writes require a queued run.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -137,11 +138,17 @@ const QueueTool = Tool.make("t3_queue", {
     text: Schema.optional(Schema.String.check(Schema.isMaxLength(100000))),
     beforeRunId: Schema.optional(Schema.NullOr(RunId)).annotateKey({ advertiseNull: true }),
     targetRunId: Schema.optional(RunId),
+    restartForSkillAttemptId: Schema.optional(RunAttemptId),
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Union([
-    Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
+    Schema.Struct({
+      items: Schema.Array(queueEntry),
+      nextCursor: Schema.NullOr(NonNegativeInt),
+      targetRunId: Schema.optional(RunId),
+      restartForSkillAttemptId: Schema.optional(RunAttemptId),
+    }),
     queueEntry,
     Schema.Struct({
       ...OrchestrationV2DispatchCommandResult.fields,
@@ -279,7 +286,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search finished messages. Related sources (relatedBy) may follow literal hits. Use source=messages for all words in one message or quote phrases. Use source=threads for active threads by title, branch, PR, project, then text. One hit per thread. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read via t3_thread_read with itemId and view=activity.",
+    "Search finished messages. Related sources (relatedBy) may follow literal hits. Use source=messages for all words in one message or quote phrases. Use source=threads for active threads by title, branch, PR, project, then text. One hit per thread; limit 1–50. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read via t3_thread_read with itemId and view=activity.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,

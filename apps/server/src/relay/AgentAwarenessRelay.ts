@@ -235,9 +235,12 @@ function isResultPhase(phase: RelayAgentActivityState["phase"] | undefined): boo
   return phase === "completed" || phase === "failed";
 }
 
-// The same wait reads the same apart from the project title, which a rename changes.
+// The same wait reads the same apart from the project and thread titles, which a rename changes.
 function waitIdentity(state: RelayAgentActivityState, waitRequestId: string | null): string {
-  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, waitRequestId);
+  return agentAwarenessPublishIdentity(
+    { ...state, projectTitle: "", threadTitle: "" },
+    waitRequestId,
+  );
 }
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
@@ -534,6 +537,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // A project rename emits no thread event, so the sweep re-reads waiting threads. The thread's time
   // can move without a new wait, so a rename keeps the published time and Android does not re-alert.
   const publishedWaitByThread = new Map<ThreadId, PublishedWait>();
+  // can move without a new wait, so each open wait keeps the time it was first sent with, even if
+  // the answer was lost, and Android does not re-alert.
+  const publishedWaitsByThread = new Map<ThreadId, Map<string, string>>();
   // Android keys alerts by phase and time. Keep each child's first alert time
   // even when a sibling's newer request temporarily takes over the parent row.
   const subagentRequests = new Map<ThreadId, WaitingChild>();
@@ -753,6 +759,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     heldCompletions.clear();
     announcedResultRuns.clear();
     heartbeatDueByWorkingThread.clear();
+    publishedWaitsByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
     yield* forgetPublishedWaits;
   });
@@ -859,7 +866,23 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
             proof,
           },
         })
-        .pipe(Effect.timeout("10 seconds"));
+        .pipe(
+          Effect.timeout("10 seconds"),
+          Effect.tapErrorTag("TimeoutError", () => {
+            // The relay may have stored this update, so going back to work or ending has to be
+            // published again.
+            if (
+              heartbeatDue ||
+              (hasLivePublishedState(publishedStateByThread, threadId) &&
+                !heartbeatDueByWorkingThread.has(threadId))
+            ) {
+              return Effect.void;
+            }
+            return Ref.update(publishedStateByThreadRef, (publishedStates) =>
+              new Map(publishedStates).set(threadId, UNCONFIRMED_PUBLISH_IDENTITY),
+            );
+          }),
+        );
 
       yield* Effect.logInfo("agent activity publish completed", {
         environmentId,
@@ -914,7 +937,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       threadShell?.latestRunId,
     );
     if (isResultPhase(snapshot.state?.phase) && !relayMayHoldRow) {
-      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
+      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) {
+        publishedWaitsByThread.delete(threadId);
+        return;
+      }
     }
     const heartbeatDue =
       heartbeatDueByWorkingThread.get(threadId) === true &&
@@ -930,6 +956,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       // Clear moot deadlines so later transient nulls cannot skip their deferral window.
       publishConfirmDeadlines.delete(threadId);
       heldCompletions.delete(threadId);
+      if (!isWaitingPhase(snapshot.state?.phase)) publishedWaitsByThread.delete(threadId);
       yield* setPendingRemoval(threadId, false);
       yield* Effect.logDebug("agent activity publish skipped; projected state unchanged", {
         environmentId,
@@ -1003,6 +1030,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         heldCompletions.delete(threadId);
         announcedResultRuns.set(threadId, threadShell?.latestRunId ?? null);
         yield* forgetPublishedWait(threadId);
+        heartbeatDueByWorkingThread.delete(threadId);
+        publishedWaitsByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* setPublishedIdentity(
           threadId,
@@ -1031,23 +1060,38 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
     const childWait = snapshot.subagentWait;
     const childAlert = childWait?.child.alert;
+    const waitKey =
+      snapshot.state !== null && isWaitingPhase(snapshot.state.phase)
+        ? waitIdentity(snapshot.state, snapshot.waitRequestId)
+        : null;
+    const waits = publishedWaitsByThread.get(threadId) ?? new Map<string, string>();
     const publishedWait = publishedWaitByThread.get(threadId);
+    const waitTime =
+      waitKey === null
+        ? undefined
+        : (waits.get(waitKey) ??
+          (publishedWait !== undefined &&
+          waitIdentity(publishedWait.state, publishedWait.waitRequestId) === waitKey
+            ? publishedWait.state.updatedAt
+            : undefined));
     const projectedState =
       snapshot.state !== null &&
       childAlert !== undefined &&
       childAlert.requestId === childWait?.requestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
-        : snapshot.state !== null &&
-            publishedWait !== undefined &&
-            waitIdentity(publishedWait.state, publishedWait.waitRequestId) ===
-              waitIdentity(snapshot.state, snapshot.waitRequestId)
-          ? { ...snapshot.state, updatedAt: publishedWait.state.updatedAt }
+        : snapshot.state !== null && waitTime !== undefined
+          ? { ...snapshot.state, updatedAt: waitTime }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.
     const state =
       heartbeatDue && projectedState !== null
         ? { ...projectedState, updatedAt: DateTime.formatIso(yield* DateTime.now) }
         : projectedState;
+    if (state !== null && waitKey !== null) {
+      publishedWaitsByThread.set(threadId, waits.set(waitKey, state.updatedAt));
+    } else {
+      publishedWaitsByThread.delete(threadId);
+    }
     // The relay may keep a result even if its answer is lost, so the next run still clears it.
     if (isTerminalOrRemoved && state !== null) yield* setPendingRemoval(threadId, true);
     let wait: PublishedWait | null = null;
@@ -1407,7 +1451,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
                 const threadIds = [...heartbeatDueByWorkingThread.keys()];
                 for (const threadId of threadIds) heartbeatDueByWorkingThread.set(threadId, true);
                 return Effect.forEach(
-                  [...threadIds, ...publishedWaitByThread.keys()],
+                  [...threadIds, ...publishedWaitsByThread.keys()],
                   enqueueThreadPublish,
                   {
                     discard: true,

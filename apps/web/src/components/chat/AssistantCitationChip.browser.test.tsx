@@ -59,6 +59,7 @@ rs.mock(import("../../state/presentation"), () => {
   const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const envPresentation = Atom.make({
     entry: { target: { label: environment.environmentId } },
+    connection: { phase: "connected" },
     serverConfig: environment.serverConfig,
   });
   const emptyPresentation = Atom.make(null);

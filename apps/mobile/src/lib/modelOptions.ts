@@ -22,7 +22,6 @@ import {
   isPreparationUnavailable,
   resolveModelShortName,
 } from "@t3tools/client-runtime/provider-clients";
-import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
@@ -352,18 +351,6 @@ export function resolveThreadModelSelection(
         modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
       }),
     config?.settings?.providerInstances,
-  );
-}
-
-// Rows built after a pick on another instance carry no options for the thread's own model.
-export function withStoredThreadModelOptions(
-  option: ModelOption,
-  stored: ModelSelection,
-): ModelSelection {
-  return normalizeSelectionOptions(
-    withStoredModelOptions(option.selection, stored),
-    option.providerDriver,
-    option.capabilities,
   );
 }
 
