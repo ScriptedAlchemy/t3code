@@ -1184,7 +1184,7 @@ node scripts/pack-feature-sdk.ts "$OUTPUT/sdk-archive" --revision "$(git rev-par
 node scripts/check-feature-sdk-archive.ts "$OUTPUT"/sdk-archive/*.tgz
 ```
 
-The first command writes a tarball and `SHA256SUMS`. The second extracts the tarball, builds a remote from two different locations and fails if the results differ or an import reaches outside the SDK. CI does not run either command, so run both before you share an archive.
+The first command writes a tarball and `SHA256SUMS`. The second extracts the tarball, type-checks every module that `plugin-api`, `contracts` and `shared` export with only the SDK installed, builds a remote from two different locations and fails if the results differ or an import reaches outside the SDK. CI does not run either command, so run both before you share an archive.
 
 The author checks the hash and extracts the tarball with `tar -xzf`. `npm install` drops the links it needs. For a plain directory instead of a tarball, use `node scripts/export-feature-sdk.ts "$OUTPUT/feature-sdk"`. Make a new export when the host API, runtime versions, patches or target platform change.
 
