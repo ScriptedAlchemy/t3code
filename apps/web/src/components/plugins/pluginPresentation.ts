@@ -1,15 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { createViewAccessAtom } from "@t3tools/client-runtime/pluginRuntime/screenViewWatch";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerUiRegistry, RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
-import * as Option from "effect/Option";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { shallow } from "zustand/shallow";
 
 import { useUiComposition } from "~/federation/uiComposition";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
-import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
 type PresentationOwner = Pick<RegisteredPluginPage, "pluginId" | "releaseId" | "instanceId">;
 
@@ -17,30 +14,16 @@ type PresentationOwner = Pick<RegisteredPluginPage, "pluginId" | "releaseId" | "
 const HANDOVER_TTL_MS = 60_000;
 const noPresentation = Atom.make((): object | undefined => undefined);
 
+const viewAccessAtom = createViewAccessAtom({
+  ...environmentSession,
+  configValueAtom: serverEnvironment.configValueAtom,
+});
+
 function presentationAtom(environmentId: EnvironmentId, entry: PresentationOwner) {
-  const owner = Atom.make((get) => {
-    const session = Option.getOrNull(
-      AsyncResult.getOrElse(get(environmentSession.transportSessionAtom(environmentId)), () =>
-        Option.none(),
-      ),
-    );
-    const access = get(environmentSession.sessionStateAtom(environmentId));
-    const auth = access._tag === "Success" && access.value.authenticated ? access.value : null;
-    const grants = auth && JSON.stringify([auth.sessionId, auth.scopes, auth.permissions]);
-    const config = get(serverEnvironment.configValueAtom(environmentId));
-    return [
-      session,
-      grants,
-      workspaceRuntimeRequestGeneration(config, { environmentId }, entry),
-    ] as const;
-  }).pipe(
-    Atom.withEquality(shallow),
-    // Eager, so a revalidation while no surface is mounted cannot end the handover.
-    Atom.setLazy(false),
-  );
+  const owner = viewAccessAtom(environmentId, entry);
   return Atom.make((get): object | undefined => {
-    const [session, grants] = get(owner);
-    return session && grants !== null ? Object.freeze({}) : undefined;
+    const { session, grants } = get(owner);
+    return session !== null && grants !== null ? Object.freeze({}) : undefined;
   }).pipe(Atom.setIdleTTL(HANDOVER_TTL_MS));
 }
 
