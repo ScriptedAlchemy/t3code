@@ -45,7 +45,11 @@ export const WorkspaceResourceSchema = Schema.Union([
     platform: Schema.Literals(["ios", "android"]),
     name: Text,
   }),
-  resource({ kind: Schema.Literal("thread"), targetThreadId: Id }),
+  resource({
+    kind: Schema.Literal("thread"),
+    targetThreadId: Id,
+    targetEnvironmentId: Schema.optionalKey(Id),
+  }),
   resource({
     kind: Schema.Literal("runtime-request"),
     requestId: Id,

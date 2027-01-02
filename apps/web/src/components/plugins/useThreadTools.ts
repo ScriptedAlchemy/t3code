@@ -1,10 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
+  parseScopedThreadKey,
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { workspaceObservationAttachment } from "@t3tools/client-runtime/pluginRuntime/workspacePanel";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import {
@@ -32,6 +35,7 @@ import {
 } from "@t3tools/plugin-api/ui";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { shallow } from "zustand/shallow";
@@ -49,9 +53,18 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelS
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { deviceEnvironment } from "~/state/device";
 import { readProject } from "~/state/entities";
+import { openLinkedThread } from "~/state/linkedThreadView";
+import { peerLinkEnvironment } from "~/state/peerLinks";
+import { environmentPresentations } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
-import { readEnvironmentScope, readPreparedConnection, useEnvironmentScope } from "~/state/session";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  readPreparedConnection,
+  sessionHasScope,
+  useEnvironmentScope,
+} from "~/state/session";
 import { workspaceActivityAtom } from "~/state/workspaceActivity";
 import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -79,6 +92,54 @@ import {
   type LiveRuntimeRequest,
   type RuntimeRequestResource,
 } from "./workspaceRuntimeRequests";
+
+const workspaceRemoteChildrenAtom = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const ref = parseScopedThreadKey(key);
+    if (ref === null || get(environmentThreadDetails.statusAtom(ref)) === "deleted") return [];
+    const parent = get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
+    if (!parent || parent.thread.deletedAt !== null) return [];
+    const viaEnvironmentId = ref.environmentId;
+    return parent.subagents.flatMap(({ remoteChild, title }) => {
+      if (!remoteChild || remoteChild.environmentId === viaEnvironmentId) return [];
+      const { environmentId } = remoteChild;
+      const direct =
+        get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
+        sessionHasScope(
+          get(environmentSession.sessionStateAtom(environmentId)),
+          AuthOrchestrationReadScope,
+        );
+      const names =
+        !direct &&
+        offersLinkedEnvironments(get(serverEnvironment.configValueAtom(viaEnvironmentId)))
+          ? get(peerLinkEnvironment.names({ environmentId: viaEnvironmentId, input: {} }))
+          : null;
+      const link =
+        names?._tag === "Success"
+          ? names.value.links.find((link) => link.environmentId === environmentId)
+          : undefined;
+      const mode = resolveLinkedThreadOpen({
+        environmentId,
+        viaEnvironmentId,
+        own: direct ? { connected: true } : undefined,
+        linked: link !== undefined,
+      });
+      return mode === "unavailable"
+        ? []
+        : [
+            {
+              mode,
+              target: {
+                ...remoteChild,
+                viaEnvironmentId,
+                label: link?.label ?? remoteChild.label,
+                title,
+              },
+            },
+          ];
+    });
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`workspace-remote-children:${key}`)),
+);
 
 const isThreadId = Schema.is(ThreadId);
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
@@ -247,6 +308,27 @@ export function useThreadTools(host: ThreadToolsHost) {
     getUiComposition() === registry &&
     isRegistered(registry, host.entry);
   const isCurrent = () => captures.isActive() && hostIsCurrent();
+  const remoteChildrenAtom = workspaceRemoteChildrenAtom(scopedThreadKey(host.threadRef));
+  const remoteChildren = useAtomValue(remoteChildrenAtom);
+  const remoteThreadDestination = (
+    resource: Extract<WorkspaceResource, { kind: "thread" }>,
+    children: typeof remoteChildren,
+  ) => {
+    if (
+      resource.environmentId !== environmentId ||
+      resource.threadId !== scope.threadId ||
+      scope.threadId !== host.threadRef.threadId ||
+      !isCurrent() ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationReadScope)
+    ) {
+      return undefined;
+    }
+    return children.find(
+      ({ target }) =>
+        target.environmentId === resource.targetEnvironmentId &&
+        target.threadId === resource.targetThreadId,
+    );
+  };
   const activitySources = () =>
     appAtomRegistry.get(workspaceActivityAtom(activityKey)).sourceThreadIds;
   const readThread = (ref: ScopedThreadRef) =>
@@ -620,6 +702,9 @@ export function useThreadTools(host: ThreadToolsHost) {
     },
   );
   const canOpenResource = (resource: WorkspaceResource) => {
+    if (resource.kind === "thread" && resource.targetEnvironmentId !== undefined) {
+      return remoteThreadDestination(resource, remoteChildren) !== undefined;
+    }
     if (resource.kind === "runtime-request") {
       const { environmentId: requestedEnvironmentId, threadId, requestId } = resource;
       if (
@@ -707,6 +792,15 @@ export function useThreadTools(host: ThreadToolsHost) {
     (resource: WorkspaceResource): ReturnType<WorkspacePanelProps["actions"]["openResource"]> => {
       if (!isCurrent()) return { status: "refused", reason: "inactive" };
       if (resource.kind === "runtime-request") return openRuntimeRequest(resource);
+      if (resource.kind === "thread" && resource.targetEnvironmentId !== undefined) {
+        const destination = remoteThreadDestination(
+          resource,
+          appAtomRegistry.get(remoteChildrenAtom),
+        );
+        if (!destination) return { status: "refused", reason: "unavailable" };
+        openLinkedThread({ ...destination, panelRef: host.threadRef, intent: "primary", navigate });
+        return { status: "completed" };
+      }
       if (!resourceAllowed(resource)) return { status: "refused", reason: "scope-mismatch" };
       if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };
       const panels = useRightPanelStore.getState();

@@ -41,7 +41,12 @@ export type WorkspaceResource = ResourceScope &
         readonly platform: "ios" | "android";
         readonly name: string;
       }
-    | { readonly kind: "thread"; readonly targetThreadId: string }
+    | {
+        readonly kind: "thread";
+        readonly targetThreadId: string;
+        /** For a recorded remote child of the panel's thread. The resource scope stays local. */
+        readonly targetEnvironmentId?: string;
+      }
     /** threadId is the canonical request owner, including requests from native child agents. */
     | {
         readonly kind: "runtime-request";
@@ -131,7 +136,11 @@ export function workspaceResourceKey(resource: WorkspaceResource): string {
     case "device":
       return JSON.stringify([...scope, resource.hostId, resource.deviceId, resource.platform]);
     case "thread":
-      return JSON.stringify([...scope, resource.targetThreadId]);
+      return JSON.stringify(
+        resource.targetEnvironmentId === undefined
+          ? [...scope, resource.targetThreadId]
+          : [...scope, resource.targetThreadId, resource.targetEnvironmentId],
+      );
     case "runtime-request":
       return JSON.stringify([...scope, resource.requestId]);
     case "pull-request":
