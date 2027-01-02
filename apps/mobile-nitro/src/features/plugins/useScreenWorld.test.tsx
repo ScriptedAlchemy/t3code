@@ -1,0 +1,346 @@
+/* oxlint-disable t3code/no-mock-soup-in-tests -- The hook reads the app's connection, grants and thread list, and its page is a native web view. The view's rules, the runtime host and the bridge are real. */
+import { RegistryContext } from "@effect/atom-react";
+import type { PluginScreen } from "@t3tools/client-runtime/pluginCatalog/screens";
+import type { ProjectNavigationProject } from "@t3tools/client-runtime/pluginRuntime/projectNavigation";
+import type { PluginRuntimeInbound } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+} from "@t3tools/client-runtime/state/threads";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { act, type ReactNode, useLayoutEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, onTestFinished, rs } from "@rstest/core";
+
+interface WebViewProps {
+  readonly onAttach: (post: unknown, run: (script: string) => void) => () => void;
+  readonly onMessage: (data: string) => void;
+}
+
+const app = rs.hoisted(() => ({
+  web: null as WebViewProps | null,
+  /** Every web view the app ever made. */
+  pages: 0,
+  injected: [] as string[],
+  registry: null as AtomRegistry.AtomRegistry | null,
+  atoms: null as ReturnType<typeof appAtoms> | null,
+  /** Answers the one read the page waits for, which ignores its abort. */
+  settle: (_value: string): void => undefined,
+  /** Inputs of the reads the app ran for its page. */
+  ran: [] as unknown[],
+  /** Threads the app opened for its page. */
+  opened: [] as string[],
+}));
+
+rs.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
+rs.mock("nitro-ui-renderer", () => ({
+  View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  Text: () => null,
+}));
+rs.mock("../../ui/WebView.tsx", () => ({
+  WebView: (props: WebViewProps) => {
+    useState(() => (app.pages += 1));
+    app.web = props;
+    const { onAttach } = props;
+    useLayoutEffect(() => onAttach(null, (script) => void app.injected.push(script)), [onAttach]);
+    return <i />;
+  },
+}));
+rs.mock("../../ui/ActivityIndicator.tsx", () => ({ ActivityIndicator: () => null }));
+rs.mock("../../ui/bottomInsets.ts", () => ({
+  useBottomInset: () => 0,
+  useUnadjustedBottomInset: () => 0,
+}));
+rs.mock("../../ui/safeArea.ts", () => ({ useSafeArea: () => ({ top: 0 }) }));
+rs.mock("../../ui/theme.ts", () => ({ useAppearance: () => "dark", useTheme: () => ({}) }));
+rs.mock("../forge/ForgeUI.tsx", () => ({ TextButton: () => null }));
+rs.mock("../../i18n/messages.ts", () => ({
+  useLocale: () => "en",
+  useMessages: () => (message: string) => message,
+}));
+rs.mock("../../lib/screenState.ts", () => ({
+  useAppForeground: () => true,
+  useIsFocused: () => true,
+}));
+rs.mock("../../state/registry.ts", () => ({
+  appAtomRegistry: {
+    get: (atom: Atom.Atom<unknown>) => app.registry!.get(atom),
+    subscribe: (atom: Atom.Atom<unknown>, listener: () => void) =>
+      app.registry!.subscribe(atom, listener),
+  },
+}));
+rs.mock("../../state/server.ts", () => ({
+  environmentSession: {
+    preparedConnectionValueAtom: () => app.atoms!.connection,
+    transportSessionAtom: () => app.atoms!.session,
+    sessionStateAtom: () => app.atoms!.auth,
+  },
+  serverEnvironment: { configValueAtom: () => app.atoms!.config },
+}));
+rs.mock("../../state/threads.ts", () => ({
+  environmentProjects: {
+    get projectsAtom() {
+      return app.atoms!.projects;
+    },
+  },
+  environmentThreadDetails: {
+    stateAtom: ({ threadId }: { readonly threadId: string }) => app.atoms!.thread(threadId),
+  },
+  environmentThreadShells: { threadShellAtom: () => app.atoms!.shell },
+}));
+rs.mock("./useFeatureBridge.ts", () => ({
+  invokeFeature: () => undefined,
+  readFeatureBridgeContext: () => null,
+}));
+rs.mock("./usePluginRuntimeContributions.ts", () => ({
+  usePluginRuntimeSelection: () => ({
+    status: "read",
+    contributions: [
+      {
+        id: "acme/world/world",
+        pluginId: "acme/world",
+        releaseId: "1",
+        surface: "screen.view",
+        title: "world",
+        order: 0,
+      },
+    ],
+  }),
+}));
+rs.mock("./workspacePanels.ts", () => ({ useWorkspacePanelMedia: () => ({}) }));
+rs.mock("./useWorkspaceSurface.ts", () => ({
+  useWorkspaceSurface: (scope: Record<string, string>) => ({
+    activity: {
+      sourceThreadIds: [scope.threadId],
+      snapshot: {
+        scope: {
+          environmentId: scope.environmentId,
+          projectId: scope.projectId,
+          threadId: scope.threadId,
+        },
+        status: "live",
+        sequence: 1,
+        actors: [],
+        entries: [],
+        truncated: false,
+      },
+    },
+    attach: null,
+    bridge: {
+      context: {
+        owner: scope,
+        config: { environment: { environmentId: scope.environmentId }, featurePlugins: [] },
+        canRead: true,
+        canReadFiles: true,
+        canOperate: false,
+      },
+      handlers: {
+        "feature.invoke": ({ input }: { readonly input: unknown }) => {
+          app.ran.push(input);
+          return new Promise((resolve) => {
+            app.settle = (value) => resolve({ ok: true, value });
+          });
+        },
+      },
+    },
+    canRead: true,
+    canReadFiles: true,
+    services: () => ({
+      open: (to: { readonly threadId: string }) => app.opened.push(to.threadId) > 0,
+    }),
+  }),
+}));
+
+import { useScreenWorld, type WorldRoute } from "./useScreenWorld.tsx";
+
+const environmentId = EnvironmentId.make("env");
+const source = {
+  pluginId: "acme/world",
+  releaseId: "1",
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+  generation: "g",
+  operationVersion: "1",
+};
+const screen = { localId: "world", title: "Bramblewick", view: true, source } as PluginScreen;
+const config = {
+  environment: { environmentId },
+  featurePlugins: [{ ...source, available: true, operations: [] }],
+} as unknown as ServerConfig;
+const routeTo = (threadId: string): WorldRoute => ({
+  environmentId,
+  projectId: ProjectId.make("p"),
+  pluginId: source.pluginId,
+  releaseId: source.releaseId,
+  generation: source.generation,
+  screenId: "world",
+  threadId: ThreadId.make(threadId),
+});
+const projectOf = (id: string): ProjectNavigationProject => ({
+  environmentId,
+  id: ProjectId.make(id),
+  title: id.toUpperCase(),
+  workspaceRoot: `/${id}`,
+  createdAt: "2027-01-01T00:00:00.000Z",
+});
+const signedIn = (...scopes: ReadonlyArray<string>) =>
+  AsyncResult.success({
+    authenticated: true,
+    sessionId: "phone",
+    scopes,
+  } as unknown as AuthSessionState);
+
+function appAtoms() {
+  return {
+    connection: Atom.make(Option.some({ httpBaseUrl: "https://env.example/" })),
+    session: Atom.make(AsyncResult.success(Option.some({ connection: 1 }))),
+    auth: Atom.make(signedIn("orchestration:read", "filesystem:read")),
+    config: Atom.make(config),
+    projects: Atom.make<ReadonlyArray<ProjectNavigationProject>>([projectOf("p"), projectOf("q")]),
+    shell: Atom.make({ projectId: "p" }),
+    thread: Atom.family((_id: string) =>
+      Atom.make<EnvironmentThreadState>(EMPTY_ENVIRONMENT_THREAD_STATE).pipe(Atom.keepAlive),
+    ),
+  };
+}
+
+const post = (message: unknown) => act(async () => app.web!.onMessage(JSON.stringify(message)));
+/** What the app sent its page, decoded from the scripts it ran there. */
+const delivered = () =>
+  app.injected.map((script): PluginRuntimeInbound =>
+    JSON.parse(JSON.parse(/data:(".*")\}\)\);true;$/.exec(script)![1]!)),
+  );
+/** Where the page was last told the view stands. */
+const standing = () =>
+  delivered()
+    .flatMap((message) =>
+      message._tag === "screenView"
+        ? [message.state]
+        : message._tag === "mount" && message.mount.surface === "screen.view"
+          ? [message.mount.state]
+          : [],
+    )
+    .at(-1)!;
+const stands = () => {
+  const { hand, place } = standing();
+  return hand.at === "none"
+    ? `${place.projectId} none`
+    : `${place.projectId} ${hand.at} ${hand.thread.threadId}`;
+};
+const asker = () => {
+  const { hand, place } = standing();
+  return { stay: place.stay, threadId: hand.at === "here" ? hand.thread.threadId : null };
+};
+let requests = 0;
+/** Posts a call of the page's and returns how to read its answer, once there is one. */
+const ask = async (method: string, params: unknown, asked = asker()) => {
+  const id = ++requests;
+  await post({ _tag: "request", id, method, params, asked });
+  return () =>
+    delivered().flatMap((message) =>
+      message._tag === "response" && message.id === id ? [message.result] : [],
+    )[0];
+};
+const read = (input: string) => ({
+  identity: { pluginId: "acme/world", releaseId: "1", hostApiVersion: source.hostApiVersion },
+  operation: { localId: "survey", version: "1", scope: "project", access: "read" },
+  input,
+  scope: { type: "project", environmentId, projectId: "p" },
+});
+const settle = (value: string) => act(async () => app.settle(value));
+const CANCELLED = { ok: false, code: "cancelled" };
+const load = async () => {
+  await post({ _tag: "ready" });
+  await post({ _tag: "mounted" });
+};
+
+async function open() {
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const registry = AtomRegistry.make();
+  const atoms = appAtoms();
+  Object.assign(app, { web: null, pages: 0, injected: [], registry, atoms, ran: [], opened: [] });
+  const Screen = (props: { readonly route: WorldRoute }) =>
+    useScreenWorld({ route: props.route, screen, config }).layer;
+  const root = createRoot(document.createElement("div"));
+  onTestFinished(() => {
+    act(() => root.unmount());
+    rs.unstubAllGlobals();
+  });
+  const show = (threadId: string) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <Screen route={routeTo(threadId)} />
+        </RegistryContext.Provider>,
+      ),
+    );
+  await show("a");
+  await load();
+  return {
+    show,
+    atoms,
+    set: <A,>(atom: Atom.Writable<A>, value: A) => act(async () => registry.set(atom, value)),
+  };
+}
+
+it("answers nothing asked before its grants changed, and mounts a page for the new ones", async () => {
+  const phone = await open();
+  const before = asker();
+  const answer = await ask("feature.invoke", read("held"));
+  expect({ ran: app.ran, answer: answer() }).toEqual({ ran: ["held"], answer: undefined });
+  await phone.set(phone.atoms.auth, signedIn("orchestration:read"));
+  await settle("late");
+  expect(answer()).not.toEqual({ ok: true, value: "late" });
+  expect(app.pages).toBe(2);
+  await load();
+  expect(asker().stay).not.toBe(before.stay);
+});
+
+it("keeps its page over a new connection, and ends what the page asked over the earlier one", async () => {
+  const phone = await open();
+  const before = asker();
+  const answer = await ask("feature.invoke", read("held"));
+  await phone.set(phone.atoms.session, AsyncResult.success(Option.some({ connection: 2 })));
+  await settle("late");
+  expect(answer()).toEqual(CANCELLED);
+  expect(app.pages).toBe(1);
+  expect(asker().stay).not.toBe(before.stay);
+  expect((await ask("feature.invoke", read("kept"), before))()).toEqual(CANCELLED);
+  expect(app.ran).toEqual(["held"]);
+});
+
+it("lets go of an archived thread, also while the view visits another project", async () => {
+  const phone = await open();
+  await ask("screenView.go", { projectId: "q" });
+  expect(stands()).toBe("q elsewhere a");
+  await phone.set(phone.atoms.thread("a"), {
+    ...EMPTY_ENVIRONMENT_THREAD_STATE,
+    status: "live",
+    data: Option.some({ thread: { deletedAt: null, archivedAt: "2027-01-02T00:00:00.000Z" } }),
+  } as unknown as EnvironmentThreadState);
+  expect(stands()).toBe("q none");
+});
+
+it("goes home when the project it visits is no longer listed", async () => {
+  const phone = await open();
+  await ask("screenView.go", { projectId: "q" });
+  await phone.set(phone.atoms.projects, [projectOf("p")]);
+  expect(stands()).toBe("p here a");
+});
+
+it("runs no action its page kept from an earlier thread", async () => {
+  const phone = await open();
+  const withA = asker();
+  const resource = { kind: "runtime-request", environmentId, threadId: "a", requestId: "r" };
+  expect((await ask("workspace.openResource", { resource }))()).toEqual({ status: "completed" });
+  await phone.show("b");
+  expect((await ask("workspace.openResource", { resource }, withA))()).toEqual(CANCELLED);
+  expect((await ask("screenView.closeResult", {}, withA))()).toEqual(CANCELLED);
+  expect(app.opened).toEqual(["a"]);
+});
