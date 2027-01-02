@@ -660,7 +660,7 @@ it("uses only the active environment catalog for navigation keywords and revokes
   await using _app = app;
   const rows = rs.fn<(items: ReturnType<typeof usePluginPaletteItems>["pageItems"]) => void>();
   function Probe() {
-    rows(usePluginPaletteItems("", scope).pageItems);
+    rows(usePluginPaletteItems("", scope, []).pageItems);
     return null;
   }
   await using screen = await render(<Probe />, { router: "/" });

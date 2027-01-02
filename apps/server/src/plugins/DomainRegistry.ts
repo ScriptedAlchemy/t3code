@@ -22,6 +22,8 @@ export interface PinnedDomainRegistration {
   readonly getQueryWorker?: () => QueryProjectWorker | undefined;
   /** Reads one repository registered for a command's thread. Absent when the host cannot list them. */
   readonly bindThreadRepositoryQuery?: BindThreadRepositoryQuery;
+  /** The release declares `threadWake`, so its plans may wake threads. */
+  readonly wakesThreads?: boolean;
   readonly isCurrent: () => boolean;
 }
 
@@ -48,6 +50,7 @@ export class DomainRegistry extends Context.Service<
       readonly workspaceAccess?: WorkspaceAccess;
       readonly getQueryWorker?: () => QueryProjectWorker | undefined;
       readonly bindThreadRepositoryQuery?: BindThreadRepositoryQuery;
+      readonly wakesThreads?: boolean;
       readonly isAdmitted?: () => boolean;
     }) => Effect.Effect<PinnedDomainRegistration, DomainRegistryError, Scope.Scope>;
   }
@@ -92,6 +95,7 @@ const make = Effect.sync(() => {
         ...(input.bindThreadRepositoryQuery && {
           bindThreadRepositoryQuery: input.bindThreadRepositoryQuery,
         }),
+        ...(input.wakesThreads && { wakesThreads: true }),
         scope,
         isCurrent: () =>
           live &&

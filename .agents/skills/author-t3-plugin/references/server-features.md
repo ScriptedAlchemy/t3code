@@ -37,6 +37,17 @@ Declare the evidence flags and versions needed in the release. Check optional me
 - Use [finalizations](../../../../packages/plugin-api/src/featureFinalization.ts) for completed work. For model use, declare a generation task and honor [host policy, budget and provider selection](../../../../packages/plugin-api/src/featureGeneration.ts). An ordinary read of saved evidence should never enable generation, create a new summary or incur a model charge.
 - Use declared subscriptions or collection watches for live data. Dispose resources at activation end. Resume from a validated cursor and recover after a revision conflict. Distinguish rejected work, stale data, missing provider and transient failure in the response.
 
+## Wake a thread
+
+A plan can give a thread another turn with the [`thread.wake`](../../../../packages/plugin-api/src/featureDomain.ts) intent. Declare `threadWake: "1"` in the release; an older T3 refuses a release that does. Return the intent from a command or a task, next to the write that makes the turn necessary. T3 saves both in one commit, so a crash loses neither and sends nothing twice.
+
+- The thread must be in the same project. One `key` wakes one thread once, so derive it from the revision you save. T3 forgets a key some time after it sent the wake.
+- T3 queues the wake and never interrupts a turn. The agent reads that the plugin sent it and that it is not the user speaking. Write facts and the next step, not permission.
+- T3 drops a wake without an error when a run is already queued in the thread, when the thread is archived, deleted or a subagent's, and after 32 plugin wakes with nothing else between. That run sees your saved state anyway, so derive the work from storage and not from the wake's text.
+- After a person's Stop, a wake from a task or an agent's command is dropped. A command that a signed-in person sends in a T3 client still goes through, unless they press Stop after it.
+
+To learn who answered a question, read its `runtime-request` [evidence record](../../../../packages/plugin-api/src/featureEvidence.ts). `respondedBy` is `{ type: "person" }` or `{ type: "agent", thread? }`. T3 leaves it out when it does not know, and older records have none. Count only `"person"` as a person. In a command, `principal.threadId` names the calling agent's thread. It is also absent for a client outside T3, so its absence proves nothing.
+
 ## Keep the result current
 
 Use [host evidence](../../../../packages/plugin-api/src/featureEvidence.ts) for the thread’s workspace. A Git worktree can differ from the project root. A workspace revision alone misses uncommitted file edits. Derive source revisions from the inputs that affect each result, then revalidate the selected items immediately before dispatch.

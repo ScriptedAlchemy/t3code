@@ -1244,6 +1244,40 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Ask\nAsking\nAsked\nthe user a question",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Asking the user a question",
+            completed: "Asked the user a question",
+            failed: "Failed to ask the user a question",
+            declined: "Declined to ask the user a question",
+            stopped: "Stopped asking the user a question",
+            other: "Asking the user a question",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Withdraw\nWithdrawing\nWithdrew\na question",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Withdrawing a question",
+            completed: "Withdrew a question",
+            failed: "Failed to withdraw a question",
+            declined: "Declined to withdraw a question",
+            stopped: "Stopped withdrawing a question",
+            other: "Withdrawing a question",
+          },
+        )}`,
+    },
+  ],
+  [
     "List\nListing\nListed\nqueued messages",
     {
       detail: ({ status }: { status: string }) =>

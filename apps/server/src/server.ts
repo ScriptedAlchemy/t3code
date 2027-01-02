@@ -32,6 +32,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { bindPluginTools } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
@@ -900,6 +901,10 @@ const layerFeatureRuntime = FeatureRuntime.layer.pipe(
     Effect.all([
       SkillPacks.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
       CodexSessionPlugins.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+      Effect.sync(() => {
+        const runtime = Context.get(context, FeatureRuntime.FeatureRuntime);
+        bindPluginTools(() => runtime.tools);
+      }),
     ]),
   ),
 );

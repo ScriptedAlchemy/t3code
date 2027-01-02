@@ -289,6 +289,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "one": ["Försökte läsa ", ["count"], " väntande frågebegäran"], "other": ["Försökte läsa ", ["count"], " väntande frågebegäranden"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "one": ["Besvarade ", ["count"], " väntande frågebegäran"], "other": ["Besvarade ", ["count"], " väntande frågebegäranden"] }]],
   "157f65eb61ba8724": [["count", "plural", { "one": ["Försökte besvara ", ["count"], " väntande frågebegäran"], "other": ["Försökte besvara ", ["count"], " väntande frågebegäranden"] }]],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Frågade användaren ", ["count"], " gång"], "other": ["Frågade användaren ", ["count"], " gånger"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Försökte fråga användaren ", ["count"], " gång"], "other": ["Försökte fråga användaren ", ["count"], " gånger"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": ["Drog tillbaka ", ["count"], " fråga"], "other": ["Drog tillbaka ", ["count"], " frågor"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Försökte dra tillbaka ", ["count"], " fråga"], "other": ["Försökte dra tillbaka ", ["count"], " frågor"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "one": ["Bad om ", ["count"], " hemlighet"], "other": ["Bad om ", ["count"], " hemligheter"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "one": ["Försökte be om ", ["count"], " hemlighet"], "other": ["Försökte be om ", ["count"], " hemligheter"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "one": ["Lämnade över till ", ["count"], " worktree"], "other": ["Lämnade över till ", ["count"], " worktrees"] }]],
@@ -1848,6 +1852,14 @@
     ["status", "select", { "completed": "Hanterade köade meddelanden", "declined": "Avböjde att hantera köade meddelanden", "failed": "Kunde inte hantera köade meddelanden", "inProgress": "Hanterar köade meddelanden", "other": "Hanterar köade meddelanden", "stopped": "Slutade hantera köade meddelanden" }]
   ],
   "96134ae75e3f865b": [["status", "select", { "completed": "Hanterade väntande frågor", "declined": "Avböjde att hantera väntande frågor", "failed": "Kunde inte hantera väntande frågor", "inProgress": "Hanterar väntande frågor", "other": "Hanterar väntande frågor", "stopped": "Slutade hantera väntande frågor" }]],
+  "03d11f27385cea9d": [
+    [
+      "status",
+      "select",
+      { "completed": "Ställde en fråga till användaren", "declined": "Nekade att ställa en fråga till användaren", "failed": "Kunde inte ställa en fråga till användaren", "inProgress": "Ställer en fråga till användaren", "other": "Ställer en fråga till användaren", "stopped": "Slutade ställa en fråga till användaren" }
+    ]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Drog tillbaka en fråga", "declined": "Nekade att dra tillbaka en fråga", "failed": "Kunde inte dra tillbaka en fråga", "inProgress": "Drar tillbaka en fråga", "other": "Drar tillbaka en fråga", "stopped": "Slutade dra tillbaka en fråga" }]],
   "7407fd6fe6fc2f8e": [["status", "select", { "completed": "Listade köade meddelanden", "declined": "Avböjde att lista köade meddelanden", "failed": "Kunde inte lista köade meddelanden", "inProgress": "Listar köade meddelanden", "other": "Listar köade meddelanden", "stopped": "Slutade lista köade meddelanden" }]],
   "3513ebe78553861d": [["status", "select", { "completed": "Läste ett köat meddelande", "declined": "Avböjde att läsa ett köat meddelande", "failed": "Kunde inte läsa ett köat meddelande", "inProgress": "Läser ett köat meddelande", "other": "Läser ett köat meddelande", "stopped": "Slutade läsa ett köat meddelande" }]],
   "d939d78e94ce6bfa": [
@@ -2803,6 +2815,7 @@
   "646a8bc95b317f8c": "Kopiera tråd",
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
+  "1a910d8168d06445": "Bredvid den här tråden",
   "ee6c5844f9bfa854": "Dela med gäst",
   "2d3d7b18b952105e": "Starta om agentsessionen",
   "9f8126ae246984b2": "Agentsessionen startas om",
@@ -11464,6 +11477,7 @@
   "484db23ee133ff4e": "Det finns ingen resursvy som stöds för den här aktiviteten.",
   "5f872cd2e1cd61fa": "Resursen finns utanför den aktiva arbetsytan.",
   "83079e8e35f81bb8": "Den här arbetsytan är frånkopplad.",
+  "6fb4f47b66e712fb": "Hel sida",
   "65a048caa6108aa4": "Webbläsartillägg",
   "5199bc8a488fdb07": "Dölj tilläggspaneler",
   "8775ad5c9c02aa75": "Visa tilläggspaneler",

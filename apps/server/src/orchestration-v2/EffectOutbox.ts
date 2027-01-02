@@ -260,6 +260,17 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
   }),
+  // Its own `threadId` is made up too, for the same reason.
+  Schema.Struct({
+    type: Schema.Literal("plugin.wake"),
+    threadId: ThreadId,
+    projectId: ProjectId,
+    pluginId: FeatureDomainIdentifier,
+    summary: Schema.String,
+    text: Schema.String,
+    requestedAt: Schema.String,
+    requestedByPerson: Schema.optionalKey(Schema.Literal(true)),
+  }),
   Schema.Struct({
     type: Schema.Literal("scheduled-tasks.cleanup"),
   }),
@@ -329,6 +340,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-thread.rollback",
   "checkpoint.capture",
   "unattended-prompt.report",
+  "plugin.wake",
   "scheduled-tasks.cleanup",
   "terminal.cleanup",
   "preview.cleanup",
@@ -383,6 +395,8 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
+  // One slow evaluation fills the maintenance lane, and a wake should start within seconds.
+  "plugin.wake": "turns",
   "unattended-prompt.report": "maintenance",
   "thread-title.generate": "titles",
   "project-knowledge.extract": "maintenance",

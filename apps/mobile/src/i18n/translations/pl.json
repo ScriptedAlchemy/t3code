@@ -3286,6 +3286,10 @@
       }
     ]
   ],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Zapytano użytkownika ", ["count"], " raz"], "few": ["Zapytano użytkownika ", ["count"], " razy"], "many": ["Zapytano użytkownika ", ["count"], " razy"], "other": ["Zapytano użytkownika ", ["count"], " razu"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Próbowano zapytać użytkownika ", ["count"], " raz"], "few": ["Próbowano zapytać użytkownika ", ["count"], " razy"], "many": ["Próbowano zapytać użytkownika ", ["count"], " razy"], "other": ["Próbowano zapytać użytkownika ", ["count"], " razu"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": ["Wycofano ", ["count"], " pytanie"], "few": ["Wycofano ", ["count"], " pytania"], "many": ["Wycofano ", ["count"], " pytań"], "other": ["Wycofano ", ["count"], " pytania"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Próbowano wycofać ", ["count"], " pytanie"], "few": ["Próbowano wycofać ", ["count"], " pytania"], "many": ["Próbowano wycofać ", ["count"], " pytań"], "other": ["Próbowano wycofać ", ["count"], " pytania"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "few": ["Zapytano o ", ["count"], " sekrety"], "many": ["Zapytano o ", ["count"], " sekretów"], "one": ["Zapytano o ", ["count"], " sekret"], "other": ["Zapytano o ", ["count"], " sekretów"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "few": ["Próbowano zapytać o ", ["count"], " sekrety"], "many": ["Próbowano zapytać o ", ["count"], " sekretów"], "one": ["Próbowano zapytać o ", ["count"], " sekret"], "other": ["Próbowano zapytać o ", ["count"], " sekretów"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "few": ["Przekazano do ", ["count"], " worktreeów"], "many": ["Przekazano do ", ["count"], " worktreeów"], "one": ["Przekazano do ", ["count"], " worktree"], "other": ["Przekazano do ", ["count"], " worktreeów"] }]],
@@ -5298,6 +5302,14 @@
   "96134ae75e3f865b": [
     ["status", "select", { "completed": "Obsłużono oczekujące pytania", "declined": "Odmówiono obsługi oczekujących pytań", "failed": "Nie udało się obsłużyć oczekujących pytań", "inProgress": "Obsługa oczekujących pytań", "other": "Obsługa oczekujących pytań", "stopped": "Zatrzymano obsługę oczekujących pytań" }]
   ],
+  "03d11f27385cea9d": [
+    [
+      "status",
+      "select",
+      { "completed": "Zadano użytkownikowi pytanie", "declined": "Odmówiono zadania użytkownikowi pytania", "failed": "Nie udało się zadać użytkownikowi pytania", "inProgress": "Zadawanie użytkownikowi pytania", "other": "Zadawanie użytkownikowi pytania", "stopped": "Przerwano zadawanie użytkownikowi pytania" }
+    ]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Wycofano pytanie", "declined": "Odmówiono wycofania pytania", "failed": "Nie udało się wycofać pytania", "inProgress": "Wycofywanie pytania", "other": "Wycofywanie pytania", "stopped": "Przerwano wycofywanie pytania" }]],
   "7407fd6fe6fc2f8e": [
     [
       "status",

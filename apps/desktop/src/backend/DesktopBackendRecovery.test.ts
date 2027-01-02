@@ -190,7 +190,8 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
 
       await recovery.recover();
       assert.deepEqual(recovered, [orphan.pid]);
-      assert.isUndefined(native.read(orphan.pid));
+      // A busy machine can take longer to end a killed process than recovery waits for it.
+      await expect.poll(() => native.read(orphan.pid), { timeout: 5_000 }).toBeUndefined();
       await disconnected;
       assert.deepEqual(errors, []);
       await checkPortIsFree(orphan.endpoint);

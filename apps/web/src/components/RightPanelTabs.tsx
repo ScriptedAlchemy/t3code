@@ -369,7 +369,7 @@ function SurfaceMenuItem(props: {
 }
 
 function RightPanelEmptyState(props: {
-  pluginPanels: ReturnType<typeof useWorkspacePanelActions>;
+  pluginPanels: ReturnType<typeof useScreenViewActions>;
   open: boolean;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
@@ -714,7 +714,7 @@ function surfaceTitle(
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
   resolve: MessageResolver = mSource,
-  pluginPanels: ReturnType<typeof useWorkspacePanelActions> = [],
+  pluginPanels: ReturnType<typeof useScreenViewActions> = [],
 ): string {
   switch (surface.kind) {
     case "diff":

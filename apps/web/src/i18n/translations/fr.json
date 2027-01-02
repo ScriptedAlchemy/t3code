@@ -295,6 +295,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "one": ["Tentative de lecture de ", ["count"], " demande de question en attente"], "other": ["Tentative de lecture de ", ["count"], " demandes de question en attente"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "one": ["Réponse à ", ["count"], " demande de question en attente"], "other": ["Réponse à ", ["count"], " demandes de question en attente"] }]],
   "157f65eb61ba8724": [["count", "plural", { "one": ["Tentative de réponse à ", ["count"], " demande de question en attente"], "other": ["Tentative de réponse à ", ["count"], " demandes de question en attente"] }]],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Question posée à l’utilisateur ", ["count"], " fois"], "other": ["Questions posées à l’utilisateur ", ["count"], " fois"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Tentative de question à l’utilisateur ", ["count"], " fois"], "other": ["Tentatives de question à l’utilisateur ", ["count"], " fois"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": [["count"], " question retirée"], "other": [["count"], " questions retirées"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Tentative de retrait de ", ["count"], " question"], "other": ["Tentative de retrait de ", ["count"], " questions"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "one": [["count"], " secret demandé"], "other": [["count"], " secrets demandés"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "one": ["Tentative de demande de ", ["count"], " secret"], "other": ["Tentative de demande de ", ["count"], " secrets"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "one": ["Transféré vers ", ["count"], " worktree"], "other": ["Transféré vers ", ["count"], " worktrees"] }]],
@@ -1920,6 +1924,21 @@
       }
     ]
   ],
+  "03d11f27385cea9d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Question posée à l’utilisateur",
+        "declined": "Refus de poser une question à l’utilisateur",
+        "failed": "Impossible de poser une question à l’utilisateur",
+        "inProgress": "Envoi d’une question à l’utilisateur",
+        "other": "Envoi d’une question à l’utilisateur",
+        "stopped": "Envoi d’une question à l’utilisateur interrompu"
+      }
+    ]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Question retirée", "declined": "Refus de retirer une question", "failed": "Impossible de retirer une question", "inProgress": "Retrait d’une question", "other": "Retrait d’une question", "stopped": "Retrait d’une question interrompu" }]],
   "7407fd6fe6fc2f8e": [
     [
       "status",
@@ -3059,6 +3078,7 @@
   "646a8bc95b317f8c": "Copier le fil",
   "a9d175e987c826db": "Associer une pull request au fil",
   "521642b9445bb6f1": "Afficher les éléments associés",
+  "1a910d8168d06445": "À côté de ce fil",
   "ee6c5844f9bfa854": "Partager avec un invité",
   "2d3d7b18b952105e": "Redémarrer la session de l’agent",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
@@ -11780,6 +11800,7 @@
   "484db23ee133ff4e": "Aucune vue compatible n’est disponible pour la ressource de cette activité.",
   "5f872cd2e1cd61fa": "Cette ressource se trouve hors de l’espace de travail actif.",
   "83079e8e35f81bb8": "Cet espace de travail est déconnecté.",
+  "6fb4f47b66e712fb": "Page entière",
   "65a048caa6108aa4": "Extensions du navigateur",
   "5199bc8a488fdb07": "Masquer les panneaux d’extensions",
   "8775ad5c9c02aa75": "Afficher les panneaux d’extensions",

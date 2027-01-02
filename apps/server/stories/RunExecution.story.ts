@@ -1,7 +1,10 @@
 import { assert, describe, it } from "effect-rstest";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2RequestResponder,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1215,4 +1218,202 @@ describe("Regressions: Run Execution", () => {
       );
     },
   );
+});
+
+describe("Spec: A question the run does not wait for", () => {
+  const story = Story.make({ name: "ask-user" });
+
+  const respondedBy = (thread: ThreadId, expected: OrchestrationV2RequestResponder | undefined) =>
+    Story.projection(thread, (p) => {
+      assert.lengthOf(p.runtimeRequests, 1);
+      assert.equal(p.runtimeRequests[0]?.status, "resolved");
+      assert.deepEqual(p.runtimeRequests[0]?.respondedBy, expected);
+    });
+
+  it.effect("the run goes on and ends, and a person's answer starts the next one", () => {
+    const thread = Thread.ref("ask-answered");
+    return story(
+      Story.runningTurn(thread, "plan the release"),
+      Story.when(Thread.ask(thread, "name", "Which name?")),
+      Story.runs(thread, ["running"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed"]),
+      Story.shell(thread, (shell) => {
+        assert.equal(shell.pendingRuntimeRequest?.kind, "user_input");
+      }),
+      Story.when(
+        Thread.respond(thread, "name", { answers: { "0": "Foreman" }, createdBy: "user" }),
+      ),
+      Story.turnStarts(thread, /Which name\?\nForeman/),
+      respondedBy(thread, { type: "person" }),
+      Story.shell(thread, (shell) => assert.isNull(shell.pendingRuntimeRequest)),
+    );
+  });
+
+  it.effect.each(["user", "agent", undefined] as const)(
+    "only a person's dismissal is reported to the agent (%s)",
+    (by) => {
+      const thread = Thread.ref("ask-dismissed");
+      return story(
+        Story.runningTurn(thread, "plan the release"),
+        Story.when(Thread.ask(thread, "name", "Which name?")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.dismissQuestion(thread, "name", by)),
+        ...(by === "user"
+          ? [
+              Story.turnStarts(thread, /dismissed question name[\s\S]*Which name\?/),
+              Story.projection(thread, (p) => {
+                assert.equal(p.messages.at(-1)?.notification?.summary, "Question dismissed");
+                assert.equal(p.messages.at(-1)?.createdBy, "agent");
+              }),
+            ]
+          : [Story.runs(thread, ["completed"])]),
+        respondedBy(
+          thread,
+          by === undefined ? undefined : { type: by === "user" ? "person" : "agent" },
+        ),
+      );
+    },
+  );
+
+  it.effect("a question dismissed after Stop starts nothing", () => {
+    const thread = Thread.ref("ask-stopped");
+    return story(
+      Story.runningTurn(thread, "plan the release"),
+      Story.when(Thread.ask(thread, "name", "Which name?")),
+      Story.when(Thread.interrupt(thread, { holdQueue: true })),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.dismissQuestion(thread, "name", "user")),
+      Story.runs(thread, ["interrupted"]),
+    );
+  });
+
+  it.effect("an agent answers another thread's question but never its own", () => {
+    const thread = Thread.ref("ask-own");
+    const answer = { answers: { "0": "Foreman" }, createdBy: "agent" } as const;
+    const other = ThreadId.make("thread:ask-other");
+    return story(
+      Story.runningTurn(thread, "plan the release"),
+      Story.when(Thread.ask(thread, "name", "Which name?")),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "name", { ...answer, answeredBy: { threadId: thread } })),
+      Story.rejected("OrchestratorDispatchError", /cannot answer a question its own thread asked/),
+      Story.when(Thread.respond(thread, "name", { ...answer, answeredBy: { threadId: other } })),
+      Story.turnStarts(thread, /Which name\?\nForeman/),
+      respondedBy(thread, { type: "agent", thread: { threadId: other } }),
+    );
+  });
+});
+
+describe("Spec: A plugin's wake", () => {
+  const story = Story.make({ name: "plugin-wake" });
+  const source = /^\[T3 message source: plugin "t3\/example"\]\nThis is not a direct message/;
+
+  it.effect("starts an idle thread in the plugin's name, once per key", () => {
+    const thread = Thread.ref("wake-idle");
+    return story(
+      Story.runningTurn(thread, "start the plan"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.pluginWake(thread, "a")),
+      Story.turnStarts(thread, source),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.pluginWake(thread, "a")),
+      Story.runs(thread, ["completed", "completed"]),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.messages.findLast(({ role }) => role === "user")?.notification, {
+          source: { kind: "plugin", pluginId: "t3/example" },
+          outcome: "updated",
+          summary: "Example has work left",
+        });
+      }),
+    );
+  });
+
+  it.effect("waits for the running turn, and adds nothing behind a queued run", () => {
+    const thread = Thread.ref("wake-busy");
+    return story(
+      Story.runningTurn(thread, "start the plan"),
+      Story.when(Thread.pluginWake(thread, "a")),
+      Story.when(Thread.pluginWake(thread, "b")),
+      Story.when(Thread.pluginWake(thread, "c", { byPerson: true })),
+      Story.runs(thread, ["running", "queued"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, /WAKE a$/),
+    );
+  });
+
+  it.effect("after Stop, only a person's later press starts the thread", () => {
+    const thread = Thread.ref("wake-stopped");
+    return story(
+      Story.runningTurn(thread, "start the plan"),
+      Story.when(Thread.queue(thread, "my next message")),
+      Story.advance("1 second"),
+      Story.when(Thread.interrupt(thread, { holdQueue: true })),
+      // One wake arrives while the provider is still stopping, one after.
+      Story.when(Thread.pluginWake(thread, "stopping")),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.pluginWake(thread, "stopped")),
+      Story.when(
+        Thread.pluginWake(thread, "pressed-before-stop", {
+          byPerson: true,
+          requestedAt: "1970-01-01T00:00:00.000Z",
+        }),
+      ),
+      Story.runs(thread, ["interrupted", "queued:held"]),
+      Story.advance("1 second"),
+      // Like their own message, the press starts first and lets what Stop held follow.
+      Story.when(Thread.pluginWake(thread, "pressed", { byPerson: true })),
+      Story.turnStarts(thread, /WAKE pressed$/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "my next message"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.pluginWake(thread, "going-again")),
+      Story.turnStarts(thread, /WAKE going-again$/),
+    );
+  });
+
+  it.effect("stops after 32 in a row until anything else happens", () => {
+    const thread = Thread.ref("wake-limit");
+    const wake = (key: string, options?: { readonly byPerson: boolean }) => [
+      Story.when(Thread.pluginWake(thread, key, options)),
+      Story.turnStarts(thread, new RegExp(`WAKE ${key}$`)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.advance("1 second"),
+    ];
+    return story(
+      Story.runningTurn(thread, "start the plan"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.advance("1 second"),
+      ...Array.from({ length: 32 }, (_, index) => wake(`n${index}`)).flat(),
+      Story.when(Thread.pluginWake(thread, "one-too-many")),
+      Story.projection(thread, (p) => assert.lengthOf(p.runs, 33)),
+      ...wake("pressed", { byPerson: true }),
+      ...wake("after-press"),
+      Story.projection(thread, (p) => assert.lengthOf(p.runs, 35)),
+    );
+  });
+
+  it.effect.each(["archived", "deleted", "subagent"] as const)("never enters %s thread", (kind) => {
+    const parent = Thread.ref("wake-closed-parent");
+    const child = Thread.ref("wake-closed-child");
+    const target = kind === "subagent" ? child : parent;
+    return story(
+      Story.runningTurn(parent, "start the plan"),
+      ...(kind === "subagent"
+        ? [
+            Story.when(Thread.delegate(parent, "a task", { as: child, completionWake: "always" })),
+            Story.turnStarts(child, /a task/),
+          ]
+        : [
+            Story.emit(Provider.turnCompleted(parent)),
+            Story.when(kind === "archived" ? Thread.archive(parent) : Thread.delete(parent)),
+            Story.call(Provider.unloadThread, { threadId: parent }),
+            Story.succeed(Provider.unloadThread),
+          ]),
+      Story.when(Thread.pluginWake(target, "a", { byPerson: true })),
+      Story.projection(target, (p) => {
+        assert.isFalse(p.messages.some(({ text }) => text.includes("WAKE")));
+      }),
+    );
+  });
 });

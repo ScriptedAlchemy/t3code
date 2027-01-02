@@ -3437,6 +3437,22 @@ const layerBase: Layer.Layer<
             });
           }
           const modeLimit = yield* DispatchModeLimit;
+          const refuseAboveModeLimit = Effect.fnUntraced(function* (
+            thread: OrchestrationV2AppThread,
+          ) {
+            if (modeLimit === undefined) return;
+            const mode = exceededDispatchModeLimit(modeLimit, thread);
+            if (mode === undefined) return;
+            if (modeLimit.refused !== undefined) {
+              yield* Ref.set(modeLimit.refused, {
+                threadId: thread.id,
+                mode,
+                runtimeMode: thread.runtimeMode,
+                interactionMode: thread.interactionMode,
+              });
+            }
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "refused" });
+          });
           for (const { threadId } of input.write.coreRevisions) {
             const thread = yield* projectionStore.findThread(threadId);
             if (
@@ -3449,25 +3465,20 @@ const layerBase: Layer.Layer<
                 reason: "invalid-scope",
               });
             }
-            if (threadId === input.write.scope.threadId && modeLimit !== undefined) {
-              const exceeded = exceededDispatchModeLimit(modeLimit, thread);
-              if (exceeded !== undefined) {
-                if (modeLimit.refused !== undefined) {
-                  yield* Ref.set(modeLimit.refused, {
-                    threadId,
-                    mode: exceeded,
-                    runtimeMode: thread.runtimeMode,
-                    interactionMode: thread.interactionMode,
-                  });
-                }
-                return yield* new DomainStore.DomainError({
-                  operation: "commit",
-                  reason: "refused",
-                });
-              }
-            }
+            if (threadId === input.write.scope.threadId) yield* refuseAboveModeLimit(thread);
           }
           for (const effect of input.effects) {
+            if (effect.request.type === "plugin.wake") {
+              // An archived or deleted thread is only skipped later, so the plugin's save still lands.
+              const target = yield* projectionStore.findThread(effect.request.threadId);
+              if (target === null || target.projectId !== scope.projectId)
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "invalid-scope",
+                });
+              yield* refuseAboveModeLimit(target);
+              continue;
+            }
             const existing = yield* effectOutbox.get(effect.id);
             if (Option.isNone(existing)) continue;
             if (

@@ -1,6 +1,6 @@
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
-import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, IsoDateTime, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ThreadPolicyRefusal } from "@t3tools/contracts/threadPolicy";
 import type {
   OrchestrationV2ProviderThread,
@@ -57,6 +57,7 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import { pluginWakeCommand } from "./pluginWake.ts";
 import { reportUnattendedPrompt } from "./UnattendedPromptReport.ts";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 
@@ -127,6 +128,7 @@ export interface OrchestrationEffectExecutorV2Shape {
       readonly willRetry: boolean;
       readonly launchSlot?: LaunchSlot;
       readonly awaitSettled?: EffectOutbox.EffectOutboxV2["Service"]["awaitSettled"];
+      readonly awaitRestartContinuations?: EffectOutbox.EffectOutboxV2["Service"]["awaitRestartContinuations"];
     },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
@@ -811,6 +813,40 @@ export const layerExecutor: Layer.Layer<
                 }),
             ),
           );
+        case "plugin.wake": {
+          const { type, threadId, requestedAt, ...wake } = effect.request;
+          // A turn the restart cut goes on first. Newer work in its thread would cancel it.
+          return (options?.awaitRestartContinuations?.(threadId) ?? Effect.void).pipe(
+            Effect.timeout("30 seconds"),
+            Effect.andThen(
+              threads.dispatch({
+                ...wake,
+                type: "thread.plugin-wake",
+                commandId: CommandId.make(`command:plugin-wake:${pluginWakeCommand(effect)}`),
+                threadId,
+                requestedAt: IsoDateTime.make(requestedAt),
+              }),
+            ),
+            Effect.asVoid,
+            Effect.catchTags({
+              ThreadManagementProviderInstanceDisabledError: (disabled) =>
+                Effect.logInfo("orchestration-v2.plugin-wake.dropped", {
+                  threadId,
+                  pluginId: wake.pluginId,
+                  reason: "provider-disabled",
+                  instanceId: disabled.instanceId,
+                }),
+            }),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: type,
+                  cause,
+                }),
+            ),
+          );
+        }
         case "scheduled-tasks.cleanup":
           return resourceCleanup.cleanupScheduledTasks(effect.threadId).pipe(
             Effect.mapError(
@@ -1223,6 +1259,7 @@ const layerWorkerWithOptions = (
             .execute(effect, {
               willRetry: effect.attemptCount < maxAttempts,
               awaitSettled: outbox.awaitSettled,
+              awaitRestartContinuations: outbox.awaitRestartContinuations,
               ...(slot && { launchSlot: slot }),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));

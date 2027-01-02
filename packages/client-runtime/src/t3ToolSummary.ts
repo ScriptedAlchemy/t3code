@@ -592,6 +592,52 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "question-ask": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Asked the user ${{ count }} time`,
+                other: part`Asked the user ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to ask the user ${{ count }} time`,
+                other: part`Tried to ask the user ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "question-withdraw": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Withdrew ${{ count }} question`,
+                other: part`Withdrew ${{ count }} questions`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to withdraw ${{ count }} question`,
+                other: part`Tried to withdraw ${{ count }} questions`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "secret-request": {
       const count = selected.length;
       label = done
