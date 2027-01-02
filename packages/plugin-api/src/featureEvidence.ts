@@ -568,8 +568,7 @@ export class FeatureEvidence extends Context.Service<
       revision: string,
     ) => Effect.Effect<FeatureCheckoutIdentity, FeatureEvidenceError>;
     /**
-     * Canonical records owned by this thread; inherited fork history is excluded. Ordered by id,
-     * except nodes, which come in no set order and include the steps T3 does not store.
+     * This thread's canonical records, without inherited fork history, by id. Nodes have no set order.
      * Version 3 adds execution records; a provider without appThreadId belongs through its owner node.
      * This scope owns its requests; node ancestry and initiatorThreadId (who asked) grant no authority.
      * runId filters apply only to message/run/turn-item/node/subagent.

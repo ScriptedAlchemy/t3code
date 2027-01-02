@@ -28,7 +28,7 @@ const firstOfItsNode = (sql: SqlClient.SqlClient) => sql`NOT EXISTS (
     AND earlier.thread_id = item.thread_id AND earlier.type IN ${sql.in(STEP_NODE_ITEM_TYPES)})`;
 
 /** The nodes T3 rebuilds of these ids, one row each. */
-export const rows = (sql: SqlClient.SqlClient, threadId: ThreadId, ids: ReadonlyArray<string>) => {
+const rows = (sql: SqlClient.SqlClient, threadId: ThreadId, ids: ReadonlyArray<string>) => {
   const rebuild = rebuilds.get(sql);
   if (rebuild === undefined) throw new Error("No projection store provides step nodes.");
   const nodeIds = ids.map((id) => NodeId.make(id));
