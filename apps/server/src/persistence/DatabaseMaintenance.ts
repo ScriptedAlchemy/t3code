@@ -21,6 +21,7 @@ import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import { resetToolSearch } from "../orchestration-v2/toolSearchIndex.ts";
@@ -582,7 +583,7 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
     try: () => NodeFSP.statfs(directory),
     catch: checkError,
   });
-  return { dev, freeBytes: stats.bavail * stats.bsize };
+  return { dev, freeBytes: stats.bavail * fileSystemBlockSize(stats) };
 });
 
 /**

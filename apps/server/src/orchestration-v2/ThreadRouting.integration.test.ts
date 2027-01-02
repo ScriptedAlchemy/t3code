@@ -434,6 +434,50 @@ it.effect("reserves a derived child ID even after the occupying thread is delete
   }).pipe(Effect.provide(layerRuntime("routing-collision")), Effect.scoped),
 );
 
+it.effect("a steer delegates under the existing run without restarting it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-routing-steer-" });
+    const delivered: string[] = [];
+    const provider = yield* makeControlledProvider(providerInstanceId, {
+      onSteer: ({ message }) => Effect.sync(() => void delivered.push(message.messageId)),
+    });
+    yield* Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* activate((input) => ({
+        type: "augment",
+        plan: plan(1, input.command.text === "Review the patch" ? [review] : []),
+      }));
+      yield* createProject(root);
+      const parent = create("routing-steer");
+      const { threadId } = parent;
+      yield* api.dispatch(parent);
+      yield* worker.drain();
+      const [run] = (yield* api.getThreadProjection(threadId)).runs;
+      yield* awaitProviderTurn(threadId, run!.id);
+
+      const steer = {
+        ...send(threadId, "routing-steer:review", "Review the patch"),
+        dispatchMode: { type: "steer_active" as const, targetRunId: run!.id },
+      };
+      const accepted = yield* api.dispatch(steer);
+      const replay = yield* api.dispatch(steer);
+      assert.isTrue(replay.replayed);
+      assert.strictEqual(replay.sequence, accepted.sequence);
+      yield* worker.drain();
+      const { runs, subagents } = yield* api.getThreadProjection(threadId);
+      assert.lengthOf(runs, 1);
+      assert.deepInclude(runs[0]!, { id: run!.id, status: "running" });
+      assert.lengthOf(subagents, 1);
+      assert.strictEqual(subagents[0]!.runId, run!.id);
+      assert.strictEqual(subagents[0]!.parentNodeId, run!.rootNodeId);
+      assert.strictEqual(subagents[0]!.policyOwnership?.key, review.key);
+      assert.deepEqual(delivered, [steer.messageId]);
+    }).pipe(Effect.provide(layerRuntime("routing-steer", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("wakes a parent once with its child's early result, which cannot delegate again", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

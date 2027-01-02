@@ -20,6 +20,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as NetService from "@t3tools/shared/Net";
+import { formatHostForUrl } from "@t3tools/shared/hostClassification";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
 import { PortInUseError } from "../desktopPort.ts";
@@ -124,7 +125,7 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
     if (reportsBusyPort(target.desktop)) return yield* new PortInUseError({ port: target.port });
     return yield* refuseRemoteClients(
       policy,
-      `so the server does not start while it cannot bind ${target.host}:${target.port}; if another app holds that port, the server would take over its Tailscale Serve routes`,
+      `so the server does not start while it cannot bind ${formatHostForUrl(target.host)}:${target.port}; if another app holds that port, the server would take over its Tailscale Serve routes`,
     );
   }
   const readRoutes = readTailscaleServeRoutesTo(target).pipe(

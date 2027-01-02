@@ -5,6 +5,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -21,6 +24,7 @@ import * as BlindEvaluation from "../blindEvaluation.ts";
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 const GENERATION_TIMEOUT = "3 minutes";
+const MODEL_DISCOVERY_TIMEOUT = "10 seconds";
 
 // Free models refuse denied read/shell permissions; ask and reject requests as they arrive.
 const GENERATION_PERMISSIONS = [{ action: "*", resource: "*", effect: "ask" }] as const;
@@ -286,6 +290,38 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   return result.text;
 }, Effect.scoped);
 
+// A cold server fails a prompt whose model it has not discovered yet with the error of a missing one.
+const isModelUnavailable = (error: { readonly cause?: unknown }) =>
+  P.hasProperty(error.cause, "type") && error.cause.type === "provider.no-route";
+
+const awaitListedModel = Effect.fnUntraced(function* (
+  { client }: OpenCode2Server.OpenCode2Connection,
+  input: TextGenerationOperations.Request<Schema.Top>,
+) {
+  const listed = yield* client.model.list({ location: { directory: input.cwd } }).pipe(
+    Effect.map((models) =>
+      models.data.some((model) => `${model.providerID}/${model.id}` === input.modelSelection.model),
+    ),
+    Effect.repeat({ until: (found) => found, schedule: Schedule.spaced("250 millis") }),
+    Effect.timeoutOption(MODEL_DISCOVERY_TIMEOUT),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  return Option.isSome(listed);
+});
+
+const runWithModelDiscovery = Effect.fnUntraced(function* (
+  connection: OpenCode2Server.OpenCode2Connection,
+  input: TextGenerationOperations.Request<Schema.Top>,
+) {
+  return yield* runOnServer(connection, input).pipe(
+    Effect.catchIf(isModelUnavailable, (error) =>
+      awaitListedModel(connection, input).pipe(
+        Effect.flatMap((listed) => (listed ? runOnServer(connection, input) : Effect.fail(error))),
+      ),
+    ),
+  );
+});
+
 export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
   options: {
     readonly binaryPath?: string;
@@ -319,8 +355,18 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
       directory,
       environment,
     });
+    const request = { ...input, cwd: directory };
     const raw = yield* isolatedServer.withConnection((connection) =>
-      runOnServer(connection, { ...input, cwd: directory }),
+      Effect.gen(function* () {
+        // A blind evaluation dispatches once, so discover the model before sending the prompt.
+        if (!(yield* awaitListedModel(connection, request))) {
+          return yield* new TextGenerationError({
+            operation: request.operation,
+            detail: failedExecutionDetail({ type: "provider.no-route" }),
+          });
+        }
+        return yield* runOnServer(connection, request);
+      }),
     );
     return yield* TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw);
   }, Effect.scoped);
@@ -332,7 +378,7 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
             input.operation,
           ).pipe(Effect.andThen(runIsolated(input)))
         : server
-            .withConnection((connection) => runOnServer(connection, input))
+            .withConnection((connection) => runWithModelDiscovery(connection, input))
             .pipe(
               Effect.flatMap((raw) =>
                 TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw),

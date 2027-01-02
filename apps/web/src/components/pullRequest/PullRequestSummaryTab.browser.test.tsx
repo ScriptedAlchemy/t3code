@@ -193,6 +193,42 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
 });
 
+it("keeps an unsaved comment when paging to recent conversations and back", async () => {
+  setup();
+  const comments = Array.from({ length: 11 }, (_, index) => ({
+    id: String(index),
+    kind: "issue-comment" as const,
+    author: detail.author,
+    body: `Comment ${index}`,
+    createdAt: new Date(Date.UTC(2026, 8, 1, 0, index)).toISOString(),
+    url: null,
+    path: null,
+    reviewState: null,
+    canEdit: index === 0,
+  }));
+  await using screen = await render({
+    ...detail,
+    comments,
+    commentCount: comments.length,
+  });
+  const showOlder = () => screen.getByRole("button", { name: /older conversation/ }).click();
+  const edit = () => screen.getByRole("button", { name: "Edit comment" }).click();
+  const editor = screen.getByRole("textbox", { name: "Edit comment" });
+
+  await showOlder();
+  await edit();
+  await editor.fill("Unsaved revision");
+  await screen.getByRole("button", { name: /Show only 10 recent/ }).click();
+  await expect.element(editor).not.toBeAttached();
+  await showOlder();
+  await expect.element(editor).toHaveValue("Unsaved revision");
+
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await edit();
+  await expect.element(editor).toHaveValue("Comment 0");
+  expect(state.update).not.toHaveBeenCalled();
+});
+
 it("keeps another comment editor open when an earlier comment finishes saving", async () => {
   setup();
   const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();

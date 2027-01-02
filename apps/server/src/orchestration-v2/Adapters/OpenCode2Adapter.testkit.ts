@@ -249,6 +249,7 @@ export const replayServer = (
     readonly onInstructions?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
+    readonly beforeLend?: Effect.Effect<void>;
   },
 ) =>
   Effect.gen(function* () {
@@ -290,7 +291,10 @@ export const replayServer = (
     return OpenCode2Server.OpenCode2Server.of({
       withConnection: (use) =>
         borrowers === undefined
-          ? Effect.suspend(() => use(lend()))
+          ? Effect.andThen(
+              options?.beforeLend ?? Effect.void,
+              Effect.suspend(() => use(lend())),
+            )
           : Effect.acquireUseRelease(
               Effect.sync(() => {
                 borrowers.current += 1;
@@ -318,6 +322,7 @@ const makeReplayAdapter = (
     readonly onInstructions?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
+    readonly beforeLend?: Effect.Effect<void>;
   },
 ) =>
   Effect.gen(function* () {
@@ -380,6 +385,7 @@ export const openCode2ReplayAdapter = (
     readonly onPrompt?: (input: unknown) => void;
     readonly onInstructions?: (input: unknown) => void;
     readonly borrowers?: { current: number };
+    readonly beforeLend?: Effect.Effect<void>;
     readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;

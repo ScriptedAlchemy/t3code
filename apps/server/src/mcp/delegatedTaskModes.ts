@@ -189,3 +189,10 @@ export function delegationTargets(
 
 export const delegationDenied = (refusal: { readonly message: string }) =>
   new OrchestratorMcpFailure({ code: "delegation_denied", message: refusal.message });
+export function taskReplayConflict() {
+  return new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message:
+      "This clientRequestId was already used for a different task. Use a new clientRequestId.",
+  });
+}

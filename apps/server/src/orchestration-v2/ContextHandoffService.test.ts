@@ -214,7 +214,9 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
           ordinal: 1,
         });
         const commandOutput = `COMMAND_EVIDENCE_SENTINEL\n${"Assertion failed: expected 日本語 🧪\n".repeat(30)}`;
-        const toolOutput = `TOOL_EVIDENCE_SENTINEL\n${"  preserve this diagnostic indentation\n".repeat(60)}`;
+        const toolInput = "PRIVATE_TOOL_INPUT_SENTINEL";
+        const toolOutput = "PRIVATE_TOOL_OUTPUT_SENTINEL";
+        const toolReference = "Tool call: diagnostics (arguments and result not included)";
         const command: OrchestrationV2TurnItem = {
           ...user,
           id: TurnItemId.make("item:handoff-command"),
@@ -231,15 +233,24 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
           type: "dynamic_tool",
           ordinal: 3,
           toolName: "diagnostics",
-          input: { path: "src/example.ts" },
+          input: { path: toolInput },
           output: { result: toolOutput },
         };
-        const oversized: OrchestrationV2TurnItem = {
+        const sentMessage = "SENT_MESSAGE_SENTINEL: The diagnostic is ready.";
+        const sent: OrchestrationV2TurnItem = {
           ...tool,
-          id: TurnItemId.make("item:handoff-oversized"),
+          id: TurnItemId.make("item:handoff-sent-message"),
           ordinal: 4,
-          output: { result: `OMITTED_EVIDENCE_SENTINEL${"x".repeat(80_000)}` },
+          toolName: "send_to_user",
+          input: { message: sentMessage },
+          output: { sentMessage },
         };
+        const oversized = importedItem({
+          role: "assistant",
+          id: "handoff-oversized",
+          ordinal: 5,
+          text: `OMITTED_EVIDENCE_SENTINEL${"x".repeat(80_000)}`,
+        });
         const target: OrchestrationV2ProviderThread = {
           id: ProviderThreadId.make("provider-thread:compact-receipt"),
           driver: ProviderDriverKind.make("codex"),
@@ -271,16 +282,22 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
           toProviderInstanceId: target.providerInstanceId,
           coveredRunOrdinals: { from: 1, to: 3 },
           strategy: native ? "delta_since_target_last_seen" : "full_thread_summary",
-          items: [user, command, tool, oversized],
+          items: [user, command, tool, sent, oversized],
           createdAt: user.updatedAt,
         });
+        const assertStoredEvidence = (encoded: string) => {
+          assert.lengthOf(encoded.match(/COMMAND_EVIDENCE_SENTINEL/g) ?? [], 1);
+          assert.lengthOf(encoded.match(/Tool call: diagnostics/g) ?? [], 1);
+          assert.lengthOf(encoded.match(/SENT_MESSAGE_SENTINEL/g) ?? [], 1);
+          assert.notInclude(encoded, toolInput);
+          assert.notInclude(encoded, toolOutput);
+          assert.notInclude(encoded, "OMITTED_EVIDENCE_SENTINEL");
+        };
         const encoded = yield* encodeHandoff(handoff);
-        assert.lengthOf(encoded.match(/COMMAND_EVIDENCE_SENTINEL/g) ?? [], 1);
-        assert.lengthOf(encoded.match(/TOOL_EVIDENCE_SENTINEL/g) ?? [], 1);
-        assert.notInclude(encoded, "OMITTED_EVIDENCE_SENTINEL");
+        assertStoredEvidence(encoded);
         assert.include(handoff.summaryText, "t3_thread_read");
         assert.include(handoff.summaryText, user.threadId);
-        assert.include(handoff.summaryText, "Selected 3 intact items; omitted 1 item.");
+        assert.include(handoff.summaryText, "Selected 4 intact items; omitted 1 item.");
         assert.isBelow(Buffer.byteLength(handoff.summaryText), 2_000);
         assert.deepEqual(handoff.history?.omittedItemIds, [oversized.id]);
         const selected = handoff.history!.messages;
@@ -288,10 +305,10 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
           selected.find((message) => message.itemId === command.id)!.text,
           commandOutput,
         );
-        assert.include(
-          selected.find((message) => message.itemId === tool.id)!.text,
-          JSON.stringify(toolOutput),
-        );
+        assert.equal(selected.find((message) => message.itemId === tool.id)?.text, toolReference);
+        const sentEvidence = selected.find((message) => message.itemId === sent.id);
+        assert.equal(sentEvidence?.kind, "assistant_message");
+        assert.equal(sentEvidence?.text, sentMessage);
 
         let durable = yield* decodeHandoff(encoded);
         const delivery = yield* deliverContextHandoffs({
@@ -313,7 +330,11 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
         if (native) assert.equal(delivery.context, "");
         else {
           assert.include(delivery.context, commandOutput);
-          assert.include(delivery.context, JSON.stringify(toolOutput));
+          assert.include(delivery.context, toolReference);
+          assert.include(delivery.context, sentMessage);
+          assert.notInclude(delivery.context, toolInput);
+          assert.notInclude(delivery.context, toolOutput);
+          assert.notInclude(delivery.context, "OMITTED_EVIDENCE_SENTINEL");
         }
         assert.deepEqual(
           durable.delivery?.itemIds,
@@ -322,9 +343,7 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
         assert.include(durable.history?.omittedItemIds ?? [], oversized.id);
         assert.deepEqual(durable.delivery?.omittedItemIds, []);
         assert.equal(durable.delivery?.status, native ? "injected" : "inline");
-        const delivered = yield* encodeHandoff(durable);
-        assert.lengthOf(delivered.match(/COMMAND_EVIDENCE_SENTINEL/g) ?? [], 1);
-        assert.lengthOf(delivered.match(/TOOL_EVIDENCE_SENTINEL/g) ?? [], 1);
+        assertStoredEvidence(yield* encodeHandoff(durable));
 
         const bytes = "AQID".repeat(10_000);
         const oldText = `Keep the recovery decision. data:image/png;base64,${bytes} Continue the patch.`;

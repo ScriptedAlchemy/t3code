@@ -112,8 +112,8 @@ export function allowsNativeMessageCommand(message: NativeMessageCommand): boole
   );
 }
 
-export function parseNativeGoalCommand(message: NativeMessageCommand) {
-  return allowsNativeMessageCommand(message) ? parseGoalCommand(message) : null;
+export function parseNativeGoalCommand(message: NativeMessageCommand, driver?: string) {
+  return allowsNativeMessageCommand(message) ? parseGoalCommand(message, driver) : null;
 }
 
 export function isNativeSlashCommand(
@@ -205,6 +205,19 @@ export function resolveMessageDispatchIntent(
   return turns !== undefined && !turns.supportsActiveSteering && providerSwitchWaitsForTurn(turns)
     ? { type: "queue_after_active" }
     : mode;
+}
+
+/** A person typed it into a client; agents, schedules and the server send the rest. */
+export function isDirectUserMessage(
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource"> & {
+    readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
+  },
+): boolean {
+  return (
+    message.scheduledTaskId === undefined &&
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile")
+  );
 }
 
 /** A run that still owns the thread's provider turn. */

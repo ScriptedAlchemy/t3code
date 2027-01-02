@@ -241,3 +241,43 @@ it.effect("holds a cursor across a restart, but not one a restored backup never 
     assert.isTrue(restored.holdsCursor({ sequence: lost, eventLogId: undefined }));
   }).pipe(Effect.scoped, Effect.provide(Layer.fresh(SqlitePersistence.layerMemory))),
 );
+
+it.effect("rejects a cursor from a restarted run that published discarded progress", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const start = Layer.build(Layer.fresh(OrchestrationEventStore.layer)).pipe(
+      Effect.map(Context.get(OrchestrationEventStore.OrchestrationEventStore)),
+    );
+    const healthy = yield* start;
+    const [kept] = yield* seedEvents([eventRow(1, "thread", 2)]);
+    const tainted = yield* start;
+    const [discardedTail] = yield* seedEvents([eventRow(2, "thread", 2)]);
+    const cursor = { sequence: discardedTail!.sequence, eventLogId: tainted.eventLogId };
+    yield* sql.withTransaction(tainted.markProgressRejected);
+    const reopened = yield* start;
+    assert.equal(reopened.recent.startedAfter, cursor.sequence);
+    assert.isFalse(reopened.holdsCursor(cursor));
+    assert.isTrue(
+      reopened.holdsCursor({ sequence: kept!.sequence, eventLogId: healthy.eventLogId }),
+    );
+    assert.isTrue(
+      reopened.holdsCursor({ sequence: cursor.sequence, eventLogId: reopened.eventLogId }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.fresh(SqlitePersistence.layerMemory))),
+);
+
+it.effect("reserves retention past an unpublished durable sequence and advances allocation", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    events.recent.live = true;
+    const [committed] = yield* seedEvents([eventRow(1, "thread", 2)]);
+    assert.isBelow(events.recent.head, committed!.sequence);
+    yield* sql.withTransaction(events.invalidateRetainedSteps("retained-thread"));
+    const revision = yield* events.latestEvidenceSequence;
+    assert.isAbove(revision, committed!.sequence);
+    assert.equal(events.recent.allocationHead, revision);
+    assert.isBelow(events.recent.head, committed!.sequence);
+    assert.equal(events.recent.reserveSequence(), revision + 1);
+  }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);

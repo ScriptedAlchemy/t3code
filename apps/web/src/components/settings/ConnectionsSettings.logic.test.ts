@@ -4,6 +4,7 @@ import { describe, expect, it } from "@rstest/core";
 import {
   hasExternallyManagedPrimary,
   isServerNetworkAccessible,
+  parseManualDesktopSshTarget,
   resolveLocalVersionStatusLabel,
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
@@ -43,6 +44,12 @@ it("exposes desktop network controls only for the primary backend it started", (
   expect(hasExternallyManagedPrimary([{ ...wsl, externallyManaged: true }])).toBe(false);
   expect(hasExternallyManagedPrimary([primary, wsl])).toBe(false);
   expect(hasExternallyManagedPrimary([{ ...primary, externallyManaged: true }, wsl])).toBe(true);
+});
+
+describe("parseManualDesktopSshTarget", () => {
+  it.each(["22", "۲۲", "٢٢"])("reads port %s as 22", (port) => {
+    expect(parseManualDesktopSshTarget({ host: "example.com", username: "", port }).port).toBe(22);
+  });
 });
 
 describe("resolveLocalVersionStatusLabel", () => {

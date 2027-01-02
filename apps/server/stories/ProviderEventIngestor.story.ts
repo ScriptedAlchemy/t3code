@@ -18,6 +18,51 @@ import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
 describe("Spec: Provider Event Ingestion", () => {
   const story = Story.make({ name: "provider-event-ingestor" });
 
+  it.effect("keeps a native child with its running parent after a captain takes over", () => {
+    const captain = Thread.ref("move-captain");
+    const parent = Thread.ref("moving-parent");
+    const child = Thread.ref("native-after-move");
+    const nested = Thread.ref("nested-native-after-move");
+    const withStartRoot = (native: ReturnType<typeof Provider.nativeChild>) => ({
+      ...native,
+      build: (...args: Parameters<typeof native.build>) =>
+        native.build(...args).pipe(
+          Effect.map(({ events, ...built }) => ({
+            ...built,
+            events: events.map((event) => {
+              if (event.type !== "app_thread.created") return event;
+              const { takenOver: _takenOver, ...appThread } = event.appThread;
+              return {
+                ...event,
+                appThread: {
+                  ...appThread,
+                  lineage: { ...appThread.lineage, rootThreadId: parent },
+                },
+              };
+            }),
+          })),
+        ),
+    });
+    return Story.make({ name: "native-child-captain-move", settings: { captainsEnabled: true } })(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.runningTurn(parent, "run work with native helpers"),
+      Story.advance("1 second"),
+      Story.when(Thread.moveToCaptain(parent, captain)),
+      Story.emit(withStartRoot(Provider.nativeChild(parent, { child, status: "running" }))),
+      Story.projection(child, ({ thread }) => {
+        assert.equal(thread.lineage.parentThreadId, parent);
+        assert.equal(thread.lineage.rootThreadId, captain);
+      }),
+      Story.emit(
+        withStartRoot(Provider.nativeGrandchild(parent, { parent: child, child: nested })),
+      ),
+      Story.projection(nested, ({ thread }) => {
+        assert.equal(thread.lineage.parentThreadId, child);
+        assert.equal(thread.lineage.rootThreadId, captain);
+      }),
+    );
+  });
+
   it.effect("shows a failed turn as one error item with the provider's last retry", () => {
     const t1 = Thread.ref("failed-terminal");
     return story(

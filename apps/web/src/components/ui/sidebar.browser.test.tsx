@@ -1,11 +1,19 @@
 import { page } from "@rstest/browser";
-import { expect, it } from "@rstest/core";
+import { expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { asLocator } from "../../../test/browserActions";
-import { SidebarProvider, SidebarTrigger, useSidebar } from "./sidebar";
+import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarProvider,
+  SidebarRail,
+  SidebarTrigger,
+  useSidebar,
+} from "./sidebar";
 
 function SidebarLayoutProbe() {
   return <p>{useSidebar().isMobile ? "Narrow layout" : "Wide layout"}</p>;
@@ -59,4 +67,98 @@ it("does not reopen the narrow sidebar after the window was widened", async () =
   await page.viewport(504, 892);
   await expect.element(screen.getByText("Narrow layout")).toBeVisible();
   await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
+});
+
+async function renderResizableSidebar() {
+  await page.viewport(1280, 800);
+  const onResize = rs.fn();
+  const onReset = rs.fn();
+  const screen = await render(
+    <SidebarProvider data-panel-animations="false">
+      <Sidebar resizable={{ collapseOnResize: true, minWidth: 208, maxWidth: 520, onResize }}>
+        <SidebarRail onDoubleClick={onReset} />
+      </Sidebar>
+    </SidebarProvider>,
+    { router: false /* no routes involved */ },
+  );
+  const rail = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-rail"]')!;
+  // Synthetic pointer events have no browser pointer to capture.
+  rail.setPointerCapture = () => {};
+  const pointer = (type: string, clientX: number) =>
+    act(() => rail.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX })));
+  return {
+    onResize,
+    onReset,
+    rail,
+    pointer,
+    sidebar: screen.container.querySelector<HTMLElement>('[data-slot="sidebar"]')!,
+    [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
+  };
+}
+
+it("keeps the dragged width when a resize is interrupted, unless it was about to collapse", async () => {
+  await using h = await renderResizableSidebar();
+  const interruptions = [
+    () => act(() => window.dispatchEvent(new Event("blur"))),
+    () => h.pointer("pointercancel", 0),
+  ];
+  for (const interrupt of interruptions) {
+    h.onResize.mockClear();
+    const start = h.sidebar.querySelector('[data-slot="sidebar-container"]')!.clientWidth;
+    await h.pointer("pointerdown", 300);
+    await h.pointer("pointermove", 340);
+    await interrupt();
+    expect(h.onResize).toHaveBeenCalledOnce();
+    expect(h.onResize.mock.lastCall![0]).toBeCloseTo(start + 40, -1);
+
+    h.onResize.mockClear();
+    await h.pointer("pointerdown", 300);
+    await h.pointer("pointermove", 0);
+    await interrupt();
+    expect(h.onResize).not.toHaveBeenCalled();
+    expect(h.sidebar.dataset.state).toBe("expanded");
+  }
+});
+
+it("resets the width on a double-click, but not on one that ended a drag", async () => {
+  await using h = await renderResizableSidebar();
+  const doubleClick = () =>
+    act(() => h.rail.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+
+  await h.pointer("pointerdown", 300);
+  await h.pointer("pointermove", 340);
+  await h.pointer("pointerup", 340);
+  await doubleClick();
+  expect(h.onReset).not.toHaveBeenCalled();
+
+  h.onResize.mockClear();
+  await h.pointer("pointerdown", 340);
+  await h.pointer("pointerup", 340);
+  await doubleClick();
+  expect(h.onReset).toHaveBeenCalledOnce();
+  expect(h.onResize).not.toHaveBeenCalled();
+});
+
+it("closes a sidebar row's tooltip as soon as the sidebar scrolls", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="flex h-48 w-64 flex-col">
+        <SidebarContent>
+          <SharedTooltipTrigger label="Thread details" render={<button type="button" />}>
+            Thread
+          </SharedTooltipTrigger>
+          <div className="h-96 shrink-0" />
+        </SidebarContent>
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const row = screen.getByRole("button", { name: "Thread" });
+  await asLocator(row).hover();
+  await expect.element(page.getByText("Thread details")).toBeVisible();
+
+  // One pixel keeps the pointer over the row, so only the scroll can close it.
+  const viewport = screen.container.querySelector('[data-slot="scroll-area-viewport"]')!;
+  viewport.scrollTop = 1;
+  await rs.waitFor(() => expect(viewport.scrollTop).toBe(1));
+  await expect.element(page.getByText("Thread details")).not.toBeAttached();
 });

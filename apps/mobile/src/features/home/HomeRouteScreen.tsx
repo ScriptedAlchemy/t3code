@@ -284,6 +284,7 @@ export function HomeRouteScreen() {
         projectMenu={projectMenu}
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
+        projectScopes={projectScopes}
         projectSortOrder={listOptions.projectSortOrder}
         searchActive={searchActive}
         searchQuery={searchQuery}

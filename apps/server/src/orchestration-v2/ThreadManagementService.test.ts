@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, rs } from "effect-rstest";
 import {
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -72,6 +73,7 @@ import {
   makeRun,
   makeThread,
   makeTurnItem,
+  makeUserSteer,
   messageUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
@@ -888,9 +890,26 @@ const promotedMessage = Effect.gen(function* () {
       }),
     ],
   });
-  const endHost = sink.write({
-    events: [
-      runEvent("active-done", "run.updated", { ...active, status: "completed", completedAt: now }),
+  const hostEnded = runEvent("active-done", "run.updated", {
+    ...active,
+    status: "completed",
+    completedAt: now,
+  });
+  const endHost = sink.write({ events: [hostEnded] });
+  // A pending capture holds the real terminal reactor while the test observes the unread steer.
+  const endHostBeforeCapture = sink.writeWithEffects({
+    events: [hostEnded],
+    effects: [
+      {
+        id: `effect:checkpoint.capture:${active.id}`,
+        commandId: CommandId.make(`command:effect:checkpoint.capture:${active.id}`),
+        threadId: thread.id,
+        request: {
+          type: "checkpoint.capture",
+          runId: active.id,
+          scopeId: CheckpointScopeId.make("scope:host"),
+        },
+      },
     ],
   });
   const endRetry = sink.write({
@@ -912,6 +931,7 @@ const promotedMessage = Effect.gen(function* () {
     retry,
     requeue,
     endHost,
+    endHostBeforeCapture,
     endRetry,
     sawUnread: Deferred.await(sawUnread),
   };
@@ -922,8 +942,9 @@ it.effect.each([
   { label: " when its question cursor changed", options: { questionCursor: "answered" } },
 ])("waitForThread holds an ended host for its unread promoted message$label", ({ options }) =>
   Effect.gen(function* () {
-    const { wait, retry, requeue, endHost, endRetry, sawUnread } = yield* promotedMessage;
-    yield* endHost;
+    const { wait, retry, requeue, endHostBeforeCapture, endRetry, sawUnread } =
+      yield* promotedMessage;
+    yield* endHostBeforeCapture;
     const waiter = yield* wait(options);
     const premature = yield* Effect.raceFirst(Fiber.join(waiter), sawUnread);
     expect(premature).toBeUndefined();
@@ -977,6 +998,96 @@ it.effect(
       expect(waited.run?.id).toBe(retry.id);
       expect(waited.resultRun?.id).toBe(retry.id);
     }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([
+  { steer: "arrives during the wait", unread: false, from: {}, gaveUpAt: 1_000 },
+  { steer: "is still unread", unread: true, from: {}, gaveUpAt: 0 },
+  { steer: "comes from an agent", unread: false, from: { createdBy: "agent" }, gaveUpAt: 45_000 },
+  // Its agent reading it at last is no new message either.
+  { steer: "stays unread for long", unread: true, age: 60_000, from: {}, gaveUpAt: 45_000 },
+  {
+    steer: "only records a live question's answer",
+    unread: false,
+    from: {
+      messageId: MessageId.make("async-answer:live"),
+      nodeId: NodeId.make("node:question"),
+    },
+    gaveUpAt: 45_000,
+  },
+  {
+    steer: "answers an earlier question",
+    unread: false,
+    from: {
+      messageId: MessageId.make("async-answer:earlier"),
+      nodeId: NodeId.make("node:caller-root"),
+    },
+    gaveUpAt: 1_000,
+  },
+] as const)("a wait on another thread gives up at $gaveUpAt ms when a steer $steer", (scenario) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const caller = makeThread(ThreadId.make("thread:steered-caller"), now);
+    const child = makeThread(ThreadId.make("thread:waited-on"), now);
+    const run = makeRun(caller.id, RunId.make("caller-run"), now, {
+      status: "running",
+      rootNodeId: NodeId.make("node:caller-root"),
+    });
+    const steer = turnItemUpdatedEvent("user-steer", {
+      ...makeUserSteer(caller.id, run.id, now),
+      ...scenario.from,
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("caller", caller),
+        threadCreatedEvent("child", child),
+        runEvent("caller-run", "run.created", run),
+        runEvent(
+          "child-run",
+          "run.created",
+          makeRun(child.id, RunId.make("child-run"), now, { status: "running" }),
+        ),
+        ...(scenario.unread ? [steer] : []),
+      ],
+    });
+    yield* TestClock.adjust("age" in scenario ? scenario.age : 0);
+    const startedAt = yield* DateTime.now;
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: child.id,
+        projectId: child.projectId,
+        timeoutMs: 45_000,
+        giveUp: threads.awaitUserSteer(caller.id),
+      })
+      .pipe(
+        Effect.zipWith(
+          Effect.suspend(() => DateTime.now),
+          ({ timedOut }, at) => ({
+            timedOut,
+            after: DateTime.toEpochMillis(at) - DateTime.toEpochMillis(startedAt),
+          }),
+        ),
+        Effect.forkChild,
+      );
+    if (scenario.gaveUpAt > 0) {
+      yield* TestClock.adjust(1_000);
+      yield* sink.write({
+        events: [
+          scenario.unread
+            ? turnItemUpdatedEvent("user-steer-read", {
+                ...makeUserSteer(caller.id, run.id, now),
+                status: "completed",
+                completedAt: now,
+              })
+            : steer,
+        ],
+      });
+      if (scenario.gaveUpAt === 45_000) yield* TestClock.adjust(44_000);
+    }
+    expect(yield* Fiber.join(waiter)).toEqual({ timedOut: true, after: scenario.gaveUpAt });
+  }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("waitForThread settles a queued run that starts behind a newer one", () =>
@@ -1793,6 +1904,20 @@ it.effect.each([
   }).pipe(Effect.provide(makeLayer())),
 );
 
+const makeChildThread = (
+  parentThreadId: ThreadId,
+  threadId: ThreadId,
+  now: DateTime.Utc,
+  rootThreadId = parentThreadId,
+) =>
+  makeThread(threadId, now, {
+    lineage: {
+      rootThreadId,
+      parentThreadId,
+      relationshipToParent: "subagent",
+    },
+  });
+
 // Every run here has ended; `older` sits below the child's newest run.
 it.effect.each([
   { label: "leaves a finished child alone", stopped: false },
@@ -1829,7 +1954,7 @@ it.effect.each([
     const sql = yield* SqlClient.SqlClient;
     const now = yield* DateTime.now;
     const parent = makeThread(ThreadId.make("thread:stop-parent"), now);
-    const child = makeThread(ThreadId.make("thread:stop-child"), now);
+    const child = makeChildThread(parent.id, ThreadId.make("thread:stop-child"), now);
     const parentRun = makeRun(parent.id, RunId.make("parent-run"), now);
     const older = makeRun(child.id, RunId.make("older"), now, {
       ordinal: 2,
@@ -1837,7 +1962,12 @@ it.effect.each([
       ...("older" in scenario ? scenario.older : {}),
     });
     const newest = makeRun(child.id, RunId.make("newest"), now, { ordinal: 3 });
-    const grandchild = makeThread(ThreadId.make("thread:stop-grandchild"), now);
+    const grandchild = makeChildThread(
+      child.id,
+      ThreadId.make("thread:stop-grandchild"),
+      now,
+      parent.id,
+    );
     const finishedTask = (id: string, owner: OrchestrationV2Run, childThreadId: ThreadId) =>
       ({
         id: EventId.make(id),
@@ -1940,7 +2070,7 @@ it.effect("stopDelegatedTasks reads no finished child on its own", () =>
         events: [
           threadCreatedEvent(parentId, makeThread(parentId, now)),
           ...childIds.flatMap((childId) => [
-            threadCreatedEvent(`created:${childId}`, makeThread(childId, now)),
+            threadCreatedEvent(`created:${childId}`, makeChildThread(parentId, childId, now)),
             runEvent(`run:${childId}`, "run.created", makeRun(childId, RunId.make(childId), now)),
             {
               id: EventId.make(`task:${childId}`),
@@ -2049,7 +2179,7 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
     yield* sink.write({
       events: [
         threadCreatedEvent("parent", makeThread(stopHistoryId, now)),
-        threadCreatedEvent("child", makeThread(childId, now)),
+        threadCreatedEvent("child", makeChildThread(stopHistoryId, childId, now)),
         runEvent("child-run", "run.created", makeRun(childId, RunId.make("child-run"), now)),
         delegatedTaskEvent("remote-old", now, { remoteChild: finishedRemoteChild }),
         delegatedTaskEvent("remote-new", now, {
@@ -2057,7 +2187,7 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
           startedAt: DateTime.add(now, { seconds: 1 }),
         }),
         // Walked before the running tasks, with a finished remote task of its own.
-        threadCreatedEvent("nested", makeThread(nestedId, now)),
+        threadCreatedEvent("nested", makeChildThread(stopHistoryId, nestedId, now)),
         { ...nestedTask, threadId: nestedId },
         delegatedTaskEvent("nested", now, {
           childThreadId: nestedId,

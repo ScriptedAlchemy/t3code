@@ -21,7 +21,12 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
-import { FILE_PATH_LINK_PARAM, PLUGIN_PAGE_LINK, PLUGIN_SHEET_LINK } from "./lib/appLinking";
+import {
+  FILE_PATH_LINK_PARAM,
+  PLUGIN_PAGE_LINK,
+  PLUGIN_SHEET_LINK,
+  THREAD_LINK_PATH,
+} from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
 import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
@@ -327,7 +332,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
-    linking: "settings/environments",
+    linking: { path: "settings/environments", alias: ["settings/connections"] },
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
@@ -416,7 +421,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsLabs: createNativeStackScreen({
     screen: SettingsLabsRouteScreen,
-    linking: "settings/labs",
+    linking: { path: "settings/labs", alias: ["settings/beta"] },
     options: settingsPage(),
   }),
   SettingsPlugins: createNativeStackScreen({
@@ -443,7 +448,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
-    linking: "settings/provider-accounts",
+    linking: { path: "settings/provider-accounts", alias: ["settings/providers"] },
     options: settingsPage(),
   }),
   SettingsProviderEnvironments: createNativeStackScreen({
@@ -472,7 +477,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
     screen: SettingsEnvironmentMaintenanceRouteScreen,
-    linking: "settings/maintenance",
+    linking: { path: "settings/maintenance", alias: ["settings/storage"] },
     options: settingsPage(),
   }),
   SettingsNotifications: createNativeStackScreen({
@@ -482,7 +487,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsThreads: createNativeStackScreen({
     screen: SettingsThreadsRouteScreen,
-    linking: "settings/thread-preferences",
+    linking: { path: "settings/thread-preferences", alias: ["settings/threads"] },
     options: settingsPage(),
   }),
   SettingsExternalHistory: createNativeStackScreen({
@@ -502,7 +507,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsArchive: createNativeStackScreen({
     screen: ArchivedThreadsRouteScreen,
-    linking: "settings/archive",
+    linking: { path: "settings/archive", alias: ["settings/archived"] },
     options: settingsPage(),
   }),
   SettingsNavigation: createNativeStackScreen({
@@ -527,7 +532,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsOrganization: createNativeStackScreen({
     screen: SettingsProjectGroupingRouteScreen,
-    linking: "settings/organization",
+    linking: { path: "settings/organization", alias: ["settings/general"] },
     options: settingsPage(),
   }),
   SettingsLanguage: createNativeStackScreen({
@@ -537,12 +542,12 @@ const SETTINGS_SCREENS = {
   }),
   SettingsProjectOverview: createNativeStackScreen({
     screen: SettingsProjectOverviewRouteScreen,
-    linking: "settings/project",
+    linking: { path: "settings/project", alias: ["settings/projects"] },
     options: settingsPage(),
   }),
   SettingsKeyboard: createNativeStackScreen({
     screen: SettingsKeyboardRouteScreen,
-    linking: "settings/keyboard",
+    linking: { path: "settings/keyboard", alias: ["settings/keybindings"] },
     options: settingsPage(),
   }),
   SettingsVoice: createNativeStackScreen({
@@ -565,7 +570,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsFollowUp: createNativeStackScreen({
     screen: SettingsFollowUpRouteScreen,
-    linking: "settings/follow-ups",
+    linking: { path: "settings/follow-ups", alias: ["settings/chat"] },
     options: settingsPage(),
   }),
   SettingsTools: createNativeStackScreen({
@@ -898,7 +903,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,
-      linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
+      linking: { path: THREAD_LINK_PATH, alias: ["new/draft"] },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
     NewTaskProject: createNativeStackScreen({

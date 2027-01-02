@@ -122,7 +122,6 @@ describe("decodePreferences", () => {
       boringSidebarEnabled: true,
       foldBackgroundUpdates: true,
       labsWarningAccepted: true,
-      hiddenSettingsUnlocked: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
       lastModelSelection: {
@@ -176,6 +175,7 @@ describe("decodePreferences", () => {
       planModeEnabled: true,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      usageLimitsShowOtherModels: true,
       readAloud: {
         provider: "local",
         environmentId: EnvironmentId.make("env-speech"),

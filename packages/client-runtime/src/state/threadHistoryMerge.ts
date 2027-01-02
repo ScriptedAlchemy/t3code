@@ -347,13 +347,24 @@ export function mergeOlderHistoryIntoProjection(
         ? projection.visibleTurnItems
         : projection.visibleTurnItems.filter((row) => !row.outsideHistoryWindow);
     const { index, shared } = retained.length === 0 ? held : indexRequested(current);
-    const merged = detached
-      ? placeByOrdinal(current, page, keyOf, index)
-      : // Outside deferred work, every held row the page names joins it.
-        shared.length > 0
-        ? interleavePage(current, page, keyOf, index, shared)
-        : // With no shared row to place it by, interleavePage puts the whole page first.
-          [...page, ...current];
+    const first = current[0];
+    const last = page.at(-1);
+    const isLocal = (row: ThreadHistoryRow) => row.visibility === "local" && isOwnRow(row);
+    // A live update can restore a row before the end of the page.
+    const crossesCurrent =
+      first !== undefined &&
+      last !== undefined &&
+      first.item.ordinal < last.item.ordinal &&
+      current.every(isLocal) &&
+      page.every(isLocal);
+    const merged =
+      detached || crossesCurrent
+        ? placeByOrdinal(current, page, keyOf, index)
+        : // Outside deferred work, every held row the page names joins it.
+          shared.length > 0
+          ? interleavePage(current, page, keyOf, index, shared)
+          : // With no shared row to place it by, interleavePage puts the whole page first.
+            [...page, ...current];
     visible = retained.length === 0 ? merged : [...includeRetainedHistoryRows(retained, merged)];
   }
   if (

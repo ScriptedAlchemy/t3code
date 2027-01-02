@@ -26,6 +26,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Option from "effect/Option";
 import * as Deferred from "effect/Deferred";
@@ -163,6 +164,7 @@ it.effect.each(["startup", "shutdown"] as const)(
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const sink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
       const bufferedThreads = [] as ThreadId[];
       const durableThreads = [] as ThreadId[];
@@ -171,25 +173,16 @@ it.effect.each(["startup", "shutdown"] as const)(
         const buffered = kind === "buffered";
         (buffered ? bufferedThreads : durableThreads).push(threadId);
         const messageId = MessageId.make(`message:${threadId}`);
-        const runId = yield* createRun(threadId, "queued", {
+        const runId = RunId.make(`run:${threadId}:1`);
+        const queued = makeRun(threadId, runId, now, {
+          providerInstanceId,
+          modelSelection,
+          status: "queued",
           userMessageId: messageId,
-          startedAt: null,
           queuePosition: 1,
         });
         // Held work needs its creation event as evidence that it never ran.
-        const [queued] = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
-        yield* (yield* EventStore.EventStoreV2).append({
-          events: [
-            {
-              id: EventId.make(`event:${runId}:created`),
-              type: "run.created",
-              threadId,
-              runId,
-              occurredAt: now,
-              payload: queued!,
-            },
-          ],
-        });
+        yield* sink.write({ events: [runEvent(`event:${runId}:created`, "run.created", queued)] });
         yield* createRun(threadId, "completed", { ordinal: 2 });
         yield* projections.apply({
           id: EventId.make(`message:${threadId}`),
@@ -229,8 +222,18 @@ it.effect.each(["startup", "shutdown"] as const)(
         new Set(yield* projections.getRecoveryThreadIds("runtime")),
         new Set([...bufferedThreads, ...durableThreads]),
       );
+      const seedHead = yield* sink.latestSequence();
       const summary = yield* recovery.reconcile(trigger);
       assert.equal(summary.terminalizedRuns, 1);
+      const throughSequence = yield* sink.latestSequence();
+      assert.isAbove(throughSequence, seedHead);
+      const events = yield* sink.stream({ throughSequence }).pipe(Stream.runCollect);
+      assert.isTrue(
+        events.every(
+          ({ sequence }, index) => index === 0 || sequence > events[index - 1]!.sequence,
+        ),
+      );
+      assert.equal(events.at(-1)?.sequence, throughSequence);
       for (const threadId of bufferedThreads) {
         const projection = yield* projections.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "cancelled");
@@ -400,6 +403,7 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
     const createLimitedThread = Effect.fnUntraced(function* (name: string, model: string) {
       const threadId = yield* createThread(name);
       const runId = yield* createRun(threadId, "failed", {
+        ordinal: 2,
         completedAt: now,
         modelSelection: { ...modelSelection, model },
       });
@@ -437,7 +441,41 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
       return threadId;
     });
     const unreadable = yield* createLimitedThread("a-unreadable-limit", "unreadable-model");
-    yield* createLimitedThread("b-readable-limit", "readable-model");
+    const readable = yield* createLimitedThread("b-readable-limit", "readable-model");
+    const malformed = yield* createLimitedThread("c-malformed-run", "malformed-model");
+    const malformedError = yield* createLimitedThread("e-malformed-error", "malformed-error-model");
+    const source = yield* createRun(readable, "failed", { completedAt: now });
+    const held = yield* createThread("d-malformed-below-held");
+    const presented = yield* createRun(held, "completed");
+    yield* createRun(held, "queued", { ordinal: 2, queueHeld: true });
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.usageLimitContinuationOfRunId', ${source})
+      WHERE thread_id = ${readable} AND ordinal = 2
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs SET payload_json = '{'
+      WHERE thread_id = ${malformed} OR run_id IN (${source}, ${presented})
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_turn_items SET payload_json = '{'
+      WHERE thread_id = ${malformedError}
+    `;
+    // The thread list and the settlement sweep read the same rows once startup is done.
+    const listed = (yield* projections.getShellSnapshot()).threads.map((thread) => thread.id);
+    const swept = (yield* projections.getSettlementCandidates()).map((thread) => thread.id);
+    assert.sameMembers(listed, [unreadable, readable, malformed, malformedError, held]);
+    assert.sameMembers(swept, [unreadable, readable, malformed, malformedError, held]);
+    // Resuming would fail on the damaged source run, so only the intact thread is planned.
+    const resumable = yield* projections.getLimitRecoveryCandidates({
+      now,
+      autoResume: true,
+      snooze: false,
+    });
+    assert.deepEqual(
+      resumable.map((thread) => thread.id),
+      [unreadable],
+    );
     yield* sql`
       UPDATE orchestration_v2_projection_threads
       SET payload_json = json_set(payload_json, '$.settledOverride', 'from-a-newer-build')
@@ -917,8 +955,8 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         "subagents_settled_idx",
       ],
       ["queued-runs", [queued], "runs_recovery_idx"],
-      ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
-      ["unread-steers", [unread], "turn_items_active_run_idx"],
+      ["restart-continuations", [], "turn_items_active_ordinal_idx", "runs_recovery_idx"],
+      ["unread-steers", [unread], "turn_items_active_ordinal_idx"],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
       [
         "subagent-results",

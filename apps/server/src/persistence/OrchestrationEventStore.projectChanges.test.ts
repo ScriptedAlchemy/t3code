@@ -1,5 +1,5 @@
 import { assert, describe, it } from "effect-rstest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
@@ -11,7 +11,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { makeMessage, makeThread, messageUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
@@ -279,6 +279,90 @@ describe("OrchestrationEventStore project changes", () => {
           [throughSequence, undefined, false],
         );
       }).pipe(Effect.provide(Layer.fresh(layer))),
+  );
+
+  it.effect(
+    "reports saved progress beyond an already-consumed durable cursor, not in shell replay",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* store;
+        const sql = yield* SqlClient.SqlClient;
+        events.recent.live = true;
+        yield* projectThread(A, P);
+        yield* events.publishCommitted([yield* append("thread.created", A, P)]);
+        const message = makeMessage(A, MessageId.make("project-changes:message"), now);
+        const first = events.recent.head + 1;
+        const progress = [
+          { sequence: first, commandId: null, event: messageUpdatedEvent("progress-1", message) },
+          {
+            sequence: first + 1,
+            commandId: null,
+            event: messageUpdatedEvent("progress-2", message),
+          },
+        ];
+        yield* events.publishCommitted(progress);
+        const unrelated = yield* events.appendAgentEvents({
+          events: [
+            {
+              id: EventId.make("project-changes:unrelated"),
+              threadId: B,
+              occurredAt: now,
+              type: "thread.created",
+              payload: makeThread(B, now, { projectId: Q }),
+            },
+          ],
+          firstSequence: first + 2,
+        });
+        yield* events.publishCommitted(unrelated);
+        const afterSequence = yield* events.latestEvidenceSequence;
+        const applicationHead = yield* events.latestApplicationSequence;
+        assert.equal(afterSequence, applicationHead);
+        const watch = yield* events
+          .awaitProjectChange({
+            projectId: P,
+            afterSequence,
+            execution: {
+              prunedThrough: 0,
+              coveredAfter: yield* events.executionEvidenceCoveredAfter,
+            },
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* sql.withTransaction(
+          events.recordProgressChanges(events.recent.reserveSequence(), [A]),
+        );
+        assert.equal(yield* Fiber.join(watch), "changed");
+        const throughSequence = yield* events.latestEvidenceSequence;
+        assert.isAbove(throughSequence, afterSequence);
+        const page = yield* events.readProjectChanges({
+          projectId: P,
+          afterSequence,
+          throughSequence,
+          includeExecutionInvalidations: true,
+          limit: 10,
+        });
+        assert.deepEqual(
+          page.items.map(({ sequence, threadId, eventType }) => ({
+            sequence,
+            threadId,
+            eventType,
+          })),
+          [{ sequence: throughSequence, threadId: A, eventType: "execution-evidence.invalidated" }],
+        );
+        assert.equal(yield* events.latestApplicationSequence, applicationHead);
+        assert.deepEqual(events.recent.all(first - 1, applicationHead), [
+          ...progress,
+          ...unrelated,
+        ]);
+        assert.equal(events.recent.shellRejectedThrough, -1);
+        assert.isEmpty(
+          (yield* events.readProjectChanges({
+            projectId: P,
+            afterSequence,
+            throughSequence,
+            limit: 10,
+          })).items,
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layer))),
   );
 
   it.effect("reports removed membership to the old owner after moves and deletes", () =>

@@ -75,6 +75,7 @@ const harness = rs.hoisted(() => ({
 
 rs.mock("./atom-registry", () => atomRegistry);
 rs.mock("react-native", () => ({ Alert: { alert: rs.fn() } }));
+rs.mock("../lib/launchSettled", () => ({ whenLaunchFresh: () => Promise.resolve() }));
 
 rs.mock("expo-file-system", () => ({
   Directory: harness.draftFile.Directory,

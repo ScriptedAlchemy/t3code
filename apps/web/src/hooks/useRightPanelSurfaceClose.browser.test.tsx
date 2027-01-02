@@ -18,6 +18,7 @@ const fixture = rs.hoisted(() => ({
 rs.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
 }));
+rs.mock("../lib/draftHasUnsentWork", () => ({ draftHasUnsentWork: () => false }));
 rs.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));
@@ -47,7 +48,8 @@ rs.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => nu
 rs.mock("../composerDraftStore", () => {
   const Schema = rs.requireActual<typeof import("effect/Schema")>("effect/Schema");
   return {
-    useComposerDraftStore: () => null,
+    useComposerDraftStore: Object.assign(() => null, { getState: () => ({}) }),
+    selectSavedSends: () => () => [],
     DraftId: Schema.String.pipe(Schema.brand("DraftId")),
   };
 });

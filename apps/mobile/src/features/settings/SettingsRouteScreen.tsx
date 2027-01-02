@@ -38,8 +38,6 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { useNativePluginPages } from "../../federation/nativePlugins";
 import { openNativePage } from "../../federation/navigation";
-import { useHiddenSettingsState, useOpenHiddenSettings } from "./useHiddenSettings";
-import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -88,7 +86,6 @@ export function SettingsListScreen(props: {
   const workspace = useWorkspaceTabControls();
   const settingsQuery = useWorkspaceTabsSelector((state) => state.tabs.settings.query);
   const environmentMenu = useSettingsEnvironmentMenu();
-  const openHiddenSettings = useOpenHiddenSettings();
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className="flex-1 bg-screen">
@@ -104,7 +101,7 @@ export function SettingsListScreen(props: {
                     workspace.dispatch({
                       type: "query",
                       tab: "settings",
-                      query: openHiddenSettings(query) ? "" : query,
+                      query,
                     }),
                   placeholder: gt`Search settings`,
                 }
@@ -258,7 +255,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
   );
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const evaluationOptOuts = useAtomValue(modelEvaluationOptOutsAtom);
-  const showsHiddenSettings = hiddenSettingsVisible(useHiddenSettingsState());
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
@@ -378,7 +374,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         },
         {
           ...page("SettingsLabs", "flask", gt`Labs`),
-          terms: showsHiddenSettings ? [msg("Fold background updates")] : [],
+          terms: [msg("Fold background updates")],
         },
         page("SettingsAbout", "info.circle", gt`About`),
         page("SettingsArchive", "archivebox", gt`Archive`),

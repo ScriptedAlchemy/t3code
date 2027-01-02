@@ -5,7 +5,7 @@ import { commands, page } from "@rstest/browser";
 
 import "~/index.css";
 
-import * as primaryAuth from "~/environments/primary/auth";
+import * as earlyDesktopStart from "~/earlyDesktopStart";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
 import {
   ENVIRONMENT_ID,
@@ -16,7 +16,7 @@ import { openApp } from "../../test/openApp";
 
 import { within } from "@testing-library/dom";
 
-rs.mock("~/environments/primary/auth", { spy: true });
+rs.mock("~/earlyDesktopStart", { spy: true });
 rs.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
 
 rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
@@ -47,7 +47,7 @@ async function openSearchApp(
   stack.use(installFakeEnvironment([first, second], options));
   stack.use(
     rs
-      .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
+      .spyOn(earlyDesktopStart, "resolveRootAuthGateState")
       .mockResolvedValue({ status: "authenticated" }),
   );
   await page.viewport(1400, 900);
@@ -63,11 +63,12 @@ async function openSearchApp(
     recent: screen.getByRole("listbox", { name: "Recent searches" }),
     clearHistory: screen.getByRole("button", { name: "Clear search history" }),
     clearSearch: screen.getByRole("button", { name: "Clear thread search" }),
+    threads: screen.getByTestId("sidebar-row-card"),
   };
 }
 
 it("keeps the search query and results after opening a result", async () => {
-  const { app, router, search, results } = await openSearchApp();
+  const { app, router, search, results, clearSearch, threads } = await openSearchApp();
   await using _app = app;
   await asLocator(search).fill("search-");
   await expect.element(results.getByRole("option")).toHaveCount(2);
@@ -87,6 +88,10 @@ it("keeps the search query and results after opening a result", async () => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
   });
   expect(useSearchQueryHistoryStore.getState().queries[0]).toBe("search-second");
+
+  await clearSearch.click();
+  await expect.element(search).toHaveValue("");
+  await expect.element(threads).toHaveCount(2);
 });
 
 it("finds threads by the project group's name their rows show", async () => {
@@ -113,27 +118,46 @@ it("finds threads by the project group's name their rows show", async () => {
 });
 
 it("reopens and clears recent searches", async () => {
-  const { app, search, results, recent, clearSearch, clearHistory } = await openSearchApp([
+  const { app, search, results, recent, clearSearch, clearHistory, threads } = await openSearchApp([
     "search-",
   ]);
   await using _app = app;
   await expect.element(recent).not.toBeAttached();
+
+  // Tabbing through the empty field leaves the threads in the Tab order.
+  await page.getByRole("combobox", { name: "Projects" }).focus();
+  await pressKeys("{Shift>}{Tab}{/Shift}");
+  await expect.element(search).toBeFocused();
+  await expect.element(threads).toHaveCount(2);
+  await pressKeys("{Tab}{Tab}{Tab}");
+  await expect.element(threads.first()).toBeFocused();
+
   await search.click();
   const saved = recent.getByRole("option", { name: "search-", exact: true });
   await expect.element(saved).toBeVisible();
   await asLocator(search).fill("no matching thread");
   await pressKeys("{Escape}");
   await expect.element(search).toHaveValue("");
+  await expect.element(threads).toHaveCount(2);
+  await search.click();
   await expect.element(recent.getByRole("option", { name: "no matching thread" })).toBeVisible();
   await saved.click();
   await expect.element(search).toHaveValue("search-");
   await expect.element(search).toBeFocused();
   await expect.element(results.getByRole("option")).toHaveCount(2);
   await clearSearch.click();
+  await expect.element(threads).toHaveCount(2);
+  await pressKeys("{ArrowDown}");
   await expect.element(saved).toHaveCount(1);
-  await pressKeys("{ArrowDown}{Enter}");
+  await pressKeys("{Enter}");
   await expect.element(search).toHaveValue("search-");
-  await pressKeys("{Escape}{Escape}");
+  await asLocator(search).fill("s");
+  await pressKeys("{Backspace}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(threads).toHaveCount(2);
+  await search.click();
+  await expect.element(saved).toBeVisible();
+  await pressKeys("{Escape}");
   await expect.element(recent).not.toBeAttached();
   await search.click();
   await clearHistory.click();
@@ -151,6 +175,7 @@ it("shares recent searches across tabs and keeps them for the session when stora
   );
   await asLocator(search).fill("current tab");
   await pressKeys("{Escape}");
+  await search.click();
   await expect.element(recent.getByRole("option", { name: "other tab" })).toBeVisible();
   localStorage.removeItem(storageKey);
   window.dispatchEvent(new StorageEvent("storage", { key: storageKey, storageArea: localStorage }));
@@ -173,6 +198,7 @@ it("shares recent searches across tabs and keeps them for the session when stora
   await asLocator(search).fill("session only");
   await pressKeys("{Escape}");
   await expect.element(search).toHaveValue("");
+  await search.click();
   await expect.element(recent.getByRole("option", { name: "search-" })).toBeVisible();
   await expect.element(recent.getByRole("option", { name: "session only" })).toBeVisible();
   await clearHistory.click();

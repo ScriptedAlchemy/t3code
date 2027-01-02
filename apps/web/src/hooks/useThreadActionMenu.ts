@@ -5,7 +5,11 @@ import {
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   pluginScreenEntries,
   pluginScreenProjectId,
@@ -53,6 +57,7 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readProject,
+  readEnvironmentCaptainsEnabled,
   readProjects,
   readThreadShell,
 } from "../state/entities";
@@ -68,8 +73,18 @@ import {
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { useUiStateStore } from "../uiStateStore";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
+import {
+  canRemoveFromCaptain,
+  captainMenuState,
+  captainOfMenu,
+  linkedCaptainOf,
+} from "@t3tools/client-runtime/state/captain";
+import { captainRefOf, readCaptainsFor, useMoveToCaptain } from "./useMoveToCaptain";
+import { useSetThreadCaptain } from "./useSetThreadCaptain";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
@@ -132,6 +147,8 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const setThreadCaptain = useSetThreadCaptain();
+  const moveToCaptain = useMoveToCaptain();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -180,11 +197,28 @@ export function useThreadActionMenu(input: {
       environmentId: threadRef.environmentId,
       projectId: pluginScreenProjectId(pluginProject, pluginConfig),
     });
+    const parentThreadId = thread.lineage.parentThreadId;
+    const runBy =
+      linkedCaptainOf(thread) ??
+      (parentThreadId != null &&
+      canRemoveFromCaptain(thread.source, parentThreadId) &&
+      readThreadShell(scopeThreadRef(threadRef.environmentId, parentThreadId))?.captain
+        ? scopeThreadRef(threadRef.environmentId, parentThreadId)
+        : null);
+    const canOperate = readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+    // Server visits override local watermarks, including mark-unread rewinds.
+    const lastVisitedAt =
+      thread.lastVisitedAt === undefined
+        ? useUiStateStore.getState().threadLastVisitedAtById[scopedThreadKey(threadRef)]
+        : (thread.lastVisitedAt ?? undefined);
+    const canToggleUnread =
+      !hasUnseenCompletion({ ...thread, lastVisitedAt }) &&
+      (thread.lastVisitedAt === undefined || canOperate);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
       {
-        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        canOperate,
         pluginScreens,
         canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
@@ -193,6 +227,9 @@ export function useThreadActionMenu(input: {
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
+        captain: captainMenuState(thread, readEnvironmentCaptainsEnabled(thread.environmentId)),
+        captains: readCaptainsFor([thread]),
+        canLeaveCaptain: runBy !== null,
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -202,6 +239,7 @@ export function useThreadActionMenu(input: {
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+        canToggleUnread,
         supports,
         snoozePresets,
         canShareWithGuest,
@@ -258,6 +296,11 @@ export function useThreadActionMenu(input: {
         if (group) void setThreadGroups([{ thread, group }]);
         return;
       }
+      if (action.startsWith("captain:")) {
+        const captain = captainOfMenu(action, readCaptainsFor([thread]));
+        if (captain) void moveToCaptain([threadRef], { to: captainRefOf(captain) });
+        return;
+      }
       const reportFailure = async (
         title: string,
         run: () => Promise<AtomCommandResult<unknown, unknown>>,
@@ -273,6 +316,13 @@ export function useThreadActionMenu(input: {
           return;
         case "ungroup":
           void setThreadGroups(ungrouped([thread]));
+          return;
+        case "make-captain":
+        case "end-captain":
+          void setThreadCaptain(threadRef, action === "make-captain");
+          return;
+        case "leave-captain":
+          if (runBy !== null) void moveToCaptain([threadRef], { from: runBy });
           return;
         case "find":
           onFind?.(threadRef);
@@ -473,7 +523,7 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    return { items, run };
+    return { items, run, canToggleUnread };
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {

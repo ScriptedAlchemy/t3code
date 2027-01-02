@@ -89,7 +89,7 @@ rs.mock(import("../../state/entities"), () => ({
   useProjects: (() => []) as never,
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
-  useSubagentChildShellsComplete: () => false,
+  useExcludedSubagentIds: () => null,
   useThreadHasSubagents: (() => false) as never,
 }));
 rs.mock(import("../../state/environments"), () => ({
@@ -101,6 +101,7 @@ rs.mock(import("../../state/environments"), () => ({
   useEnvironmentConnected: ((id: EnvironmentId | null) =>
     id !== null && id === state.connectedEnvironment) as never,
   useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
+  useEnvironmentsWithInstanceBadge: () => new Set(),
 }));
 rs.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,

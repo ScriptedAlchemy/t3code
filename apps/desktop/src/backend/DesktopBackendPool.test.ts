@@ -53,7 +53,10 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
-import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
+import {
+  DEFAULT_BACKEND_READINESS_TIMEOUT,
+  type DesktopBackendStartConfig,
+} from "./DesktopBackendManager.ts";
 
 // These backends use synthetic PIDs; never spawn the native recovery worker against them.
 rs.mock("./DesktopBackendRecoveryProcess.ts", () => ({
@@ -162,6 +165,18 @@ const exitsWithStateDirOwned = ChildProcessSpawner.make(() =>
     }),
   ),
 );
+
+const makeSharedHome = Effect.fn("test.makeSharedHome")(function* (locked = true) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const homeDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-pool-" });
+  const stateDir = path.join(homeDirectory, "userdata");
+  yield* fs.makeDirectory(stateDir);
+  const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
+  yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
+  if (locked) lock.exec("BEGIN EXCLUSIVE;");
+  return { homeDirectory, ownerRuntimePath: path.join(stateDir, "server-runtime.json") };
+});
 
 function layerPool(
   labelRef: Ref.Ref<string>,
@@ -305,6 +320,7 @@ function layerPool(
           handleBackendNotReady: Effect.void,
           flushMainWindowBounds: Effect.void,
           prepareCaptureReveal: Effect.void,
+          activateForCapture: Effect.void,
           dispatchMenuAction: () => Effect.die("unexpected menu action"),
           dispatchSnapShotEvent: () => Effect.void,
           zoomMain: () => Effect.die("unexpected zoom"),
@@ -312,6 +328,7 @@ function layerPool(
           allowThreadPopout: () => Effect.void,
           revealThreadPopout: () => Effect.void,
           threadPopout: () => Effect.succeedNone,
+          workingThreadPopout: Effect.succeedNone,
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
           syncAppearance: Effect.void,
@@ -590,72 +607,52 @@ describe("DesktopBackendPool", () => {
     { name: "waits for the owner of its home to publish itself", publishes: true },
     { name: "reports an owner that never does", publishes: false },
   ])("a backend refused by a shared home $name", ({ publishes }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const errorBox = yield* Deferred.make<string>();
-        const looked = yield* Queue.unbounded<void>();
-        let looks = 0;
-        const exitCode = Effect.succeed(
-          ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
-        );
-        const layer = layerPool(Ref.makeUnsafe("Local"), {
-          config: {
-            ...runningConfig,
-            bootstrap: { ...runningConfig.bootstrap, desktopTelemetryControlFd: 5 },
-          },
-          fileSystem: {
-            exists: () => Effect.succeed(true),
-            // The owner holds the lock for seconds before its server is ready and writes this.
-            readFileString: (path) =>
-              path !== runtimePath
-                ? Effect.succeed("")
-                : Queue.offer(looked, undefined).pipe(
-                    Effect.map(() =>
-                      publishes && ++looks > 2
-                        ? JSON.stringify({ pid: NodeProcess.pid, port: 3773 })
-                        : "",
-                    ),
-                  ),
-          },
-          spawner: ChildProcessSpawner.make(() =>
-            Effect.succeed(
-              ChildProcessSpawner.makeHandle({
-                pid: ChildProcessSpawner.ProcessId(123),
-                stdout: Stream.empty,
-                stderr: Stream.empty,
-                all: Stream.empty,
-                exitCode,
-                exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
-                isRunning: Effect.succeed(false),
-                kill: () => Effect.void,
-                stdin: Sink.drain,
-                getInputFd: () => Sink.drain,
-                getOutputFd: () => Stream.empty,
-                unref: Effect.succeed(Effect.void),
-              }),
-            ),
-          ),
-          onErrorBox: (_title, content) => Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
-        });
-        yield* Effect.gen(function* () {
-          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
-          yield* primary.start;
-          yield* Queue.take(looked);
-          assert.isFalse(yield* Deferred.isDone(errorBox));
-          // Quitting must not wait for the owner.
-          yield* primary.stop();
-          yield* TestClock.adjust(Duration.seconds(30));
-          const message = yield* Deferred.await(errorBox);
-          // This owner cannot be connected to, but it was found.
-          assert.equal(message.includes(`PID ${NodeProcess.pid}`), publishes, message);
-        }).pipe(Effect.provide(layer));
-      }),
-    ).pipe(Effect.provide(TestClock.layer())),
+    Effect.gen(function* () {
+      const { homeDirectory, ownerRuntimePath } = yield* makeSharedHome();
+      const errorBox = yield* Deferred.make<string>();
+      const looked = yield* Deferred.make<void>();
+      let runtime = "";
+      const layer = layerPool(Ref.makeUnsafe("Local"), {
+        homeDirectory,
+        config: {
+          ...runningConfig,
+          bootstrap: { ...runningConfig.bootstrap, desktopTelemetryControlFd: 5 },
+        },
+        fileSystem: {
+          exists: () => Effect.succeed(true),
+          readFileString: (path) =>
+            path === ownerRuntimePath
+              ? Effect.sync(() => runtime).pipe(
+                  Effect.tap(() => Deferred.succeed(looked, undefined)),
+                )
+              : Effect.succeed(""),
+        },
+        spawner: exitsWithStateDirOwned,
+        onErrorBox: (_title, content) => Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
+      });
+      yield* Effect.gen(function* () {
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        yield* Deferred.await(looked);
+        // Stopping the backend must not wait for the owner.
+        yield* primary.stop();
+        assert.isFalse(yield* Deferred.isDone(errorBox));
+        if (publishes) {
+          runtime = JSON.stringify({ pid: NodeProcess.pid, port: 3773 });
+          yield* TestClock.adjust(Duration.seconds(1));
+        } else {
+          yield* TestClock.adjust(DEFAULT_BACKEND_READINESS_TIMEOUT);
+        }
+        const message = yield* Deferred.await(errorBox);
+        assert.equal(message.includes(`PID ${NodeProcess.pid}`), publishes, message);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("logs in to the server that replaced a shared home's owner, and revokes the old", () =>
+  it.live("logs in to the server that replaced a shared home's owner, and revokes the old", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const { homeDirectory, ownerRuntimePath } = yield* makeSharedHome();
         const environmentId = "bde15824-93d9-4339-a70a-599fcbe36b27";
         const key = Buffer.alloc(32, 1);
         const startOwner = Effect.gen(function* () {
@@ -690,11 +687,13 @@ describe("DesktopBackendPool", () => {
         let ownerPid = NodeProcess.pid;
         const commands: string[] = [];
         const layer = layerPool(Ref.makeUnsafe("Local"), {
+          homeDirectory,
+          onErrorBox: (_title, content) => Effect.die(content),
           fileSystem: {
             exists: () => Effect.succeed(true),
             readFileString: (path) =>
               Effect.sync(() =>
-                path === runtimePath
+                path === ownerRuntimePath
                   ? JSON.stringify({ pid: ownerPid, port, managedPolicy: null })
                   : path.endsWith("environment-id")
                     ? environmentId
@@ -757,7 +756,7 @@ describe("DesktopBackendPool", () => {
             `revoke ${sessionIds[0]}`,
           ]);
         }).pipe(Effect.provide(layer));
-      }),
+      }).pipe(Effect.provide(NodeServices.layer)),
     ),
   );
 
@@ -765,15 +764,25 @@ describe("DesktopBackendPool", () => {
     "asks what to do when it cannot join the background service that owns the home: %s",
     (choice) =>
       Effect.gen(function* () {
+        const { homeDirectory, ownerRuntimePath } = yield* makeSharedHome();
         const quits = yield* Ref.make(0);
         const layer = layerPool(Ref.makeUnsafe("Local"), {
+          homeDirectory,
+          onErrorBox: (_title, content) => Effect.die(content),
           fileSystem: {
             exists: () => Effect.succeed(true),
             readFileString: (path) =>
               Effect.succeed(
-                path === runtimePath
-                  ? JSON.stringify({ pid: NodeProcess.pid, port: 1, serviceManaged: true })
-                  : "",
+                path === ownerRuntimePath
+                  ? JSON.stringify({
+                      pid: NodeProcess.pid,
+                      port: 1,
+                      serviceManaged: true,
+                      managedPolicy: null,
+                    })
+                  : path.endsWith("environment-id")
+                    ? "bde15824-93d9-4339-a70a-599fcbe36b27"
+                    : "",
               ),
           },
           // The running server refuses to issue this app a session.
@@ -812,7 +821,7 @@ describe("DesktopBackendPool", () => {
           assert.equal(settings.localEnvironmentEnabled, choice === "Quit");
           assert.equal(yield* Ref.get(quits), choice === "Quit" ? 1 : 0);
         }).pipe(Effect.provide(layer));
-      }),
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>
@@ -977,21 +986,17 @@ describe("DesktopBackendPool", () => {
     ({ choice, locked, recordedLate, outcome }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const homeDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-pool-" });
-        const stateDir = path.join(homeDirectory, "userdata");
-        yield* fs.makeDirectory(stateDir);
+        const { homeDirectory, ownerRuntimePath } = yield* makeSharedHome(locked);
         const recordOwner = fs.writeFileString(
-          path.join(stateDir, "server-runtime.json"),
+          ownerRuntimePath,
           JSON.stringify({ pid: NodeProcess.pid, port: 3773, serviceManaged: true }),
         );
         if (!recordedLate) yield* recordOwner;
-        const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
-        yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
-        if (locked) lock.exec("BEGIN EXCLUSIVE;");
 
         const ownerRead = yield* Deferred.make<void>();
-        const ended = yield* Deferred.make<string>();
+        const ended = yield* Deferred.make<
+          { outcome: "relaunch" | "quit" } | { outcome: "uninstall advice"; content: string }
+        >();
         const poolReady = yield* Deferred.make<DesktopBackendPool.DesktopBackendPool["Service"]>();
         yield* Effect.gen(function* () {
           const pool = yield* DesktopBackendPool.DesktopBackendPool;
@@ -1002,7 +1007,14 @@ describe("DesktopBackendPool", () => {
             yield* recordOwner;
             yield* TestClock.adjust(Duration.seconds(1));
           }
-          assert.equal(yield* Deferred.await(ended), outcome);
+          const result = yield* Deferred.await(ended);
+          assert.equal(result.outcome, outcome);
+          if (result.outcome === "uninstall advice") {
+            assert.isFalse(yield* Deferred.isDone(ownerRead), "an unlocked runtime is stale");
+            assert.include(result.content, "t3 service uninstall");
+            assert.include(result.content, `--base-dir "${homeDirectory}"`);
+            assert.notInclude(result.content, `PID ${NodeProcess.pid}`);
+          }
           const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
           assert.equal(settings.localEnvironmentEnabled, outcome !== "relaunch");
         }).pipe(
@@ -1015,23 +1027,31 @@ describe("DesktopBackendPool", () => {
                 readFileString: (file) =>
                   fs
                     .readFileString(file)
-                    .pipe(Effect.ensuring(Deferred.succeed(ownerRead, undefined))),
+                    .pipe(
+                      Effect.ensuring(
+                        file === ownerRuntimePath
+                          ? Deferred.succeed(ownerRead, undefined)
+                          : Effect.void,
+                      ),
+                    ),
               },
               spawner: exitsWithStateDirOwned,
               onMessageBox: ({ buttons = [] }) =>
                 Effect.gen(function* () {
-                  assert.isNotNull(choice);
                   // Quitting stops the backend while the prompt is still open.
                   const pool = yield* Deferred.await(poolReady);
                   yield* (yield* pool.primary).stop();
-                  return { response: buttons.indexOf(choice), checkboxChecked: false };
+                  return {
+                    response: choice === null ? -1 : buttons.indexOf(choice),
+                    checkboxChecked: false,
+                  };
                 }),
-              onErrorBox: (_title, content) => {
-                assert.include(content, `t3 service uninstall --base-dir "${homeDirectory}"`);
-                return Deferred.succeed(ended, "uninstall advice").pipe(Effect.asVoid);
-              },
-              onQuit: Deferred.succeed(ended, "quit").pipe(Effect.asVoid),
-              relaunch: () => Deferred.succeed(ended, "relaunch").pipe(Effect.asVoid),
+              onErrorBox: (_title, content) =>
+                Deferred.succeed(ended, { outcome: "uninstall advice", content }).pipe(
+                  Effect.asVoid,
+                ),
+              onQuit: Deferred.succeed(ended, { outcome: "quit" }).pipe(Effect.asVoid),
+              relaunch: () => Deferred.succeed(ended, { outcome: "relaunch" }).pipe(Effect.asVoid),
             }),
           ),
         );

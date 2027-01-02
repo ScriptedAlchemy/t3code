@@ -15,6 +15,7 @@ import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
+import { getSyntaxHighlighterPromise } from "../lib/syntaxHighlighting";
 import { markdownTree } from "../markdown/wordsHast";
 
 const { workspaceSearch, filesystemMetadata } = rs.hoisted(() => ({
@@ -643,7 +644,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
       cwd={undefined}
       text={[
         "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
-        `- [Short](${origin}/env-1/thread-1)`,
+        `- [Short](${origin}/0b9f6c1e-3d52-4c7a-9e18-5f2a7d40c6b3/thread-1)`,
         `- [Canonical](${origin}/threads/env-1/thread-1)`,
         `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
       ].join("\n")}
@@ -654,6 +655,31 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     (anchor) => anchor.textContent,
   );
   expect(webLinks).toEqual(["Elsewhere"]);
+});
+
+it("keeps a same-origin file link a web link when its first segment names no environment", async () => {
+  setup();
+  const origin = window.location.origin;
+  await using screen = await render(
+    <ChatMarkdown
+      cwd={undefined}
+      environmentId={EnvironmentId.make("env-1")}
+      text={[
+        `- [Download APK](${origin}/build-shelf/Reader-a1b2.apk)`,
+        `- [Manual](${origin}/build-shelf/manual)`,
+        "- [Elsewhere](https://files.example.test/build-shelf/manual)",
+      ].join("\n")}
+    />,
+  );
+  await expect.element(screen.getByText("Elsewhere")).toBeVisible();
+  const webLinks = [...screen.container.querySelectorAll("a[target=_blank]")].map((anchor) =>
+    anchor.getAttribute("href"),
+  );
+  expect(webLinks).toEqual([
+    `${origin}/build-shelf/Reader-a1b2.apk`,
+    `${origin}/build-shelf/manual`,
+    "https://files.example.test/build-shelf/manual",
+  ]);
 });
 
 it("keeps a relative workflow run link in the app instead of opening a new window", async () => {
@@ -752,6 +778,30 @@ describe("ChatMarkdown code block language", () => {
           ).size,
       )
       .toBeGreaterThan(1);
+  });
+
+  it("shows the first block of a language without hiding its text once the highlighter is loaded", async () => {
+    setup();
+    await getSyntaxHighlighterPromise("text");
+    const container = document.createElement("div");
+    let hidTheCode = false;
+    const observer = new MutationObserver(() => {
+      hidTheCode ||= container.querySelector("pre.invisible") !== null;
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    onTestFinished(() => observer.disconnect());
+
+    await using screen = await render(
+      <ChatMarkdown cwd="/tmp/project" text={"```elixir\nIO.puts(1)\n```"} />,
+      { container },
+    );
+
+    await rs.waitFor(() =>
+      expect(screen.container.querySelector(".chat-markdown-shiki")?.textContent).toContain(
+        "IO.puts(1)",
+      ),
+    );
+    expect(hidTheCode).toBe(false);
   });
 });
 
@@ -1778,6 +1828,25 @@ describe("ChatMarkdown copy", () => {
     },
   );
 
+  it.each([
+    {
+      label: "a raw HTML image and the paragraph after it",
+      source: '<img alt="Shot" src="https://example.com/shot.png">\n\nText after',
+      text: "![Shot](https://example.com/shot.png)\n\nText after",
+    },
+    {
+      label: "a raw HTML image and the rule after it",
+      source: '<img alt="Shot" src="https://example.com/shot.png">\n\n---\n\nText after',
+      text: "![Shot](https://example.com/shot.png)\n\n---\n\nText after",
+    },
+  ])("keeps $label apart when copied", async ({ source, text }) => {
+    setup();
+    await using screen = await renderText(source);
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(screen.container);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(text);
+  });
+
   it("keeps a checkbox cell the selection ends at", async () => {
     setup();
     await using screen = await renderText(
@@ -1985,7 +2054,11 @@ describe("ChatMarkdown copy of file link labels", () => {
     const copy = screen.container
       .querySelector("[data-markdown-copy]")
       ?.getAttribute("data-markdown-copy");
-    type Node = { tagName?: string; properties?: { href?: unknown }; children?: Node[] };
+    type Node = {
+      tagName?: string;
+      properties?: { href?: unknown };
+      children?: Node[];
+    };
     const hrefs = (node: Node): unknown[] =>
       node.tagName === "a" ? [node.properties?.href] : (node.children ?? []).flatMap(hrefs);
     expect(hrefs(markdownTree(copy ?? "", { singleTilde: false }) as Node)).toEqual([

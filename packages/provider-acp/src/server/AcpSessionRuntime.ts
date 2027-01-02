@@ -145,6 +145,7 @@ export interface AcpSessionRuntimeOptions {
     readonly logOutgoing?: boolean;
     readonly logger?: (event: EffectAcpProtocol.AcpProtocolLogEvent) => Effect.Effect<void, never>;
   };
+  readonly interruptCancelledRequests?: EffectAcpClient.AcpClientOptions["interruptCancelledRequests"];
   readonly onIncomingRequest?: EffectAcpClient.AcpClientOptions["onIncomingRequest"];
   readonly onTermination?: (error: EffectAcpErrors.AcpError) => Effect.Effect<void>;
   readonly onOutgoingResponseFailure?: EffectAcpClient.AcpClientOptions["onOutgoingResponseFailure"];
@@ -621,6 +622,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const acpContext = yield* Layer.build(
     EffectAcpClient.layerChildProcess(child, {
+      rawNotifications: false,
       ...(options.transformStdout ? { transformStdout: options.transformStdout } : {}),
       ...(options.transformSessionUpdate
         ? { transformSessionUpdate: options.transformSessionUpdate }
@@ -632,6 +634,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ? { logOutgoing: options.protocolLogging.logOutgoing }
         : {}),
       ...(options.protocolLogging?.logger ? { logger: options.protocolLogging.logger } : {}),
+      ...(options.interruptCancelledRequests ? { interruptCancelledRequests: true } : {}),
       ...(options.onIncomingRequest ? { onIncomingRequest: options.onIncomingRequest } : {}),
       onTermination: (error) =>
         recordTermination(error).pipe(

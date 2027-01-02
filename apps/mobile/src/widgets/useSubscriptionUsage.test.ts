@@ -46,6 +46,11 @@ rs.mock("../connection/catalog", () => {
   return { environmentCatalog: { catalogValueAtom: Atom.make({ isReady: false }) } };
 });
 
+rs.mock("../state/launch-fresh", () => {
+  const { Atom } = effectReactivity;
+  return { launchFreshAtom: Atom.make(false).pipe(Atom.keepAlive) };
+});
+
 rs.mock("../state/presentation", () => {
   const { Atom } = effectReactivity;
   return {
@@ -83,6 +88,7 @@ rs.mock("@t3tools/client-runtime/state/runtime", () => ({
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../state/atom-registry";
+import { launchFreshAtom } from "../state/launch-fresh";
 import { environmentPresentations } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { installSubscriptionUsageRefresh } from "./useSubscriptionUsage";
@@ -135,6 +141,9 @@ describe("installSubscriptionUsageRefresh", () => {
     fixture.appState = "active";
     for (const listener of fixture.appStateListeners) listener();
     await Promise.resolve();
+    // Each refresh asks the host for a session first, which a launch's live rows must not wait for.
+    expect(fixture.refreshed).toEqual([]);
+    registry.set(launchFreshAtom as Atom.Writable<boolean>, true);
     expect(fixture.refreshed).toEqual([connected, failed]);
 
     // The refresh waits for the thread list, so it never competes with it on a cold start.

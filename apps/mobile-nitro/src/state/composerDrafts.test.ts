@@ -19,15 +19,38 @@ import { heldMessageDraftContent } from "../features/thread/heldMessageDraft.ts"
 
 const {
   writeDocumentFile,
+  showAlert,
   removeCacheFiles,
+  keepCacheFiles,
   environmentClears,
   unreadableDraft,
   savedEditInput,
   setComposerModelSelection,
   selectThreadModel,
 } = rs.hoisted(() => ({
-  unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
+  unreadableDraft: {
+    text: "Saved by another build",
+    context: { version: 999 },
+    files: {
+      environmentId: "unread",
+      attachments: [
+        {
+          id: "unread",
+          kind: "file",
+          path: "composer-attachments/unread.txt",
+          name: "unread.txt",
+          mimeType: "text/plain",
+          sizeBytes: 1,
+          width: 0,
+          height: 0,
+          thumbnailPath: "",
+        },
+      ],
+    },
+  },
   removeCacheFiles: rs.fn(async (_path: string) => {}),
+  keepCacheFiles: rs.fn(async (_paths: ReadonlyArray<string>) => {}),
+  showAlert: rs.fn(async () => -1),
   writeDocumentFile: rs.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
   savedEditInput: { current: undefined as unknown },
@@ -67,8 +90,11 @@ rs.mock("../platform/native.ts", () => ({
       }),
     writeDocumentFile,
     removeCacheFiles,
+    keepCacheFiles,
   }),
 }));
+rs.mock("../ui/uikit.ts", () => ({ showAlert }));
+rs.mock("../platform/startupTrace.ts", () => ({ whenLaunchSettled: async () => {} }));
 rs.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const savedNewChat = (text: string, id: string) => ({
@@ -101,10 +127,48 @@ const {
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
+  setComposerDraftFiles,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
+
+it("moves saved drafts' files out of the cache, and tries again after a failed copy", async () => {
+  // Written by a build that left them in the cache, one of them in a draft this build cannot read.
+  await waitForComposerDraftsLoaded();
+  // One copy for the readable drafts and one for the draft this build cannot read.
+  await new Promise<void>((resolve) => {
+    const copied = () => keepCacheFiles.mock.calls.length >= 2 && resolve();
+    keepCacheFiles.mockImplementation(async () => void queueMicrotask(copied));
+    copied();
+  });
+  expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
+    "composer-attachments/new.txt",
+    "composer-attachments/old.txt",
+    "composer-attachments/unread.txt",
+  ]);
+
+  const target = {
+    threadId: ThreadId.make("kept"),
+    environmentId: EnvironmentId.make("env"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  keepCacheFiles.mockClear();
+  keepCacheFiles.mockRejectedValueOnce(new Error("disk full"));
+  const { attachments } = savedNewChat("", "picked").newChatPicks;
+  for (const _attempt of ["fails", "works", "is done"]) {
+    setNewChatTarget(target, { attachments: [{ ...attachments[0]!, kind: "file" }] });
+    await flushComposerDrafts();
+  }
+  expect(keepCacheFiles.mock.calls).toEqual([
+    [["composer-attachments/picked.txt"]],
+    [["composer-attachments/picked.txt"]],
+  ]);
+});
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -199,6 +263,24 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Pasted just now");
 });
 
+// regression: #69749 text typed while storage was full was lost without a word
+it("warns once while drafts cannot be saved, and saves them when the app leaves", async () => {
+  const warning = Promise.withResolvers<void>();
+  showAlert.mockImplementationOnce(async () => {
+    warning.resolve();
+    return -1;
+  });
+  writeDocumentFile.mockRejectedValueOnce(new Error("disk full"));
+  writeDocumentFile.mockRejectedValueOnce(new Error("disk full"));
+  setComposerDraftText("env:full", "Typed while full");
+  await flushComposerDrafts();
+  await flushComposerDrafts();
+  await warning.promise;
+  await flushComposerDrafts();
+  expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Typed while full");
+  expect(showAlert).toHaveBeenCalledOnce();
+});
+
 it("merges a draft it can read again into the new chat typed since, files included", async () => {
   await waitForComposerDraftsLoaded();
   expect(readComposerDraft("recovered:chat")).toMatchObject({
@@ -281,13 +363,14 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 
 rs.mock("../features/notifications/pushRegistration.ts", () => ({}));
 rs.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: rs.fn() } }));
-rs.mock("../i18n/messages.ts", () => ({}));
+rs.mock("../i18n/messages.ts", () => ({ m: (message: string) => message }));
 rs.mock("./environments.ts", () => ({
   environmentCatalog: {
     catalogValueAtom: Atom.make({ entries: new Map([["destination", { enabled: true }]]) }),
   },
 }));
 rs.mock("./composerAttachments.ts", () => ({
+  attachmentImportKeysAtom: Atom.make([]),
   draftAttachmentKeysAtom: Atom.make([]),
   clearDraftAttachments: rs.fn(),
   draftImportsPending: () => false,
@@ -340,11 +423,14 @@ const {
   waitForReviewCommentsLoaded,
 } = await import("./reviewComments.ts");
 
-it("keeps a queued message's existing mention when the run starts during the edit", () => {
+it("keeps a queued message's mention and the thread's own attachment when the run starts during the edit", async () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
   const threadKey = composerDraftKey(target);
+  await waitForComposerDraftsLoaded();
+  const [attachment] = savedNewChat("", "unsent-file").newChatPicks.attachments;
+  setComposerDraftFiles(threadKey, target.environmentId, [{ ...attachment!, kind: "file" }]);
   beginQueuedRunEdit(target, {
     runId,
     messageId: MessageId.make("message"),
@@ -361,6 +447,10 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(composerDraftKey(target)).toBe(threadKey);
   expect(readComposerDraft(threadKey).text).toBe(revised);
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
+  await flushComposerDrafts();
+  expect(JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts[threadKey]).toMatchObject({
+    files: { environmentId: target.environmentId, attachments: [attachment] },
+  });
 });
 
 const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
@@ -422,6 +512,24 @@ const beginModelEdit = (threadId: string) => {
   });
   return target;
 };
+
+it("keeps a changed edit when another queued message asks to be edited", () => {
+  const target = beginModelEdit("edit-switch");
+  const draftKey = composerDraftKey(target);
+  setComposerDraftText(draftKey, "changed");
+
+  beginQueuedRunEdit(target, {
+    runId: RunId.make("another-run"),
+    messageId: MessageId.make("another-message"),
+    originalText: "second",
+    existingAttachments: [],
+    modelSelection: threadModel,
+    followsThreadSelection: true,
+  });
+
+  expect(composerDraftKey(target)).toBe(draftKey);
+  expect(readComposerDraft(draftKey).text).toBe("changed");
+});
 
 it("saves a model picked in a queued edit on the message, not the thread", async () => {
   const target = beginModelEdit("model-save");

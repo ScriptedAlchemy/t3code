@@ -340,18 +340,19 @@ it.each([
   state.projects = [scratchProject, repositoryProject, repositoryClone];
   state.projectMergeMethods = { scratch: "squash", repository: "rebase", clone: "merge" };
   useUiStateStore.getState().setPullRequestMergeMethod("squash");
-  state.pullRequests = [
+  const links = (repo: string) => [
     {
       host: "github.com",
-      repository,
+      repository: repo,
       number: 1,
-      url: `https://github.com/${repository}/pull/1`,
+      url: `https://github.com/${repo}/pull/1`,
       source: "manual",
       linkedAt: "2026-10-30T00:00:00.000Z",
       snapshot: null,
       stack: null,
     },
   ];
+  state.pullRequests = links(repository);
   await act(async () => {
     await screen.rerender(
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
@@ -361,6 +362,11 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+  state.pullRequests = links("owner/other");
+  await screen.rerender(
+    <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
+  );
+  await expect.element(page.getByRole("alertdialog")).not.toBeAttached();
 });
 
 it("expands 155 linked PRs without subscribing to details for the history", async () => {

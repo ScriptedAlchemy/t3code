@@ -97,6 +97,7 @@ import {
   subscribeMovedComposerDrafts,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type PersistedComposerThreadDraftState,
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
@@ -117,6 +118,9 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
+import { hostDraftHistory } from "./composerDraftHistory";
+import { isSentMessage } from "./composerDraftVersions";
+import { isDraftVersionStorageKey } from "@t3tools/client-runtime/state/saved-drafts";
 import { questionAttachmentDraftId } from "./questionAttachments";
 
 function makeImage(input: {
@@ -682,11 +686,17 @@ describe("composerDraftStore context persistence", () => {
     });
     store.setPrompt(threadRef, "Compare");
     for (let index = 0; index < COMPOSER_CONTEXT_MAX_RECORDS; index++)
-      expect(store.addExtensionContext(threadRef, record(index), { appendReference: false })).toBe(
-        true,
-      );
+      expect(
+        store.addExtensionContext(threadRef, record(index), {
+          appendReference: false,
+        }),
+      ).toBe(true);
     const overflow = record(COMPOSER_CONTEXT_MAX_RECORDS);
-    expect(store.addExtensionContext(threadRef, overflow, { appendReference: false })).toBe(false);
+    expect(
+      store.addExtensionContext(threadRef, overflow, {
+        appendReference: false,
+      }),
+    ).toBe(false);
     const draft = store.getComposerDraft(threadRef);
     expect(draft?.prompt).toBe("Compare");
     expect(draft?.extensionContexts).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS);
@@ -754,7 +764,7 @@ describe("composerDraftStore context persistence", () => {
     store.addTerminalContexts(threadRef, [terminal]);
     store.addPreviewAnnotation(threadRef, annotation);
     const terminalLink = formatTerminalContextReference(terminal);
-    const prompt = `Inspect ${terminalLink}. Apply [Retry note](t3-context://v1/preview-annotation/preview-annotation_retry-note). Compare ${terminalLink} again.`;
+    const prompt = `Inspect!${terminalLink}. Apply![Retry note](t3-context://v1/preview-annotation/preview-annotation_retry-note). Compare ${terminalLink} again.`;
     store.setPrompt(threadRef, prompt);
     let state = useComposerDraftStore.getState();
     const merge = useComposerDraftStore.persist.getOptions().merge!;
@@ -899,6 +909,25 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    it("distinguishes another tab's unsent work from a draft just cleared here", async () => {
+      const { uploader, editor } = await openTabs(seedSettings);
+      const { hasComposerDraftFromAnotherTab } = await import("./composerDraftStore");
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(false);
+
+      seedText(uploader);
+      await rs.advanceTimersByTimeAsync(300);
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(true);
+
+      editor.setPrompt(threadRef, "local draft");
+      await rs.advanceTimersByTimeAsync(300);
+      editor.setPrompt(threadRef, "");
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(true);
+
+      uploader.setPrompt(threadRef, "");
+      await rs.advanceTimersByTimeAsync(300);
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(false);
+    });
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
@@ -1011,6 +1040,91 @@ describe("composerDraftStore context persistence", () => {
       await rs.advanceTimersByTimeAsync(300);
       expect(await savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
+  });
+
+  const readSavedDraft = (storage: ReturnType<typeof createMemoryStorage>) =>
+    hostDraftHistory()
+      .readDraftVersions(storage, isSentMessage)
+      .find(({ draftKey }) => draftKey === scopedThreadKey(threadRef))?.content as
+      | PersistedComposerThreadDraftState
+      | undefined;
+
+  // regression: #69749 text typed while storage was full disappeared on reload without a word
+  it("warns when a full storage refuses a text draft", async () => {
+    const sharedStorage = createMemoryStorage();
+    rs.stubGlobal("localStorage", sharedStorage);
+    rs.stubGlobal("window", new EventTarget());
+    rs.useFakeTimers();
+    rs.resetModules();
+    try {
+      const { toastManager } = await import("./components/ui/toast");
+      const notify = rs.spyOn(toastManager, "add");
+      const store = (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      store.setPrompt(threadRef, "saved");
+      await rs.advanceTimersByTimeAsync(300);
+      expect(readSavedDraft(sharedStorage)?.prompt).toBe("saved");
+      expect(notify).not.toHaveBeenCalled();
+
+      const save = sharedStorage.setItem;
+      rs.spyOn(sharedStorage, "setItem").mockImplementation((name, value) => {
+        if (isDraftVersionStorageKey(name)) {
+          throw new DOMException("Storage is full", "QuotaExceededError");
+        }
+        save(name, value);
+      });
+      store.setPrompt(threadRef, "saved, then edited");
+      await rs.advanceTimersByTimeAsync(300);
+      expect(readSavedDraft(sharedStorage)?.prompt).toBe("saved");
+      expect(notify).toHaveBeenCalled();
+
+      rs.mocked(sharedStorage.setItem).mockRestore();
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(readSavedDraft(sharedStorage)?.prompt).toBe("saved, then edited");
+    } finally {
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
+      rs.resetModules();
+    }
+  });
+
+  it("saves the text beside a picture that does not fit", async () => {
+    const sharedStorage = createMemoryStorage();
+    rs.stubGlobal("localStorage", sharedStorage);
+    rs.stubGlobal("window", new EventTarget());
+    rs.useFakeTimers();
+    rs.resetModules();
+    try {
+      const { toastManager } = await import("./components/ui/toast");
+      const notify = rs.spyOn(toastManager, "add");
+      const store = (await import("./composerDraftStore")).useComposerDraftStore;
+      const image = makeImage({ id: "img-large", previewUrl: "blob:img-large" });
+      const dataUrl = "data:image/png;base64,AA==";
+      const save = sharedStorage.setItem;
+      rs.spyOn(sharedStorage, "setItem").mockImplementation((name, value) => {
+        if (value.includes(dataUrl))
+          throw new DOMException("Storage is full", "QuotaExceededError");
+        save(name, value);
+      });
+      const { id, name, mimeType, sizeBytes } = image;
+      store.getState().setPrompt(threadRef, "text beside it");
+      store.getState().addImage(threadRef, image);
+      await store
+        .getState()
+        .syncPersistedAttachments(threadRef, [{ id, name, mimeType, sizeBytes, dataUrl }]);
+      await rs.advanceTimersByTimeAsync(300);
+
+      const key = scopedThreadKey(threadRef);
+      expect(readSavedDraft(sharedStorage)).toMatchObject({
+        prompt: expect.stringContaining("text beside it"),
+        attachments: [],
+      });
+      expect(store.getState().draftsByThreadKey[key]?.nonPersistedImageIds).toEqual([id]);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
+      rs.resetModules();
+    }
   });
 
   it("keeps a new image saved when its verification flush cannot read storage", async () => {

@@ -526,6 +526,7 @@ describe("an agent's request key", () => {
       const rename = (title: string) => call("t3_thread_update", { action: "rename", title });
       assert.equal((yield* rename("First")).value.title, "First");
       refused(yield* rename("Second"), different);
+      refused(yield* rename("First\nDifferent arguments"), different);
       yield* uiRename("unrelated");
       replayed(yield* rename("First"));
       assert.equal((yield* state).thread.title, "From the UI");

@@ -128,3 +128,32 @@ it("disables macOS window dragging in native fullscreen and restores it on exit"
   await act(() => setFullscreen(false));
   expect(region()).toBe("drag");
 });
+
+it("leaves Pull requests on plain Escape, not on Shift+Escape or a dialog's Escape", async () => {
+  await page.viewport(1280, 800);
+  const layout = (dialog: boolean) => (
+    <AppSidebarLayout>
+      <button type="button">Outside</button>
+      {dialog && (
+        <div role="dialog" aria-modal="true">
+          <button type="button">Inside</button>
+        </div>
+      )}
+    </AppSidebarLayout>
+  );
+  await using screen = await render(layout(true), { router: "/pull-requests" });
+  const router = screen.router!;
+  using navigate = rs.spyOn(router, "navigate");
+
+  await screen.getByRole("button", { name: "Inside" }).click();
+  await pressKeys("{Escape}");
+  expect(navigate).not.toHaveBeenCalled();
+
+  await screen.rerender(layout(false));
+  await screen.getByRole("button", { name: "Outside" }).click();
+  await pressKeys("{Shift>}{Escape}{/Shift}");
+  expect(navigate).not.toHaveBeenCalled();
+
+  await pressKeys("{Escape}");
+  await rs.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+});

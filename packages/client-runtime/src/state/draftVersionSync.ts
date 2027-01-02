@@ -232,7 +232,10 @@ export function createDraftVersionSync<
     key: string,
     content: Content,
     after: ReadonlyArray<string>,
-    options: { readonly id?: string | undefined; readonly startedAt?: number | undefined } = {},
+    options: {
+      readonly id?: string | undefined;
+      readonly startedAt?: number | undefined;
+    } = {},
   ) => {
     const old = versionsOf(content.sent?.deliveries[0].messageId);
     const session = host.readSessions()[key];
@@ -475,6 +478,11 @@ export function createDraftVersionSync<
   return {
     sync,
     savedContents,
+    /** Other saved drafts or sends, including sends that aren't old enough to offer yet. */
+    hasOtherSavedWork: (key: string) =>
+      draftHistory()
+        .visibleDraftVersions(readVersions(), key)
+        .some((version) => version.id !== shownDrafts.get(key)?.id),
     /** Shows what is saved: in a reloaded tab its own version, else the newest. */
     open: (loaded: Drafts) => {
       shownDrafts.clear();

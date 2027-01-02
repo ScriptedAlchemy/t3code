@@ -1,9 +1,10 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { act, useLayoutEffect } from "react";
+import { act, type ReactNode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, rs } from "@rstest/core";
 
 const dispatch = rs.fn();
+const projects = rs.hoisted(() => ({ current: [] as ReadonlyArray<object> }));
 rs.mock("@react-navigation/native", () => ({
   StackActions: { push: (name: string, params: unknown) => ({ name, params }) },
   useNavigation: () => ({ dispatch }),
@@ -19,11 +20,15 @@ rs.mock("../../state/entities", () => ({
       locator: { remoteUrl: "https://github.com/acme/repo.git" },
     },
   }),
-  useProjects: () => [],
+  useProjects: () => projects.current,
 }));
 rs.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
-rs.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
-rs.mock("../settings/components/SettingsSection", () => ({ SettingsSection: () => null }));
+rs.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: ({ label }: { label: string }) => <p>{label}</p>,
+}));
+rs.mock("../settings/components/SettingsSection", () => ({
+  SettingsSection: ({ children }: { children: ReactNode }) => children,
+}));
 
 const { useHandoffProject } = await import("./useHandoffProject");
 
@@ -54,4 +59,33 @@ it("clones a nested source project with its folder below the repository root", (
       subdirectory: "apps/web",
     }),
   });
+});
+
+it("does not offer No project as the destination of a Git checkout", () => {
+  const environmentId = EnvironmentId.make("env-target");
+  projects.current = [
+    { id: "local", environmentId, title: "Local repo", workspaceRoot: "/home/me/local" },
+    {
+      id: "scratch",
+      environmentId,
+      title: "No project",
+      workspaceRoot: "/home/me/.t3/scratch",
+      isScratch: true,
+    },
+  ];
+  function Probe() {
+    return useHandoffProject(
+      { environmentId: EnvironmentId.make("env-source"), threadId: ThreadId.make("thread-1") },
+      environmentId,
+      true,
+      false,
+    ).picker;
+  }
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<Probe />));
+  const offered = [...container.querySelectorAll("p")].map((row) => row.textContent);
+  act(() => root.unmount());
+
+  expect(offered).toEqual(["Local repo"]);
 });
