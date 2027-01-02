@@ -5,7 +5,8 @@
 - **Web, desktop, React Native and Nitro** render `screens` from the running Node release with their own controls. A Node artifact alone can supply forms, lists, detail screens and actions under **Settings → Plugins** and in host menus.
 - **Web and desktop** load React contributions. For web-only installs, [PackableBrowserFeatureRelease](../../../../packages/plugin-api/src/featureRelease.ts) accepts [UiContributionDeclaration](../../../../packages/plugin-api/src/uiMetadata.ts) plus `browser.navigation.deny`. The broader `BrowserUiContributionDeclaration` describes the merged host selection.
 - **Pair Node and web** when a React control calls your server operations or uses feature-only contributions such as `settings.page`, `command`, `search.source` and `view.*`. [Linked Items](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/linked-items/src) exports an empty Node activation because [HostViewSurface.tsx](../../../../apps/web/src/components/plugins/HostViewSurface.tsx) admits views only for a matching release running in the owning environment.
-- **React Native alone** can load a separately selected native page or sheet. Both phone clients support self-contained visuals from the installed web artifact. They do not mount desktop React components.
+- **Both phone clients** run most of the same web contributions in an isolated page that the server supplies, without a session. [surfaceParity.ts](../../../../packages/plugin-api/src/surfaceParity.ts) lists what each client hosts. The t3-plugins build refuses a release with a surface that some client cannot host, such as `decorator`, `replacement`, `composer.editor`, `composer.layout` or `browser.navigation.deny`.
+- **React Native alone** can load a separately selected native page or sheet.
 
 Start with the task. Keep background features in Settings. Offer project views in the sidebar, thread tools in More and actions that help write a message in the composer. Keep settings that affect a whole project out of individual thread menus. Use an existing T3 panel when it already shows the information.
 
@@ -45,9 +46,15 @@ Declare order in the release. Export `uiPlugin` targeting `web`. [validateUiPlug
 - Use [sidebar.collection](../../../../packages/plugin-api/src/uiCollections.ts) for pure filtering and ordering of loaded rows. Preserve protected keys and account for unloaded history. For a status badge, extend the existing row or view with a scoped read. Collection policies cannot fetch data or render controls.
 - Render every host part once in `composer.layout`. Preserve `controls` and `toolbar` in a footer `replacement`. Use `selectedLayout`, `selectedReplacement` or `selectedEditor` to opt in. Preserve drafts, attachments, Send and Stop on fallback.
 - For a view in [uiViews.ts](../../../../packages/plugin-api/src/uiViews.ts), add a `view.contribution` beside existing content, wrap `Original` in a `view.decorator` or opt into one `view.replacement` through `selectedViews`. For a PR review layout use the [bound PR read and reveal actions](../../../../packages/pr-review-plugin-api/index.d.ts) on `pull-request.code-view` as in [PR Lens](https://github.com/ScriptedAlchemy/t3-plugins/tree/main/plugins/pr-lens).
-- Use a `workspace.panel` like [Follow](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/follow/src/client.tsx) alongside work. Open a `navigation.page` with `openPluginView` and a qualified page ID. Validate a search hit's `resultKey` within its original scope.
+- Use a `workspace.panel` like [Follow](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/follow/src/client.tsx) alongside work. Phones open it from a thread's menu under **Workspace panels**. Test it there in a thread that an agent started or that has many checkpoints, because their long IDs once kept every panel from opening. Open a `navigation.page` with `openPluginView` and a qualified page ID. Validate a search hit's `resultKey` within its original scope.
 - On web and desktop, use `actions.openResource({ kind: "thread", environmentId, threadId, targetEnvironmentId, targetThreadId })` to open a linked worker. Keep `environmentId` and `threadId` set to the panel's own thread, and take the target IDs from that thread's recorded remote child. Use `actions.canOpenResource?.(resource)` to check availability. The phone hosts refuse linked targets.
 - Declare a palette `command` with scope and optional shortcut. Keep `available` synchronous and honor the signal in `execute`. For preview tabs use [useBrowserController](../../../../examples/plugin-browser-action/src/client.tsx) and respect the control lease.
+
+## Design for the real size
+
+Install the build in an isolated host and look at it with real data, both beside the chat and maximized. In a 1,440 × 900 window, a maximized panel leaves about 1,150 × 430 px for a map above its details. The side panel opens at 540 px and can shrink to 360. On phones, go down to 320.
+
+Compute layout with a pure function of the data, the container's width and a text measurer, as in Foreman's [graph.ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/foreman/src/graph.ts). Never derive positions from rendered boxes: tests cannot check those, and they shift when state changes.
 
 ## Keep the host in control
 

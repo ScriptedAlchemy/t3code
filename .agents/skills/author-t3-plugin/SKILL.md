@@ -29,4 +29,15 @@ Compare the target T3 release with the fork, upstream, and the producer. Follow 
 3. Check [release admission](../../../packages/plugin-api/src/featureRelease.ts), including `isHostedFeatureRelease`, and the target's [runtime exports](../../../packages/plugin-api/src/federation.ts). Discover compatible operations from active releases. Never hardcode a producer list in T3. Honor explicit user selections and host permission checks.
 4. [Verify discovery](references/verify-features.md#prove-discovery-with-one-host-build) with a trusted build in an isolated home. Show that an unfamiliar plugin can extend the same call without shipping a new T3 build. Report the host and producer versions, observed result, fallback, and untested clients.
 
+## Rules learned the hard way
+
+- **Test with every plugin installed.** One plugin's standing context reaches every thread, so it can break another plugin's tests while its own pass. [Build all, run all app suites](references/verify-features.md#test-with-every-plugin-installed).
+- **Keep standing context to a sentence or two.** Every turn pays for it. Give general advice a [late `order`](references/server-features.md#keep-standing-context-small).
+- **Prefer a host hook to a workaround, and break the API when that gives the right shape.** Nobody else writes plugins yet, so add no fallback for an older host and no format bump for compatibility. Change the hook, [update our plugins and ship the host first](references/native-integration.md#when-the-sdk-needs-a-new-hook).
+- **Leave upstream's files alone.** Each edit there makes the next sync harder. Use an extension point, such as [citations for thread search](references/native-integration.md#add-evidence-to-thread-search).
+- **Never leave work without a turn.** A second wake is harmless, a missed one leaves the plan stuck. [Count real turns](references/server-features.md#never-leave-work-without-a-turn).
+- **Keep decisions pure and model-check them.** The agent or the host does the I/O, so a model can import [the rule that ships](references/server-features.md#keep-decisions-pure).
+- **Look at the built plugin in a real host.** A panel has [less room than the window suggests](references/client-composition.md#design-for-the-real-size).
+- **A merge to `main` in t3-plugins publishes.** Change the `releaseId` with the plugin, then [confirm the release](references/verify-features.md#release-an-official-plugin).
+
 For a durable multi-thread workflow built with existing tools, see [t3-workflows](../../../skills/t3-workflows/SKILL.md).
