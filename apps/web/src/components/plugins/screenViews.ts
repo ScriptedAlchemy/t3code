@@ -34,7 +34,7 @@ const holds = new WeakMap<HTMLElement, number>();
 const find = (hosted: ReadonlyArray<HostedScreenView>, view: Window, viewId: string) =>
   hosted.find((entry) => entry.window === view && entry.viewId === viewId);
 
-export const readHosted = (view: Window, viewId: string) =>
+const readHosted = (view: Window, viewId: string) =>
   find(useScreenViews.getState().hosted, view, viewId);
 
 export const readScreenView = (view: Window, viewId: string): ScreenView =>
