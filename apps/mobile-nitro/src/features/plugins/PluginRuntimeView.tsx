@@ -396,7 +396,6 @@ export function PluginRuntimeView(props: {
     return (
       <WebView
         source={{ url: runtimeUrl }}
-        ephemeral
         nested
         scrollEnabled={false}
         touchRegions={props.touchRegions}
@@ -437,8 +436,10 @@ export function PluginRuntimeView(props: {
       <WebView
         // A new key is a new web view, which loads the page again.
         key={pageLoad}
+        // Not ephemeral: a private store is thrown away with its view, so every view downloaded
+        // the page's assets and the plugins' files again. The shared store has no session to give
+        // the page: phones sign in with a bearer, so the server never sets its session cookie here.
         source={{ url: runtimeUrl }}
-        ephemeral
         nested={props.fitContent === true || props.headless === true}
         scrollEnabled={!props.fitContent && !props.headless}
         onAttach={events.onAttach}

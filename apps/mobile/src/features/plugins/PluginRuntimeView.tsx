@@ -468,8 +468,9 @@ export function PluginRuntimeView(props: {
         }
         setSupportMultipleWindows={false}
         javaScriptCanOpenWindowsAutomatically={false}
-        // On Android this clears the whole app's cookies; the page has no session either way.
-        incognito={Platform.OS === "ios"}
+        // Not incognito: a private store is thrown away with its view, so every view downloaded the
+        // page's assets and the plugins' files again. The shared store has no session to give the
+        // page: phones sign in with a bearer, so the server never sets its session cookie here.
         sharedCookiesEnabled={false}
         thirdPartyCookiesEnabled={false}
         allowFileAccess={false}

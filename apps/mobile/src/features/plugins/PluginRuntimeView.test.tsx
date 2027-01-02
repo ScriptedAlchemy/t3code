@@ -28,6 +28,9 @@ interface WebViewProps {
   readonly onError: () => void;
   readonly onContentProcessDidTerminate: () => void;
   readonly onRenderProcessGone: () => void;
+  readonly incognito?: boolean;
+  readonly cacheEnabled?: boolean;
+  readonly sharedCookiesEnabled?: boolean;
 }
 
 const native = rs.hoisted(() => ({
@@ -924,4 +927,23 @@ it("opens a code view on an older server's page, and loads it again when its fil
       locale: "en",
     },
   ]);
+});
+
+// regression: each view had a private store, so it downloaded the page's assets and plugin files again
+it("keeps a page's downloads between views, and still hands it none of the app's cookies", () => {
+  const { root } = setup();
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers([])}
+        label="Diagrams"
+      />,
+    ),
+  );
+  // A private store, or a view told not to cache, fetches every asset on every load.
+  expect(native.props!.incognito ?? false).toBe(false);
+  expect(native.props!.cacheEnabled ?? true).toBe(true);
+  expect(native.props!.sharedCookiesEnabled).toBe(false);
 });
