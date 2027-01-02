@@ -1169,6 +1169,7 @@ describe("domain command transactions", () => {
         const projectStorage = bindValidationStorage(
           yield* FeatureProjectStorageStore.FeatureProjectStorageStore,
         );
+        const senders: unknown[] = [];
         const WakeInput = Schema.Struct({
           target: ThreadId,
           key: Schema.String,
@@ -1203,12 +1204,17 @@ describe("domain command transactions", () => {
         } as const;
         const wake =
           kind === "project"
-            ? implementFeatureProjectCommand({ ...definition, scope: "project" }, ({ command }) =>
-                Result.succeed(plan(command)),
+            ? implementFeatureProjectCommand(
+                { ...definition, scope: "project" },
+                ({ command, principal }) => {
+                  senders.push(principal);
+                  return Result.succeed(plan(command));
+                },
               )
             : defineFeatureDomainCommand({
                 ...definition,
-                decide: ({ command, snapshot }) => {
+                decide: ({ command, principal, snapshot }) => {
+                  senders.push(principal);
                   return Result.succeed({
                     ...plan(command),
                     state: snapshot.state,
@@ -1296,11 +1302,12 @@ describe("domain command transactions", () => {
         expect(yield* saved).toEqual({ revision: 0, wakes: [] });
 
         // An agent's command, then a person's, then the agent's key again.
-        yield* run("agent", { target: relatedThreadId, key: "a", revision: 0 });
+        const agent = { ...principal, callerThreadId: otherThreadId };
+        yield* run("agent", { target: relatedThreadId, key: "a", revision: 0 }, agent);
         yield* run("person", { target: relatedThreadId, key: "b", revision: 1 }, principal, {
           requestedByPerson: true,
         });
-        yield* run("again", { target: relatedThreadId, key: "a", revision: 2 });
+        yield* run("again", { target: relatedThreadId, key: "a", revision: 2 }, agent);
         const request = {
           type: "plugin.wake",
           threadId: relatedThreadId,
@@ -1314,6 +1321,12 @@ describe("domain command transactions", () => {
           revision: 3,
           wakes: [request, { ...request, requestedByPerson: true }],
         });
+        const { sessionId } = principal;
+        expect(senders.slice(-3)).toEqual([
+          { sessionId, threadId: otherThreadId },
+          { sessionId },
+          { sessionId, threadId: otherThreadId },
+        ]);
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 

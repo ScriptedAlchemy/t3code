@@ -54,7 +54,7 @@ import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import { leaveOnInterrupt, storageScope, waitForCommit } from "./FeatureProjectStorageStore.ts";
 import { hostTracingContext } from "./FeatureServiceBindings.ts";
-import type { FeaturePrincipal } from "./FeatureRuntime.ts";
+import type { FeatureCommandPrincipal } from "./FeatureToolDispatch.ts";
 
 export interface TaskPreparation {
   readonly commandScopeFence: DomainStore.CommandScopeFence;
@@ -70,7 +70,7 @@ export class DomainCommit extends Context.Service<
   {
     readonly execute: (
       input: PluginCommandInput,
-      principal: FeaturePrincipal,
+      principal: FeatureCommandPrincipal,
       options?: {
         readonly effects?: "data" | "host";
         /** Set only where a T3 client's own session sends the command. */
@@ -655,6 +655,10 @@ export const layer = Layer.effect(
             )
               return yield* outcome.failure;
           });
+          const sender = Object.freeze({
+            sessionId: principal.sessionId,
+            ...(principal.callerThreadId && { threadId: principal.callerThreadId }),
+          });
           const identity = {
             requestedByPerson: options?.requestedByPerson,
             commandId: request.commandId,
@@ -702,7 +706,7 @@ export const layer = Layer.effect(
               const decision = {
                 ...(read.records && { records: read.records }),
                 command: DomainPlanner.freezeDecodedInput(commandInput),
-                principal: Object.freeze({ sessionId: principal.sessionId }),
+                principal: sender,
                 logicalTime,
                 allocatedIds,
               };
@@ -794,7 +798,7 @@ export const layer = Layer.effect(
                   const decisionInput = {
                     ...(read.records && { records: read.records }),
                     command: DomainPlanner.freezeDecodedInput(commandInput),
-                    principal: Object.freeze({ sessionId: principal.sessionId }),
+                    principal: sender,
                     snapshot,
                     logicalTime,
                     allocatedIds,

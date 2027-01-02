@@ -284,11 +284,21 @@ export interface FeatureCommandOptions<Input> {
   readonly reads?: (command: Input) => ReadonlyArray<FeatureRecordReference>;
 }
 
+/** Who sent a command. */
+export interface FeatureCommandPrincipal {
+  readonly sessionId: string;
+  /**
+   * The T3 thread whose agent called. Absent for a signed-in person, and also for a client outside
+   * T3, so a missing value is no proof of a person.
+   */
+  readonly threadId?: ThreadId;
+}
+
 export interface FeatureDomainDecisionInput<Input = unknown> {
   /** What `reads` named. Absent without `reads`, and on a host that predates it. */
   readonly records?: ReadonlyArray<FeatureStoredRecord>;
   readonly command: Input;
-  readonly principal?: { readonly sessionId: string };
+  readonly principal?: FeatureCommandPrincipal;
   readonly snapshot: FeatureDomainSnapshot;
   readonly logicalTime: string;
   /**
@@ -301,7 +311,7 @@ export interface FeatureDomainDecisionInput<Input = unknown> {
 export interface FeatureProjectDecisionInput<Input = unknown> {
   readonly records?: ReadonlyArray<FeatureStoredRecord>;
   readonly command: Input;
-  readonly principal: { readonly sessionId: string };
+  readonly principal: FeatureCommandPrincipal;
   readonly scope: PluginProjectScope;
   readonly logicalTime: string;
   /** As for a thread command. */

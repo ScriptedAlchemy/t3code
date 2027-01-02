@@ -46,7 +46,7 @@ A plan can give a thread another turn with the [`thread.wake`](../../../../packa
 - T3 drops a wake without an error when a run is already queued in the thread, when the thread is archived, deleted or a subagent's, and after 32 plugin wakes with nothing else between. That run sees your saved state anyway, so derive the work from storage and not from the wake's text.
 - After a person's Stop, a wake from a task or an agent's command is dropped. A command that a signed-in person sends in a T3 client still goes through, unless they press Stop after it.
 
-To learn who answered a question, read its `runtime-request` [evidence record](../../../../packages/plugin-api/src/featureEvidence.ts). `respondedBy` is `{ type: "person" }` or `{ type: "agent", thread? }`. T3 leaves it out when it does not know, and older records have none. Count only `"person"` as a person.
+To learn who answered a question, read its `runtime-request` [evidence record](../../../../packages/plugin-api/src/featureEvidence.ts). `respondedBy` is `{ type: "person" }` or `{ type: "agent", thread? }`. T3 leaves it out when it does not know, and older records have none. Count only `"person"` as a person. In a command, `principal.threadId` names the calling agent's thread. It is also absent for a client outside T3, so its absence proves nothing.
 
 ## Keep the result current
 
