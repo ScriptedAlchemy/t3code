@@ -813,6 +813,47 @@ it("names the thread a full view covers, and goes back beside it in one step", a
   world.oneScene();
 });
 
+it("lists the view as its neighbours are listed, and opens it with its key", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  await act(() => useRightPanelStore.getState().show(scopeThreadRef(ENVIRONMENT_ID, first.id)));
+  await expect
+    .element(
+      page.getByRole("group", { name: "Open a surface" }).getByRole("button", { name: WITH_KEY }),
+    )
+    .toBeVisible();
+  const launcher = within(document.body).getByRole("group", { name: "Open a surface" });
+  const rowOf = (name: string) =>
+    within(launcher).getByRole("button", { name: (label) => label.startsWith(name) });
+  const look = (name: string) => {
+    const row = rowOf(name);
+    const { fontSize, fontWeight, color, borderRadius } = getComputedStyle(row);
+    const leftOf = (selector: string) => row.querySelector(selector)!.getBoundingClientRect().left;
+    const { left, width, height } = row.getBoundingClientRect();
+    const icon = row.querySelector("svg")!.getBoundingClientRect().width;
+    return {
+      fontSize,
+      fontWeight,
+      color,
+      borderRadius,
+      left,
+      width,
+      height,
+      icon,
+      iconAt: leftOf("svg"),
+      textAt: leftOf("span.truncate"),
+      keyHeight: row.querySelector("kbd")!.getBoundingClientRect().height,
+    };
+  };
+  expect(look(TITLE)).toEqual(look("Files"));
+  expect(look(TITLE).height).toBe(32);
+  // V and the letters after it belong to other surfaces.
+  expect(rowOf(TITLE).querySelector("kbd")!.textContent).toBe("I");
+  await act(() => launcher.focus());
+  await pressKeys("i");
+  await world.standsAt(`${PROJECT_ID} here first`);
+});
+
 it("docks beside an unsent thread, and its first send fills the hand in place", async () => {
   const draftId = DraftId.make("draft-village");
   const sent = { ...threadWithHistory("sent-village", 1) };

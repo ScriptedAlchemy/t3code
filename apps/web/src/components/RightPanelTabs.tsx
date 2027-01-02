@@ -331,6 +331,28 @@ export function surfaceShortcutActionForKey<
   );
 }
 
+// Every letter a built-in surface answers to, listed now or not, so a plugin's letter never moves.
+const SURFACE_SHORTCUTS = "BTFDPLMVAS";
+
+/** Lists plugin panels as surfaces. Each answers to the first free letter of its title, if any. */
+function pluginSurfaceActions(panels: ReturnType<typeof useScreenViewActions>) {
+  const taken = new Set(SURFACE_SHORTCUTS);
+  return panels.map(({ id, title, onOpen }) => {
+    const letters = `${title.toUpperCase()}ABCDEFGHIJKLMNOPQRSTUVWXYZ`;
+    const shortcut = letters.match(/[A-Z]/g)!.find((letter) => !taken.has(letter)) ?? "";
+    taken.add(shortcut);
+    return {
+      id,
+      title,
+      icon: Puzzle,
+      shortcut,
+      available: true,
+      disabledReason: "",
+      onClick: onOpen,
+    };
+  });
+}
+
 /** Skip contenteditable=false islands to find their editable host, matching the composer typing guard. */
 function surfaceShortcutTargetsTypingContext(
   target: { closest(selectors: string): unknown } | null,
@@ -502,6 +524,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
+    ...pluginSurfaceActions(props.pluginPanels),
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
@@ -595,7 +618,7 @@ function RightPanelEmptyState(props: {
           {actions.map((action) =>
             action.available ? (
               <div
-                key={action.label}
+                key={"id" in action ? action.id : action.label}
                 className="group relative"
                 onMouseEnter={() => {
                   if (rowIndex(view.document.activeElement) === -1) setHighlight(action.shortcut);
@@ -623,14 +646,20 @@ function RightPanelEmptyState(props: {
                   <span
                     className={cn(
                       "min-w-0 flex-1 truncate",
-                      action.label === "Browser" && props.browserProfiles.length > 1 && "pr-7",
+                      "label" in action &&
+                        action.label === "Browser" &&
+                        props.browserProfiles.length > 1 &&
+                        "pr-7",
                     )}
+                    {...("title" in action && { dir: textDirection(action.title) })}
                   >
-                    {messages(action.label)}
+                    {"title" in action ? action.title : messages(action.label)}
                   </span>
-                  <Kbd>{action.shortcut}</Kbd>
+                  {action.shortcut ? <Kbd>{action.shortcut}</Kbd> : null}
                 </button>
-                {action.label === "Browser" && props.browserProfiles.length > 1 ? (
+                {"label" in action &&
+                action.label === "Browser" &&
+                props.browserProfiles.length > 1 ? (
                   <Menu>
                     <MenuTrigger
                       render={
@@ -661,7 +690,7 @@ function RightPanelEmptyState(props: {
               </div>
             ) : (
               <DisabledReasonTooltip
-                key={action.label}
+                key={"id" in action ? action.id : action.label}
                 reason={action.disabledReason}
                 trigger={
                   <div
@@ -672,21 +701,15 @@ function RightPanelEmptyState(props: {
                     className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
                   >
                     {actionIcon(action, "size-4")}
-                    <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {"title" in action ? action.title : messages(action.label)}
+                    </span>
                     <Kbd>{action.shortcut}</Kbd>
                   </div>
                 }
               />
             ),
           )}
-          {props.pluginPanels.map((panel) => (
-            <Button key={panel.id} variant="ghost" size="sm" onClick={panel.onOpen}>
-              <Puzzle />
-              <span className="min-w-0 flex-1 truncate text-start" dir={textDirection(panel.title)}>
-                {panel.title}
-              </span>
-            </Button>
-          ))}
         </div>
       </div>
     </div>
@@ -1575,6 +1598,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+  const pluginActions = pluginSurfaceActions(pluginPanels);
   const canAddSurface =
     pluginPanels.length > 0 || addSurfaceActions.some((action) => action.available);
 
@@ -1625,7 +1649,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   }, [props.open, canAddSurface, view]);
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
+    const action =
+      surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent) ??
+      surfaceShortcutActionForKey(pluginActions, event.nativeEvent);
     if (!action) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2077,13 +2103,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
-                    {pluginPanels.map((panel) => (
-                      <MenuItem key={panel.id} onClick={panel.onOpen}>
-                        <Puzzle />
-                        <span className="min-w-0 truncate" dir={textDirection(panel.title)}>
-                          {panel.title}
+                    {pluginActions.map((action) => (
+                      <SurfaceMenuItem
+                        key={action.id}
+                        available
+                        shortcut={action.shortcut}
+                        onClick={action.onClick}
+                      >
+                        <action.icon />
+                        <span className="min-w-0 truncate" dir={textDirection(action.title)}>
+                          {action.title}
                         </span>
-                      </MenuItem>
+                      </SurfaceMenuItem>
                     ))}
                   </MenuPopup>
                 </Menu>
