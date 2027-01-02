@@ -8,9 +8,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { pluginScreenQuery } from "@t3tools/client-runtime/pluginCatalog/screenRequest";
 import {
+  currentPluginScreenTarget,
   linkedPluginScreen,
   pluginRequestThread,
-  pluginScreenForTarget,
+  pluginScreenReleaseKey,
   type PluginScreenRoute,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
@@ -64,6 +65,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   opensWorld,
   type ScreenWorld,
+  useRoutedScreen,
   useScreenWorld,
   type WorldRoute,
 } from "../plugins/useScreenWorld";
@@ -83,24 +85,54 @@ export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<Plu
   const { params } = route;
   const { environmentId } = params;
   const gt = useGT();
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const screen = pluginScreenForTarget(config, params);
-  if (screen && config) {
-    // An open screen can be asked for again from another environment's thread.
-    const key = JSON.stringify([environmentId, pluginScreenAccessKey(screen)]);
+  const navigation = useNavigation();
+  const current = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const { shown, condition, text } = useRoutedScreen(params);
+  if (shown) {
+    const { screen, config } = shown;
     const body = { params, environmentId, config, screen };
+    // An open screen can be asked for again from another environment's thread.
     return opensWorld(screen, params) ? (
-      <WorldScreenBody key={key} {...body} route={params} />
+      <WorldScreenBody
+        key={JSON.stringify([environmentId, pluginScreenReleaseKey(screen)])}
+        {...body}
+        route={params}
+      />
     ) : (
-      <ScreenBody key={key} {...body} />
+      <ScreenBody key={JSON.stringify([environmentId, pluginScreenAccessKey(screen)])} {...body} />
     );
   }
+  const updated =
+    condition === "updated" && params.releaseId !== undefined
+      ? currentPluginScreenTarget(current, params)
+      : undefined;
   return (
     <SettingsScreen title={gt`Plugin`}>
       <ScrollView contentInsetAdjustmentBehavior="automatic" className="flex-1">
         <Text className="p-5 text-base text-foreground-muted">
-          {gt`This screen isn't available. Check that the plugin is running.`}
+          {text ?? gt`This screen isn't available. Check that the plugin is running.`}
         </Text>
+        {updated ? (
+          <SettingsSection>
+            <ListActionRow
+              icon="arrow.clockwise"
+              label={gt`Reload`}
+              onPress={() =>
+                navigation.dispatch(StackActions.replace("SettingsPluginScreen", updated))
+              }
+            />
+          </SettingsSection>
+        ) : text !== null && condition === "off" ? (
+          <SettingsSection>
+            <SettingsRow
+              icon="puzzlepiece.extension"
+              label={gt`Plugins`}
+              onPress={() =>
+                navigation.navigate("SettingsPlugin", { environmentId, pluginId: params.pluginId })
+              }
+            />
+          </SettingsSection>
+        ) : null}
       </ScrollView>
     </SettingsScreen>
   );
@@ -436,13 +468,15 @@ function ScreenBody(props: ScreenBodyProps & { readonly world?: ScreenWorld }) {
       ) : world?.problem ? (
         <>
           <Notice icon="exclamationmark.triangle" message={world.problem} />
-          <SettingsSection>
-            <ListActionRow
-              icon="arrow.clockwise"
-              label={gt`Try again`}
-              onPress={() => world.turn("retry")}
-            />
-          </SettingsSection>
+          {world.canRetry ? (
+            <SettingsSection>
+              <ListActionRow
+                icon="arrow.clockwise"
+                label={gt`Try again`}
+                onPress={() => world.turn("retry")}
+              />
+            </SettingsSection>
+          ) : null}
         </>
       ) : null}
       {unanswered ? (

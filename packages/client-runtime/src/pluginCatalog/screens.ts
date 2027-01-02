@@ -452,6 +452,11 @@ export function pluginRequestThread(
     : null;
 }
 
+/**
+ * The screen a target names, while the release that opened it runs. A restarted server runs that
+ * release as another generation. An open live view goes on over that. Anything else the target
+ * carries belongs to the generation that gave it.
+ */
 export function pluginScreenForTarget(
   config: PluginScreenConfig,
   target: PluginScreenRoute,
@@ -463,7 +468,8 @@ export function pluginScreenForTarget(
       screen.localId === target.screenId &&
       (target.releaseId === undefined ||
         (screen.source.releaseId === target.releaseId &&
-          screen.source.generation === target.generation)) &&
+          (screen.source.generation === target.generation ||
+            (screen.view === true && isPluginScreenRoot(target))))) &&
       (target.placement === undefined
         ? !screen.linkOnly || target.parameters !== undefined
         : offeredAt(screen, target.placement)) &&
@@ -471,6 +477,21 @@ export function pluginScreenForTarget(
         ? target.projectId !== undefined
         : target.projectId === undefined || target.parameters !== undefined),
   );
+}
+
+/** The same place on the release that runs now, for a live view opened on another one. */
+export function currentPluginScreenTarget(
+  config: PluginScreenConfig,
+  { releaseId: _releaseId, generation: _generation, ...target }: PluginScreenTarget,
+): PluginScreenTarget | undefined {
+  const { environmentId, pluginId, screenId, projectId } = target;
+  const source = pluginScreenForTarget(config, {
+    environmentId,
+    pluginId,
+    screenId,
+    ...(projectId !== undefined && { projectId }),
+  })?.source;
+  return source && { ...target, releaseId: source.releaseId, generation: source.generation };
 }
 
 export function pluginScreenProjectId(
@@ -492,6 +513,10 @@ export const externalHistoryNeedsUpdate = (
   !pluginHostSurface(config, EXTERNAL_HISTORY_PLUGIN_ID).screens.some(
     ({ localId }) => localId === EXTERNAL_HISTORY_SCREEN_ID,
   );
+
+/** The key of a screen with a live view, which goes on when a server restarts its release. */
+export const pluginScreenReleaseKey = ({ source }: Pick<PluginScreen, "source">): string =>
+  pluginScreenAccessKey({ source: { ...source, generation: "" } });
 
 /** Give a screen's component this key, so it starts empty when its permission changes. */
 export const pluginScreenAccessKey = ({ source }: Pick<PluginScreen, "source">): string =>

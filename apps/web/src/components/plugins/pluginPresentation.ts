@@ -32,6 +32,12 @@ const byRegistry = new WeakMap<
   (key: string) => ReturnType<typeof presentationAtom>
 >();
 
+/** What the environment says of a release and of this client's right to it. */
+export const useViewAccess = (
+  release: Pick<PresentationOwner, "pluginId" | "releaseId">,
+  environmentId: EnvironmentId,
+) => useAtomValue(viewAccessAtom(environmentId, release));
+
 /**
  * One identity per plugin registration and environment, shared by every surface that calls this.
  * Any session, permission or release change replaces it, including one between two mounts.

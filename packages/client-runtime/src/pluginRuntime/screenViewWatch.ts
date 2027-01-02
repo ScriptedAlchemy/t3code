@@ -1,12 +1,13 @@
-import type { AuthSessionState } from "@t3tools/contracts/auth";
+import { AuthOrchestrationReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
+import { sessionDeniesScope } from "../state/session.ts";
 import type { EnvironmentThreadState } from "../state/threadState.ts";
-import { featureContributionGeneration } from "./admission.ts";
+import { featureContributionGeneration, featureReleaseStatus } from "./admission.ts";
 import type { PluginRuntimeHandlers } from "./host.ts";
 import {
   projectNavigationDestinations,
@@ -23,42 +24,48 @@ import {
 // What web and both phones watch on behalf of a live view: its access, its thread and its projects.
 
 /** A plugin release's access to an environment. It changes only when a part of it does. */
-export const createViewAccessAtom =
-  (sources: {
-    readonly transportSessionAtom: (
-      environmentId: EnvironmentId,
-    ) => Atom.Atom<AsyncResult.AsyncResult<Option.Option<object>, unknown>>;
-    readonly sessionStateAtom: (
-      environmentId: EnvironmentId,
-    ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
-    readonly configValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
-  }) =>
-  (
+export function createViewAccessAtom(sources: {
+  readonly transportSessionAtom: (
     environmentId: EnvironmentId,
-    release: { readonly pluginId: string; readonly releaseId: string },
-  ): Atom.Atom<ViewAccess> =>
-    Atom.make((get): ViewAccess => {
+  ) => Atom.Atom<AsyncResult.AsyncResult<Option.Option<object>, unknown>>;
+  readonly sessionStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
+  readonly configValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
+}) {
+  const accessOf = Atom.family((key: string) => {
+    const [environmentId, pluginId, releaseId] = JSON.parse(key) as [EnvironmentId, string, string];
+    const release = { pluginId, releaseId };
+    return Atom.make((get): ViewAccess => {
       const session = AsyncResult.getOrElse(get(sources.transportSessionAtom(environmentId)), () =>
         Option.none(),
       );
       const auth = get(sources.sessionStateAtom(environmentId));
+      const denied = sessionDeniesScope(auth, AuthOrchestrationReadScope);
+      // A check that failed on the network took nothing away, so the last answer stands.
+      const granted =
+        auth._tag === "Failure" && denied ? null : Option.getOrNull(AsyncResult.value(auth));
+      const config = get(sources.configValueAtom(environmentId));
       return {
         session: Option.getOrNull(session),
-        grants:
-          auth._tag === "Success" && auth.value.authenticated
-            ? JSON.stringify([auth.value.sessionId, auth.value.scopes, auth.value.permissions])
-            : null,
-        generation: featureContributionGeneration(
-          get(sources.configValueAtom(environmentId)),
-          environmentId,
-          release,
-        ),
+        grants: granted?.authenticated
+          ? JSON.stringify([granted.sessionId, granted.scopes, granted.permissions])
+          : null,
+        denied,
+        release: featureReleaseStatus(config, environmentId, release),
+        generation: featureContributionGeneration(config, environmentId, release),
       };
     }).pipe(
       Atom.withEquality(sameAccess),
       // Eager, so a revalidation while no surface is mounted cannot end a handover between two.
       Atom.setLazy(false),
     );
+  });
+  return (
+    environmentId: EnvironmentId,
+    { pluginId, releaseId }: { readonly pluginId: string; readonly releaseId: string },
+  ): Atom.Atom<ViewAccess> => accessOf(JSON.stringify([environmentId, pluginId, releaseId]));
+}
 
 /** Whether the thread in hand is gone, from the details every client keeps of it. */
 export const threadHasLeft = (state: EnvironmentThreadState): boolean =>

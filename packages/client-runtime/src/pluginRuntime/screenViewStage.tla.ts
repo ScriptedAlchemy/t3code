@@ -30,7 +30,13 @@ const inQ = { environmentId: HERE, projectId: Q };
 const farP = { environmentId: "far" as EnvironmentId, projectId: P };
 const threadA: ThreadConversation = { ...inP, kind: "thread", threadId: "a" as ThreadId };
 const threadB: ThreadConversation = { ...inP, kind: "thread", threadId: "b" as ThreadId };
-const ACCESS: ViewAccess = { session: "s1", grants: "g1", generation: "r1" };
+const ACCESS: ViewAccess = {
+  session: "s1",
+  grants: "g1",
+  denied: false,
+  release: "running",
+  generation: "r1",
+};
 const IDS = 3;
 
 let location: ViewLocation = NOWHERE;
@@ -167,17 +173,21 @@ export function accessChanges() {
 }
 
 /** A phone learns of other access, and keeps its page where the rule lets it. */
-export function phoneAccessChanges(what: "session" | "grants" | "release" | "firstGrants") {
+export function phoneAccessChanges(
+  what: "session" | "grants" | "release" | "restart" | "firstGrants",
+) {
   if (spent() || stage.is === "none") return;
   const before = sceneOf(stage);
   const event =
     what === "session"
-      ? accessEvent(ACCESS, { session: "s2", grants: "g1", generation: "r1" })
+      ? accessEvent(ACCESS, { ...ACCESS, session: "s2" })
       : what === "grants"
-        ? accessEvent(ACCESS, { session: "s1", grants: "g2", generation: "r1" })
+        ? accessEvent(ACCESS, { ...ACCESS, grants: "g2" })
         : what === "release"
-          ? accessEvent(ACCESS, { session: "s1", grants: "g1", generation: "r2" })
-          : accessEvent({ session: "s1", grants: null, generation: "r1" }, ACCESS);
+          ? accessEvent(ACCESS, { ...ACCESS, release: "updated", generation: null })
+          : what === "restart"
+            ? accessEvent(ACCESS, { ...ACCESS, generation: "r2" })
+            : accessEvent({ ...ACCESS, grants: null }, ACCESS);
   outdated = true;
   if (event !== null) send(event);
   if (what === "grants" || what === "release")

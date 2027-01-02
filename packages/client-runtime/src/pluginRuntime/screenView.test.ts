@@ -1,4 +1,13 @@
+import { AuthOrchestrationReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@rstest/core";
 
 import {
@@ -20,10 +29,12 @@ import {
   type ThreadConversation,
   threadIsGone,
   type ViewAccess,
+  viewCondition,
   type ViewEvent,
   type ViewSize,
 } from "./screenViewRules.ts";
-import { underAccess, watchProjectList } from "./screenViewWatch.ts";
+import { viewConditionText } from "./screenViewStatus.ts";
+import { createViewAccessAtom, underAccess, watchProjectList } from "./screenViewWatch.ts";
 
 const here = EnvironmentId.make("here");
 const P = { environmentId: here, projectId: ProjectId.make("p") };
@@ -426,8 +437,15 @@ describe("a phone's route to a screen view", () => {
     expect(scene(away)).not.toBe(1);
   });
 
-  it("ends its stay with any change of access, and its page unless it only reconnected", () => {
-    const access: ViewAccess = { session: {}, grants: "read", generation: "1" };
+  it("ends its stay with any change of access, and its page once its release or grants go", () => {
+    const access: ViewAccess = {
+      session: {},
+      grants: "read",
+      denied: false,
+      release: "running",
+      generation: "1",
+    };
+    const starting: ViewAccess = { ...access, release: "starting", generation: null };
     const stay = (view: ScreenView) => readScreenView(view).client?.stay;
     const changes: ReadonlyArray<readonly [ViewAccess, ViewAccess, "same" | "new"]> = [
       [access, { ...access, session: {} }, "same"],
@@ -435,7 +453,11 @@ describe("a phone's route to a screen view", () => {
       [{ ...access, grants: null }, access, "same"],
       [access, { ...access, grants: "less" }, "new"],
       [access, { ...access, grants: null }, "new"],
-      [access, { ...access, generation: "2" }, "new"],
+      [access, { ...access, session: {}, generation: "2" }, "same"],
+      [access, starting, "same"],
+      [starting, { ...access, generation: "2" }, "same"],
+      [access, { ...access, release: "off", generation: null }, "new"],
+      [starting, { ...access, release: "updated", generation: null }, "new"],
       [access, { ...access, session: {}, grants: "less" }, "new"],
     ];
     for (const [before, now, page] of changes) {
@@ -507,6 +529,17 @@ describe("a phone's list and world", () => {
     ["a failure shows the list", ["drawn", "failed"], ["list", "failed", "world", 0]],
     ["a late drawing is nothing", ["failed", "drawn"], ["list", "failed", "world", 0]],
     ["trying again is a new page", ["failed", "retry"], ["list", "loading", "list", 1]],
+    ["a reconnect is a new page", ["failed", "reconnected"], ["list", "loading", "list", 1]],
+    [
+      "a reconnect leaves a chosen list",
+      ["drawn", "chooseList", "failed", "reconnected", "drawn"],
+      ["list", "ready", "world", 1],
+    ],
+    [
+      "a reconnect keeps a page that stayed",
+      ["drawn", "reconnected"],
+      ["world", "ready", "list", 0],
+    ],
     ["so is asking for it", ["failed", "chooseWorld", "drawn"], ["world", "ready", "list", 1]],
     [
       "a page that starts over shows the list",
@@ -515,5 +548,104 @@ describe("a phone's list and world", () => {
     ],
   ] as const)("%s", (_name, events, expected) => {
     expect(turn(...events)).toEqual(expected);
+  });
+});
+
+describe("what a view's environment says of it", () => {
+  const release = { pluginId: "acme/world", releaseId: "1" };
+  const configOf = (plugin?: object) =>
+    ({
+      environment: { environmentId: here },
+      featurePlugins: plugin
+        ? [{ ...release, hostApiVersion: featureHostCompatibility.hostApiVersion, ...plugin }]
+        : [],
+    }) as unknown as ServerConfig;
+  const running = configOf({ available: true, generation: "g1" });
+  const signedIn = (...scopes: ReadonlyArray<string>) =>
+    AsyncResult.success({
+      authenticated: true,
+      sessionId: "s",
+      scopes,
+    } as unknown as AuthSessionState);
+  const reading = signedIn(AuthOrchestrationReadScope);
+  const connected = AsyncResult.success(Option.some({}));
+  const gone = AsyncResult.success(Option.none<object>());
+  const failedWith = (error: unknown) =>
+    AsyncResult.failure<AuthSessionState, unknown>(Cause.fail(error), {
+      previousSuccess: Option.some(reading),
+    });
+
+  const refusal = new EnvironmentAuthInvalidError({
+    code: "auth_invalid",
+    reason: "invalid_credential",
+    traceId: "t",
+  });
+  const says = (
+    session: AsyncResult.AsyncResult<Option.Option<object>>,
+    auth: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+    config: ServerConfig | null,
+  ) => {
+    const access = AtomRegistry.make().get(
+      createViewAccessAtom({
+        transportSessionAtom: () => Atom.make(session),
+        sessionStateAtom: () => Atom.make(auth),
+        configValueAtom: () => Atom.make(config),
+      })(here, release),
+    );
+    const condition = viewCondition(access, false);
+    return condition === "live" || condition === "stopped"
+      ? condition
+      : viewConditionText(condition, { name: "World", host: "Studio", access });
+  };
+
+  it.each([
+    ["it runs", connected, reading, running, "live"],
+    ["the server is away", gone, reading, running, "Reconnecting…"],
+    ["a check failed on the network", connected, failedWith(new Error("net")), running, "live"],
+    [
+      "the plugin is starting",
+      connected,
+      reading,
+      configOf({ available: false, startup: { status: "starting" } }),
+      "Still starting. It becomes available here when it is ready.",
+    ],
+    [
+      "the plugin is off",
+      connected,
+      reading,
+      configOf({ available: false }),
+      "World isn't running on this environment.",
+    ],
+    [
+      "the plugin was removed",
+      connected,
+      reading,
+      configOf(),
+      "World isn't running on this environment.",
+    ],
+    [
+      "another release runs",
+      connected,
+      reading,
+      configOf({ releaseId: "2", available: true, generation: "g2" }),
+      "Ready. Reload to use it here.",
+    ],
+    [
+      "the host refused this device",
+      gone,
+      failedWith(refusal),
+      running,
+      "This device's access to Studio was revoked",
+    ],
+    [
+      "this session may no longer read",
+      connected,
+      signedIn("terminal:operate"),
+      configOf(),
+      "This connection can't read from this plugin.",
+    ],
+    ["nothing has answered yet", gone, AsyncResult.initial(), null, "Loading…"],
+  ] as const)("says what is true when %s", (_name, session, auth, config, expected) => {
+    expect(says(session, auth, config)).toBe(expected);
   });
 });
