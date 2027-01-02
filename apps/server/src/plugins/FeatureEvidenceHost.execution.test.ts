@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "effect-rstest";
 import {
   EnvironmentId,
@@ -6,7 +7,10 @@ import {
   MessageId,
   NodeId,
   ProjectId,
+  ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -28,6 +32,7 @@ import type {
   FeatureEvidenceKind,
   FeatureEvidenceRecord,
 } from "@t3tools/plugin-api/feature-evidence";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -36,8 +41,23 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeDynamicToolItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeDynamicToolItem,
+  makeRun,
+  makeTurnItem,
+  nodeUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as ProviderEventIngestor from "../orchestration-v2/ProviderEventIngestor.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { makeStepRetention } from "../orchestration-v2/StepRetention.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -114,6 +134,7 @@ const createProject = Effect.fn("ExecutionEvidenceTest.createProject")(function*
     },
   });
   yield* projects.apply(event);
+  yield* events.publishCommitted([event]);
 });
 const thread = (id: ThreadId): OrchestrationV2AppThread => ({
   id,
@@ -791,5 +812,231 @@ describe("execution evidence", () => {
         (yield* childEvidence.query({ kind: "node", limit: 10 })).items.map((item) => item.id),
       ).toEqual([detachedNode.id]);
     }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("steps whose progress T3 saves in batches", () => {
+  const layerSink = EventSink.layer.pipe(Layer.provide(EventStore.layer), Layer.provide(stores));
+  const layerProgress = ProviderEventIngestor.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProviderInstanceRegistry.layerEmpty,
+        GitVcsDriver.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "evidence-progress-" })),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+        ThreadCommandExecutor.layer,
+      ),
+    ),
+    Layer.provideMerge(layerSink),
+    Layer.provideMerge(layer),
+  );
+  const claude = ProviderDriverKind.make("claudeAgent");
+  const providerThreadId = ProviderThreadId.make("claude-thread");
+  const providerTurnId = ProviderTurnId.make("claude-turn");
+  const encodeNode = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ExecutionNodeJson));
+  const decodeNode = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2ExecutionNodeJson));
+
+  /** A running turn, with what the Claude adapter reports for a tool call: its node, then its item. */
+  const claudeRun = Effect.gen(function* () {
+    yield* createProject(scope.projectId);
+    const { threadId } = scope;
+    const sink = yield* EventSink.EventSinkV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const attemptId = RunAttemptId.make("claude-attempt");
+    const started = yield* sink.write({
+      events: [
+        threadCreatedEvent("created", thread(threadId)),
+        runEvent(
+          "run-created",
+          "run.created",
+          makeRun(threadId, runId, now, {
+            status: "running",
+            rootNodeId,
+            activeAttemptId: attemptId,
+            providerThreadId,
+          }),
+        ),
+        {
+          id: EventId.make("attempt-created"),
+          threadId,
+          occurredAt: now,
+          type: "run-attempt.created",
+          payload: {
+            id: attemptId,
+            runId,
+            rootNodeId,
+            attemptOrdinal: 1,
+            providerInstanceId,
+            providerThreadId,
+            providerTurnId,
+            reason: "initial",
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+        nodeUpdatedEvent("root", {
+          ...node(rootNodeId),
+          parentNodeId: null,
+          kind: "root_turn",
+          countsForRun: true,
+          providerThreadId,
+        }),
+      ],
+    });
+    const ingest = (event: Parameters<typeof ingestor.ingestNormalized>[0]["event"]) =>
+      ingestor.ingestNormalized({
+        providerSessionId: ProviderSessionId.make("claude-session"),
+        providerInstanceId,
+        threadId,
+        runId,
+        event,
+      });
+    const report = Effect.fn("ExecutionEvidenceTest.report")(function* (
+      id: string,
+      type: "file_change" | "command_execution",
+      status: "running" | "completed",
+    ) {
+      const nodeId = NodeId.make(`node:${id}`);
+      const itemId = TurnItemId.make(`item:${id}`);
+      const completedAt = status === "running" ? null : DateTime.add(now, { seconds: 1 });
+      const shared = {
+        runId,
+        nativeItemRef: { driver: claude, nativeId: id, strength: "strong" as const },
+        providerThreadId,
+        providerTurnId,
+        status,
+        startedAt: now,
+        completedAt,
+      };
+      const fields = { ...shared, nodeId, updatedAt: completedAt ?? now };
+      yield* ingest({
+        type: "node.updated",
+        driver: claude,
+        node: { ...node(nodeId), ...shared, kind: "tool_call" },
+      });
+      yield* ingest({
+        type: "turn_item.updated",
+        driver: claude,
+        turnItem:
+          type === "file_change"
+            ? makeTurnItem(threadId, itemId, now, { ...fields, type, fileName: "src/edited.ts" })
+            : makeTurnItem(threadId, itemId, now, { ...fields, type, input: "ls", output: "" }),
+      });
+      return { nodeId, itemId };
+    });
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+    const isCurrent = Effect.succeed(true);
+    const bind = (version: "2" | "3") => host.bind({ scope, version, isCurrent });
+    return {
+      threadId,
+      report,
+      startedAt: started.find(({ event }) => event.type === "run.created")!.sequence,
+      /** T3's own thread view. It saves the thread's batch before it reads. */
+      threadView: projections.getThreadProjection(threadId),
+      bind,
+      evidence: bind("3"),
+      worker: host.bindProject({
+        projectId: scope.projectId,
+        workerId: "follower",
+        version: "2",
+        isCurrent,
+      }),
+    };
+  });
+
+  it.effect("answers with the nodes T3's own readers rebuild", () =>
+    Effect.gen(function* () {
+      const { report, threadView, evidence } = yield* claudeRun;
+      const edit = yield* report("edit", "file_change", "completed");
+      const command = yield* report("command", "command_execution", "completed");
+      const running = yield* report("running-edit", "file_change", "running");
+      const shown = new Map((yield* threadView).nodes.map((entry) => [entry.id, entry]));
+      const sql = yield* SqlClient.SqlClient;
+      const stored = yield* sql`SELECT node_id FROM orchestration_v2_projection_nodes`;
+      // T3 stores the root alone, so every other node below is a rebuilt one.
+      expect(stored).toEqual([{ node_id: rootNodeId }]);
+
+      const ids = [edit, command, running].map(({ nodeId }) => nodeId);
+      const list = Effect.fn(function* (filter: { activeOnly?: true; runId?: RunId }) {
+        const found: Array<{ id: string; characters: number }> = [];
+        let cursor: string | null = null;
+        do {
+          const page: Effect.Success<ReturnType<typeof evidence.query>> = yield* evidence.query({
+            kind: "node",
+            ...filter,
+            limit: 2,
+            ...(cursor === null ? {} : { cursor }),
+          });
+          found.push(...page.items);
+          cursor = page.nextCursor;
+        } while (cursor !== null);
+        return found;
+      });
+      for (const filter of [{}, { runId }]) {
+        const listed = yield* list(filter);
+        expect(listed.map(({ id }) => id)).toEqual([rootNodeId, ...ids].toSorted());
+        for (const { id, characters } of listed) {
+          const json = yield* encodeNode(shown.get(NodeId.make(id))!);
+          expect(characters).toBe(json.length);
+        }
+      }
+      expect((yield* list({ activeOnly: true })).map(({ id }) => id)).toEqual(
+        [rootNodeId, running.nodeId].toSorted(),
+      );
+      expect(yield* list({ runId: RunId.make("another-run") })).toEqual([]);
+
+      const { revision } = yield* evidence.readWorkspace;
+      for (const id of ids) {
+        const json = yield* readJson(evidence, "node", id, revision);
+        expect(yield* decodeNode(json)).toEqual(shown.get(id));
+      }
+      const batch = yield* evidence.readRecords!({ kind: "node", ids: [...ids, "gone"], revision });
+      expect(batch.records.map(({ id }) => id)).toEqual(ids);
+      expect(batch.omitted).toEqual([{ id: "gone", reason: "not-found" }]);
+    }).pipe(Effect.provide(layerProgress)),
+  );
+
+  it.effect("names every step that changed since the run began", () =>
+    Effect.gen(function* () {
+      const { report, threadView, startedAt, bind, worker } = yield* claudeRun;
+      const { cursor } = yield* worker.readChanges({ limit: 100 });
+      const edit = yield* report("edit", "file_change", "running");
+      yield* threadView;
+      const command = yield* report("command", "command_execution", "completed");
+      yield* report("edit", "file_change", "completed");
+      yield* threadView;
+      for (const version of ["3", "2"] as const) {
+        const reader = bind(version);
+        const { watermark } = yield* reader.readWorkspace;
+        // One change a page: changes saved together must not share a position.
+        const changes: Array<{ sequence: number; eventType: string; entityId: string | null }> = [];
+        let afterSequence = startedAt;
+        for (let more = true; more;) {
+          const page = yield* reader.readChanges({
+            afterSequence,
+            throughSequence: watermark,
+            limit: 1,
+          });
+          changes.push(...page.items);
+          afterSequence = page.nextSequence;
+          more = page.completeness === "more";
+        }
+        const steps = changes.filter(({ eventType }) => eventType === "turn-item.updated");
+        expect(steps.map(({ entityId }) => entityId).toSorted()).toEqual(
+          [edit.itemId, command.itemId].toSorted(),
+        );
+        // A change without a name makes a plugin give up on the history it read.
+        expect(changes.filter(({ eventType }) => eventType.endsWith(".invalidated"))).toEqual([]);
+        const sequences = changes.map(({ sequence }) => sequence);
+        expect(sequences).toEqual([...new Set(sequences)].toSorted((a, b) => a - b));
+      }
+      const followed = yield* worker.readChanges({ cursor, limit: 100 });
+      expect(followed.items.map(({ eventType }) => eventType)).toContain("turn-item.updated");
+      expect(followed.completeness).toBe("complete");
+    }).pipe(Effect.provide(layerProgress)),
   );
 });

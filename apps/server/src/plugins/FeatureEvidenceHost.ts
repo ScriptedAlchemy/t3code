@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Use native realpath and bigint directory identities for Git checkout evidence.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "@effect/platform-node/NodePath";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2TurnItemStatus,
@@ -52,6 +52,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { recordSources } from "../orchestration-v2/stepEvidence.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -389,9 +390,71 @@ const make = Effect.gen(function* () {
   const evidencePayload = (kind: FeatureEvidenceKind) =>
     kind === "thread" ? sql`json_set(payload_json, '$.updatedAt', updated_at)` : sql`payload_json`;
 
+  const rebuildsSteps = (kind: FeatureEvidenceKind) => recordSources(kind).includes("rebuilt");
+
+  /** The rows of these ids, with the steps T3 rebuilds for its own readers in place of stored ones. */
+  const evidenceSource = Effect.fnUntraced(function* (
+    kind: FeatureEvidenceKind,
+    threadId: ThreadId,
+    ids: ReadonlyArray<string>,
+  ) {
+    const { table } = evidenceTable(kind);
+    if (!rebuildsSteps(kind)) return sql`${sql(table)}`;
+    const nodeIds = ids.map((id) => NodeId.make(id));
+    const steps = yield* projections.stepNodeRows(threadId, { nodeIds }, true);
+    return sql`(
+      SELECT node_id, thread_id, payload_json FROM ${sql(table)}
+      WHERE node_id IN (SELECT value FROM json_each(${yield* encodeRecordIds(ids)}))
+      UNION ALL
+      SELECT node_id, thread_id, payload_json
+      FROM (${steps})
+    )`;
+  });
+
+  const readNodePage = Effect.fn("FeatureEvidenceHost.readNodePage")(function* (
+    input: EvidenceSelection,
+  ) {
+    const active = input.activeOnly === true;
+    const after = input.afterId === undefined ? sql`` : sql`AND node_id > ${input.afterId}`;
+    const steps = yield* projections.stepNodeRows(
+      input.threadId,
+      input.runId === undefined ? {} : { nodeRunId: input.runId },
+      !active,
+    );
+    // Choose the page before rebuilding any step: that parses an item, which may be megabytes.
+    const page = yield* sql<{ id: string; runId: RunId | null; characters: number | null }>`
+      SELECT * FROM (
+        SELECT * FROM (
+          SELECT node_id AS id, run_id AS "runId", length(payload_json) AS characters
+          FROM orchestration_v2_projection_nodes
+            ${active ? sql`INDEXED BY orchestration_v2_projection_nodes_evidence_active_idx` : sql``}
+          WHERE thread_id = ${input.threadId} ${active ? sql`AND ${evidenceActive("node")}` : sql``}
+            ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId}`} ${after}
+          ORDER BY node_id LIMIT ${input.limit}
+        )
+        UNION ALL
+        SELECT * FROM (
+          SELECT node_id AS id, run_id AS "runId", NULL AS characters FROM (${steps})
+          WHERE TRUE ${after} ORDER BY node_id LIMIT ${input.limit}
+        )
+      ) ORDER BY id LIMIT ${input.limit}
+    `;
+    const nodeIds = page.flatMap((row) => (row.characters === null ? [NodeId.make(row.id)] : []));
+    const rebuilt =
+      nodeIds.length === 0
+        ? []
+        : yield* sql<{ id: string; characters: number }>`
+          SELECT node_id AS id, length(payload_json) AS characters
+          FROM (${yield* projections.stepNodeRows(input.threadId, { nodeIds }, true)})
+        `;
+    const sizes = new Map(rebuilt.map((row) => [row.id, row.characters]));
+    return page.map((row) => ({ ...row, characters: row.characters ?? sizes.get(row.id)! }));
+  });
+
   const readEvidenceRecords = Effect.fn("FeatureEvidenceHost.readEvidenceRecords")(function* (
     input: EvidenceSelection,
   ) {
+    if (rebuildsSteps(input.kind)) return yield* readNodePage(input);
     if (input.turnItemFilter === "messages") {
       // Plan the page from index columns before reading any bodies, even for a tool-heavy run.
       const index =
@@ -456,7 +519,7 @@ const make = Effect.gen(function* () {
           length(${evidencePayload(input.kind)}) AS characters,
           length(substr(${evidencePayload(input.kind)}, ${input.offset + 1}, ${input.limit})) AS "readCharacters"
           ${input.includeRecordRevision ? sql`, evidence_revision AS "recordRevision"` : sql``}
-        FROM ${sql(table.table)}
+        FROM ${yield* evidenceSource(input.kind, input.threadId, [input.id])}
         WHERE ${evidenceOwner(input.kind, input.threadId)} AND ${sql(table.id)} = ${input.id}
         LIMIT 1
       `;
@@ -473,6 +536,7 @@ const make = Effect.gen(function* () {
       const table = evidenceTable(input.kind);
       const maximum = FEATURE_EVIDENCE_RECORDS_MAX_CHARACTERS;
       const ids = yield* encodeRecordIds(input.ids);
+      const source = yield* evidenceSource(input.kind, input.threadId, input.ids);
       // Choose what fits before transferring from SQLite: a historical tool result may be megabytes.
       return yield* sql<{
         id: string;
@@ -484,7 +548,7 @@ const make = Effect.gen(function* () {
           SELECT key AS position, value AS id FROM json_each(${ids})
         ), sized AS MATERIALIZED (
           SELECT requested.position, requested.id, length(${evidencePayload(input.kind)}) AS characters
-          FROM requested CROSS JOIN ${sql(table.table)} AS record
+          FROM requested CROSS JOIN ${source} AS record
             ON record.${sql(table.id)} = requested.id
           WHERE ${evidenceOwner(input.kind, input.threadId)}
         ), filled AS (
@@ -497,7 +561,7 @@ const make = Effect.gen(function* () {
           CASE WHEN filled.characters <= ${maximum} AND filled.total <= ${maximum}
             THEN ${evidencePayload(input.kind)} END AS json
           ${input.includeRecordRevision ? sql`, record.evidence_revision AS "recordRevision"` : sql``}
-        FROM filled CROSS JOIN ${sql(table.table)} AS record
+        FROM filled CROSS JOIN ${source} AS record
           ON record.${sql(table.id)} = filled.id
         ORDER BY filled.position
       `;
