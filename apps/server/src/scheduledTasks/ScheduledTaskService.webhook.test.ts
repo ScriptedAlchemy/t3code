@@ -793,6 +793,8 @@ it.effect.each([
               last_run_status = 'failed', last_run_error = 'newer failure' WHERE task_id = ${task.id}`;
           }
           if (paused) yield* service.setEnabled({ id: task.id, enabled: false });
+          // Cover both recovery in the same clock tick and after the clock moves.
+          if (receipt === "rejected") yield* TestClock.adjust("1 second");
           frameUnavailable = recovery === "rendering";
           yield* drainPendingDispatch(workers);
           frameUnavailable = false;
@@ -803,6 +805,11 @@ it.effect.each([
           }
           assert.equal((yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`).length, 0);
           assert.equal(yield* Queue.size(launches), 0);
+          if (receipt !== "accepted") {
+            const skipped = (yield* service.list()).tasks[0]!;
+            assert.equal(skipped.runCount, 0);
+            assert.equal(skipped.lastRunStatus, "failed");
+          }
           const { delivery } = yield* service.getWebhookDelivery({
             id: task.id,
             deliveryId: accepted.deliveryId,

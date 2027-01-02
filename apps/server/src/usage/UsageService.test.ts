@@ -3,8 +3,7 @@ import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeBuffer from "node:buffer";
-import type * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -74,8 +73,10 @@ import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
 import { SCAN_INDEX_FILE_NAME } from "./usageScanIndex.ts";
 
-// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Rstest binds Node builtins at load, so patching their exports later has no effect.
+// oxlint-disable t3code/no-mock-soup-in-tests -- Rstest binds Node builtins at load, so patching their exports later has no effect.
+rs.mock("node:fs", { spy: true });
 rs.mock("node:fs/promises", { spy: true });
+// oxlint-enable t3code/no-mock-soup-in-tests
 
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -375,33 +376,29 @@ const watchTranscripts = (beforeRead?: (name: string) => Promise<void>) =>
 
 const watchSnapshot = (cachePath: string) =>
   Effect.acquireRelease(
-    Effect.sync(() => {
-      const fs: Pick<typeof NodeFS, "openSync" | "closeSync"> = NodeModule.createRequire(
-        import.meta.url,
-      )("node:fs");
-      const { openSync, closeSync } = fs;
+    Effect.promise(async () => {
+      const { openSync, closeSync } = await rs.importActual<typeof NodeFS>("node:fs");
       const active = new Set<number>();
       const watch = {
         active,
         opens: 0,
         restore: () => {
-          Object.assign(fs, { openSync, closeSync });
-          NodeModule.syncBuiltinESMExports();
+          openSpy.mockRestore();
+          closeSpy.mockRestore();
         },
       };
-      fs.openSync = (path, ...args) => {
+      const openSpy = rs.spyOn(NodeFS, "openSync").mockImplementation((path, ...args) => {
         const fd = openSync(path, ...args);
         if (path === cachePath) {
           active.add(fd);
           watch.opens++;
         }
         return fd;
-      };
-      fs.closeSync = (fd) => {
+      });
+      const closeSpy = rs.spyOn(NodeFS, "closeSync").mockImplementation((fd) => {
         closeSync(fd);
         active.delete(fd);
-      };
-      NodeModule.syncBuiltinESMExports();
+      });
       return watch;
     }),
     ({ restore }) => Effect.sync(restore),
@@ -3971,11 +3968,12 @@ describe("UsageService", () => {
             return span;
           },
         });
+        const snapshot = yield* watchSnapshot(cachePath);
         const summary = yield* restored.readSummary(WINDOW).pipe(Effect.withTracer(tracer));
         assert.strictEqual(totalOutputTokens(summary), 20);
         // Only the two files in .changes need pricing again.
         assert.strictEqual(scans.at(-1)?.attributes.get("usage.rollups_built"), 2);
-        const snapshot = yield* watchSnapshot(cachePath);
+        assert.strictEqual(snapshot.opens, 0);
         assert.strictEqual(totalOutputTokens(yield* restored.readSummary(HOURLY)), 20);
         assert.strictEqual(snapshot.opens, 1);
         assert.strictEqual(snapshot.active.size, 0);

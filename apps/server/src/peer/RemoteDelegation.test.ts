@@ -1478,7 +1478,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         clientRequestId: "suite-on-box",
       });
       expect(changed.isError).toBe(true);
-      expect(JSON.stringify(changed.content)).toContain("different task");
+      expect(JSON.stringify(changed.content)).toContain("already used for a different request");
       // Refused before the launch, so no environment starts the other task.
       expect(yield* Ref.get(thread.message)).toBe("Run the full suite on the box.");
 
@@ -3419,10 +3419,12 @@ it.effect.each(["none", "preflight", "record"] as const)(
 );
 
 it.effect.each([
-  { first: "finished", status: "running" },
-  { first: "still runs", mode: "queue", status: "pending" },
-  { first: "is stopped for it", mode: "restart", status: "running" },
-] as const)("a parent whose own run ended hears a follow-up to a task that $first", (row) =>
+  { scenario: "an ended parent sends after the task finished", status: "running" },
+  { scenario: "an active parent queues behind an open task", mode: "queue", status: "pending" },
+  { scenario: "an active parent restarts an open task", mode: "restart", status: "running" },
+  { scenario: "an ended parent cannot queue behind an open task", mode: "queue" },
+  { scenario: "an ended parent cannot restart an open task", mode: "restart" },
+] as const)("linked follow-ups: $scenario", (row) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { thread, offers, a } = yield* setupDelegation({ startRemote: true });
@@ -3433,40 +3435,43 @@ it.effect.each([
         yield* Deferred.succeed(thread.finished, undefined);
         expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ result: "All green." });
       });
-      if (row.first === "finished") yield* finishFirst;
+      if (!("mode" in row)) yield* finishFirst;
 
       // The parent's turn ends, while a background agent of its own still holds its credential.
-      const now = yield* DateTime.now;
-      const projection = yield* a.orchestrator.getThreadProjection(parentThreadId);
-      const run = projection.runs.find((candidate) => candidate.id === parentRunId)!;
-      yield* a.sink.write({
-        commandId: CommandId.make("command:seed:laptop-parent-ended"),
-        events: [
-          {
-            id: EventId.make("event:seed-background-agent:laptop-parent"),
-            type: "provider-thread.updated",
-            threadId: parentThreadId,
-            driver,
-            providerInstanceId: instanceId,
-            occurredAt: now,
-            payload: {
-              ...projection.providerThreads[0]!,
-              pendingBackgroundTasks: [{ taskId: "native-agent", kind: "subagent" }],
-              updatedAt: now,
+      const endParentTurn = Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const projection = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const run = projection.runs.find((candidate) => candidate.id === parentRunId)!;
+        yield* a.sink.write({
+          commandId: CommandId.make("command:seed:laptop-parent-ended"),
+          events: [
+            {
+              id: EventId.make("event:seed-background-agent:laptop-parent"),
+              type: "provider-thread.updated",
+              threadId: parentThreadId,
+              driver,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                ...projection.providerThreads[0]!,
+                pendingBackgroundTasks: [{ taskId: "native-agent", kind: "subagent" }],
+                updatedAt: now,
+              },
             },
-          },
-          {
-            id: EventId.make("event:seed-run-ended:laptop-parent"),
-            type: "run.updated",
-            threadId: parentThreadId,
-            runId: parentRunId,
-            nodeId: parentRootNode,
-            providerInstanceId: instanceId,
-            occurredAt: now,
-            payload: { ...run, status: "completed", completedAt: now },
-          },
-        ],
+            {
+              id: EventId.make("event:seed-run-ended:laptop-parent"),
+              type: "run.updated",
+              threadId: parentThreadId,
+              runId: parentRunId,
+              nodeId: parentRootNode,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+        });
       });
+      if (!("mode" in row) || !("status" in row)) yield* endParentTurn;
 
       const send = a.call("t3_thread_send", {
         environmentId: box.environmentId,
@@ -3475,11 +3480,19 @@ it.effect.each([
         ...("mode" in row ? { mode: row.mode } : {}),
       });
       const sent = yield* send;
+      if (!("status" in row)) {
+        expect(sent.isError).toBe(true);
+        expect(JSON.stringify(sent.content)).toContain("parent_not_active");
+        expect(yield* Ref.get(thread.sent)).toEqual([]);
+        const { subagents } = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        expect(subagents.map(({ id }) => id)).toEqual([delegated.taskId]);
+        return;
+      }
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
       const followUp = sent.structuredContent as { taskId?: NodeId };
       expect(followUp.taskId, JSON.stringify(followUp)).toBeDefined();
       // A restart that joins a run which already has its task makes no second one.
-      if (row.first === "is stopped for it") {
+      if ("mode" in row && row.mode === "restart") {
         expect((yield* send).structuredContent).toMatchObject({ taskId: followUp.taskId });
       }
       const tasks = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
@@ -3487,7 +3500,8 @@ it.effect.each([
         runId: parentRunId,
         status: row.status,
       });
-      if (row.first !== "finished") {
+      if ("mode" in row) {
+        yield* endParentTurn;
         yield* finishFirst;
         // The box's fake ends a queued run only as part of a later turn.
         yield* Deferred.succeed(thread.queuedStarted, "promoted");

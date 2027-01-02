@@ -4068,6 +4068,9 @@ it.effect(
         });
         yield* runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
         const otherAccount = ProviderInstanceId.make("codex_2");
+        const otherSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: otherAccount,
+        });
         yield* eventSink.write({
           events: [
             {
@@ -4078,9 +4081,23 @@ it.effect(
               payload: {
                 ...providerThread,
                 providerInstanceId: otherAccount,
-                providerSessionId: idAllocator.derive.providerSession({
-                  providerInstanceId: otherAccount,
+                providerSessionId: otherSessionId,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...makeProviderThread({
+                  idAllocator,
+                  threadId,
+                  providerSessionId: otherSessionId,
+                  now,
+                  nativeThreadId: "foreign-native-thread",
                 }),
+                providerInstanceId: otherAccount,
               },
             },
             {

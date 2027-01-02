@@ -747,10 +747,12 @@ describe("Spec: Queue and Holds", () => {
       Story.when(Thread.queue(t1, "First message")),
       Story.advance("1 second"),
       Story.when(Thread.queue(t1, "Second message")),
-      ...["First message", "Second message", "First update", "Second update"].flatMap((text) => [
-        Story.emit(Provider.turnCompleted(t1)),
-        ...Story.turnStarts(t1, text),
-      ]),
+      ...[
+        "First message",
+        "Second message",
+        /^\[T3 message source: agent \(server; sender thread unavailable\)\]\nThis is not a direct message from the human user\.[^\n]*\n\nFirst update$/,
+        /^\[T3 message source: agent \(server; sender thread unavailable\)\]\nThis is not a direct message from the human user\.[^\n]*\n\nSecond update$/,
+      ].flatMap((text) => [Story.emit(Provider.turnCompleted(t1)), ...Story.turnStarts(t1, text)]),
     );
   });
 });

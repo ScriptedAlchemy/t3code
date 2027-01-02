@@ -2917,6 +2917,7 @@ const make = Effect.gen(function* () {
     walk: {
       readonly failures: Array<StopDelegatedTasksError>;
       readonly finishedRemoteTasks: Array<StopDelegatedTasksInput & { readonly taskId: NodeId }>;
+      readonly policyDescendantTaskIds: ReadonlySet<NodeId>;
       readonly canStop?: (
         threadId: ThreadId,
       ) => Effect.Effect<boolean, Orchestrator.OrchestratorV2Error>;
@@ -2924,13 +2925,15 @@ const make = Effect.gen(function* () {
   ) => Effect.Effect<void, StopDelegatedTasksError> = Effect.fn(
     "ThreadManagementService.stopRunningDelegatedTasks",
   )(function* (input, walk) {
-    const { failures } = walk;
+    const { failures, policyDescendantTaskIds } = walk;
     const requestedAt = input.requestedAt ?? DateTime.formatIso(yield* DateTime.now);
     const records = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
     const { thread } = records;
+    // Captured policy descendants are reachable by lineage, but only per-run cleanup owns them.
     const policyChildThreadIds = new Set(
       records.subagents.flatMap((task) =>
-        task.policyOwnership !== undefined && task.childThreadId !== null
+        task.childThreadId !== null &&
+        (task.policyOwnership !== undefined || policyDescendantTaskIds.has(task.id))
           ? [task.childThreadId]
           : [],
       ),
@@ -3152,6 +3155,7 @@ const make = Effect.gen(function* () {
     const walk: Parameters<typeof stopRunningDelegatedTasks>[1] = {
       failures: [],
       finishedRemoteTasks: [],
+      policyDescendantTaskIds: new Set(input.scope?.policyDescendantTaskIds),
       ...(input.scope === undefined ? {} : { canStop }),
     };
     const { failures } = walk;

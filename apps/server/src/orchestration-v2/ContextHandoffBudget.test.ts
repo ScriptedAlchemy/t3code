@@ -265,7 +265,7 @@ describe("handoff budget", () => {
     assert.equal(decodeHandoff(projected).id, handoff.id);
     assert.deepEqual(handoff.history?.messages, messages);
   });
-  it("carries complete tool evidence as attributed activity and excludes reasoning", () => {
+  it("carries bounded tool evidence as attributed activity and excludes reasoning", () => {
     const base = {
       id: TurnItemId.make("item:command"),
       threadId,
@@ -348,7 +348,7 @@ describe("handoff budget", () => {
           input: { endpoint: "/health" },
           output: { failure: "Expected HTTP 200, received 503" },
         },
-        text: "Expected HTTP 200, received 503",
+        text: "Tool call: verify_health",
       },
       {
         item: {
@@ -375,7 +375,7 @@ describe("handoff budget", () => {
           patterns: ["HTTP 503"],
           results: [{ url: "https://example.com/status/503", title: "Service unavailable" }],
         },
-        text: "Service unavailable",
+        text: "https://example.com/status/503",
       },
       {
         item: {
@@ -401,8 +401,11 @@ describe("handoff budget", () => {
       assert.include(historical!.text, text);
       assert.equal(historical!.kind, item.type);
       assert.equal(historical!.itemId, item.id);
-      if (item.type === "dynamic_tool")
-        assert.isNull(historicalMessage({ ...item, outputOmitted: true }));
+      if (item.type === "dynamic_tool") {
+        assert.notInclude(historical!.text, "/health");
+        assert.notInclude(historical!.text, "Expected HTTP 200, received 503");
+        assert.deepEqual(historicalMessage({ ...item, outputOmitted: true }), historical);
+      }
     }
     assert.equal(
       historicalMessage({
@@ -519,17 +522,16 @@ describe("handoff budget", () => {
     });
     assert.equal(fetch?.itemId, "item:fetch");
     assert.include(fetch!.text, "https://example.com/docs");
-    assert.include(fetch!.text, "page body");
+    assert.notInclude(fetch!.text, "page body");
 
+    const budget = 2_000;
     const selected = selectHistory({
-      messages: [messages[0]!, fetch!, messages[1]!],
+      messages: [fetch!],
       coverage: "thread:handoff runs 1-2",
-      budget: 300,
+      budget,
     });
-    assert.include(
-      [...selected.messages.map((entry) => entry.itemId), ...selected.omittedItemIds],
-      TurnItemId.make("item:fetch"),
-    );
+    assert.deepEqual(selected.messages, [fetch]);
+    assert.isAtMost(historyCost(selected.messages, selected.context), budget);
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {

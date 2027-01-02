@@ -1651,7 +1651,7 @@ export const layer = Layer.effect(
       const startedAt = yield* localNow;
       const startedAtIso = iso(startedAt);
       let persistedWebhook = false;
-      let dispatchedTask = task;
+      let claimedTask: ScheduledTask | undefined;
       const run = Effect.gen(function* () {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
         const found = yield* findTaskWithOutcome(task.id);
@@ -1870,7 +1870,6 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        dispatchedTask = active;
         const request = yield* AgentRequest.Current;
         if (request?.tool === "run_scheduled_task_now" && trigger === "manual")
           yield* sql
@@ -1903,6 +1902,7 @@ export const layer = Layer.effect(
               ),
             );
 
+        claimedTask = active;
         // A clock step can give two runs the same timestamp. The new run now owns the row.
         failedReleases.delete(releaseKey(active.id, startedAtIso));
         startupRetries.delete(active.id);
@@ -2127,10 +2127,11 @@ export const layer = Layer.effect(
         Effect.onError((cause) =>
           // Leave timed runs and persisted webhook windows running on shutdown so
           // startup can recover their receipts and any missing first thread binding.
-          (trigger === "scheduled" || persistedWebhook) && Cause.hasInterruptsOnly(cause)
+          claimedTask === undefined ||
+          ((trigger === "scheduled" || persistedWebhook) && Cause.hasInterruptsOnly(cause))
             ? Effect.void
             : releaseStuckRun(
-                dispatchedTask,
+                claimedTask,
                 startedAtIso,
                 errorMessage(cause),
                 trigger === "scheduled",
@@ -3301,11 +3302,18 @@ export const layer = Layer.effect(
             : runOutcome("started"),
         ),
         Effect.catchTags({
-          WebhookDeliverySkipped: (skipped) =>
-            runOutcome("skipped").pipe(
-              Effect.andThen(markDeliveryFailed(deliveryId, skipped.reason)),
-              Effect.andThen(releaseFailedDelivery(deliveryId)),
-            ),
+          WebhookDeliverySkipped: Effect.fn("WebhookDeliverySkipped")(function* (skipped) {
+            yield* runOutcome("skipped");
+            yield* markDeliveryFailed(deliveryId, skipped.reason);
+            // A recovered claim without an accepted dispatch is not a run.
+            const cleared = yield* sql`
+              UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_error = ${skipped.reason}
+              WHERE task_id = ${task.id} AND last_run_webhook_delivery_id = ${deliveryId}
+                AND last_run_status = 'running' RETURNING task_id
+            `.pipe(Effect.mapError(dedupeError));
+            if (cleared.length > 0) yield* notifyChanged;
+            yield* releaseFailedDelivery(deliveryId);
+          }),
         }),
         Effect.as(true),
         // Dispatch success owns the replay key even if later bookkeeping fails.

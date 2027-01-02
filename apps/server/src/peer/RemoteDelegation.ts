@@ -1974,6 +1974,11 @@ const make = Effect.gen(function* () {
         input.environmentId,
         input,
       );
+      if (caller !== undefined && sent.delivery !== "steered") {
+        yield* tellIfRefused(caller, input.environmentId, input.message, sent).pipe(
+          Effect.forkIn(followers),
+        );
+      }
       return sent;
     }
     const key = input.clientRequestId ?? (yield* random.uuidV4());

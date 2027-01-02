@@ -1297,6 +1297,22 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getNodeErrorItems: () => Effect.succeed([]),
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
+          getProviderWakeUpIds: (id, messageIds) =>
+            Effect.sync(() => {
+              const messages = id === parentThreadId ? parentRecords.messages : projection.messages;
+              const requested = new Set(messageIds);
+              return new Set(
+                messages
+                  .filter(
+                    (message) =>
+                      message.threadId === id &&
+                      requested.has(message.id) &&
+                      message.creationSource === "provider" &&
+                      message.createdBy === "agent",
+                  )
+                  .map((message) => message.id),
+              );
+            }),
           getThreadRecords,
           getTurnStartContext,
           getTurnItem: () => Effect.succeed(null),

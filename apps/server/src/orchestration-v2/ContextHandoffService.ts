@@ -59,13 +59,26 @@ import type {
   ProviderSwitchHistoryItem,
 } from "./ProjectionStore.ts";
 
-export function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
+/** The delivered attempt of a run whose replacement was cancelled before it was sent. */
+export function attemptBeforeUnsentRestart(
+  run: OrchestrationV2Run,
+  attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
+): OrchestrationV2RunAttempt | undefined {
+  return run.status === "cancelled" && run.startedAt === null
+    ? attempts.findLast((attempt) => attempt.runId === run.id && attempt.status === "superseded")
+    : undefined;
+}
+
+export function isHandoffSourceRun(
+  run: OrchestrationV2Run,
+  attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
+): boolean {
   return (
     run.status === "completed" ||
     run.status === "failed" ||
     run.status === "interrupted" ||
-    // A queued request cancelled before it started never reached any provider.
-    (run.status === "cancelled" && run.startedAt !== null)
+    (run.status === "cancelled" && run.startedAt !== null) ||
+    attemptBeforeUnsentRestart(run, attempts) !== undefined
   );
 }
 

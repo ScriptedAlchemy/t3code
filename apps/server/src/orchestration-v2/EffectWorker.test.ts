@@ -1169,7 +1169,7 @@ it.effect("an endpoint without usage windows holds the refused model to its rese
       skills: [],
       usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
     });
-    const origin = "http://127.0.0.1:8317";
+    const origin = "https://gateway.example.test";
     const endpoint = provider("endpoint", { status: "unknown", endpoint: origin });
     const cooling = provider("cooling", { status: "unknown", endpoint: origin });
     const direct = provider("direct", { status: "authenticated", email: "user@example.test" });

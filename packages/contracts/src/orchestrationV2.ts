@@ -2965,6 +2965,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run.updated"),
+    detachDelegatedTask: Schema.optionalKey(Schema.Literal(true)),
     payload: OrchestrationV2Run,
   }),
   Schema.Struct({
@@ -3916,6 +3917,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run.updated"),
+    detachDelegatedTask: Schema.optionalKey(Schema.Literal(true)),
     payload: OrchestrationV2RunJson,
   }),
   Schema.Struct({

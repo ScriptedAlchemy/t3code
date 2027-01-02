@@ -262,7 +262,9 @@ import {
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import { idleCompactionWindow, isStaleReturnCompaction } from "./IdleCompaction.ts";
 import {
+  attemptBeforeUnsentRestart,
   ContextHandoffServiceV2,
+  isHandoffSourceRun,
   readForkHistoryItems,
   readInheritedHandoffItems,
   readSideChatDigest,
@@ -2588,30 +2590,6 @@ function rootProviderThreadsForProvider(
         (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0) ||
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
-}
-
-/** The delivered attempt of a run whose restart was cancelled before it was sent. */
-function attemptBeforeUnsentRestart(
-  run: OrchestrationV2Run,
-  attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
-): OrchestrationV2RunAttempt | undefined {
-  return run.status === "cancelled" && run.startedAt === null
-    ? attempts.findLast((attempt) => attempt.runId === run.id && attempt.status === "superseded")
-    : undefined;
-}
-
-function isHandoffSourceRun(
-  run: OrchestrationV2Run,
-  attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
-): boolean {
-  return (
-    run.status === "completed" ||
-    run.status === "failed" ||
-    run.status === "interrupted" ||
-    // A queued request cancelled before it started never reached any provider.
-    (run.status === "cancelled" && run.startedAt !== null) ||
-    attemptBeforeUnsentRestart(run, attempts) !== undefined
-  );
 }
 
 /** Each source model once, ordered by last use, so the model that ran last sits next to the target. */
@@ -25747,17 +25725,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: commandThreadId(command),
       });
     }
-    // No run update follows a Stop that reaches a failed restart continuation before its retry
-    // or a restart-cancelled run held open by a recovered question.
+    // A Stop can leave the child's run unchanged while ending its parent's wait for the result.
     if (command.type === "thread.stop" || command.type === "run.interrupt") {
-      let stoppedRun = false;
+      const stoppedThreads = new Set(
+        committed.committed
+          ? plan.settledChildren?.filter((child) => child.stopped).map((child) => child.threadId)
+          : undefined,
+      );
       for (const { event } of committed.storedEvents) {
         if (
           event.type === "turn-item.updated" &&
           event.payload.type === "run_interrupt_request" &&
           event.payload.runId !== null
         ) {
-          stoppedRun = true;
+          stoppedThreads.add(event.threadId);
           yield* signalRunInterrupt(event.payload.runId);
           // The provider answers outside the thread lock.
           yield* threadReactions.run(
@@ -25766,10 +25747,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         }
       }
-      if (stoppedRun) {
+      for (const threadId of stoppedThreads) {
         yield* threadReactions.run(
-          command.threadId,
-          parentUpdates.run(command.threadId, updateDelegatedParentTask(command.threadId)),
+          threadId,
+          parentUpdates.run(threadId, updateDelegatedParentTask(threadId)),
         );
       }
     }
@@ -27826,6 +27807,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...removed.flatMap((run) => queuedRunCancellationEvents(removal, run, now)),
               ...kept.map((run) => ({
                 type: "run.updated" as const,
+                detachDelegatedTask: true as const,
                 threadId: run.threadId,
                 runId: run.id,
                 providerInstanceId: run.providerInstanceId,

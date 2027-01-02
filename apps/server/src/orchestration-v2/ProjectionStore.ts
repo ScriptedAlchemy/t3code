@@ -1846,6 +1846,7 @@ function attributePendingBackgroundTasks(
 function preserveRunRecordedFields(
   current: OrchestrationV2Run | undefined,
   next: OrchestrationV2Run,
+  detachDelegatedTask: boolean,
 ): OrchestrationV2Run {
   if (current === undefined) return next;
   const { policyWork: _policyWork, routingCoordinator: _routingCoordinator, ...unowned } = next;
@@ -1871,7 +1872,9 @@ function preserveRunRecordedFields(
       ? { explicitQueue: current.explicitQueue }
       : {}),
     // A captain can take over a thread mid-run, after a lifecycle write read the run.
-    ...(next.delegatedTaskId === undefined && current.delegatedTaskId !== undefined
+    ...(!detachDelegatedTask &&
+    next.delegatedTaskId === undefined &&
+    current.delegatedTaskId !== undefined
       ? { delegatedTaskId: current.delegatedTaskId }
       : {}),
     // Only a submission sets the output; a lifecycle write carries it as it was when read.
@@ -2044,6 +2047,7 @@ export function applyToProjection(
           preserveRunRecordedFields(
             base.runs.find((run) => run.id === event.payload.id),
             event.payload,
+            event.type === "run.updated" && event.detachDelegatedTask === true,
           ),
         ),
       });
@@ -4416,6 +4420,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               );
               const payloadJson = yield* encodeRunPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
+              const keepRunDelegation = (value: Statement.Fragment) =>
+                event.type === "run.updated" && event.detachDelegatedTask === true
+                  ? value
+                  : keepRecordedRunField(value, "$.delegatedTaskId");
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_runs (
                 run_id,
@@ -4453,7 +4461,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 completed_at = excluded.completed_at,
                 payload_json = ${keepRecordedRunPolicy(
                   keepRecordedRunOutput(
-                    keepRecordedRunField(
+                    keepRunDelegation(
                       keepRecordedRunField(
                         keepRecordedRunField(
                           keepRecordedRunField(
@@ -4470,7 +4478,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         ),
                         "$.explicitQueue",
                       ),
-                      "$.delegatedTaskId",
                     ),
                   ),
                 )}

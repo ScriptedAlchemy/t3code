@@ -76,8 +76,17 @@ const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>
         Stream.takeUntil(Boolean),
         Stream.runDrain,
       ),
+    flushProviderEvents: () => Effect.void,
+    afterProviderCommit: (effect) => effect,
     ...implementation,
   });
+
+const mockSingleThreadSubscriptions =
+  (
+    primary: Effect.Effect<ProviderAdapter.ProviderAdapterEventSubscription>,
+  ): NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["subscribeEvents"]> =>
+  (accept) =>
+    accept === undefined ? primary : Effect.succeed({ events: Stream.empty, close: Effect.void });
 
 const driver = ProviderDriverKind.make("codex");
 const rootAppThread = (id: ThreadId) =>
@@ -1238,7 +1247,7 @@ it.effect(
             providerSession: {
               capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
             },
-            subscribeEvents: () =>
+            subscribeEvents: mockSingleThreadSubscriptions(
               Effect.succeed({
                 events: Stream.fromIterable([
                   childThreadCreatedEvent(ids),
@@ -1275,11 +1284,6 @@ it.effect(
                   {
                     type: "turn_item.updated",
                     driver,
-                    turnItem: suppressedChildAssistantTurnItem,
-                  },
-                  {
-                    type: "turn_item.updated",
-                    driver,
                     turnItem: unrelatedChildTurnItem,
                   },
                   { type: "subagent.updated", driver, subagent: runningMember },
@@ -1287,6 +1291,7 @@ it.effect(
                   { type: "node.updated", driver, node: runningMemberRoot },
                   { type: "node.updated", driver, node: foreignChildNode },
                   { type: "turn_item.updated", driver, turnItem: foreignChildTurnItem },
+                  { type: "turn_item.updated", driver, turnItem: suppressedChildAssistantTurnItem },
                   rootTerminalEvent(ids, "interrupted"),
                   {
                     type: "subagent.updated",
@@ -1331,6 +1336,7 @@ it.effect(
                 ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>),
                 close: Deferred.succeed(ingestionDone, undefined),
               }),
+            ),
             startTurn: () => Effect.void,
           } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
           run: {
@@ -2360,7 +2366,7 @@ function captureRootRunTermination(input: {
           providerSession: {
             capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
           },
-          subscribeEvents: () =>
+          subscribeEvents: mockSingleThreadSubscriptions(
             Effect.succeed({
               events:
                 input.events?.(ids) ??
@@ -2392,6 +2398,7 @@ function captureRootRunTermination(input: {
                 Effect.andThen(input.onSubscriptionClose ?? Effect.void),
               ),
             }),
+          ),
           startTurn: input.startTurn ?? (() => Effect.void),
           interruptTurn: input.interruptTurn ?? (() => Effect.void),
         } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
@@ -2929,11 +2936,14 @@ function runBackgroundItemScenario(
                   ]);
                 }
                 // Only the count of stored events matters to the run.
-                return event.type === "provider_thread.updated" &&
-                  !(
-                    options?.providerThreadOwnerLost === true &&
-                    input.writeIfProviderThreadOwner !== undefined
-                  )
+                return (event.type === "turn_item.updated" &&
+                  (event.turnItem.type === "assistant_message" ||
+                    event.turnItem.type === "reasoning")) ||
+                  (event.type === "provider_thread.updated" &&
+                    !(
+                      options?.providerThreadOwnerLost === true &&
+                      input.writeIfProviderThreadOwner !== undefined
+                    ))
                   ? [{} as OrchestrationV2StoredEvent]
                   : [];
               });
@@ -2960,7 +2970,7 @@ function runBackgroundItemScenario(
           providerSession: {
             capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
           },
-          subscribeEvents: () =>
+          subscribeEvents: mockSingleThreadSubscriptions(
             Effect.gen(function* () {
               yield* options?.onSubscribe ?? Effect.void;
               const source = makeEvents(ids);
@@ -2982,6 +2992,7 @@ function runBackgroundItemScenario(
                 close: Deferred.succeed(ingestionDone, undefined),
               };
             }),
+          ),
           startTurn: () => Effect.void,
         } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
         run: {

@@ -1884,10 +1884,15 @@ it.effect.each([
   }).pipe(Effect.provide(makeLayer())),
 );
 
-const makeChildThread = (parentThreadId: ThreadId, threadId: ThreadId, now: DateTime.Utc) =>
+const makeChildThread = (
+  parentThreadId: ThreadId,
+  threadId: ThreadId,
+  now: DateTime.Utc,
+  rootThreadId = parentThreadId,
+) =>
   makeThread(threadId, now, {
     lineage: {
-      rootThreadId: parentThreadId,
+      rootThreadId,
       parentThreadId,
       relationshipToParent: "subagent",
     },
@@ -1937,7 +1942,12 @@ it.effect.each([
       ...("older" in scenario ? scenario.older : {}),
     });
     const newest = makeRun(child.id, RunId.make("newest"), now, { ordinal: 3 });
-    const grandchild = makeThread(ThreadId.make("thread:stop-grandchild"), now);
+    const grandchild = makeChildThread(
+      child.id,
+      ThreadId.make("thread:stop-grandchild"),
+      now,
+      parent.id,
+    );
     const finishedTask = (id: string, owner: OrchestrationV2Run, childThreadId: ThreadId) =>
       ({
         id: EventId.make(id),

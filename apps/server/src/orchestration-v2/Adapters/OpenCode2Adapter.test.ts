@@ -6825,7 +6825,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const instructions: Array<unknown> = [];
         const prompts: Array<unknown> = [];
         // Idle Location eviction drops OpenCode's runtime MCP servers without a reconnect.
-        const { thread, session } = yield* openResumed(
+        const { harness, thread, session } = yield* openResumed(
           [
             addT3,
             reply("mcp.add", null),
@@ -6879,7 +6879,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             assert.lengthOf(prompts, 0);
             yield* TestClock.adjust("1 millis");
           } else yield* TestClock.adjust("250 millis");
-          assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+          const turn = yield* Fiber.join(started);
+          if (i === 3) {
+            // The second stream ends soon after opening, so its reconnect backs off.
+            yield* harness.awaitEventOf(
+              "provider_session.updated",
+              () => reconnectsOf(harness).length === 2,
+            );
+            yield* TestClock.adjust("2 seconds");
+          }
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
         }
         const firstInstructions = instructions[0] as { value: string };
         assert.include(
@@ -9215,7 +9224,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   execStart(),
                   delivered("msg_report"),
                 ]),
-            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...reqData(
+              "session.get",
+              { sessionID: SESSION },
+              sessionInfo({ permissions: externalT3Rules }),
+            ),
             ...(late ? [execStart()] : []),
             ...promptSeq(),
             ...(late ? [execInt(), execStart()] : []),

@@ -857,7 +857,7 @@ describe("Spec: Every Steer Is Sent Once, Runs Next, or Is Reported", () => {
         : held
           ? settled("pending")
           : settled("cancelled", end === "stop" ? "before Stop" : "without Stop"),
-      ...(end === "delete" ? [] : Story.turnInterrupts(t)),
+      ...Story.turnInterrupts(t),
       ...(end === "stop"
         ? []
         : [

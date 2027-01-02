@@ -170,16 +170,39 @@ export const layer: Layer.Layer<
       ]);
       const summaries = contextHandoffs.filter(isRecoverySummary);
       if (summaries.length === 0) return new Set<RunAttemptId>();
-      const { runs, attempts } = yield* projections.getThreadRecords(threadId, [
+      const { runs, attempts, contextTransfers } = yield* projections.getThreadRecords(threadId, [
         "runs",
         "attempts",
+        "contextTransfers",
       ]);
       const ordinals = new Map(runs.map((run) => [run.id, run.ordinal]));
+      const transfers = new Map(contextTransfers.map((transfer) => [transfer.id, transfer]));
+      const deferredDestinations = new Map<ProviderThreadId, Set<string>>();
+      for (const summary of summaries) {
+        if (
+          summary.status !== "ready" ||
+          summary.delivery !== undefined ||
+          summary.transferId == null
+        )
+          continue;
+        const resolution = transfers.get(summary.transferId)?.resolution;
+        if (resolution?.strategy !== "portable_context") continue;
+        const destination = resolution.recovery?.nativeThreadId;
+        if (destination == null) continue;
+        const nativeIds = deferredDestinations.get(summary.toProviderThreadId) ?? new Set<string>();
+        nativeIds.add(destination);
+        deferredDestinations.set(summary.toProviderThreadId, nativeIds);
+      }
       const nativeId = providerThread.nativeThreadRef?.nativeId;
       return new Set(
         attempts
-          .filter((attempt) =>
-            ranInLostSession(attempt, ordinals.get(attempt.runId) ?? 0, nativeId, summaries),
+          .filter(
+            (attempt) =>
+              // A slash command may have reached an earlier session before it received its history.
+              !(
+                attempt.nativeThreadId !== undefined &&
+                deferredDestinations.get(attempt.providerThreadId)?.has(attempt.nativeThreadId)
+              ) && ranInLostSession(attempt, ordinals.get(attempt.runId) ?? 0, nativeId, summaries),
           )
           .map((attempt) => attempt.id),
       );

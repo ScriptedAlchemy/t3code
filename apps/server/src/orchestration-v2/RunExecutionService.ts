@@ -2280,7 +2280,7 @@ export const layer: Layer.Layer<
         });
         // Held text writes nothing, so its item would take a position only
         // when finally written, behind every item that began after it.
-        const reservedHeldTurnItemIds = new Set<TurnItemId>();
+        const positionedTextTurnItemIds = new Set<TurnItemId>();
         const storedCallIds = new Set<TurnItemId>();
         // Text items the provider has not closed, by thread, as of the last event read from the
         // stream. The filter cannot answer this: it has not seen snapshots still queued.
@@ -2755,6 +2755,12 @@ export const layer: Layer.Layer<
             yield* storeReleased(assistantStreaming.takeThread(event.turnItem.threadId, now));
           }
           const deliveredEvent = assistantStreaming.filter(event, now);
+          const streamedTurnItem =
+            event.type === "turn_item.updated" &&
+            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
+            event.turnItem.streaming
+              ? event.turnItem
+              : undefined;
           const startedRootTurn =
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
@@ -2836,20 +2842,24 @@ export const layer: Layer.Layer<
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
             if (event.type === "turn_item.updated" && agentCallTypes.has(event.turnItem.type))
               storedCallIds.add(event.turnItem.id);
-          } else if (
-            event.type === "turn_item.updated" &&
-            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
-            event.turnItem.streaming &&
-            !reservedHeldTurnItemIds.has(event.turnItem.id)
-          ) {
-            yield* outliveFailedWrite(
-              turnItemPositions.allocate({
-                threadId: event.turnItem.threadId,
-                turnItemId: event.turnItem.id,
-                runId: event.turnItem.runId,
-              }),
-            );
-            reservedHeldTurnItemIds.add(event.turnItem.id);
+          }
+          if (streamedTurnItem && !positionedTextTurnItemIds.has(streamedTurnItem.id)) {
+            if (deliveredEvent === null) {
+              yield* outliveFailedWrite(
+                turnItemPositions.allocate({
+                  threadId: streamedTurnItem.threadId,
+                  turnItemId: streamedTurnItem.id,
+                  runId: streamedTurnItem.runId,
+                }),
+              );
+            }
+            if (deliveredEvent === null || storedEventCount > 0) {
+              yield* eventSink.afterProviderCommit(
+                Effect.sync(() => {
+                  positionedTextTurnItemIds.add(streamedTurnItem.id);
+                }),
+              );
+            }
           }
           if (event.type === "provider_thread.updated") {
             if (event.providerThread.id === input.providerThread.id && storedEventCount > 0) {
@@ -2971,8 +2981,10 @@ export const layer: Layer.Layer<
                   isSettledTurnItemStatus(event.turnItem.status)
                 )
                   return false;
+                // The first held snapshot of a turn item still reserves its position.
+                if (!positionedTextTurnItemIds.has(event.turnItem.id)) return true;
               }
-              return true;
+              return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
             }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )

@@ -366,17 +366,6 @@ it.effect.each([
         type: "run.updated",
         threadId: childThreadId,
         occurredAt: now,
-        payload: { ...runAtStart, status: "running", delegatedTaskId: taskId },
-      });
-      assert.equal(
-        (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]?.delegatedTaskId,
-        taskId,
-      );
-      // A terminal write based on the attempt's start snapshot loses a later steer binding.
-      yield* apply({
-        type: "run.updated",
-        threadId: childThreadId,
-        occurredAt: now,
         payload: {
           ...runAtStart,
           status: childRunStatus,
@@ -3586,6 +3575,8 @@ it.effect("cancelling a task removes its queued follow-ups but not one a person 
     assert.isDefined(taskId);
     assert.isDefined(newest.delegatedTaskId);
     yield* personEdits(edited);
+    const events = yield* EventStore.EventStoreV2;
+    const afterSequence = yield* events.latestSequence({ threadId: childThreadId });
 
     yield* orchestrator.cancelDelegatedTask({
       parentThreadId,
@@ -3607,6 +3598,15 @@ it.effect("cancelling a task removes its queued follow-ups but not one a person 
     const kept = runs.find(({ id }) => id === edited.id);
     assert.equal(kept?.status, "queued");
     assert.isUndefined(kept?.delegatedTaskId);
+    const stored = yield* events.read({ threadId: childThreadId, afterSequence }).pipe(
+      Stream.filter(({ event }) => event.type === "run.updated" && event.runId === edited.id),
+      Stream.runCollect,
+    );
+    assert.isTrue(
+      stored.some(
+        ({ event }) => event.type === "run.updated" && event.detachDelegatedTask === true,
+      ),
+    );
     const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
     const statusOf = (id: string | undefined) => subagents.find((task) => task.id === id)?.status;
     assert.equal(statusOf(taskId), "cancelled");
