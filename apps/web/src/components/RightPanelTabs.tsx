@@ -139,6 +139,8 @@ export interface RightPanelTabsProps {
   ref?: Ref<RightPanelTabsHandle>;
   mode: PreviewPanelMode;
   maximized?: boolean;
+  /** Set while a live view covers the chat: the thread it covers, and the way back beside it. */
+  covered?: { readonly threadTitle: string; readonly onDock: () => void } | undefined;
   open?: boolean;
   restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   keybindings: ResolvedKeybindingsConfig;
@@ -1883,6 +1885,26 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         data-operator-owner-project-id={props.operatorOwnerProjectId}
         data-right-panel-tabbar
       >
+        {props.covered ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="sm"
+                variant="ghost"
+                className="min-w-0 max-w-64 [-webkit-app-region:no-drag]"
+                aria-label={gt`Back to ${{ title: props.covered.threadTitle }}`}
+                onClick={props.covered.onDock}
+              >
+                <ChevronLeft />
+                <span className="truncate" dir={textDirection(props.covered.threadTitle)}>
+                  {props.covered.threadTitle}
+                </span>
+              </Button>
+            }
+            label={gt`Back to ${{ title: props.covered.threadTitle }}`}
+            side="bottom"
+          />
+        ) : null}
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
           <ScrollArea
             radius="none"

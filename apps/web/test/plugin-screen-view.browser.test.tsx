@@ -788,6 +788,31 @@ it("says that its access was withdrawn, and nothing that would not help", async 
   expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
 });
 
+it("names the thread a full view covers, and goes back beside it in one step", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  const title = document.querySelector<HTMLElement>("[data-chat-header] h2")!;
+  const { fontSize, fontWeight, fontFamily } = getComputedStyle(title);
+  const back = page.getByRole("button", { name: `Back to ${first.title}` });
+  await expect.element(back).not.toBeAttached();
+
+  await world.screen.getByRole("button", { name: "Full view" }).first().click();
+  await chatIs("covered");
+  await expect.element(back).toBeVisible();
+  const button = within(document.body).getByRole("button", { name: `Back to ${first.title}` });
+  expect(button.textContent).toBe(first.title);
+  // The chat header's own title, in a toolbar button's height.
+  expect(getComputedStyle(button)).toMatchObject({ fontSize, fontWeight, fontFamily });
+  expect(button.getBoundingClientRect().height).toBe(28);
+  await world.open(second);
+  await expect.element(page.getByRole("button", { name: `Back to ${second.title}` })).toBeVisible();
+  await page.getByRole("button", { name: `Back to ${second.title}` }).click();
+  await chatIs("beside");
+  world.oneScene();
+});
+
 it("docks beside an unsent thread, and its first send fills the hand in place", async () => {
   const draftId = DraftId.make("draft-village");
   const sent = { ...threadWithHistory("sent-village", 1) };
