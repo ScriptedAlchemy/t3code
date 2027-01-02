@@ -19,16 +19,17 @@ import {
   PluginHostProvider,
   WorkspacePanelSurface,
   workspaceResourceKey,
+  type ActivityScope,
   type ActivitySnapshot,
+  type OpenWorkspaceSource,
   type WorkspacePanelProps,
   type WorkspaceResource,
-  type WorkspaceSourceResult,
   type WorkspaceResourceViewProps,
 } from "@t3tools/plugin-api/ui";
 import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { createContext, use, useEffect, useState, type ReactNode } from "react";
+import { createContext, use, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 
 import {
   WorkspaceHostContext,
@@ -58,7 +59,13 @@ const decodeText = Schema.decodeUnknownOption(WorkspaceResourceText);
 const decodeActivity = Schema.decodeUnknownOption(WorkspaceActivityRead);
 
 /** The kinds the native client opens in its own screens; the rest stay in the panel's viewer. */
-const opensNatively = new Set<WorkspaceResource["kind"]>(["thread", "pull-request", "url", "file"]);
+const opensNatively = new Set<WorkspaceResource["kind"]>([
+  "thread",
+  "runtime-request",
+  "pull-request",
+  "url",
+  "file",
+]);
 
 const base64Of = (bytes: Uint8Array) => {
   let binary = "";
@@ -129,6 +136,221 @@ function sourceThreads(snapshot: ActivitySnapshot) {
   return threads;
 }
 
+/** The host's answer to an action. A call from a view's earlier place or thread never ran. */
+export function actionResult(answer: unknown): WorkspaceOpenResult {
+  const result = decodeOpen(answer);
+  if (result._tag === "Some") return result.value;
+  return typeof answer === "object" &&
+    answer !== null &&
+    "code" in answer &&
+    answer.code === "cancelled"
+    ? { status: "refused", reason: "inactive" }
+    : { status: "failed" };
+}
+
+/** A value made again only when its key changes, as in the render that sees the new key. */
+export function useKeyed<T>(key: string, make: () => T): T {
+  const [held, setHeld] = useState(() => ({ key, value: make() }));
+  if (held.key === key) return held.value;
+  const next = { key, value: make() };
+  setHeld(next);
+  return next.value;
+}
+
+/**
+ * What a runtime page gives a plugin for one thread's work: web's panel parts and actions over the
+ * bridge. Another thread gets its own activity and captures, and the last one's end.
+ */
+export function useRuntimeWorkspace(input: {
+  readonly bridge: Pick<PluginRuntimeClient, "request">;
+  readonly scope: ActivityScope;
+  readonly activity: ActivitySnapshot;
+  readonly canReadFiles: boolean;
+  /** The native client relays preview and device frames; the page never opens a stream itself. */
+  readonly canReadScreens: boolean;
+  readonly attach: { readonly maxBytes: number } | null;
+}) {
+  const { bridge, scope } = input;
+  const gt = useGT();
+  const labels = useWorkspaceLabels();
+  const scopeKey = JSON.stringify([scope.environmentId, scope.projectId, scope.threadId]);
+  const owned = useKeyed(scopeKey, () => ({
+    activity: createActivityController(input.activity),
+    captures: createWorkspaceObservationOwner(scope),
+    connection: {},
+  }));
+  const { captures, connection } = owned;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the thread ends its activity and captures, as web's owner does
+  useLayoutEffect(() => {
+    owned.activity.resume();
+    owned.captures.resume();
+    return () => {
+      owned.captures.dispose();
+      owned.activity.dispose();
+    };
+  }, [owned]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the native client's snapshot to the plugin's external-store subscription
+  useLayoutEffect(() => {
+    owned.activity.publish(input.activity);
+  }, [owned, input.activity]);
+  // The plugin hears "completed" at once, as on web; if the native client then refuses or fails,
+  // the page says so instead of leaving the plugin's success standing unnoticed.
+  const [attachProblem, setAttachProblem] = useState<{
+    readonly scopeKey: string;
+    readonly text: string;
+  } | null>(null);
+  const reportAttach = (answer: unknown) => {
+    const result = decodeOpen(answer);
+    if (result._tag === "Some" && result.value.status === "completed") return;
+    const reason =
+      result._tag === "Some" && result.value.status === "refused" ? result.value.reason : null;
+    setAttachProblem({
+      scopeKey,
+      text:
+        reason === "stale-observation"
+          ? gt`It changed before it could be added. Capture it again.`
+          : reason === "permission-denied"
+            ? gt`This connection can't add context to the draft.`
+            : gt`Try again.`,
+    });
+  };
+  const threads = sourceThreads(input.activity);
+  const resourceAllowed = (resource: WorkspaceResource) =>
+    resource.environmentId === scope.environmentId && threads.has(resource.threadId);
+  const host: WorkspaceHost = {
+    scope,
+    connection,
+    // The native client attaches captured context to the thread's composer when it can.
+    canCapture: input.attach !== null,
+    canReadFiles: input.canReadFiles,
+    canReadScreens: input.canReadScreens,
+    captures,
+    resourceAllowed,
+  };
+  const canOpenResource = (resource: WorkspaceResource) =>
+    resourceAllowed(resource) &&
+    opensNatively.has(resource.kind) &&
+    (resource.kind !== "file" || input.canReadFiles);
+  const actions: Omit<WorkspacePanelProps["actions"], "openSource"> = {
+    // Answered at once, as web's panel answers: the page checks what the host checks, then the
+    // native client writes the file into the draft and alerts if that write fails, as its own
+    // paste does.
+    attachObservation: (observation) => {
+      const capture = captures.resolve(observation, {
+        scope,
+        connection,
+        canAttach: input.attach !== null,
+        resourceAllowed,
+      });
+      if ("status" in capture) return capture;
+      if (capture.image) {
+        const { blob, capturedAt, frameRef } = capture.image;
+        const denied = workspaceImageAdmission(
+          input,
+          { sourceThreadIds: [...threads], attach: input.attach },
+          { resource: capture.observation.resource, mimeType: blob.type, bytes: blob.size },
+        );
+        if (denied) return denied;
+        const observation = {
+          id: capture.observation.id,
+          resource: capture.observation.resource,
+          label: capture.observation.label.slice(0, 256),
+        };
+        // The exact frame these pixels came from attaches by the host's reference; a capture the
+        // host never relayed, or one it no longer holds, sends its own bytes.
+        void (
+          frameRef
+            ? bridge
+                .request("workspace.attachObservation", {
+                  observation: {
+                    ...observation,
+                    text: "",
+                    truncated: false,
+                    image: { frameId: frameRef },
+                  },
+                })
+                .then((answer) =>
+                  isStale(answer) ? sendImageParts(bridge, observation, blob, capturedAt) : answer,
+                )
+            : sendImageParts(bridge, observation, blob, capturedAt)
+        )
+          .then(reportAttach)
+          .catch(() => reportAttach({ status: "failed" }));
+        return { status: "completed" };
+      }
+      const context = {
+        id: capture.observation.id,
+        resource: capture.observation.resource,
+        label: capture.observation.label.slice(0, 256),
+        text: capture.text,
+        truncated: capture.truncated,
+      };
+      const denied = workspaceAttachAdmission(
+        input,
+        { sourceThreadIds: [...threads], canReadFiles: input.canReadFiles, attach: input.attach },
+        {
+          resource: context.resource,
+          body: workspaceObservationAttachment({ ...context, suffix: "" }).body,
+        },
+      );
+      if (denied) return denied;
+      void bridge
+        .request("workspace.attachObservation", { observation: context })
+        .then(reportAttach)
+        .catch(() => reportAttach({ status: "failed" }));
+      return { status: "completed" };
+    },
+    canOpenResource,
+    openResource: (resource) => {
+      if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };
+      return {
+        status: "pending",
+        result: bridge.request("workspace.openResource", { resource }).then(actionResult),
+      };
+    },
+  };
+  return {
+    host,
+    activity: owned.activity.controller,
+    parts: { ResourceView: RuntimeResourceView, ActionButton: WorkspaceActionButton },
+    labels,
+    actions,
+    notice:
+      attachProblem?.scopeKey === scopeKey ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 border-b bg-destructive/8 px-3 py-2 text-sm"
+        >
+          <p className="min-w-0 flex-1">
+            <T>Couldn't add this to the draft.</T> {attachProblem.text}
+          </p>
+          <WorkspaceActionButton onClick={() => setAttachProblem(null)}>
+            <T>Dismiss</T>
+          </WorkspaceActionButton>
+        </div>
+      ) : null,
+  };
+}
+
+/** Opens a source through the native client, which proves it is the one the plugin saw. */
+export const bridgedOpenSource =
+  (bridge: Pick<PluginRuntimeClient, "request">): OpenWorkspaceSource =>
+  (location) =>
+    bridge.request("workspace.openSource", { location }).then(actionResult);
+
+/** What `useRuntimeWorkspace` and the viewer it hands out need around the plugin. */
+export function RuntimeWorkspaceProvider(props: {
+  readonly host: WorkspaceHost;
+  readonly bridge: Pick<PluginRuntimeClient, "request">;
+  readonly children: ReactNode;
+}) {
+  return (
+    <WorkspaceHostContext value={props.host}>
+      <RuntimeBridgeContext value={props.bridge}>{props.children}</RuntimeBridgeContext>
+    </WorkspaceHostContext>
+  );
+}
+
 /**
  * A plugin's workspace panel in the runtime page, with the props web's panel gets. The native client
  * pushes the project's activity and opens resources in its own screens; the plugin's own state, such
@@ -141,185 +363,38 @@ export function WorkspacePanelRuntime(props: {
   readonly fallback: ReactNode;
 }) {
   const { bridge, mount } = props;
-  const gt = useGT();
-  const labels = useWorkspaceLabels();
-  const [owner] = useState(() => createActivityController(mount.activity));
   const [snapshot, setSnapshot] = useState(mount.activity);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native client sends the project's activity as its work changes
-  useEffect(
-    () =>
-      bridge.onActivity((next) => {
-        if (owner.publish(next)) setSnapshot(next);
-      }),
-    [bridge, owner],
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the panel ends its activity, as web's owner does
-  useEffect(() => () => owner.dispose(), [owner]);
+  useEffect(() => bridge.onActivity(setSnapshot), [bridge]);
   const [client] = useState(() =>
     mount.feature ? createBridgedFeatureClient(bridge, mount.feature) : unavailableFeatureClient,
   );
-  const [captures] = useState(() => createWorkspaceObservationOwner(mount.scope));
-  // The plugin hears "completed" at once, as on web; if the native client then refuses or fails,
-  // the page says so instead of leaving the plugin's success standing unnoticed.
-  const [attachProblem, setAttachProblem] = useState<string | null>(null);
-  const reportAttach = (answer: unknown) => {
-    if (typeof answer === "object" && answer !== null && "status" in answer) {
-      if (answer.status === "completed") return;
-      const reason = "reason" in answer ? answer.reason : null;
-      setAttachProblem(
-        reason === "stale-observation"
-          ? gt`It changed before it could be added. Capture it again.`
-          : reason === "permission-denied"
-            ? gt`This connection can't add context to the draft.`
-            : gt`Try again.`,
-      );
-      return;
-    }
-    setAttachProblem(gt`Try again.`);
-  };
-  const [connection] = useState(() => ({}));
-  const threads = sourceThreads(snapshot);
-  const resourceAllowed = (resource: WorkspaceResource) =>
-    resource.environmentId === mount.scope.environmentId && threads.has(resource.threadId);
-  const host: WorkspaceHost = {
+  const { host, notice, actions, ...tools } = useRuntimeWorkspace({
+    bridge,
     scope: mount.scope,
-    connection,
-    // The native client attaches captured context to the panel's thread composer when it can.
-    canCapture: mount.attach !== null,
+    activity: snapshot,
     canReadFiles: mount.canReadFiles,
-    // The native client relays preview and device frames; the page never opens a stream itself.
     canReadScreens: mount.screens === true,
-    captures,
-    resourceAllowed,
-  };
-  const canOpenResource = (resource: WorkspaceResource) =>
-    resourceAllowed(resource) &&
-    opensNatively.has(resource.kind) &&
-    (resource.kind !== "file" || mount.canReadFiles);
-  const panelProps: WorkspacePanelProps = {
-    scope: mount.scope,
-    activity: owner.controller,
-    parts: { ResourceView: RuntimeResourceView, ActionButton: WorkspaceActionButton },
-    actions: {
-      // Answered at once, as web's panel answers: the page checks what the host checks, then the
-      // native client writes the file into the draft and alerts if that write fails, as its own
-      // paste does.
-      attachObservation: (observation) => {
-        const capture = captures.resolve(observation, {
-          scope: mount.scope,
-          connection,
-          canAttach: mount.attach !== null,
-          resourceAllowed,
-        });
-        if ("status" in capture) return capture;
-        if (capture.image) {
-          const { blob, capturedAt, frameRef } = capture.image;
-          const denied = workspaceImageAdmission(
-            mount,
-            { sourceThreadIds: [...threads], attach: mount.attach },
-            { resource: capture.observation.resource, mimeType: blob.type, bytes: blob.size },
-          );
-          if (denied) return denied;
-          const observation = {
-            id: capture.observation.id,
-            resource: capture.observation.resource,
-            label: capture.observation.label.slice(0, 256),
-          };
-          // The exact frame these pixels came from attaches by the host's reference; a capture the
-          // host never relayed, or one it no longer holds, sends its own bytes.
-          void (
-            frameRef
-              ? bridge
-                  .request("workspace.attachObservation", {
-                    observation: {
-                      ...observation,
-                      text: "",
-                      truncated: false,
-                      image: { frameId: frameRef },
-                    },
-                  })
-                  .then((answer) =>
-                    isStale(answer)
-                      ? sendImageParts(bridge, observation, blob, capturedAt)
-                      : answer,
-                  )
-              : sendImageParts(bridge, observation, blob, capturedAt)
-          )
-            .then(reportAttach)
-            .catch(() => reportAttach({ status: "failed" }));
-          return { status: "completed" };
-        }
-        const context = {
-          id: capture.observation.id,
-          resource: capture.observation.resource,
-          label: capture.observation.label.slice(0, 256),
-          text: capture.text,
-          truncated: capture.truncated,
-        };
-        const denied = workspaceAttachAdmission(
-          mount,
-          { sourceThreadIds: [...threads], canReadFiles: mount.canReadFiles, attach: mount.attach },
-          {
-            resource: context.resource,
-            body: workspaceObservationAttachment({ ...context, suffix: "" }).body,
-          },
-        );
-        if (denied) return denied;
-        void bridge
-          .request("workspace.attachObservation", { observation: context })
-          .then(reportAttach)
-          .catch(() => reportAttach({ status: "failed" }));
-        return { status: "completed" };
-      },
-      openSource: (location) =>
-        bridge.request("workspace.openSource", { location }).then((answer) => {
-          const result = decodeOpen(answer);
-          return (
-            result._tag === "Some" ? result.value : { status: "failed" }
-          ) as WorkspaceSourceResult;
-        }),
-      canOpenResource,
-      openResource: (resource) => {
-        if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };
-        return {
-          status: "pending",
-          result: bridge.request("workspace.openResource", { resource }).then((answer) => {
-            const result = decodeOpen(answer);
-            return result._tag === "Some" ? result.value : { status: "failed" as const };
-          }),
-        };
-      },
-    },
-    labels,
-  };
+    attach: mount.attach,
+  });
   return (
-    <WorkspaceHostContext value={host}>
-      <RuntimeBridgeContext value={bridge}>
-        <FeatureClientProvider client={client}>
-          <div className="flex min-h-dvh min-w-0 flex-col bg-background">
-            {attachProblem ? (
-              <div
-                role="alert"
-                className="flex items-start gap-2 border-b bg-destructive/8 px-3 py-2 text-sm"
-              >
-                <p className="min-w-0 flex-1">
-                  <T>Couldn't add this to the draft.</T> {attachProblem}
-                </p>
-                <WorkspaceActionButton onClick={() => setAttachProblem(null)}>
-                  <T>Dismiss</T>
-                </WorkspaceActionButton>
-              </div>
-            ) : null}
-            <WorkspacePanelSurface
-              registry={props.registry}
-              contributionId={mount.contributionId}
-              panelProps={panelProps}
-              fallback={props.fallback}
-            />
-          </div>
-        </FeatureClientProvider>
-      </RuntimeBridgeContext>
-    </WorkspaceHostContext>
+    <RuntimeWorkspaceProvider host={host} bridge={bridge}>
+      <FeatureClientProvider client={client}>
+        <div className="flex min-h-dvh min-w-0 flex-col bg-background">
+          {notice}
+          <WorkspacePanelSurface
+            registry={props.registry}
+            contributionId={mount.contributionId}
+            panelProps={{
+              ...tools,
+              scope: mount.scope,
+              actions: { ...actions, openSource: bridgedOpenSource(bridge) },
+            }}
+            fallback={props.fallback}
+          />
+        </div>
+      </FeatureClientProvider>
+    </RuntimeWorkspaceProvider>
   );
 }
 

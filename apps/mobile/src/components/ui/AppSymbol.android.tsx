@@ -99,6 +99,7 @@ import IconLayoutSidebarRight from "@tabler/icons-react-native/IconLayoutSidebar
 import IconLetterSpacing from "@tabler/icons-react-native/IconLetterSpacing";
 import IconMicrophone from "@tabler/icons-react-native/IconMicrophone";
 import IconLink from "@tabler/icons-react-native/IconLink";
+import IconList from "@tabler/icons-react-native/IconList";
 import IconListNumbers from "@tabler/icons-react-native/IconListNumbers";
 import IconListTree from "@tabler/icons-react-native/IconListTree";
 import IconMenu2 from "@tabler/icons-react-native/IconMenu2";
@@ -260,6 +261,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   laptopcomputer: IconDeviceLaptop,
   link: IconLink,
   lock: IconLock,
+  "list.bullet": IconList,
   "list.number": IconListNumbers,
   "list.bullet.indent": IconListTree,
   "line.3.horizontal": IconMenu2,

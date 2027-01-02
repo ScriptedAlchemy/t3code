@@ -1,23 +1,15 @@
 import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
 import { useAtomValue } from "@effect/atom-react";
-import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   admittedWorkspacePanels,
   workspacePanelMount,
-  type WorkspaceResourceDestination,
 } from "@t3tools/client-runtime/pluginRuntime/workspacePanel";
 import {
   visibleWorkspacePanels,
   workspacePanelProjectKey,
 } from "@t3tools/client-runtime/pluginRuntime/workspacePanels";
-import { workspaceActivityKey } from "@t3tools/client-runtime/state/workspace-activity";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-} from "@t3tools/contracts/auth";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useState, useSyncExternalStore } from "react";
 import { ScrollView, View } from "react-native";
@@ -29,26 +21,11 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ListSection } from "../../components/ui/ListSection";
 import { NavigationRow } from "../../components/ui/NavigationRow";
 import { useBarOverlap } from "../../components/ui/useBarInset";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { readThreadShell } from "../../state/entities";
-import { environmentProjects } from "../../state/projects";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
 import { PluginRuntimeView } from "./PluginRuntimeView";
-import { useFeatureBridge } from "./useFeatureBridge";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions";
-import {
-  attachWorkspaceContext,
-  attachWorkspaceImage,
-  verifiedRevisions,
-  useWorkspacePanelMedia,
-  readWorkspaceActivity,
-  workspaceFrames,
-  workspaceActivityAtom,
-  workspaceFiles,
-  workspacePanelStore,
-} from "./workspacePanels";
+import { useWorkspaceSurface } from "./useWorkspaceSurface";
+import { useWorkspacePanelMedia, workspacePanelStore } from "./workspacePanels";
 
 type Params = {
   readonly environmentId: string;
@@ -79,32 +56,18 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
   );
   const visible = visibleWorkspacePanels(saved, key, panels);
   const active = visible.active;
-  const labels = {
-    agent: gt`Agent`,
-    fileChange: gt`File change`,
-    fileSearch: gt`File search`,
-    webSearch: gt`Web search`,
-    command: gt`Command`,
-    tool: gt`Tool`,
-    checkpoint: gt`Checkpoint`,
-  };
-  const activity = useAtomValue(workspaceActivityAtom(workspaceActivityKey(scope, labels)));
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  // Context goes to the panel's thread composer, as web's panel adds it to its draft.
-  const attach =
-    threadId !== "" && canOperate && canRead && maxUploadBytes !== undefined
-      ? { maxBytes: clampFileAttachmentUploadBytes(maxUploadBytes) }
-      : null;
-  // The panel reads only its own plugin's operations, in this project.
-  const bridge = useFeatureBridge(
-    { environmentId, projectId, threadId: threadId === "" ? null : threadId },
-    active ? [{ pluginId: active.pluginId, releaseId: active.releaseId }] : [],
-  );
-  // The page mounts once per panel, release, scope and grant. Activity reaches it as updates, so a
-  // reconnect or new work never remounts it and the plugin's own state, such as a paused Follow, stays.
+  const surface = useWorkspaceSurface({
+    environmentId,
+    projectId,
+    threadId,
+    release: active ? { pluginId: active.pluginId, releaseId: active.releaseId } : null,
+  });
+  const { activity, attach, bridge, canRead, canReadFiles } = surface;
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt((count) => count + 1);
+  // The page mounts once per panel, release, scope, grant and retry. Activity reaches it as updates,
+  // so a reconnect or new work never remounts it and the plugin's own state, such as a paused
+  // Follow, stays.
   const identity = active
     ? JSON.stringify([
         active.id,
@@ -114,6 +77,7 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
         attach,
         canRead,
         bridge.context ?? null,
+        attempt,
       ])
     : null;
   const [mounted, setMounted] = useState<{
@@ -138,61 +102,6 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
     });
   const mount = mounted.identity === identity ? mounted.mount : null;
   const media = useWorkspacePanelMedia(identity);
-
-  const open = (destination: WorkspaceResourceDestination) => {
-    switch (destination.kind) {
-      case "thread":
-        navigation.dispatch(
-          StackActions.push("Thread", {
-            environmentId: destination.environmentId,
-            threadId: destination.threadId,
-          }),
-        );
-        return true;
-      case "pull-request":
-        navigation.dispatch(
-          StackActions.push("PullRequest", {
-            environmentId: destination.environmentId,
-            projectId: destination.projectId,
-            repository: destination.repository,
-            number: destination.number,
-            ...(destination.host === undefined ? {} : { host: destination.host }),
-          }),
-        );
-        return true;
-      case "url":
-        return tryOpenExternalUrl(destination.url);
-      case "file":
-        navigation.dispatch(
-          StackActions.push("ThreadFile", {
-            environmentId: destination.environmentId,
-            threadId: destination.threadId,
-            path: destination.path.split("/"),
-            ...(destination.line === undefined ? {} : { line: String(destination.line) }),
-          }),
-        );
-        return true;
-      case "revision":
-        navigation.dispatch(
-          StackActions.push("WorkspaceRevision", {
-            revisionId: verifiedRevisions.put(destination.revision),
-          }),
-        );
-        return true;
-    }
-  };
-  /** The checkout a source thread works in: its worktree, else its project's root. */
-  const checkoutOf = (sourceThreadId: string) => {
-    const thread = readThreadShell({
-      environmentId,
-      threadId: ThreadId.make(sourceThreadId),
-    });
-    if (thread === null || thread.projectId !== projectId) return null;
-    const project = appAtomRegistry.get(
-      environmentProjects.projectAtom({ environmentId, projectId: ProjectId.make(projectId) }),
-    );
-    return thread.worktreePath ?? project?.workspaceRoot ?? null;
-  };
 
   const menuItems: AppBarMenuItem[] = [
     ...(visible.tabs.length > 0
@@ -247,68 +156,29 @@ export function WorkspacePanelsScreen({ route }: StaticScreenProps<Params>) {
           environmentId={environmentId}
           mount={mount}
           label={active.title}
+          onRetry={retry}
           activity={activity.snapshot}
           handlers={{
             ...bridge.handlers,
             ...capabilityHandlers(mount, {
-              workspace: {
-                access: () => ({ sourceThreadIds: activity.sourceThreadIds, canReadFiles, attach }),
-                open,
-                isShown: () => navigation.isFocused(),
-                media,
-                readFile: async (resource, signal) => {
-                  const cwd = checkoutOf(resource.threadId);
-                  return cwd === null
-                    ? null
-                    : workspaceFiles.readFile(
-                        { environmentId, cwd, relativePath: resource.path },
-                        signal,
-                      );
-                },
-                readSource: async (location, signal) => {
-                  const cwd = checkoutOf(location.threadId);
-                  return cwd === null
-                    ? null
-                    : workspaceFiles.readSource(
-                        { environmentId, cwd, relativePath: location.path },
-                        signal,
-                      );
-                },
-                // The revision's thread must still work in this project, as web checks its checkout.
-                readRevision: async (fields, signal) =>
-                  checkoutOf(fields.threadId) === null
-                    ? null
-                    : workspaceFiles.readRevision(environmentId, fields, signal),
-                attachSuffix: { context: gt`Context`, excerpt: gt`Excerpt` },
-                ...(attach
-                  ? {
-                      attach: (file) =>
-                        attachWorkspaceContext({
-                          environmentId,
-                          threadId,
-                          maxBytes: attach.maxBytes,
-                          file,
-                        }),
-                      attachImage: (image) =>
-                        attachWorkspaceImage({
-                          environmentId,
-                          threadId,
-                          name: image.name,
-                          bytes: image.bytes,
-                        }),
-                    }
-                  : {}),
-                readActivity: readWorkspaceActivity,
-                frames: workspaceFrames(environmentId, {
-                  pluginId: active.pluginId,
-                  releaseId: active.releaseId,
-                }),
-              },
+              workspace: surface.services(media),
             }),
           }}
         />
       );
     }
+    if (active)
+      return (
+        <View className="flex-1 items-center justify-center px-6">
+          <EmptyState
+            title={gt`Couldn't open ${{ panel: active.title }}`}
+            detail={gt`This version of T3 Code can't read the panel's details from this environment. Update T3 Code here and on the environment, then try again.`}
+            actionLabel={gt`Try again`}
+            onAction={retry}
+            variant="plain"
+          />
+        </View>
+      );
     if (panels.length === 0)
       return (
         <EmptyState

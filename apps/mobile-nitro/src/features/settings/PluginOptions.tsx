@@ -84,6 +84,7 @@ import {
   ValueRow,
 } from "./controls.tsx";
 import { EvaluationReport } from "./EvaluationReport.tsx";
+import { openPluginScreen } from "./openPluginScreen.ts";
 import { SelectRow } from "./PluginSelectRow.tsx";
 import { SkillsLibrarySection } from "./SkillsLibrarySection.tsx";
 import { textGeneratorCommands, textGeneratorModels } from "./TextGeneratorScreens.tsx";
@@ -212,9 +213,10 @@ export function PluginOptions(props: {
                 // It opens once a project is chosen above.
                 disabled={screen.scope === "project" && projectId === null}
                 onPress={() =>
-                  navigation.push(
-                    "PluginView",
+                  openPluginScreen(
+                    navigation,
                     pluginSettingsTarget(screen, environmentId, projectId),
+                    screen.view,
                   )
                 }
               />

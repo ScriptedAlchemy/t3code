@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  bindProjectAccess,
+  type AdmitProject,
+} from "@t3tools/client-runtime/pluginRuntime/projectNavigation";
 import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { FeatureClient, FeatureProjectScope } from "@t3tools/plugin-api/feature-client";
 import type {
   PluginPageScope,
-  PluginProjectDestination,
   PluginProjectNavigation,
   WorkspaceActionResult,
 } from "@t3tools/plugin-api/ui";
@@ -18,10 +20,6 @@ import { useLayoutEffect, useState } from "react";
 import { shallow } from "zustand/shallow";
 
 import { createHostFeatureClient } from "~/federation/featureClient";
-import {
-  createFeatureClientLifetime,
-  type FeatureClientLifetime,
-} from "~/federation/featureClientLifetime";
 import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
@@ -36,11 +34,7 @@ import {
   useEnvironmentScope,
   usePreparedConnection,
 } from "~/state/session";
-import {
-  pluginPageLink,
-  projectNavigationDestinations,
-  type ProjectNavigationProject,
-} from "./pluginPageNavigation";
+import { pluginPageLink } from "./pluginPageNavigation";
 import { isRegistered, sameRegistration, type RegisteredSurface } from "./registration";
 import { isThreadConnected } from "./requestDecision";
 import {
@@ -56,144 +50,35 @@ declare module "@tanstack/react-router" {
 
 type ProjectPageLink = ReturnType<typeof pluginPageLink>;
 
-/** One listed project a host action may use. `isCurrent` outlives the page that asked. */
-export type ProjectAdmission =
-  | {
-      readonly status: "admitted";
-      readonly projectId: ProjectId;
-      readonly isCurrent: () => boolean;
-    }
-  | Extract<WorkspaceActionResult, { status: "refused" }>;
-export type AdmitProject = (projectId: string) => ProjectAdmission;
+export type {
+  AdmitProject,
+  ProjectAdmission,
+} from "@t3tools/client-runtime/pluginRuntime/projectNavigation";
 
 const refuseOtherProjects: AdmitProject = () => ({
   status: "refused",
   reason: "scope-mismatch",
 });
 
-const empty: ReadonlyArray<PluginProjectDestination> = Object.freeze([]);
 const inactive = { status: "refused", reason: "inactive" } as const;
 const noSession: ReturnType<typeof environmentSession.transportSessionAtom> = Atom.make(
   AsyncResult.success(Option.none()),
 );
 
-export function bindProjectNavigation(input: {
-  readonly environmentId: EnvironmentId;
-  readonly entry: RegisteredSurface;
-  readonly readProjects: () => ReadonlyArray<ProjectNavigationProject>;
-  readonly readPages: () => ReadonlyArray<RegisteredPluginPage>;
-  readonly isCurrent: () => boolean;
-  readonly projectReads?: {
-    readonly isCurrent: () => boolean;
-    readonly bind: (
-      scope: FeatureProjectScope,
-      lifetime: FeatureClientLifetime,
-    ) => FeatureClient["invoke"];
-  };
-  readonly navigate: (
-    link: ProjectPageLink,
-    destinationIsCurrent: () => boolean,
-  ) => Promise<WorkspaceActionResult | void>;
-  readonly subscribeChanges: (listener: () => void) => () => void;
-}) {
-  let active = false;
-  let source: ReadonlyArray<ProjectNavigationProject> | undefined;
-  let current = projectNavigationDestinations(input.environmentId, []);
-  let listed = current.incarnations;
-  let snapshot = empty;
-  const listeners = new Set<() => void>();
-  const refresh = () => {
-    const projects = input.readProjects();
-    if (projects !== source) {
-      source = projects;
-      current = projectNavigationDestinations(input.environmentId, projects, current.incarnations);
-    }
-    return current;
-  };
-  const notify = () => {
-    for (const listener of listeners) listener();
-  };
-  const isCurrent = () => active && input.isCurrent();
-  const admitProject: AdmitProject = (projectId) => {
-    if (!isCurrent()) return inactive;
-    const destination = refresh().incarnations.get(projectId);
-    if (!destination) return { status: "refused", reason: "scope-mismatch" };
-    const previous = listed.get(projectId);
-    if (previous && previous.generation !== destination.generation)
-      return { status: "refused", reason: "stale-observation" };
-    return {
-      status: "admitted",
-      projectId: ProjectId.make(projectId),
-      isCurrent: () => refresh().incarnations.get(projectId) === destination,
-    };
-  };
-
-  const access = input.projectReads;
-  const readProject: FeatureClient["invoke"] = async (identity, operation, payload, options) => {
-    const scope = { ...options.scope };
-    const release = { ...identity };
-    const refused = { ok: false, code: "invalid-scope", retryable: false } as const;
-    if (
-      !access ||
-      !isCurrent() ||
-      !access.isCurrent() ||
-      "threadId" in scope ||
-      scope.type !== "project" ||
-      scope.environmentId !== input.environmentId ||
-      operation.scope !== "project" ||
-      operation.access !== "read" ||
-      release.pluginId !== input.entry.pluginId ||
-      release.releaseId !== input.entry.releaseId
-    )
-      return refused;
-    // A retained reader may only use the incarnation last disclosed to its owner.
-    const destination = listed.get(scope.projectId);
-    if (!destination || refresh().incarnations.get(scope.projectId) !== destination) return refused;
-    const lifetime = createFeatureClientLifetime(
-      () =>
-        isCurrent() &&
-        access.isCurrent() &&
-        refresh().incarnations.get(scope.projectId) === destination,
-    );
-    const revoke = () => {
-      if (!lifetime.isActive()) lifetime.dispose();
-    };
-    listeners.add(revoke);
-    try {
-      const invoke = access.bind(scope, lifetime);
-      const result = await invoke(release, operation, payload, { ...options, scope });
-      return lifetime.isActive() ? result : { ok: false, code: "cancelled", retryable: false };
-    } finally {
-      listeners.delete(revoke);
-      lifetime.dispose();
-    }
-  };
-
+/** The listed projects this surface may name, and the pages of its release it may open in them. */
+export function bindProjectNavigation(
+  input: Omit<Parameters<typeof bindProjectAccess>[0], "entry"> & {
+    readonly entry: RegisteredSurface;
+    readonly readPages: () => ReadonlyArray<RegisteredPluginPage>;
+    readonly navigate: (
+      link: ProjectPageLink,
+      destinationIsCurrent: () => boolean,
+    ) => Promise<WorkspaceActionResult | void>;
+  },
+) {
+  const { projects, admitProject, mount } = bindProjectAccess(input);
   const controller = Object.freeze<PluginProjectNavigation>({
-    ...(access && { readProject }),
-    getSnapshot: () => {
-      if (!isCurrent()) return empty;
-      const { destinations, incarnations } = refresh();
-      listed = incarnations;
-      if (
-        destinations.length !== snapshot.length ||
-        destinations.some(
-          (project, index) =>
-            project.projectId !== snapshot[index]?.projectId ||
-            project.label !== snapshot[index]?.label ||
-            project.generation !== snapshot[index]?.generation,
-        )
-      ) {
-        snapshot = Object.freeze(destinations.map((project) => Object.freeze(project)));
-      }
-      return snapshot;
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    ...projects,
     openProject: async (projectId, qualifiedPageId) => {
       const destination = admitProject(projectId);
       if (destination.status === "refused") return destination;
@@ -217,24 +102,7 @@ export function bindProjectNavigation(input: {
       }
     },
   });
-  return {
-    controller,
-    admitProject,
-    mount: () => {
-      active = true;
-      refresh();
-      const stop = input.subscribeChanges(() => {
-        refresh();
-        notify();
-      });
-      notify();
-      return () => {
-        active = false;
-        stop();
-        notify();
-      };
-    },
-  };
+  return { controller, admitProject, mount };
 }
 
 interface NavigationOwner {

@@ -166,6 +166,27 @@ describe("workspace panel runtime", () => {
     expect(pushed).toEqual([live]);
   });
 
+  it("leaves out work the bridge cannot carry, marked truncated, and keeps the panel", () => {
+    const good = entry("e1", "src/a.ts");
+    const unreadable = entry("e2", "x".repeat(300));
+    const mixed = snapshot("live", [unreadable, good]);
+    const mount = workspacePanelMount({
+      contributionId: "t3/follow/pane",
+      release: { pluginId: "t3/follow", releaseId: "1" },
+      activity: mixed,
+      canReadFiles: true,
+      attach: null,
+    });
+    const kept = { ...snapshot("live", [good]), truncated: true };
+    expect(mount?.activity).toEqual(kept);
+    const { client, host } = connect({});
+    const pushed: ActivitySnapshot[] = [];
+    client.onActivity((next) => pushed.push(next));
+    client.post({ _tag: "ready" });
+    host.activity(mixed);
+    expect(pushed).toEqual([kept]);
+  });
+
   it("keeps one page across a reconnect: the host pushes snapshots and never remounts it", () => {
     const { client, host } = connect({});
     let mounts = 0;
@@ -212,6 +233,18 @@ describe("workspace panel runtime", () => {
       status: "refused",
       reason: "scope-mismatch",
     });
+    // A phone answers a pending request in its own thread. A panel names only its sources'.
+    const ask = { kind: "runtime-request", environmentId: "env", requestId: "ask" } as const;
+    expect(route({ ...ask, threadId: "child" })).toEqual({
+      status: "open",
+      destination: { kind: "thread", environmentId: "env", threadId: "child", requestId: "ask" },
+    });
+    for (const other of [
+      { ...ask, threadId: "x" },
+      { ...ask, threadId: "child", projectId: "q" },
+      { ...ask, threadId: "child", environmentId: "other" },
+    ])
+      expect(route(other)).toEqual({ status: "refused", reason: "scope-mismatch" });
     const pr = {
       kind: "pull-request",
       environmentId: "env",

@@ -1647,7 +1647,13 @@ function ThreadRouteContent(
   const inspectorActions = useThreadPluginActions(
     routeEnvironmentRuntime?.serverConfig,
     "thread-actions",
-    props.inspectorPresentation ? selectedThread : null,
+    props.inspectorPresentation && selectedThread
+      ? {
+          environmentId: selectedThread.environmentId,
+          projectId: selectedThread.projectId,
+          threadId: selectedThread.id,
+        }
+      : null,
   );
   activityItems.push(...inspectorActions);
   const activityMenu: AppBarMenu | null = activityItems.length

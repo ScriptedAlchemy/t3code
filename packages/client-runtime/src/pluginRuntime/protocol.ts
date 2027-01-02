@@ -21,6 +21,12 @@ import {
 } from "./featureBridge.ts";
 import { HOST_DRAFT_ATTACHMENTS_MAX, isHostThumbnail } from "./hostThumbnails.ts";
 import {
+  PluginResultKey,
+  ScreenViewAsker,
+  ScreenViewMount,
+  ScreenViewState,
+} from "./screenViewProtocol.ts";
+import {
   ActivitySnapshotSchema,
   WorkspaceImagePart,
   WorkspaceObservationContext,
@@ -29,6 +35,7 @@ import {
   WorkspaceSourceLocationSchema,
 } from "./workspacePanelProtocol.ts";
 
+export { ScreenViewMount, ScreenViewState } from "./screenViewProtocol.ts";
 export {
   WORKSPACE_IMAGE_PART_BYTES,
   WorkspaceOpenResult,
@@ -187,17 +194,12 @@ export const NavigationPageScope = Schema.Struct({
 });
 export type NavigationPageScope = typeof NavigationPageScope.Type;
 
-/** Opaque key from a search result destination, as the web route accepts it. */
-export const NavigationPageResultKey = Schema.String.check(
-  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9:._~-]{0,2047}$/),
-);
-
 export const NavigationPageMount = Schema.Struct({
   surface: Schema.Literal("navigation.page"),
   /** `<pluginId>/<localId>` of the page to render. */
   contributionId: Id,
   scope: NavigationPageScope,
-  resultKey: Schema.optionalKey(NavigationPageResultKey),
+  resultKey: Schema.optionalKey(PluginResultKey),
   /** Present when the host lets the page read its own plugin's operations in this scope. */
   feature: Schema.optionalKey(FeatureBridgeContext),
 });
@@ -421,8 +423,7 @@ export const CommandMount = Schema.Struct({
 });
 export type CommandMount = typeof CommandMount.Type;
 
-const Key = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024));
-const Keys = Schema.Array(Key).check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_THREADS));
+const Keys = Schema.Array(Id).check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_THREADS));
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** The loaded threads a sidebar collection policy sees, tagged so a late answer can be dropped. */
@@ -432,7 +433,7 @@ export const SidebarCollectionRuntimeInput = Schema.Struct({
   revision: Revision,
   threads: Schema.Array(
     Schema.Struct({
-      key: Key,
+      key: Id,
       environmentId: Id,
       projectId: Id,
       threadId: Id,
@@ -441,7 +442,7 @@ export const SidebarCollectionRuntimeInput = Schema.Struct({
       policy: Schema.NullOr(Schema.Struct({ pluginId: Id, localId: Id })),
     }),
   ).check(Schema.isMaxLength(SIDEBAR_COLLECTION_MAX_THREADS)),
-  protectedKeys: Schema.Array(Key).check(Schema.isMaxLength(16)),
+  protectedKeys: Schema.Array(Id).check(Schema.isMaxLength(16)),
   hasUnloadedSettledThreads: Schema.Boolean,
 });
 export type SidebarCollectionRuntimeInput = typeof SidebarCollectionRuntimeInput.Type;
@@ -501,7 +502,7 @@ export const SearchResults = Schema.Struct({
       title: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(200)),
       /** `<pluginId>/<localId>` of the navigation page the result opens. */
       pageId: Id,
-      resultKey: Schema.optionalKey(NavigationPageResultKey),
+      resultKey: Schema.optionalKey(PluginResultKey),
     }),
   ).check(Schema.isMaxLength(30)),
   emptyMessage: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
@@ -672,13 +673,12 @@ export const ComposerDraftsMount = Schema.Struct({
 });
 export type ComposerDraftsMount = typeof ComposerDraftsMount.Type;
 
-const DraftKey = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024));
 const DraftsOp = Schema.Union([
   Schema.Struct({ kind: Schema.Literals(["open", "sync", "edited"]) }),
-  Schema.Struct({ kind: Schema.Literals(["showOther", "discard"]), key: DraftKey, id: Id }),
+  Schema.Struct({ kind: Schema.Literals(["showOther", "discard"]), key: Id, id: Id }),
   Schema.Struct({
     kind: Schema.Literal("erase"),
-    keys: Schema.Array(DraftKey).check(Schema.isMaxLength(1000)),
+    keys: Schema.Array(Id).check(Schema.isMaxLength(1000)),
   }),
   /** A message entered or left the client's outbox; the history hears of it, the outbox sends. */
   Schema.Struct({ kind: Schema.Literals(["beginSend", "endSend"]), id: Id }),
@@ -699,8 +699,8 @@ export const DraftsTick = Schema.Struct({
   seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   op: DraftsOp,
   /** Each draft's content as a version would hold it; an empty composer is absent. */
-  drafts: Schema.Record(DraftKey, Schema.Unknown),
-  entries: Schema.Record(Schema.String.check(Schema.isMaxLength(1024)), Schema.String),
+  drafts: Schema.Record(Id, Schema.Unknown),
+  entries: Schema.Record(Id, Schema.String),
   now: Schema.Number,
 });
 export type DraftsTick = typeof DraftsTick.Type;
@@ -710,14 +710,11 @@ export const DraftsResult = Schema.Struct({
   seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** The release whose history decided this answer. */
   owner: Schema.Struct({ pluginId: Id, releaseId: Id }),
-  writes: Schema.Record(
-    Schema.String.check(Schema.isMaxLength(1024)),
-    Schema.NullOr(Schema.String),
-  ),
-  shown: Schema.Array(Schema.Struct({ key: DraftKey, content: Schema.Unknown })).check(
+  writes: Schema.Record(Id, Schema.NullOr(Schema.String)),
+  shown: Schema.Array(Schema.Struct({ key: Id, content: Schema.Unknown })).check(
     Schema.isMaxLength(1000),
   ),
-  offered: Schema.Record(DraftKey, Schema.Unknown),
+  offered: Schema.Record(Id, Schema.Unknown),
 });
 export type DraftsResult = typeof DraftsResult.Type;
 
@@ -918,6 +915,7 @@ export const PluginRuntimeMount = Schema.Union([
   SearchMount,
   BrowserMount,
   WorkspacePanelMount,
+  ScreenViewMount,
   ComposerContextMount,
   ComposerDraftsMount,
   RowsMount,
@@ -965,6 +963,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "browser.menu",
   "browser.panel",
   "workspace.panel",
+  "screen.view",
 ] as const satisfies ReadonlyArray<PluginSurfaceKind>;
 export type PluginRuntimeHostedKind = (typeof PLUGIN_RUNTIME_HOSTED_KINDS)[number];
 
@@ -1046,23 +1045,24 @@ export const PluginRuntimeMethods = {
       "file.preview",
       "file.preview.actions",
       "workspace.panel",
+      "screen.view",
       "composer.context",
     ],
     params: FeatureInvokeParams,
   },
   /** A plugin domain command, only with the operate grant the host gave the mount. */
   "feature.command": {
-    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel"],
+    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel", "screen.view"],
     params: FeatureCommandParams,
   },
   /** A live domain subscription. Frames arrive as `feed`; the response ends the watch. */
   "feature.watch": {
-    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel"],
+    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel", "screen.view"],
     params: FeatureWatchParams,
   },
   /** A declared project collection. Frames arrive as `feed`; the response ends the watch. */
   "feature.watchProjectCollection": {
-    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel"],
+    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel", "screen.view"],
     params: FeatureCollectionWatchParams,
   },
   /** A section drawn on the page asks the client to act; only what that section's data offers. */
@@ -1100,14 +1100,26 @@ export const PluginRuntimeMethods = {
     surfaces: ["navigation.page", "settings.page"],
     params: Schema.Struct({ pageId: Id }),
   },
+  /** Takes the view to another listed project. The view arrives as an update, or the host refuses. */
+  "screenView.go": {
+    surfaces: ["screen.view"],
+    params: Schema.Struct({ projectId: Id }),
+  },
+  /** One of the view's own project reads, in a listed project other than the one it stands in. */
+  "screenView.readProject": {
+    surfaces: ["screen.view"],
+    params: FeatureInvokeParams,
+  },
+  /** Closes the search result the view opened with. The view goes on where it stands. */
+  "screenView.closeResult": { surfaces: ["screen.view"], params: Schema.Struct({}) },
   /** Opens a resource from the panel's activity in the client's own screen for it. */
   "workspace.openResource": {
-    surfaces: ["workspace.panel"],
+    surfaces: ["workspace.panel", "screen.view"],
     params: Schema.Struct({ resource: WorkspaceResourceSchema }),
   },
   /** Reads a resource's text for the panel's viewer; the client reads it as its own viewer would. */
   "workspace.readResource": {
-    surfaces: ["workspace.panel"],
+    surfaces: ["workspace.panel", "screen.view"],
     params: Schema.Struct({ resource: WorkspaceResourceSchema }),
   },
   /**
@@ -1115,22 +1127,22 @@ export const PluginRuntimeMethods = {
    * ends the watch. The page gets images only, never the stream's address, access or controls.
    */
   "workspace.watchFrames": {
-    surfaces: ["workspace.panel"],
+    surfaces: ["workspace.panel", "screen.view"],
     params: Schema.Struct({ resource: WorkspaceResourceSchema }),
   },
   /** Adds an observation the panel captured to its thread's composer draft. */
   "workspace.attachObservation": {
-    surfaces: ["workspace.panel"],
+    surfaces: ["workspace.panel", "screen.view"],
     params: Schema.Struct({ observation: WorkspaceObservationContext }),
   },
   /** One part of a captured image; the last attaches it to the panel's thread draft. */
   "workspace.imagePart": {
-    surfaces: ["workspace.panel"],
+    surfaces: ["workspace.panel", "screen.view"],
     params: WorkspaceImagePart,
   },
   /** Opens a source location after the host proves it is the one the panel saw. */
   "workspace.openSource": {
-    surfaces: ["workspace.panel"],
+    surfaces: ["workspace.panel", "screen.view"],
     params: Schema.Struct({ location: WorkspaceSourceLocationSchema }),
   },
   "composer.appendText": {
@@ -1231,7 +1243,15 @@ export const PluginRuntimeOutbound = Schema.Union([
   Schema.TaggedStruct("failed", {
     reason: Schema.Literals(["unavailable", "incompatible", "load-failed", "crashed"]),
   }),
-  Schema.TaggedStruct("request", { id: RequestId, method: Method, params: Schema.Unknown }),
+  Schema.TaggedStruct("request", {
+    id: RequestId,
+    method: Method,
+    params: Schema.Unknown,
+    /** Who asks, on a screen view, whose owner changes while it is mounted. */
+    asked: Schema.optionalKey(ScreenViewAsker),
+  }),
+  /** The plugin drew its screen view. Posted once for each page load, after `mounted`. */
+  Schema.TaggedStruct("screenViewReady", {}),
   Schema.TaggedStruct("cancel", { id: RequestId }),
   /** The page applied a watch's frame; the host sends the next one only after this. */
   Schema.TaggedStruct("feedAck", { id: RequestId, seq: FeedSeq }),
@@ -1325,6 +1345,8 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("collection", { input: SidebarCollectionRuntimeInput }),
   /** A workspace panel's activity, each time the work it shows changes. */
   Schema.TaggedStruct("activity", { snapshot: ActivitySnapshotSchema }),
+  /** The whole state of a mounted screen view, each time its place, hand, trip or grants change. */
+  Schema.TaggedStruct("screenView", { state: ScreenViewState }),
   /** One step of a drafts mount, with the drafts and stored versions as they are now. */
   Schema.TaggedStruct("draftsTick", DraftsTick.fields),
   /** A question about the host's rewind copies for a drafts mount's history. */

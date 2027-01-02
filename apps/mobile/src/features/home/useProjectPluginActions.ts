@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { StackActions } from "@react-navigation/native";
 import {
   pluginSidebarEntries,
   type PluginSidebarScope,
@@ -9,9 +8,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Equal from "effect/Equal";
 import * as Atom from "effect/reactivity/Atom";
 
-import { rootNavigationRef } from "../../lib/rootNavigation";
 import { serverEnvironment } from "../../state/server";
 import { workspaceConnections } from "../../state/workspace";
+import { openPluginScreen } from "../settings/openPluginScreen";
 import type { HomeProjectScope } from "./homeThreadList";
 
 const projectPluginEntries = Atom.family(
@@ -54,16 +53,12 @@ export function useProjectPluginActions(
   const entries = useAtomValue(
     projectPluginEntries({ projects: scope?.projects ?? null, selectedEnvironmentId }),
   );
-  return entries.map(({ id, title, subtitle, target }) => ({
+  return entries.map(({ id, title, subtitle, target, view }) => ({
     id,
     title,
     subtitle,
     icon: "puzzlepiece.extension",
     // The iOS sidebar has an independent stack that cannot push app pages.
-    onPress: () =>
-      rootNavigationRef.dispatch({
-        ...StackActions.push("SettingsPluginScreen", target),
-        target: rootNavigationRef.getRootState()?.key,
-      }),
+    onPress: () => openPluginScreen(target, view),
   }));
 }

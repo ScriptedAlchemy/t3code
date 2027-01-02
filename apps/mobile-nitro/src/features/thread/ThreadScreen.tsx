@@ -859,6 +859,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     "thread-actions",
     environmentId,
     project,
+    threadId,
     workspacePanels.panelOf,
   );
   const hasIndex = useAtomValue(

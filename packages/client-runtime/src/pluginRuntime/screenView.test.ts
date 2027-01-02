@@ -8,6 +8,8 @@ import {
   type ScreenView,
   screenViewAdmits,
 } from "./screenView.ts";
+import { offeredFace, OPENING_FACES, shownFace, turnFace } from "./screenViewFaceRules.ts";
+import { relistScreenView, routeScreenView, travelScreenView } from "./screenViewRoute.ts";
 import type { Conversation, ThreadConversation, ViewEvent, ViewSize } from "./screenViewRules.ts";
 
 const here = EnvironmentId.make("here");
@@ -324,5 +326,76 @@ describe("a plugin screen's live view", () => {
     expect(access(visiting)).toMatchObject({ projectId: "q", threadId: null });
     expect(access([open(P, draft), show])).toMatchObject({ projectId: "p", threadId: null });
     expect(access([open(P, a)])).toBeNull();
+  });
+});
+
+describe("a phone's route to a screen view", () => {
+  const opened = routeScreenView(CLOSED_SCREEN_VIEW, { ...P, threadId: a.threadId });
+
+  it("opens with the route's thread in hand, or none, and always full", () => {
+    expect([seen(opened), scene(opened)]).toEqual(["full p here:a", 1]);
+    expect(seen(routeScreenView(CLOSED_SCREEN_VIEW, P))).toBe("full p none");
+    const withResult = { ...P, threadId: a.threadId, resultKey: "decision" };
+    expect(seen(routeScreenView(CLOSED_SCREEN_VIEW, withResult))).toBe("full p here:a decision");
+  });
+
+  it("moves the same scene to another thread, project or result, and starts one elsewhere", () => {
+    const moved = [
+      [{ ...Q, threadId: b.threadId }, "full q here:b"],
+      [{ ...P, threadId: a.threadId, resultKey: "decision" }, "full p here:a decision"],
+      [Q, "full q elsewhere:a"],
+    ] as const;
+    for (const [route, expected] of moved) {
+      const next = routeScreenView(opened, route);
+      expect([seen(next), scene(next)]).toEqual([expected, 1]);
+    }
+    const away = routeScreenView(opened, { ...FAR, threadId: far.threadId });
+    expect(seen(away)).toBe("full far/p here:far");
+    expect(scene(away)).not.toBe(1);
+  });
+
+  it("follows the projects it may visit", () => {
+    const before = [
+      { projectId: "p", label: "P", generation: "1" },
+      { projectId: "q", label: "Q", generation: "1" },
+    ];
+    const visiting = travelScreenView(opened, Q.projectId);
+    expect(seen(visiting)).toBe("full q elsewhere:a");
+    const withoutQ = relistScreenView(visiting, here, before, before.slice(0, 1));
+    expect([seen(withoutQ), scene(withoutQ)]).toEqual(["full p here:a", 1]);
+    const newRoot = relistScreenView(opened, here, before, [
+      { projectId: "p", label: "P", generation: "2" },
+      before[1]!,
+    ]);
+    expect(seen(newRoot)).toBe("full p here:a");
+    expect(readScreenView(newRoot).client?.stay).not.toBe(readScreenView(opened).client?.stay);
+    expect(relistScreenView(opened, here, before, [...before])).toEqual(opened);
+  });
+});
+
+describe("a phone's list and world", () => {
+  const turn = (...events: ReadonlyArray<Parameters<typeof turnFace>[1]>) => {
+    const faces = events.reduce(turnFace, OPENING_FACES);
+    return [shownFace(faces), faces.page, offeredFace(faces), faces.attempt];
+  };
+
+  it.each([
+    ["the list shows at once", [], ["list", "loading", "list", 0]],
+    ["the world takes over when it has drawn", ["drawn"], ["world", "ready", "list", 0]],
+    ["a list in use stays", ["listUsed", "drawn"], ["list", "ready", "world", 0]],
+    ["a chosen list stays", ["chooseList", "drawn"], ["list", "ready", "world", 0]],
+    ["a list keeps the world", ["drawn", "chooseList"], ["list", "ready", "world", 0]],
+    ["the world comes back", ["drawn", "chooseList", "chooseWorld"], ["world", "ready", "list", 0]],
+    ["a failure shows the list", ["drawn", "failed"], ["list", "failed", "world", 0]],
+    ["a late drawing is nothing", ["failed", "drawn"], ["list", "failed", "world", 0]],
+    ["trying again is a new page", ["failed", "retry"], ["list", "loading", "list", 1]],
+    ["so is asking for it", ["failed", "chooseWorld", "drawn"], ["world", "ready", "list", 1]],
+    [
+      "a page that starts over shows the list",
+      ["drawn", "loading"],
+      ["list", "loading", "list", 0],
+    ],
+  ] as const)("%s", (_name, events, expected) => {
+    expect(turn(...events)).toEqual(expected);
   });
 });

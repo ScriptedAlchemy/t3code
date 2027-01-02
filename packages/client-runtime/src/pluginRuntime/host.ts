@@ -42,6 +42,7 @@ import {
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
   type SearchResults,
+  type ScreenViewState,
 } from "./protocol.ts";
 import { acceptsSearchResults, ownPages, searchResultsOwner } from "./searchRules.ts";
 import { opensOwnPluginPage, settingsPageMayWrite } from "./settingsPageRules.ts";
@@ -49,6 +50,13 @@ import { sectionOffers } from "./settingsSectionRules.ts";
 import { capabilityAdmission } from "./capabilities.ts";
 import { admitRequest, EMPTY_LEDGER, settleRequest, startPage } from "./requestLedger.ts";
 import type { ViewPreferenceSnapshot } from "./viewPreferences.ts";
+import {
+  keepsPage,
+  ownsRequest,
+  type ViewAsker,
+  withThreadActivity,
+} from "./screenViewBridgeRules.ts";
+import { bridgedActivity } from "./workspacePanelProtocol.ts";
 import {
   nextPageLoad,
   type PageLoad,
@@ -97,6 +105,11 @@ export type PluginRuntimeHostState =
       readonly status: "failed";
       readonly reason: "unavailable" | "incompatible" | "load-failed" | "crashed";
     };
+
+/** Why a page draws nothing. `offline`: this client has no connection to load it from. */
+export type PluginRuntimeFailure =
+  | Extract<PluginRuntimeHostState, { readonly status: "failed" }>["reason"]
+  | "offline";
 
 /** Bounds the work one page can hold open on the host at once. */
 const MAX_IN_FLIGHT = 32;
@@ -155,6 +168,8 @@ export function createPluginRuntimeHost(input: {
   readonly onDraftsResult?: (result: DraftsResult) => void;
   /** A drafts mount's answer to one rewind question; the driver decides which answers count. */
   readonly onDraftsRewindResult?: (result: DraftsRewindResult) => void;
+  /** The plugin drew its screen view, reported once for each page load. */
+  readonly onScreenViewReady?: () => void;
   /** A search mount's results, with the query they answer. Each opens a page of its own plugin. */
   readonly onSearchResults?: (results: SearchResults, query: string) => void;
 }) {
@@ -178,6 +193,12 @@ export function createPluginRuntimeHost(input: {
   // the next load sent under the same id.
   let ledger = EMPTY_LEDGER;
   const controllers = new Map<number, AbortController>();
+  /** Who made each open request of a screen view, and the project a `go` leads to. */
+  const askers = new Map<
+    number,
+    { readonly asked: ViewAsker | undefined; readonly goesTo: string | null }
+  >();
+  let viewReady = false;
   /** Each running watch's frame awaiting the page's `feedAck`. */
   const feeds = new Map<
     number,
@@ -228,6 +249,8 @@ export function createPluginRuntimeHost(input: {
   const startNextPage = () => {
     for (const controller of controllers.values()) controller.abort();
     controllers.clear();
+    askers.clear();
+    viewReady = false;
     ledger = startPage(ledger);
     ready = false;
     original = startOriginalLoad();
@@ -240,6 +263,9 @@ export function createPluginRuntimeHost(input: {
   };
 
   const authorize = <M extends PluginRuntimeMethod>(method: M, params: PluginRuntimeParams<M>) => {
+    // A screen view changes place and thread while it is mounted, so its calls are judged by where
+    // it stands now. Every other surface keeps the scope it was mounted with.
+    const mount = input.mount.surface === "screen.view" ? latest : input.mount;
     if (!(PluginRuntimeMethods[method].surfaces as ReadonlyArray<string>).includes(mount.surface))
       return false;
     // A shared capability's own rule decides its calls; the host repeats none of them.
@@ -257,9 +283,12 @@ export function createPluginRuntimeHost(input: {
     // its admitted sources, and only when the host gave the mount a context.
     if (isPluginRuntimeFeatureMethod(method)) {
       const { identity } = params as PluginRuntimeParams<"feature.invoke">;
-      return mayCallFeature(mount, identity, method === "feature.command" ? "command" : "read");
+      const caller =
+        mount.surface === "screen.view" ? { ...mount, feature: mount.state.feature } : mount;
+      return mayCallFeature(caller, identity, method === "feature.command" ? "command" : "read");
     }
     if (
+      mount.surface === "screen.view" ||
       mount.surface === "navigation.page" ||
       mount.surface === "search.source" ||
       mount.surface === "file.preview" ||
@@ -291,9 +320,17 @@ export function createPluginRuntimeHost(input: {
     return true;
   };
 
-  const request = <M extends PluginRuntimeMethod>(id: number, method: M, raw: unknown) => {
+  const request = <M extends PluginRuntimeMethod>(
+    id: number,
+    method: M,
+    raw: unknown,
+    asked: ViewAsker | undefined,
+  ) => {
     const admitted = admitRequest(ledger, id);
     if (admitted === null) return;
+    // Sent before the page heard of its new place or thread, so it never runs there.
+    if (latest.surface === "screen.view" && !ownsRequest(asked, latest.state))
+      return answer(id, { ok: false, code: "cancelled" });
     let params: PluginRuntimeParams<M>;
     try {
       params = decoders[method](raw);
@@ -316,10 +353,20 @@ export function createPluginRuntimeHost(input: {
     const key = { page: admitted.page, id };
     ledger = admitted;
     controllers.set(id, controller);
+    askers.set(id, {
+      asked,
+      goesTo:
+        method === "screenView.go"
+          ? (params as PluginRuntimeParams<"screenView.go">).projectId
+          : null,
+    });
     const settle = (result: () => unknown) => {
       const settled = settleRequest(ledger, key);
       ledger = settled.ledger;
-      if (controllers.get(id) === controller) controllers.delete(id);
+      if (controllers.get(id) === controller) {
+        controllers.delete(id);
+        askers.delete(id);
+      }
       // Only this request's own frame: an earlier load's late settlement never frees a newer
       // request's frame under the same id.
       releaseFeed(id, controller);
@@ -457,7 +504,11 @@ export function createPluginRuntimeHost(input: {
           );
         }
         case "request":
-          return request(message.id, message.method, message.params);
+          return request(message.id, message.method, message.params, message.asked);
+        case "screenViewReady":
+          if (mount.surface !== "screen.view" || viewReady) return;
+          viewReady = true;
+          return input.onScreenViewReady?.();
       }
     },
     /** Sends a mounted composer part the native draft as it is now. */
@@ -534,11 +585,45 @@ export function createPluginRuntimeHost(input: {
       if (ready) send({ _tag: "theme", theme: next });
     },
     /**
-     * Sends a mounted panel its activity. A snapshot of another scope is dropped; a reloaded page
-     * mounts with the latest one, so the panel never shows older work than the host has.
+     * Moves a mounted screen view to a new state. What the page asked for an owner it no longer has
+     * is answered first, and never again. False when the state needs a new page.
+     */
+    updateScreenView(state: ScreenViewState): boolean {
+      if (disposed || latest.surface !== "screen.view" || !keepsPage(latest.state, state))
+        return false;
+      latest = { ...latest, state };
+      for (const [id, { asked, goesTo }] of askers) {
+        if (ownsRequest(asked, state)) continue;
+        controllers.get(id)?.abort();
+        controllers.delete(id);
+        askers.delete(id);
+        ledger = settleRequest(ledger, { page: ledger.page, id }).ledger;
+        // A trip ends its own stay by arriving, perhaps before its handler settles.
+        answer(
+          id,
+          goesTo === state.place.projectId
+            ? { status: "completed" }
+            : { ok: false, code: "cancelled" },
+        );
+      }
+      if (ready) send({ _tag: "screenView", state });
+      return true;
+    },
+    /**
+     * Sends a mounted panel, or a screen view whose thread is here, its thread's activity. A
+     * snapshot of another scope is dropped; a reloaded page mounts with the latest one.
      */
     activity(snapshot: ActivitySnapshot) {
-      if (disposed || latest.surface !== "workspace.panel") return;
+      if (disposed) return;
+      if (latest.surface === "screen.view") {
+        const activity = bridgedActivity(snapshot);
+        const state = withThreadActivity(latest.state, activity);
+        if (state === latest.state) return;
+        latest = { ...latest, state };
+        if (ready) send({ _tag: "activity", snapshot: activity });
+        return;
+      }
+      if (latest.surface !== "workspace.panel") return;
       const { scope } = latest;
       if (
         snapshot.scope.environmentId !== scope.environmentId ||
@@ -546,8 +631,9 @@ export function createPluginRuntimeHost(input: {
         snapshot.scope.threadId !== scope.threadId
       )
         return;
-      latest = { ...latest, activity: snapshot };
-      if (ready) send({ _tag: "activity", snapshot });
+      const activity = bridgedActivity(snapshot);
+      latest = { ...latest, activity };
+      if (ready) send({ _tag: "activity", snapshot: activity });
     },
     /** Sends a mounted settings page what now applies, after a save from this client or another. */
     settings(values: SettingsPageMount["values"]) {

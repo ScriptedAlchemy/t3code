@@ -40,7 +40,7 @@ import {
 import { loadRequestThread, type PluginRequestView } from "./PluginRequestDialog";
 import { isRegistered, type RegisteredSurface } from "./registration";
 import type { AdmitProject, ProjectAdmission } from "./useProjectNavigation";
-import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
+import { createRuntimeRequestFocusPort, requestDialogFocusPort } from "./workspaceFocusPort";
 import {
   readRuntimeRequestSession,
   workspaceRuntimeRequestGeneration,
@@ -246,6 +246,7 @@ export function usePluginPageRequestActions(
       projectId: project.projectId,
       sourceProjectId: projectId,
       hostIsCurrent: admitted,
+      focus: requestDialogFocusPort,
       prepareThread: () => undefined,
       threadRoute: (target) => {
         const shown = Promise.withResolvers<void>();

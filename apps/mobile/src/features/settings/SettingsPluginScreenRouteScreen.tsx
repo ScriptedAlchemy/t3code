@@ -9,6 +9,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { pluginScreenQuery } from "@t3tools/client-runtime/pluginCatalog/screenRequest";
 import {
   linkedPluginScreen,
+  pluginRequestThread,
   pluginScreenForTarget,
   type PluginScreenRoute,
   pluginScreenAccessKey,
@@ -41,7 +42,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import { textGeneratorForSelection } from "@t3tools/contracts/settings";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Keyboard, TextInput, View } from "react-native";
+import { Keyboard, type ScrollViewInstance, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -55,10 +56,17 @@ import { useBarOverlap } from "../../components/ui/useBarInset";
 import { cn } from "../../lib/cn";
 import { useAppForeground } from "../../lib/appState";
 import { buildModelMenuActions, groupByProvider, type ModelOption } from "../../lib/modelOptions";
+import { readThreadShell } from "../../state/entities";
 import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  opensWorld,
+  type ScreenWorld,
+  useScreenWorld,
+  type WorldRoute,
+} from "../plugins/useScreenWorld";
 import {
   PluginScreenPresentedLink,
   PluginScreenPresentedText,
@@ -72,20 +80,21 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
 /** A screen a plugin declares, drawn from the data its server part returns. */
 export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<PluginScreenRoute>) {
-  const { environmentId } = route.params;
+  const { params } = route;
+  const { environmentId } = params;
   const gt = useGT();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const screen = pluginScreenForTarget(config, route.params);
-  if (screen && config)
-    return (
-      <ScreenBody
-        key={pluginScreenAccessKey(screen)}
-        params={route.params}
-        environmentId={environmentId}
-        config={config}
-        screen={screen}
-      />
+  const screen = pluginScreenForTarget(config, params);
+  if (screen && config) {
+    // An open screen can be asked for again from another environment's thread.
+    const key = JSON.stringify([environmentId, pluginScreenAccessKey(screen)]);
+    const body = { params, environmentId, config, screen };
+    return opensWorld(screen, params) ? (
+      <WorldScreenBody key={key} {...body} route={params} />
+    ) : (
+      <ScreenBody key={key} {...body} />
     );
+  }
   return (
     <SettingsScreen title={gt`Plugin`}>
       <ScrollView contentInsetAdjustmentBehavior="automatic" className="flex-1">
@@ -97,13 +106,21 @@ export function SettingsPluginScreenRouteScreen({ route }: StaticScreenProps<Plu
   );
 }
 
-function ScreenBody(props: {
+interface ScreenBodyProps {
   readonly params: PluginScreenRoute;
   readonly environmentId: EnvironmentId;
   readonly config: ServerConfig;
   readonly screen: PluginScreen;
-}) {
-  const { params, environmentId, config, screen } = props;
+}
+
+/** The screen's list over its live view. */
+function WorldScreenBody({ route, ...props }: ScreenBodyProps & { readonly route: WorldRoute }) {
+  const world = useScreenWorld({ route, screen: props.screen, config: props.config });
+  return <ScreenBody {...props} world={world} />;
+}
+
+function ScreenBody(props: ScreenBodyProps & { readonly world?: ScreenWorld }) {
+  const { params, environmentId, config, screen, world } = props;
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
@@ -121,7 +138,8 @@ function ScreenBody(props: {
       ? null
       : pluginScreenView({
           environmentId,
-          input: pluginScreenQuery(screen, projectId, parameters, locale, true),
+          // The live view stands in for the isolated visual.
+          input: pluginScreenQuery(screen, projectId, parameters, locale, world ? undefined : true),
         }),
   );
   // The last answer stays up while the next one loads.
@@ -197,7 +215,9 @@ function ScreenBody(props: {
   const view = problem && last ? pluginScreenBesideError(screen, last) : last;
   // Without the installed web files there is no code to trust with the data.
   const visual =
-    screen.source.webInventory === undefined || problem || unanswered ? undefined : view?.visual;
+    world || screen.source.webInventory === undefined || problem || unanswered
+      ? undefined
+      : view?.visual;
   const foreground = useAppForeground();
   const focused = useIsFocused();
   const visible = focused && foreground && layout === "visual" && visual !== undefined;
@@ -235,10 +255,21 @@ function ScreenBody(props: {
           </Text>
         );
       case "link": {
-        const open = () =>
-          navigation.dispatch(
-            StackActions.push("SettingsPluginScreen", linkedPluginScreen(params, screen, entry)),
+        const open = () => {
+          const asking = pluginRequestThread(
+            params,
+            entry,
+            (threadId) => readThreadShell({ environmentId, threadId })?.projectId ?? null,
           );
+          navigation.dispatch(
+            asking
+              ? StackActions.push("Thread", asking)
+              : StackActions.push(
+                  "SettingsPluginScreen",
+                  linkedPluginScreen(params, screen, entry),
+                ),
+          );
+        };
         if (entry.presentation)
           return (
             <PluginScreenPresentedLink
@@ -381,6 +412,12 @@ function ScreenBody(props: {
     }
   };
   const title = view?.title ?? screen.title;
+  const scroll = useRef<ScrollViewInstance>(null);
+  const failedUnseen = world !== undefined && world.problem !== null && !world.listInUse;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a failed world gives way to a list the user may have left scrolled, and the notice above it must be seen
+  useLayoutEffect(() => {
+    if (failedUnseen) scroll.current?.scrollTo({ y: -barOverlap, animated: false });
+  }, [failedUnseen, barOverlap]);
   const layoutControl = visual ? (
     <SegmentedControl
       options={[
@@ -394,6 +431,20 @@ function ScreenBody(props: {
   ) : null;
   const notices = (
     <>
+      {world?.loading ? (
+        <Text className="px-2 text-base text-foreground-muted">{gt`Loading ${{ name: screen.title }}…`}</Text>
+      ) : world?.problem ? (
+        <>
+          <Notice icon="exclamationmark.triangle" message={world.problem} />
+          <SettingsSection>
+            <ListActionRow
+              icon="arrow.clockwise"
+              label={gt`Try again`}
+              onPress={() => world.turn("retry")}
+            />
+          </SettingsSection>
+        </>
+      ) : null}
       {unanswered ? (
         <>
           <Notice
@@ -449,48 +500,93 @@ function ScreenBody(props: {
         </View>
       </SettingsScreen>
     );
-  return (
-    <SettingsScreen title={title}>
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
-      >
-        {layoutControl}
-        {notices}
-        {view === null ? (
-          problem || stopped ? null : (
-            <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>
-          )
-        ) : (
-          view.sections.map((section, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- A new answer replaces every section; none moves.
-            <SettingsSection key={index} separated title={section.title} footer={section.footer}>
-              {section.items.map((entry, position) => item(view, entry, position))}
-            </SettingsSection>
-          ))
-        )}
-        {reading ? (
-          <SettingsSection>
-            <ListActionRow
-              icon={reading.action === "stop" ? "stop.fill" : "play.fill"}
-              label={reading.action === "stop" ? gt`Stop` : gt`Resume`}
-              onPress={() => {
-                if (reading.action === "resume") setParameters(reading.from);
-                setStopped(reading.action === "stop");
-              }}
-            />
+  const list = (
+    <ScrollView
+      ref={scroll}
+      contentInsetAdjustmentBehavior="automatic"
+      // UIKit otherwise stops at 0, which is under the bar.
+      scrollToOverflowEnabled
+      // The loading line leaves when the world has drawn, without moving the rows in use.
+      maintainVisibleContentPosition={world?.listInUse ? { minIndexForVisible: 1 } : undefined}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      className="flex-1"
+      contentContainerClassName="gap-6 px-5 pt-4"
+      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+    >
+      {layoutControl}
+      {notices}
+      {view === null ? (
+        problem || stopped ? null : (
+          <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>
+        )
+      ) : (
+        view.sections.map((section, index) => (
+          // oxlint-disable-next-line react/no-array-index-key -- A new answer replaces every section; none moves.
+          <SettingsSection key={index} separated title={section.title} footer={section.footer}>
+            {section.items.map((entry, position) => item(view, entry, position))}
           </SettingsSection>
-        ) : null}
-        {view && !canChange && pluginScreenHasCommands(view) ? (
-          <Text className="px-2 text-sm text-foreground-muted">
-            {gt`This connection can't make changes with this plugin.`}
-          </Text>
-        ) : null}
-      </ScrollView>
+        ))
+      )}
+      {reading ? (
+        <SettingsSection>
+          <ListActionRow
+            icon={reading.action === "stop" ? "stop.fill" : "play.fill"}
+            label={reading.action === "stop" ? gt`Stop` : gt`Resume`}
+            onPress={() => {
+              if (reading.action === "resume") setParameters(reading.from);
+              setStopped(reading.action === "stop");
+            }}
+          />
+        </SettingsSection>
+      ) : null}
+      {view && !canChange && pluginScreenHasCommands(view) ? (
+        <Text className="px-2 text-sm text-foreground-muted">
+          {gt`This connection can't make changes with this plugin.`}
+        </Text>
+      ) : null}
+    </ScrollView>
+  );
+  if (!world) return <SettingsScreen title={title}>{list}</SettingsScreen>;
+  const { shown, offered, turn } = world;
+  return (
+    <SettingsScreen
+      title={title}
+      actions={
+        offered === null
+          ? []
+          : [
+              offered === "world"
+                ? {
+                    accessibilityLabel: gt({ context: "the 3D view of a plugin" })`World`,
+                    icon: "globe",
+                    onPress: () => turn("chooseWorld"),
+                  }
+                : {
+                    accessibilityLabel: gt({
+                      context: "menu section, pull requests or issues",
+                    })`List`,
+                    icon: "list.bullet",
+                    onPress: () => turn("chooseList"),
+                  },
+            ]
+      }
+    >
+      <View className="flex-1">
+        {world.layer}
+        <View
+          // The sheet's own color is translucent, and the world draws on under it.
+          className="absolute inset-0 bg-screen"
+          // Kept laid out under a shown world, so the list comes back where the user left it.
+          style={{ opacity: shown === "list" ? 1 : 0 }}
+          pointerEvents={shown === "list" ? "auto" : "none"}
+          accessibilityElementsHidden={shown !== "list"}
+          importantForAccessibility={shown === "list" ? "auto" : "no-hide-descendants"}
+          onTouchStart={() => turn("listUsed")}
+        >
+          {list}
+        </View>
+      </View>
     </SettingsScreen>
   );
 }

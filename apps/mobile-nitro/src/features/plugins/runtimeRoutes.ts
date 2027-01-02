@@ -48,6 +48,8 @@ export const PLUGIN_RUNTIME_PLACEMENTS = {
   toolbar: ["Thread", "NewChat"],
   // A project's workspace panels: one page per panel, switched, closed and reopened there.
   "workspace.panel": ["PluginWorkspacePanels"],
+  // A plugin screen's live view, under the screen's own list.
+  "screen.view": ["PluginView"],
   // Sidebar collections run out of sight beside the thread list they arrange.
   "sidebar.collection": ["Chats"],
   // Each environment's draft history runs headless beside the tabs, for every composer.

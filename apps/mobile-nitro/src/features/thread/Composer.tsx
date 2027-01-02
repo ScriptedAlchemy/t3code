@@ -978,7 +978,12 @@ export const Composer = memo(function Composer(props: {
     latestReplaceDraft.current(readComposerDraft(draftKey).text);
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
-  const pluginActions = useThreadPluginActions("composer-actions", environmentId, project);
+  const pluginActions = useThreadPluginActions(
+    "composer-actions",
+    environmentId,
+    project,
+    props.onSend === undefined ? props.threadRef.threadId : undefined,
+  );
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(

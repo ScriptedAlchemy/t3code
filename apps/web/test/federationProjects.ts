@@ -52,6 +52,7 @@ export const composerFederationProject = defineInlineProject({
     "test/composer-context.browser.test.tsx",
     "test/HostWorkspacePanel.browser.test.tsx",
     "test/plugin-navigation.browser.test.tsx",
+    "test/plugin-screen-request.browser.test.tsx",
     "test/plugin-search.browser.test.tsx",
     "test/plugin-settings-navigation.browser.test.tsx",
     "test/plugin-scene-continuity.browser.test.tsx",

@@ -37,6 +37,8 @@ export function SettingsPage(props: {
   readonly scrollTo?: { readonly key: string } | null;
   /** Space between children; 0 when each child is one row of a section that spaces itself. */
   readonly gap?: number;
+  /** See ScrollPage. */
+  readonly onScrolled?: () => void;
 }) {
   const theme = useTheme();
   return (
@@ -48,6 +50,7 @@ export function SettingsPage(props: {
       background={Platform.OS === "ios" ? theme.sheetSolid : theme.screen}
       lazy={props.lazy === true}
       scrollTo={props.scrollTo ?? null}
+      {...(props.onScrolled && { onScrolled: props.onScrolled })}
       {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
     >
       {props.children}

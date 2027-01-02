@@ -10,6 +10,7 @@ import {
   pluginSearchProject,
   pluginSearchFor,
   pluginSearchHits,
+  pluginSearchHitScreen,
   pluginSearchMount,
 } from "@t3tools/client-runtime/pluginRuntime/search";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -27,6 +28,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { openPluginScreen } from "../settings/openPluginScreen.ts";
 import { PluginRuntimeView } from "./PluginRuntimeView.tsx";
 import { PLUGIN_RUNTIME_ROUTES } from "./runtimeRoutes.ts";
 import { useFeatureBridge } from "./useFeatureBridge.ts";
@@ -94,20 +96,25 @@ export function PluginSearchScreen() {
       <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         {found.hits.length > 0 ? (
           <GroupedSection key="hits" separated>
-            {found.hits.map((hit) => (
-              <GroupedRow
-                key={hit.key}
-                title={hit.title}
-                subtitle={hit.page.title}
-                chevron
-                onPress={() =>
-                  navigation.push(
-                    PLUGIN_RUNTIME_ROUTES["navigation.page"],
-                    navigationPageRouteParams(hit.target),
-                  )
-                }
-              />
-            ))}
+            {found.hits.map((hit) => {
+              const screen = pluginSearchHitScreen(config, hit);
+              return (
+                <GroupedRow
+                  key={hit.key}
+                  title={hit.title}
+                  subtitle={screen?.title ?? hit.page.title}
+                  chevron
+                  onPress={() =>
+                    screen
+                      ? openPluginScreen(navigation, screen.target, true)
+                      : navigation.push(
+                          PLUGIN_RUNTIME_ROUTES["navigation.page"],
+                          navigationPageRouteParams(hit.target),
+                        )
+                  }
+                />
+              );
+            })}
           </GroupedSection>
         ) : !mount ? (
           <ListMessage

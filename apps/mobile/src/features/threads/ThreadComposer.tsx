@@ -339,7 +339,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const messages = useMessages();
   const projectRef = scopeProjectRef(props.environmentId, props.selectedThread.projectId);
   const project = useProject(projectRef);
-  const pluginActions = useThreadPluginActions(props.serverConfig, "composer-actions", projectRef);
+  const pluginActions = useThreadPluginActions(props.serverConfig, "composer-actions", {
+    ...projectRef,
+    threadId: props.isDraft ? undefined : props.selectedThread.id,
+  });
   const projects = useProjects();
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];

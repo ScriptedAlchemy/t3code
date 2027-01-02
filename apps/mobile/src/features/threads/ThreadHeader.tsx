@@ -95,7 +95,11 @@ export function ThreadHeader(props: {
   const pluginActions = useThreadPluginActions(
     serverConfig,
     "thread-actions",
-    { environmentId, projectId: props.projectId },
+    {
+      environmentId,
+      projectId: props.projectId,
+      threadId: props.draft ? undefined : props.thread?.id,
+    },
     workspacePanels.panelOf,
   );
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);

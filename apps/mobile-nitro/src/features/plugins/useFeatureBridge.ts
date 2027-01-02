@@ -38,6 +38,24 @@ const featureRunners = createFeatureBridgeRunners({
   requestId: randomUUID,
 });
 
+/** What `admitted` may reach as `owner` at the moment it asks, from the live catalog and grants. */
+export function readFeatureBridgeContext(
+  owner: FeatureBridgeContext["owner"],
+  admitted: ReadonlyArray<{ readonly pluginId: string; readonly releaseId: string }>,
+): FeatureBridgeContext | null {
+  const environmentId = EnvironmentId.make(owner.environmentId);
+  return (
+    featureBridgeContext({
+      owner,
+      config: appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+      admitted,
+      canRead: readEnvironmentScope(environmentId, AuthOrchestrationReadScope),
+      canReadFiles: readEnvironmentScope(environmentId, AuthFilesystemReadScope),
+      canOperate: readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+    }) ?? null
+  );
+}
+
 /**
  * Lets a mounted page read, command and watch its admitted plugins in `owner`'s scope. Every call
  * and watch frame is checked here against the current release catalog and grants.
@@ -62,17 +80,7 @@ export function useFeatureBridge(
   return {
     context,
     handlers: featureBridgeHandlers({
-      context: () =>
-        owner === null || environmentId === null
-          ? null
-          : (featureBridgeContext({
-              owner,
-              config: appAtomRegistry.get(configAtom),
-              admitted,
-              canRead: readEnvironmentScope(environmentId, AuthOrchestrationReadScope),
-              canReadFiles: readEnvironmentScope(environmentId, AuthFilesystemReadScope),
-              canOperate: readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
-            }) ?? null),
+      context: () => (owner === null ? null : readFeatureBridgeContext(owner, admitted)),
       changes: (listener) => {
         if (environmentId === null) return () => {};
         const stops = [

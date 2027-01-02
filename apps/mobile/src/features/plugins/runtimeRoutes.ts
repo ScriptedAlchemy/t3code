@@ -54,6 +54,8 @@ export const PLUGIN_RUNTIME_PLACEMENTS = {
   toolbar: ["Thread", "ThreadInspectorFullscreen"],
   // A project's workspace panels: one page per panel, switched, closed and reopened there.
   "workspace.panel": ["WorkspacePanels"],
+  // A plugin screen's live view, under the screen's own list.
+  "screen.view": ["SettingsPluginScreen"],
   // Sidebar collections run out of sight beside the thread list they arrange: Home's, and the
   // workspace sidebar's on a wide screen.
   "sidebar.collection": ["Home", WORKSPACE_SIDEBAR],

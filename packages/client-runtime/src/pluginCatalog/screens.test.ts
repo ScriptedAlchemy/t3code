@@ -1,4 +1,9 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ServerFeaturePlugin } from "@t3tools/contracts/plugins";
 import { PluginScreenView } from "@t3tools/contracts/pluginScreens";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -28,10 +33,13 @@ import {
   pluginScreenAsksForCorrection,
   pluginScreenBesideError,
   pluginScreenChangeOf,
+  type PluginScreenEntry,
   pluginScreenEntries,
   pluginScreenForTarget,
   pluginScreenModelOptions,
+  pluginRequestThread,
   pluginScreenReading,
+  reopenPluginScreen,
   pluginScreenRecordKey,
   pluginSidebarEntries,
   pluginSurfaceUsesProjects,
@@ -264,6 +272,74 @@ describe("plugin screen entries", () => {
     expect(otherAll).toEqual(all);
     expect(otherHere!.target.projectId).toBe(other);
     expect(otherHere!.id).not.toBe(here!.id);
+  });
+
+  it("lists a screen with a live view once in every menu, with the thread whose menu it is", () => {
+    const world = { ...notes, localId: "world", title: "World", view: true } as const;
+    const withView = { ...config, featurePlugins: [{ ...placed, screens: [notes, world] }] };
+    const threadId = ThreadId.make("thread");
+    const listed = (entries: ReadonlyArray<PluginScreenEntry>) =>
+      entries
+        .filter(({ target }) => target.screenId === "world")
+        .map(({ target, view }) => [target.placement, target.threadId, view]);
+    const inThread = { ...context, threadId };
+    expect(listed(pluginThreadMenuEntries(withView, "thread-actions", inThread))).toEqual([
+      ["thread-actions", threadId, true],
+    ]);
+    const sidebarOnly = { ...world, placements: ["sidebar"] as const };
+    const shortcut = { ...withView, featurePlugins: [{ ...placed, screens: [sidebarOnly] }] };
+    expect(listed(pluginThreadMenuEntries(shortcut, "thread-actions", inThread))).toEqual([
+      ["sidebar", threadId, true],
+    ]);
+    const member = { id: projectId, title: "App", workspaceRoot: "/src/app" };
+    const scopes = [
+      { environmentId, environmentLabel: "Here", config: withView, members: [member] },
+    ];
+    expect(listed(pluginSidebarEntries(scopes))).toEqual([["sidebar", undefined, true]]);
+    // A screen without a live view keeps today's target.
+    const [other] = pluginThreadMenuEntries(withView, "thread-actions", inThread);
+    expect(other).toEqual(pluginThreadMenuEntries(withView, "thread-actions", context)[0]);
+  });
+
+  it("gives an open live view its new thread instead of stacking a second one", () => {
+    const target = (threadId: string) => ({
+      environmentId,
+      pluginId: plugin.pluginId,
+      screenId: "world",
+      projectId,
+      releaseId: "v1",
+      generation: "one",
+      threadId: ThreadId.make(threadId),
+    });
+    const home = { key: "home", name: "Home" };
+    const world = { key: "world", name: "Screen", params: target("a") };
+    const detail = { key: "detail", name: "Screen", params: { ...target("a"), parameters: {} } };
+    const thread = { key: "thread", name: "Thread", params: { threadId: "b" } };
+    const stack = { key: "stack", index: 3, routes: [home, world, detail, thread] };
+    expect(reopenPluginScreen(stack, "Screen", target("b"))).toEqual({
+      key: "stack",
+      index: 1,
+      routes: [home, { ...world, params: target("b") }],
+    });
+    for (const routes of [
+      [home, detail, thread],
+      [home, { ...world, name: "Other" }],
+    ])
+      expect(reopenPluginScreen({ ...stack, routes }, "Screen", target("b"))).toBeNull();
+  });
+
+  it("opens a request row's thread only when this client lists it in that project", () => {
+    const threadId = ThreadId.make("asking");
+    const request = { threadId, requestId: RuntimeRequestId.make("ask") };
+    const other = ProjectId.make("other");
+    const projectOf = (id: string) => (id === "asking" ? projectId : null);
+    const opens = (link: Parameters<typeof pluginRequestThread>[1]) =>
+      pluginRequestThread({ ...context, pluginId: "p", screenId: "s" }, link, projectOf);
+    expect(opens({ request })).toEqual({ environmentId, threadId });
+    expect(opens({ request: { ...request, projectId } })).toEqual({ environmentId, threadId });
+    expect(opens({ request: { ...request, projectId: other } })).toBeNull();
+    expect(opens({ request: { ...request, threadId: ThreadId.make("gone") } })).toBeNull();
+    expect(opens({})).toBeNull();
   });
 
   it("lists the same sidebar screens on every mobile client for a scope", () => {

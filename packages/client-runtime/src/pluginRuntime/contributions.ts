@@ -194,6 +194,18 @@ export function pluginRuntimeContributions(
         }
       });
     })
+    .concat(
+      plugins.flatMap(({ enabled, release: { pluginId, releaseId, views = [] } }) =>
+        (enabled ? views : []).map((localId) => ({
+          id: `${pluginId}/${localId}`,
+          pluginId,
+          releaseId,
+          surface: "screen.view" as const,
+          title: localId,
+          order: 0,
+        })),
+      ),
+    )
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
 
