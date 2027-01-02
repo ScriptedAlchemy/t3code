@@ -316,6 +316,16 @@ export const layer: Layer.Layer<
       },
     );
 
+    /** The turn is over for a steer: it completed, or Stop interrupted it. */
+    const steerMissedTurn = Effect.fn("ProviderTurnControlService.steerMissedTurn")(function* (
+      threadId: ThreadId,
+      { run, providerTurn }: ProjectionStore.ProjectionProviderControlContext,
+    ) {
+      if (providerTurn?.status === "completed") return true;
+      if (providerTurn?.status !== "interrupted" || run === undefined) return false;
+      return yield* projections.hasRunInterruptRequest(threadId, run.id);
+    });
+
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
       readonly providerSessionId: ProviderSessionId;
@@ -368,7 +378,7 @@ export const layer: Layer.Layer<
             threadId: input.threadId,
             operation: "steer",
             providerTurnId: input.providerTurnId,
-            ...(providerTurn.status === "completed"
+            ...((yield* steerMissedTurn(input.threadId, context))
               ? { turnCompleted: true }
               : { steerDeclined: true }),
             cause: "The provider turn ended before the steering message was delivered.",
@@ -1019,12 +1029,11 @@ export const layer: Layer.Layer<
                     cause,
                   });
                 const current = yield* projections.getProviderControlContext(input.threadId, input);
-                const status = current.providerTurn?.status;
                 return yield* new ProviderTurnControlError({
                   threadId: input.threadId,
                   operation: "steer",
                   providerTurnId: input.providerTurnId,
-                  turnCompleted: status === "completed",
+                  turnCompleted: yield* steerMissedTurn(input.threadId, current),
                   cause,
                 });
               }),

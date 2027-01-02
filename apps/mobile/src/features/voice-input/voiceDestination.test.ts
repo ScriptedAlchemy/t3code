@@ -44,6 +44,7 @@ rs.mock("../../lib/uuid", () => {
   let nextGrant = 0;
   return { uuidv4: () => `test-grant-${++nextGrant}` };
 });
+rs.mock("../../state/launch-fresh", () => ({ launchFreshAtom: Atom.make(true) }));
 rs.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async () => {} }));
 rs.mock("../../connection/runtime", () => ({
   connectionAtomRuntime: Atom.runtime(effectHttp.FetchHttpClient.layer),

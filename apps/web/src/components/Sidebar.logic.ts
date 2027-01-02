@@ -1368,7 +1368,7 @@ export function reduceSidebarProjectScopeMenuState(
 }
 
 export function resolveWorkingStartedAt(
-  thread: Pick<SidebarThreadSummary, "latestRun" | "runtime">,
+  thread: Pick<SidebarThreadSummary, "goal" | "latestRun" | "runtime">,
 ): string | null {
   return resolveThreadWorkingStartedAt(thread);
 }

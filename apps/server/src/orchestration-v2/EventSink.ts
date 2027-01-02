@@ -325,8 +325,8 @@ export interface EventSinkV2Shape {
     readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly cancelUnsettledEffects?: EffectCancellation;
     /**
-     * The roster the provider loaded this thread with, for a write in "starting". What the load
-     * added or dropped is applied to the stored roster; without it the stored roster stays.
+     * The roster this write's provider thread started from. What changed since is applied to the
+     * stored roster, which can be newer. A write in "starting" without it keeps the stored roster.
      */
     readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
     /** Like writeWithEffects' keepStoredContextUsage. */
@@ -438,12 +438,14 @@ export interface EventSinkV2Shape {
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
     /** Delegated children whose own Stop is in `events`; the caller holds their locks. */
     readonly settledChildren?: ReadonlyArray<SettledChild>;
+    /** Reject the command if a thread other than threadId is in this group at commit time. */
+    readonly unlessGroupShared?: string;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
       readonly committed: boolean;
-      readonly cancelledEffectCount: number;
+      readonly cancelledEffectIds: ReadonlyArray<string>;
     },
     EventSinkV2Error
   >;
@@ -807,7 +809,7 @@ const layerBase: Layer.Layer<
       });
 
     // Live adapters report a resolved question from their own pending copy, which
-    // never carries the user's answer. Keep the answer the orchestrator recorded.
+    // carries neither the answer nor the thread that supplied it.
     const decodeStoredAnswers = Schema.decodeUnknownEffect(
       Schema.fromJsonString(ProviderUserInputAnswers),
     );
@@ -846,7 +848,11 @@ const layerBase: Layer.Layer<
         ) {
           return {
             ...event,
-            payload: { ...event.payload, questionAnswer: current.questionAnswer },
+            payload: {
+              ...event.payload,
+              questionAnswer: current.questionAnswer,
+              ...(current.answeredBy === undefined ? {} : { answeredBy: current.answeredBy }),
+            },
           };
         }
       }
@@ -944,7 +950,7 @@ const layerBase: Layer.Layer<
     const keepStoredGoal = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
-      if (event.type !== "provider-thread.updated" || event.payload.goal == null) return event;
+      if (event.type !== "provider-thread.updated") return event;
       const rows = yield* sql<{ readonly goal: string | null }>`
         SELECT json_extract(payload_json, '$.goal') AS goal
         FROM orchestration_v2_projection_provider_threads
@@ -1896,7 +1902,7 @@ const layerBase: Layer.Layer<
                   )
                 : input.events;
             const events =
-              input.expectedStatus === "starting"
+              input.expectedStatus === "starting" || input.loadedFromBackgroundTasks !== undefined
                 ? yield* Effect.forEach(requested, (event) =>
                     keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
                   )
@@ -2602,6 +2608,12 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
+      // An ordinary Stop carries no provider thread, so it still commits in one batch.
+      const keepsStoredGoal =
+        (input.commandType === "thread.background-work.settle" ||
+          input.commandType === "run.interrupt" ||
+          input.commandType === "thread.stop") &&
+        input.events.some((event) => event.type === "provider-thread.updated");
       if (
         input.commandType !== "thread.fork" &&
         input.commandType !== "thread.merge_back" &&
@@ -2618,7 +2630,9 @@ const layerBase: Layer.Layer<
         input.continuation === undefined &&
         input.threadPolicyPins === undefined &&
         input.settledChildren === undefined &&
+        !keepsStoredGoal &&
         input.updateDelegatedCompletionOnlyRunId === undefined &&
+        input.unlessGroupShared === undefined &&
         input.cancelUnsettledEffects === undefined &&
         !input.events.some(
           (event) =>
@@ -2665,7 +2679,7 @@ const layerBase: Layer.Layer<
               receipt: { ...reserved, resultSequence: storedEvents.at(-1)!.sequence },
               storedEvents,
               committed: true,
-              cancelledEffectCount: 0,
+              cancelledEffectIds: [],
             };
           }
           const existing = yield* sql
@@ -2675,7 +2689,7 @@ const layerBase: Layer.Layer<
             receipt: existing.receipt,
             storedEvents: existing.storedEvents,
             committed: false,
-            cancelledEffectCount: 0,
+            cancelledEffectIds: [],
           };
         }
       }
@@ -2756,6 +2770,36 @@ const layerBase: Layer.Layer<
                 return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
             }
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
+          }
+          const reject = Effect.fnUntraced(function* (error: string) {
+            const receipt: CommandReceiptStore.CommandReceiptV2 = {
+              commandId: input.commandId,
+              threadId: input.threadId,
+              commandType: input.commandType,
+              acceptedAt: input.acceptedAt,
+              resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+              status: "rejected",
+              error,
+            };
+            yield* commandReceipts.upsert(receipt);
+            return {
+              receipt,
+              storedEvents: [],
+              committed: false as const,
+              cancelledEffectIds: [],
+            };
+          });
+
+          // Joins commit under the joining thread's lock, so only this transaction excludes them.
+          if (input.unlessGroupShared !== undefined) {
+            const others = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NULL AND thread_id <> ${input.threadId}
+                AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.group.id') END = ${input.unlessGroupShared}
+              LIMIT 1
+            `;
+            if (others.length > 0) return yield* reject("Another thread is in this group.");
           }
 
           const read = yield* checkThreadPolicyPins(input);
@@ -3280,25 +3324,11 @@ const layerBase: Layer.Layer<
                 (forkRunId === undefined ||
                   !(yield* projectionStore.isRunShownByLiveFork(sourceId, forkRunId)))
               ) {
-                const receipt: CommandReceiptStore.CommandReceiptV2 = {
-                  commandId: input.commandId,
-                  threadId: input.threadId,
-                  commandType: input.commandType,
-                  acceptedAt: input.acceptedAt,
-                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
-                  status: "rejected",
-                  error:
-                    input.commandType === "thread.fork"
-                      ? "Cannot fork a missing or deleted thread."
-                      : "Cannot merge back from a missing or deleted thread.",
-                };
-                yield* commandReceipts.upsert(receipt);
-                return {
-                  receipt,
-                  storedEvents: [],
-                  committed: false as const,
-                  cancelledEffectIds: [],
-                };
+                return yield* reject(
+                  input.commandType === "thread.fork"
+                    ? "Cannot fork a missing or deleted thread."
+                    : "Cannot merge back from a missing or deleted thread.",
+                );
               }
             }
           }
@@ -3340,12 +3370,11 @@ const layerBase: Layer.Layer<
                 }
               : effect,
           );
-          const events: Array<OrchestrationV2DomainEvent> =
-            stopCapture === undefined
-              ? input.commandType === "thread.background-work.settle"
-                ? yield* Effect.forEach(input.events, keepStoredGoal)
-                : [...input.events]
-              : [...input.events, ...(yield* delegatedStopMarkers(input, stopCapture.stopSources))];
+          const events: Array<OrchestrationV2DomainEvent> = keepsStoredGoal
+            ? yield* Effect.forEach(input.events, keepStoredGoal)
+            : [...input.events];
+          if (stopCapture !== undefined)
+            events.push(...(yield* delegatedStopMarkers(input, stopCapture.stopSources)));
           if (proposal !== undefined) {
             events.push(
               PolicyApproval.notice(
@@ -3729,7 +3758,7 @@ const layerBase: Layer.Layer<
         receipt: result.receipt,
         storedEvents: result.storedEvents,
         committed: result.committed,
-        cancelledEffectCount: result.cancelledEffectIds.length,
+        cancelledEffectIds: result.cancelledEffectIds,
       };
     });
 

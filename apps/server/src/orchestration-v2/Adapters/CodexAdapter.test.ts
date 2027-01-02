@@ -1631,6 +1631,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       requeuedIfUnread: true,
       end: "completed" as const,
     },
+    {
+      codex: "records it, then fails the request after Stop",
+      recorded: true,
+      rejected: true,
+      end: "interrupted" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
@@ -1710,7 +1716,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             : {}),
         })
         .pipe(Effect.exit);
-      assert.equal(Exit.isFailure(steered), scenario.rejected);
+      assert.equal(Exit.isFailure(steered), scenario.rejected && !scenario.recorded);
       if (Exit.isFailure(steered)) {
         // Turn end alone does not prove a request already on the wire was refused.
         const error = Cause.squash(steered.cause);
@@ -1724,7 +1730,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         );
       }
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
-      if (scenario.recorded) {
+      if (scenario.recorded && scenario.end === "completed") {
         const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
         assert.equal(suggestion.runId, turn.runId);
       }

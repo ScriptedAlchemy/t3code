@@ -266,6 +266,20 @@ function mergeDraftChoices(
   return draftChoicesByKey(merged);
 }
 
+/** Whether another tab saved unsent work for a thread. Drafts that cannot be read count as work. */
+export function hasComposerDraftFromAnotherTab(threadRef: ScopedThreadRef): boolean {
+  const key = composerTargetKey(threadRef);
+  try {
+    if (draftSync.hasOtherSavedWork(key)) return true;
+    const stored = readStoredComposerDraftState();
+    if (!stored) return composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) !== null;
+    const legacy = stored.draftsByThreadKey[key];
+    return legacy !== undefined && persistedComposerDraftHasUserContent(legacy);
+  } catch {
+    return true;
+  }
+}
+
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
 function mergeComposerDraftStates(
   stored: PersistedComposerDraftStoreState,
@@ -515,7 +529,12 @@ export function canMoveDraftToProject(
   ) {
     return true;
   }
-  return transitionPluginDraft(draft, { ...projectRef, threadId: session.threadId }) !== null;
+  return (
+    transitionPluginDraft(draft, {
+      ...projectRef,
+      threadId: session.threadId,
+    }) !== null
+  );
 }
 
 export const PersistedComposerFileAttachment = Schema.Struct({

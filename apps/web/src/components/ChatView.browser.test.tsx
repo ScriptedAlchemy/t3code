@@ -21,6 +21,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DESKTOP_RELAUNCH_EVENT } from "@t3tools/contracts/desktopBootstrap";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  DesktopSnapShot,
+  DesktopSnapShotEvent,
+  DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -72,6 +77,11 @@ import { commands, page } from "@rstest/browser";
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  updateClientSettings,
+} from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import {
   clearComposerDraftsEnvironment,
@@ -90,7 +100,6 @@ import { draftSendState } from "~/components/chat/chatViewSend";
 import { askAboutDelivery } from "~/components/chat/savedSends";
 import { draftHistory } from "~/composerDraftHistory";
 import { isSentMessage } from "~/composerDraftVersions";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { buildMessageContext } from "~/lib/composerContextRecords";
 import {
   forgetVoiceRecording,
@@ -1308,7 +1317,9 @@ const storedSends = () =>
   draftHistory()
     .readDraftVersions(localStorage, isSentMessage)
     .flatMap(({ content }) => {
-      const { sent } = content as { readonly sent?: Pick<SavedSend, "deliveries"> };
+      const { sent } = content as {
+        readonly sent?: Pick<SavedSend, "deliveries">;
+      };
       return sent ? [sent.deliveries[0]] : [];
     });
 
@@ -1959,7 +1970,12 @@ it.each([{ page: "offline" }, { page: "without an answer" }])(
       await rejectPendingCommand("The page is gone.");
       if (state !== "offline") return;
       offline = true;
-      dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Offline" }));
+      dropConnection(
+        new ConnectionTransientError({
+          reason: "transport",
+          detail: "Offline",
+        }),
+      );
     });
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
     await rs.waitFor(
@@ -2537,8 +2553,18 @@ it.each([{ used: false }, { used: true }])(
     const tab = await openDraftTab(draft.threadRef);
     const { messageId } = sentMessages()[0]!;
     arrived = [messageId];
-    const item = { ...draft.thread.items[0]!, id: TurnItemId.make("late"), ordinal: 99, messageId };
-    await act(() => publishFakeThread({ ...draft.thread, items: [...draft.thread.items, item] }));
+    const item = {
+      ...draft.thread.items[0]!,
+      id: TurnItemId.make("late"),
+      ordinal: 99,
+      messageId,
+    };
+    await act(() =>
+      publishFakeThread({
+        ...draft.thread,
+        items: [...draft.thread.items, item],
+      }),
+    );
     await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
     if (used) {
       expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
@@ -3573,7 +3599,11 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   }
 
   await expect
-    .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
+    .element(
+      page.getByRole("button", {
+        name: "Preview /tmp/Fight Night Round 3 (USA).7z",
+      }),
+    )
     .toBeVisible();
   await pressKeys("{Enter}");
   await rs.waitFor(() =>
@@ -3657,7 +3687,11 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   }
   await expect.element(page.getByText(/exceeds the .* attachment limit\./)).toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
+    .element(
+      page.getByRole("button", {
+        name: "Preview /tmp/Fight Night Round 3 (USA).7z",
+      }),
+    )
     .not.toBeAttached();
 });
 
@@ -4566,7 +4600,12 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     );
   });
   await expect
-    .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
+    .element(
+      page.getByRole("textbox", {
+        name: `Message ${sideChat.title} fork`,
+        exact: true,
+      }),
+    )
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
@@ -5098,4 +5137,116 @@ it("keeps an unused side chat with an unsent draft when closing its tab", async 
   await rs.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
   );
+});
+
+it("attaches a desktop SnapShot to the chat in use, beside or over the main one", async () => {
+  await page.viewport(1400, 900);
+  using _settings = {
+    [Symbol.dispose]: __resetClientSettingsPersistenceForTests,
+  };
+  const parent = threadWithHistory("parent-snapshot", 1);
+  const sideChat = {
+    ...threadWithHistory("side-snapshot", 0),
+    sideChatOf: parent.id,
+  };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], {
+    acceptCommands: true,
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+
+  let pending: DesktopSnapShot[] = [];
+  let reading: Promise<void> | undefined;
+  let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+  const acknowledgeSnapShot = rs.fn(async (_id: string) => {
+    pending = [];
+  });
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+    onMenuAction: () => () => {},
+    onWindowFullscreenStateChange: () => () => {},
+    onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+      receive = listener;
+      return () => {};
+    },
+    listPendingSnapShots: async () => pending,
+    readSnapShot: async () => {
+      await reading;
+      return pending[0];
+    },
+    acknowledgeSnapShot,
+    dismissSnapShotAnimation: async () => undefined,
+  });
+  await act(() =>
+    updateClientSettings({
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    }),
+  );
+  await rs.waitFor(() => expect(receive).toBeDefined());
+  const startSnapShot = async (name: string, id: string) => {
+    await act(async () => receive?.({ type: "requested", id }));
+    pending = [
+      {
+        id: id as DesktopSnapShotId,
+        name,
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+        mimeType: "image/png",
+        sizeBytes: 68,
+        source: {
+          kind: "snap-shot",
+          capturedAt: "2026-09-01T00:00:00.000Z",
+          appName: "Editor",
+          windowTitle: name,
+        },
+      },
+    ];
+    await act(async () => receive?.({ type: "ready", id }));
+  };
+  const takeSnapShot = async (name: string, id: string) => {
+    await startSnapShot(name, id);
+    await rs.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(id));
+  };
+  const imageNames = (threadRef: typeof parentRef) =>
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(threadRef)
+      ?.images.map(({ name }) => name) ?? [];
+
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  const mainEditor = page.getByTestId("composer-editor").first();
+
+  // Closing the tab of an unused side chat deletes it, unless a SnapShot is on its way there.
+  const read = Promise.withResolvers<void>();
+  reading = read.promise;
+  await sideEditor.click();
+  await startSnapShot("closed.png", "12345678-1234-1234-1234-123456789ad0");
+  await page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }).click();
+  await expect.element(sideEditor).not.toBeAttached();
+  read.resolve();
+  await rs.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledOnce());
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+
+  await sideEditor.click();
+  await takeSnapShot("side.png", "12345678-1234-1234-1234-123456789ad1");
+  await expect.element(sideEditor).toBeFocused();
+
+  await mainEditor.click();
+  await takeSnapShot("main.png", "12345678-1234-1234-1234-123456789ad2");
+  await expect.element(mainEditor).toBeFocused();
+
+  await page.getByRole("button", { name: "Maximize panel" }).click();
+  await takeSnapShot("maximized.png", "12345678-1234-1234-1234-123456789ad3");
+  await expect.element(sideEditor).toBeFocused();
+
+  expect(imageNames(sideChatRef)).toEqual(["closed.png", "side.png", "maximized.png"]);
+  expect(imageNames(parentRef)).toEqual(["main.png"]);
 });

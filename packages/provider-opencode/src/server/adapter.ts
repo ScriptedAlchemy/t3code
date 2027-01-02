@@ -5034,6 +5034,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           providerSessionId: input.providerSessionId,
           providerSession: sessionEntity,
           supportsT3Tools: !connection.external,
+          ...(connection.external || connection.exitCode === null
+            ? {}
+            : { processExit: Effect.asVoid(connection.exitCode) }),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           hasPendingBackgroundWork: Effect.sync(
             () =>

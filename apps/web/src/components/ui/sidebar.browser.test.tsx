@@ -5,7 +5,15 @@ import "~/index.css";
 
 import { act, render } from "../../../test/render";
 import { asLocator } from "../../../test/browserActions";
-import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from "./sidebar";
+import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarProvider,
+  SidebarRail,
+  SidebarTrigger,
+  useSidebar,
+} from "./sidebar";
 
 function SidebarLayoutProbe() {
   return <p>{useSidebar().isMobile ? "Narrow layout" : "Wide layout"}</p>;
@@ -129,4 +137,28 @@ it("resets the width on a double-click, but not on one that ended a drag", async
   await doubleClick();
   expect(h.onReset).toHaveBeenCalledOnce();
   expect(h.onResize).not.toHaveBeenCalled();
+});
+
+it("closes a sidebar row's tooltip as soon as the sidebar scrolls", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="flex h-48 w-64 flex-col">
+        <SidebarContent>
+          <SharedTooltipTrigger label="Thread details" render={<button type="button" />}>
+            Thread
+          </SharedTooltipTrigger>
+          <div className="h-96 shrink-0" />
+        </SidebarContent>
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const row = screen.getByRole("button", { name: "Thread" });
+  await asLocator(row).hover();
+  await expect.element(page.getByText("Thread details")).toBeVisible();
+
+  // One pixel keeps the pointer over the row, so only the scroll can close it.
+  const viewport = screen.container.querySelector('[data-slot="scroll-area-viewport"]')!;
+  viewport.scrollTop = 1;
+  await rs.waitFor(() => expect(viewport.scrollTop).toBe(1));
+  await expect.element(page.getByText("Thread details")).not.toBeAttached();
 });

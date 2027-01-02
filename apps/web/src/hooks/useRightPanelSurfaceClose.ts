@@ -7,13 +7,18 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
-import { selectSavedSends, useComposerDraftStore } from "../composerDraftStore";
+import {
+  hasComposerDraftFromAnotherTab,
+  selectSavedSends,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
 import { useMessages } from "gt-react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { hasIncomingSnapShot } from "../lib/desktopSnapShot";
 import { draftHasUnsentWork } from "../lib/draftHasUnsentWork";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
@@ -84,9 +89,14 @@ export function useRightPanelSurfaceClose(input: {
       readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
     ) {
       const sideChatRef = scopeThreadRef(ref.environmentId, surface.threadId);
-      // The server cannot see a draft, or a message still on its way out. Keep the tab reopenable.
+      // The server cannot see pending sends, drafts in other tabs, or an incoming SnapShot.
       const savedSends = selectSavedSends(sideChatRef)(useComposerDraftStore.getState());
-      if (draftHasUnsentWork(sideChatRef) || savedSends.length > 0) {
+      if (
+        draftHasUnsentWork(sideChatRef) ||
+        savedSends.length > 0 ||
+        hasIncomingSnapShot(sideChatRef) ||
+        hasComposerDraftFromAnotherTab(sideChatRef)
+      ) {
         return;
       }
       // The server keeps a side chat with a run or message. Reopen cannot tell one it deleted from

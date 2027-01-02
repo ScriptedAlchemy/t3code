@@ -151,6 +151,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
   registry?: AtomRegistry.AtomRegistry,
   persistedCacheReadable = true,
   onRefreshFailure?: (error: VcsListRefsFailure) => Effect.Effect<void>,
+  beforeCachedRefresh: Effect.Effect<void> = Effect.void,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -172,6 +173,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
         )
       : Option.none<VcsListRefsResult>();
   const refresh = Effect.fn("CachedVcsRefsState.refresh")(function* () {
+    if (Option.isSome(cached)) yield* beforeCachedRefresh;
     const revisionAtom = serverRefsRevisionAtom(
       `${environmentId.length}:${environmentId}${input.cwd}`,
     );
@@ -258,7 +260,8 @@ function cachedVcsRefsChanges(
   input: VcsListRefsInput,
   expectedRevision: number,
   persistedCacheReadable: boolean,
-  onRefreshFailure?: (error: VcsListRefsFailure) => Effect.Effect<void>,
+  onRefreshFailure: ((error: VcsListRefsFailure) => Effect.Effect<void>) | undefined,
+  beforeCachedRefresh: Effect.Effect<void> | undefined,
 ) {
   return followStreamInEnvironment(
     environmentId,
@@ -271,6 +274,7 @@ function cachedVcsRefsChanges(
           registry,
           persistedCacheReadable,
           onRefreshFailure,
+          beforeCachedRefresh,
         );
       }),
     ),
@@ -304,6 +308,10 @@ export function createVcsEnvironmentAtoms<R, E>(
     EnvironmentRegistry | Persistence.EnvironmentCacheStore | VcsStatuses.VcsStatuses | R,
     E
   >,
+  options?: {
+    /** Holds back a refresh of refs that already show from the cache. */
+    readonly beforeCachedRefresh?: Effect.Effect<void>;
+  },
 ) {
   /**
    * One flat family on purpose: families hold entries via WeakRef, so a nested
@@ -330,6 +338,7 @@ export function createVcsEnvironmentAtoms<R, E>(
                 }),
               ),
             ),
+          options?.beforeCachedRefresh,
         );
       })
       .pipe(

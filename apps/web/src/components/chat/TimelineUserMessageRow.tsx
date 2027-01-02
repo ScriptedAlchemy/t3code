@@ -137,7 +137,10 @@ function LoneMessageImage({
   readonly mimeType: string;
   readonly src: string;
 }) {
-  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
+  const [natural, setNatural] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const measure = (image: HTMLImageElement | null) => {
     if (natural !== null || !image?.complete) return;
     if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return;
@@ -572,7 +575,9 @@ function AutomationMessageRow({
             <div
               ref={revealRef}
               hidden={!expanded}
-              className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
+              aria-keyshortcuts="Space Shift+Space"
+              className="max-h-96 overflow-auto px-3 pb-3"
+              data-thread-find-scroll=""
               data-thread-find-text="true"
             >
               <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
@@ -1292,10 +1297,9 @@ function UserTimelineRow({
                 ref={folded ? revealFoldRef : undefined}
                 hidden={folded && !expanded}
                 dir={markdownProseDirection(resolvedContext.text)}
-                className={cn(
-                  folded && "px-3 pb-3",
-                  folded && !ctx.findActive && "max-h-96 overflow-auto",
-                )}
+                aria-keyshortcuts={folded ? "Space Shift+Space" : undefined}
+                className={cn(folded && "max-h-96 overflow-auto px-3 pb-3")}
+                data-thread-find-scroll={folded ? "" : undefined}
               >
                 {!mediaAboveText && mediaBlock}
                 {userAudio.length > 0 ? (

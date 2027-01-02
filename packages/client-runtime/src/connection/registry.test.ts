@@ -453,8 +453,12 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     connect: (entry, reportProgress) =>
       reportProgress({ stage: "preparing" }).pipe(
         Effect.andThen(
-          ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
-            connectRoute(entry, route),
+          ConnectionDriver.connectOverRoutes(
+            entry,
+            checkRoute,
+            (route) => connectRoute(entry, route),
+            "responsive",
+            Effect.sleep,
           ),
         ),
       ),

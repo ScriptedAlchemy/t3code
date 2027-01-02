@@ -50,6 +50,7 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { isExplicitCursorModel } from "./sdkModel.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as CursorUsageAccounts from "./CursorUsageAccounts.ts";
+import { withInstanceEnvironment } from "./workerEnvironment.ts";
 
 const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const isSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
@@ -109,7 +110,10 @@ export const CursorDriver: ProviderDriver<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
-    const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+    const sdkRunner = yield* withInstanceEnvironment(
+      yield* CursorAgentSdk.CursorAgentSdkRunner,
+      environment,
+    );
     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
     const apiKey = processEnv.CURSOR_API_KEY?.trim();
     // The SDK worker uses the host's endpoint variables, not the instance's merged environment.
@@ -244,6 +248,8 @@ export const CursorDriver: ProviderDriver<
                         ),
                       ),
                     (session) => session.close.pipe(Effect.ignore),
+                    // Copying a long conversation takes seconds. Stopping the turn stops the copy.
+                    { interruptible: input.forkFrom !== undefined },
                   ),
                 ),
                 auth.withAccess,
@@ -257,7 +263,7 @@ export const CursorDriver: ProviderDriver<
         ),
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({
-      supportsInvestigation: false,
+      supportsInvestigation: true,
       supportsBlindEvaluation: true,
       // Browser sign-in can switch accounts without replacing this instance. The
       // host needs an account in its consent revision before offering a model.
@@ -413,6 +419,7 @@ export const CursorDriver: ProviderDriver<
         ...textGeneration,
         ...(featureGenerationRoute && { featureGenerationRoute }),
       },
+      investigatesCheckout: true,
     } satisfies ProviderInstance;
   }),
 };

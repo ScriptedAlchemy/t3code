@@ -395,7 +395,7 @@ function RoleEditor(props: {
                 const change = (value: string | boolean) =>
                   replace({
                     kind: "model",
-                    selection: withOption(selection, descriptor.id, value),
+                    selection: withOption(option, selection, descriptor.id, value),
                   });
                 return descriptor.type === "boolean" ? (
                   <ToggleRow

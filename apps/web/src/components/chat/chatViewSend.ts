@@ -291,12 +291,19 @@ function addSentMessageToDraft(input: {
       const image = {
         ...attachment,
         type: "image" as const,
+        ...("source" in original && original.source ? { source: original.source } : {}),
         previewUrl: URL.createObjectURL(file),
       };
       images.push(image);
       reference = imageContextReference(image);
     } else {
-      const restoredFile = { ...attachment, type: "file" as const };
+      const restoredFile = {
+        ...attachment,
+        type: "file" as const,
+        ...(original?.type === "file" && "source" in original && original.source
+          ? { source: original.source }
+          : {}),
+      };
       restoredFiles.push(restoredFile);
       reference = fileContextReference(restoredFile);
     }
@@ -530,7 +537,11 @@ export async function restoreHeldMessage(input: {
   >[0]["createAssetUrl"];
 }): Promise<
   | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string; readonly notice: string | null }
+  | {
+      readonly error: null;
+      readonly prompt: string;
+      readonly notice: string | null;
+    }
 > {
   const m = await getMessages();
   const { environmentId, draftTarget, message } = input;
@@ -644,7 +655,11 @@ export async function putBackRewindCopy(input: {
   readonly composerHasPendingAttachments: boolean;
 }): Promise<
   | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string | null; readonly notice: string | null }
+  | {
+      readonly error: null;
+      readonly prompt: string | null;
+      readonly notice: string | null;
+    }
 > {
   const m = await getMessages();
   const { copy, draftTarget } = input;

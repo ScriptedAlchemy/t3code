@@ -23,6 +23,7 @@ const mocks = rs.hoisted(() => ({
   projects: rs.fn(),
   status: rs.fn(),
   refs: rs.fn(),
+  launchFresh: rs.fn(),
   readFile: rs.fn(),
   session: rs.fn(),
   presentation: rs.fn(),
@@ -50,7 +51,6 @@ rs.mock("../../state/atom-registry", () => ({
 }));
 rs.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
-  useThreadShells: () => [],
   useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
   useServerConfigs: () => new Map(),
 }));
@@ -72,9 +72,6 @@ rs.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies:
 rs.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
 rs.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: Atom.make(() => mocks.preferences()),
-}));
-rs.mock("../../state/project-grouping", () => ({
-  useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
 rs.mock("../../components/ui/Dialog", () => ({ alert: rs.fn() }));
 rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
@@ -111,6 +108,9 @@ rs.mock("../../state/use-composer-drafts", () => ({
     draft.text === "" && draft.attachments.length === 0,
 }));
 
+rs.mock("../../state/launch-fresh", () => ({
+  useLaunchFresh: (waits = true) => !waits || mocks.launchFresh(),
+}));
 rs.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
 rs.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
 rs.mock("../../state/workspace", () => ({
@@ -276,6 +276,17 @@ function setup() {
     get current() {
       return current;
     },
+    async renderWithoutDraft() {
+      await act(async () =>
+        root.render(
+          <RegistryContext.Provider value={registry}>
+            <NewTaskFlowProvider active={false}>
+              <Probe />
+            </NewTaskFlowProvider>
+          </RegistryContext.Provider>,
+        ),
+      );
+    },
     async render(active: boolean, pickOnMount?: EnvironmentProject, routeDraftId?: string) {
       await act(async () =>
         root.render(
@@ -304,6 +315,19 @@ function setup() {
     },
   };
 }
+
+it("reads no branches for a launch that shows no draft, and serves a draft at once", async () => {
+  using screen = setup();
+  mocks.launchFresh.mockReturnValue(false);
+  await screen.renderWithoutDraft();
+  expect(screen.current.selectedProject).toBeNull();
+  expect(mocks.refs).not.toHaveBeenCalled();
+  expect(mocks.readFile).not.toHaveBeenCalled();
+
+  await screen.render(true);
+  expect(screen.current.selectedProject).toEqual(screen.projects[0]);
+  expect(mocks.refs).toHaveBeenCalled();
+});
 
 it("keeps the draft on a project the screen picks as it mounts", async () => {
   using screen = setup();

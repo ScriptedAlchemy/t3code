@@ -1,9 +1,4 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import {
-  hiddenSettingInUse,
-  hiddenSettingsTitle,
-  hiddenSettingsVisible,
-} from "@t3tools/client-runtime/hidden-settings";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
@@ -37,7 +32,6 @@ import {
   SettingsSectionViews,
   useSettingsSectionEnvironment,
 } from "./components/SettingsSectionViews";
-import { useHiddenSettingsState } from "./useHiddenSettings";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
@@ -50,7 +44,6 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const hiddenSettings = useHiddenSettingsState();
   const connected = environments.some(
     (environment) =>
       environment.connection.phase === "connected" && environment.serverConfig != null,
@@ -79,29 +72,6 @@ export function SettingsLabsRouteScreen() {
             onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
           />
         )}
-        {/* First, so opening Labs with the search phrase shows it without scrolling. */}
-        {hiddenSettingsVisible(hiddenSettings) ? (
-          <View className="gap-3">
-            <SettingsSection title={m(hiddenSettingsTitle)}>
-              <SettingsSwitchRow
-                icon="text.bubble"
-                label={gt`Fold background updates`}
-                value={hiddenSettings.foldBackgroundUpdates}
-                onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
-              />
-            </SettingsSection>
-            <Text className="px-2 text-sm text-foreground-muted">
-              {gt`Collapse short subagent and PR updates once a newer reply arrives.`}
-            </Text>
-            {hiddenSettingInUse(hiddenSettings) ? null : (
-              <Button
-                label={gt`Hide again`}
-                tone="secondary"
-                onPress={() => void savePreferences({ hiddenSettingsUnlocked: false })}
-              />
-            )}
-          </View>
-        ) : null}
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
@@ -146,6 +116,19 @@ export function SettingsLabsRouteScreen() {
             </Text>
           </View>
         </SettingsSectionViews>
+        <View className="gap-3">
+          <SettingsSection title={gt`REALLY EARLY BE WARNED`}>
+            <SettingsSwitchRow
+              icon="text.bubble"
+              label={gt`Fold background updates`}
+              value={preferences.value.foldBackgroundUpdates === true}
+              onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+            />
+          </SettingsSection>
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Collapse short subagent and PR updates once a newer reply arrives.`}
+          </Text>
+        </View>
       </ScrollView>
     </SettingsScreen>
   );

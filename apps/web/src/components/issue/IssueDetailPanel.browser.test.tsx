@@ -1,3 +1,4 @@
+import "~/index.css";
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueDetail } from "@t3tools/contracts/issue";
@@ -146,6 +147,7 @@ rs.mock(import("~/state/issues"), () => {
   };
 });
 import { issueEnvironment } from "~/state/issues";
+import { RightPanelSheet } from "../RightPanelSheet";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 import { asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
@@ -164,6 +166,37 @@ function setComments(comments: IssueDetail["comments"]) {
 }
 
 describe("IssueDetailPanel", () => {
+  it("keeps the title draft when Escape dismisses IME candidates", async () => {
+    setComments([]);
+    const onCloseSheet = rs.fn();
+    await using _screen = await render(
+      <RightPanelSheet open animationDurationMs={0} onClose={onCloseSheet}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </RightPanelSheet>,
+    );
+    await page.getByRole("button", { name: "Edit title" }).click();
+    const input = page.getByRole("textbox", { name: "Issue title" });
+    await input.fill("Draft title");
+
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        ...composing,
+      });
+      await act(() =>
+        within(document.body).getByRole("textbox", { name: "Issue title" }).dispatchEvent(escape),
+      );
+      expect(onCloseSheet).not.toHaveBeenCalled();
+      await expect.element(input).toHaveValue("Draft title");
+      expect(escape.defaultPrevented).toBe(false);
+    }
+    await pressKeys("{Escape}");
+    await expect.element(input).not.toBeAttached();
+    expect(onCloseSheet).not.toHaveBeenCalled();
+  });
+
   it("returns focus to Edit title after submitting the title", async () => {
     setComments([]);
     state.update.mockClear();
@@ -193,6 +226,22 @@ describe("IssueDetailPanel", () => {
     expect(state.update).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ title: "Renamed issue" }) }),
     );
+  });
+
+  it.each([
+    { heading: "Something is broken", edit: "Edit title" },
+    { heading: "Description", edit: "Edit description" },
+  ])("shows $edit while the pointer is over its heading", async ({ heading, edit }) => {
+    setComments([]);
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const reveal = within(document.body).getByRole("button", {
+      name: edit,
+    }).parentElement!;
+    await expect.element(asLocator(reveal)).toHaveCSS("opacity", "0");
+    await page.getByText(heading, { exact: true }).hover();
+    await expect.element(asLocator(reveal)).toHaveCSS("opacity", "1");
   });
 
   it("leaves focus and a newly opened editor alone when the title finishes saving", async () => {

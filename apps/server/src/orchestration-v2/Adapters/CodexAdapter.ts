@@ -11188,6 +11188,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
+                  // Codex recorded the steer before the request failed, so it was delivered.
+                  Effect.catch((error) =>
+                    pendingSteers.has(clientUserMessageId) ? Effect.fail(error) : Effect.void,
+                  ),
                   // A steer Codex did not take is not waiting to be read; the caller handles the
                   // failure. One the orchestrator requeues is reported unread instead.
                   Effect.onError(() =>
@@ -11213,7 +11217,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         });
                   }),
                 );
-              offer.accepted = reply.turnId === activeTurn.nativeTurnId;
+              offer.accepted = reply === undefined || reply.turnId === activeTurn.nativeTurnId;
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
                   const next = new Map(current);

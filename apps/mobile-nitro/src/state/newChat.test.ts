@@ -86,7 +86,7 @@ rs.mock("./threadOutbox.ts", () => ({
   threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
 rs.mock("./threads.ts", () => ({
-  projectHasThreadsAtom: () => () => projectHasThreads,
+  projectHasThreadsAtom: () => projectHasThreads,
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),

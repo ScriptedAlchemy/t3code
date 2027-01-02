@@ -26,5 +26,5 @@ Codex can send a failed call again by itself. T3 Code turns that off for plugin 
 
 ## Limitations
 
-- **Review guides** always require a coding agent (Codex or Claude), not a text generator—choose one under **Settings → Source control & issues → Review guide model**.
+- **Review guides** always require a coding agent (Codex, Claude or Grok Build), not a text generator—choose one under **Settings → Source control & issues → Review guide model**.
 - A [managed policy](./managed-policy.md) that restricts providers also disables text generators.

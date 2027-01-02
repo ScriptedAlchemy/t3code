@@ -686,11 +686,17 @@ describe("composerDraftStore context persistence", () => {
     });
     store.setPrompt(threadRef, "Compare");
     for (let index = 0; index < COMPOSER_CONTEXT_MAX_RECORDS; index++)
-      expect(store.addExtensionContext(threadRef, record(index), { appendReference: false })).toBe(
-        true,
-      );
+      expect(
+        store.addExtensionContext(threadRef, record(index), {
+          appendReference: false,
+        }),
+      ).toBe(true);
     const overflow = record(COMPOSER_CONTEXT_MAX_RECORDS);
-    expect(store.addExtensionContext(threadRef, overflow, { appendReference: false })).toBe(false);
+    expect(
+      store.addExtensionContext(threadRef, overflow, {
+        appendReference: false,
+      }),
+    ).toBe(false);
     const draft = store.getComposerDraft(threadRef);
     expect(draft?.prompt).toBe("Compare");
     expect(draft?.extensionContexts).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS);
@@ -902,6 +908,25 @@ describe("composerDraftStore context persistence", () => {
     const seedText = (uploader: DraftActions) => uploader.setPrompt(threadRef, "draft");
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
+
+    it("distinguishes another tab's unsent work from a draft just cleared here", async () => {
+      const { uploader, editor } = await openTabs(seedSettings);
+      const { hasComposerDraftFromAnotherTab } = await import("./composerDraftStore");
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(false);
+
+      seedText(uploader);
+      await rs.advanceTimersByTimeAsync(300);
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(true);
+
+      editor.setPrompt(threadRef, "local draft");
+      await rs.advanceTimersByTimeAsync(300);
+      editor.setPrompt(threadRef, "");
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(true);
+
+      uploader.setPrompt(threadRef, "");
+      await rs.advanceTimersByTimeAsync(300);
+      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(false);
+    });
 
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);

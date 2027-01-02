@@ -41,7 +41,7 @@ export function refused() {
     startOwnerLook<"holds-the-lock" | "background">("holds-the-lock", () => "background") ===
     "holds-the-lock";
 }
-// awaitLiveHomeOwner: every 250 ms for 20 s, then the user reads that the home is unavailable.
+// While the lock is held, awaitLiveHomeOwner polls until the owner publishes or startup times out.
 export function look() {
   if (second !== "looking") return;
   const next = afterOwnerLook(owner === "published" ? "recorded" : undefined);

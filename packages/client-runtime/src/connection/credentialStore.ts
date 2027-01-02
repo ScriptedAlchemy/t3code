@@ -14,6 +14,7 @@ export class ConnectionCredentialStore extends Context.Service<
     readonly put: (
       connectionId: string,
       credential: ConnectionCredential,
+      options?: { readonly renewal?: true },
     ) => Effect.Effect<void, ConnectionAttemptError>;
     readonly remove: (connectionId: string) => Effect.Effect<void, ConnectionAttemptError>;
   }
