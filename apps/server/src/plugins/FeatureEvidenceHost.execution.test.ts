@@ -39,6 +39,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -62,12 +63,14 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import { makeStepRetention } from "../orchestration-v2/StepRetention.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { ClaudeOrchestratorReplayHarness } from "../orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { findReplayFixture, runReplayFixture } from "../../testkit/ProviderReplayFixtures.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 
@@ -993,13 +996,13 @@ describe("steps whose progress T3 saves in batches", () => {
       });
       for (const filter of [{}, { runId }]) {
         const listed = yield* list(filter);
-        expect(listed.map(({ id }) => id)).toEqual([rootNodeId, ...ids].toSorted());
+        expect(listed.map(({ id }) => id).toSorted()).toEqual([rootNodeId, ...ids].toSorted());
         for (const { id, characters } of listed) {
           const json = yield* encodeNode(shown.get(NodeId.make(id))!);
           expect(characters).toBe(json.length);
         }
       }
-      expect((yield* list({ activeOnly: true })).map(({ id }) => id)).toEqual(
+      expect((yield* list({ activeOnly: true })).map(({ id }) => id).toSorted()).toEqual(
         [rootNodeId, running.nodeId].toSorted(),
       );
       expect(yield* list({ runId: RunId.make("another-run") })).toEqual([]);
@@ -1049,33 +1052,82 @@ describe("steps whose progress T3 saves in batches", () => {
         const sequences = changes.map(({ sequence }) => sequence);
         expect(sequences).toEqual([...new Set(sequences)].toSorted((a, b) => a - b));
       }
-      const followed = yield* worker.readChanges({ cursor, limit: 100 });
-      expect(followed.items.map(({ eventType }) => eventType)).toContain("turn-item.updated");
-      expect(followed.completeness).toBe("complete");
+      const followed = [];
+      for (let next: string | undefined = cursor; next !== undefined;) {
+        const page: Effect.Success<ReturnType<typeof worker.readChanges>> =
+          yield* worker.readChanges({ cursor: next, limit: 1 });
+        followed.push(...page.items);
+        next = page.completeness === "more" ? page.cursor : undefined;
+      }
+      expect(followed.map(({ eventType }) => eventType).toSorted()).toEqual([
+        "node.updated",
+        "node.updated",
+        "turn-item.updated",
+        "turn-item.updated",
+      ]);
     }).pipe(Effect.provide(layerProgress)),
   );
 
-  it.effect("shows a running edit before its batch is saved", () =>
+  it.effect(
+    "keeps the changes of one thread out of another's feed, and after what that one read",
+    () =>
+      Effect.gen(function* () {
+        const { report, evidence, startedAt } = yield* claudeRun;
+        const sink = yield* EventSink.EventSinkV2;
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        const edit = yield* report("edit", "file_change", "running");
+        const sibling = ThreadId.make("sibling-thread");
+        yield* sink.write({ events: [threadCreatedEvent("sibling", thread(sibling))] });
+        const other = host.bind({
+          scope: { ...scope, threadId: sibling },
+          version: "3",
+          isCurrent: Effect.succeed(true),
+        });
+        // The edit was reported before this position, and is saved by the next read.
+        const { watermark } = yield* other.readWorkspace;
+        const { items } = yield* evidence.readChanges({ afterSequence: watermark, limit: 100 });
+        expect(items.map(({ entityId }) => entityId)).toEqual([edit.nodeId, edit.itemId]);
+        const all = { afterSequence: startedAt, limit: 100 };
+        expect((yield* other.readChanges(all)).items).toMatchObject([{ entityId: sibling }]);
+      }).pipe(Effect.provide(layerProgress)),
+  );
+
+  it.effect("shows a step within the gap, to every read that starts a snapshot", () =>
     Effect.gen(function* () {
       const { report, evidence, bind, worker, threadId } = yield* claudeRun;
       const itemsOf = (version: "2" | "3") =>
         bind(version)
           .query({ kind: "turn-item", limit: 100 })
           .pipe(Effect.map(({ items }) => items.map(({ id }) => id)));
+      // Nothing was saved lately, so the first step shows at once.
       const edit = yield* report("edit", "file_change", "running");
       expect(yield* itemsOf("3")).toEqual([edit.itemId]);
 
+      // The next one waits for the gap, so a busy agent does not make each read stale.
       const before = yield* evidence.readWorkspace;
       const command = yield* report("command", "command_execution", "running");
-      const after = yield* evidence.readWorkspace;
-      expect(after.revision).not.toBe(before.revision);
+      expect((yield* evidence.readWorkspace).revision).toBe(before.revision);
+      yield* TestClock.adjust("5 seconds");
+      // A read bound to a snapshot keeps it.
+      const bound = { kind: "turn-item", limit: 100, revision: before.revision } as const;
+      expect((yield* evidence.query(bound)).items).toHaveLength(1);
+      expect((yield* evidence.query(bound)).items).toHaveLength(1);
+      // While a plugin uses a snapshot, no read ends it. Once it rests, the next one saves.
+      expect(yield* itemsOf("2")).toEqual([edit.itemId]);
+      yield* TestClock.adjust("1 second");
       expect(yield* itemsOf("2")).toEqual([command.itemId, edit.itemId].toSorted());
+      expect((yield* evidence.query(bound).pipe(Effect.flip)).reason).toBe("stale");
 
-      const { cursor } = yield* worker.readChanges({ limit: 100 });
+      const after = yield* evidence.readWorkspace;
       yield* report("edit", "file_change", "completed");
+      yield* TestClock.adjust("5 seconds");
       const changed = yield* evidence.readChanges({ afterSequence: after.watermark, limit: 100 });
       expect(changed.items.map(({ entityId }) => entityId)).toContain(edit.itemId);
+
+      // The project feed saves first too, with no worker waiting.
+      const { cursor } = yield* worker.readChanges({ limit: 100 });
       yield* report("command", "command_execution", "completed");
+      yield* TestClock.adjust("5 seconds");
       expect((yield* worker.readChanges({ cursor, limit: 100 })).items).toContainEqual(
         expect.objectContaining({ threadId, eventType: "turn-item.updated" }),
       );
@@ -1096,8 +1148,222 @@ describe("steps whose progress T3 saves in batches", () => {
       const { revision } = yield* evidence.readWorkspace;
       yield* say("one");
       yield* say("one two");
+      yield* TestClock.adjust("5 seconds");
       expect((yield* evidence.readWorkspace).revision).toBe(revision);
       expect((yield* worker.readChanges({ cursor, limit: 100 })).items).toEqual([]);
     }).pipe(Effect.provide(layerProgress)),
+  );
+
+  it.effect("forgets what a run reported once T3 stops reading it", () =>
+    Effect.gen(function* () {
+      const { report, evidence } = yield* claudeRun;
+      const sink = yield* EventSink.EventSinkV2;
+      const revision = evidence.readWorkspace.pipe(Effect.map((workspace) => workspace.revision));
+      // T3 saves the whole batch 10 seconds after its first record, so stay within that.
+      const savesAfter = Effect.fn(function* (wait: "6 seconds" | "2 seconds") {
+        const before = yield* revision;
+        yield* report("edit", "file_change", "running");
+        yield* TestClock.adjust(wait);
+        return (yield* revision) !== before;
+      });
+      yield* report("edit", "file_change", "running");
+      expect(yield* savesAfter("6 seconds")).toBe(false);
+      yield* sink.consumeProviderEvents(
+        Stream.empty,
+        () => Effect.void,
+        Effect.succeed(true),
+        runId,
+      );
+      expect(yield* savesAfter("2 seconds")).toBe(true);
+    }).pipe(Effect.provide(layerProgress)),
+  );
+
+  it.effect("lists one node for two items that name it, and seeks records by id", () =>
+    Effect.gen(function* () {
+      const { report, threadView, evidence } = yield* claudeRun;
+      const first = yield* report("first", "file_change", "completed");
+      const second = yield* report("second", "command_execution", "completed");
+      yield* threadView;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET node_id = ${first.nodeId}
+        WHERE turn_item_id = ${second.itemId}`;
+      const page = yield* evidence.query({ kind: "node", limit: 100 });
+      expect(page.items.map(({ id }) => id)).toEqual([rootNodeId, first.nodeId]);
+      const { records } = yield* evidence.readRecords!({
+        kind: "node",
+        ids: [first.nodeId],
+        revision: page.revision,
+      });
+      const shown = (yield* threadView).nodes.find(({ id }) => id === first.nodeId);
+      expect(yield* Effect.forEach(records, ({ json }) => decodeNode(json))).toEqual([shown]);
+
+      // A thread holds many more nodes than one call asks for. Explain the query the read ran.
+      const { queries, trace } = traceSqlRouting();
+      yield* trace(
+        evidence.readRecords!({ kind: "node", ids: [first.nodeId], revision: page.revision }),
+      );
+      const batch = queries.find(({ query }) => query.includes("AS MATERIALIZED"))!;
+      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${batch.query}`);
+      const nodeTable = plan.filter(({ detail }) =>
+        /(SEARCH|SCAN) orchestration_v2_projection_nodes/.test(detail),
+      );
+      expect(nodeTable.length).toBeGreaterThan(0);
+      for (const { detail } of nodeTable) expect(detail).toContain("(node_id=?)");
+    }).pipe(Effect.provide(layerProgress)),
+  );
+
+  it.effect(
+    "starts each page of nodes where the last one ended, over stored and rebuilt ones",
+    () =>
+      Effect.gen(function* () {
+        const { report, threadView, evidence, threadId } = yield* claudeRun;
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        const other = RunId.make("a-run");
+        const stored = [null, null, other, other, other, runId, runId].map((owner, index) => ({
+          ...node(NodeId.make(`stored:${9 - index}`)),
+          runId: owner,
+        }));
+        yield* sink.write({ events: stored.map((entry) => nodeUpdatedEvent(entry.id, entry)) });
+        for (const id of ["a", "b", "c"]) yield* report(id, "file_change", "completed");
+        const shown = (yield* threadView).nodes;
+        const list = Effect.fn(function* (filter: { runId?: RunId }, limit: number) {
+          const ids: Array<string> = [];
+          let cursor: string | null = null;
+          do {
+            const page: Effect.Success<ReturnType<typeof evidence.query>> = yield* evidence.query({
+              kind: "node",
+              ...filter,
+              limit,
+              ...(cursor === null ? {} : { cursor }),
+            });
+            ids.push(...page.items.map(({ id }) => id));
+            cursor = page.nextCursor;
+          } while (cursor !== null);
+          return ids;
+        });
+        const { queries, trace } = traceSqlRouting();
+        for (const limit of [1, 2, 3, 100]) {
+          expect((yield* trace(list({}, limit))).toSorted()).toEqual(
+            shown.map(({ id }) => id).toSorted(),
+          );
+          expect((yield* list({ runId }, limit)).toSorted()).toEqual(
+            shown.flatMap((entry) => (entry.runId === runId ? [entry.id] : [])).toSorted(),
+          );
+        }
+        // The keys a page seeks by, so that no page reads the ones before it.
+        const seeks = new Set<string>();
+        for (const query of new Set(queries.map((entry) => entry.query)))
+          if (/LIMIT \?/.test(query) && /projection_(nodes|turn_items)/.test(query))
+            for (const { detail } of yield* sql.unsafe<{ detail: string }>(
+              `EXPLAIN QUERY PLAN ${query}`,
+            )) {
+              expect(detail).not.toContain("TEMP B-TREE");
+              for (const [, keys] of detail.matchAll(/\((thread_id=.*>.*)\)$/g)) seeks.add(keys!);
+            }
+        expect([...seeks].toSorted()).toEqual([
+          "thread_id=? AND (ordinal,turn_item_id)>(?,?)",
+          "thread_id=? AND run_id=? AND rowid>?",
+          "thread_id=? AND run_id>?",
+        ]);
+        expect(threadId).toBe(scope.threadId);
+      }).pipe(Effect.provide(layerProgress)),
+  );
+
+  it.effect("names no record until a plugin reads evidence, and then admits the gap", () =>
+    Effect.gen(function* () {
+      yield* createProject(scope.projectId);
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const run = makeRun(scope.threadId, runId, now, { status: "running", rootNodeId });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("created", thread(scope.threadId)),
+          runEvent("run", "run.created", run),
+        ],
+      });
+      const save = Effect.fn(function* (id: string) {
+        const item = makeDynamicToolItem(scope.threadId, TurnItemId.make(id), now, { runId });
+        yield* sink.write({ events: [turnItemUpdatedEvent(id, item)] });
+        yield* sink.flushProviderEvents([scope.threadId]);
+      });
+      yield* save("before");
+      expect(yield* sql`SELECT * FROM orchestration_v2_progress_changes`).toEqual([]);
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const bind = (version: "2" | "3") =>
+        host.bind({ scope, version, isCurrent: Effect.succeed(true) });
+      const [current, older] = [bind("3"), bind("2")];
+      yield* save("after");
+      const read = (reader: FeatureEvidence["Service"]) =>
+        reader
+          .readChanges({ afterSequence: 0, limit: 100 })
+          .pipe(
+            Effect.map(({ items }) =>
+              items.slice(-2).map(({ eventType, entityId }) => [eventType, entityId]),
+            ),
+          );
+      const named = ["turn-item.updated", "after"];
+      expect(yield* read(current)).toEqual([["execution-evidence.invalidated", null], named]);
+      expect(yield* read(older)).toEqual([["thread.invalidated", null], named]);
+    }).pipe(Effect.provide(layerProgress)),
+  );
+
+  // T3's thread view rebuilds steps in TypeScript, and its narrower reads in the SQL plugins share.
+  it.effect.each(["tool_call_read_only", "subagent", "thread_rollback"])(
+    "agrees with the thread view on the nodes of a recorded run: %s",
+    (fixtureName) =>
+      Effect.gen(function* () {
+        const fixture = findReplayFixture(fixtureName)!;
+        const result = yield* runReplayFixture({
+          fixtureName: fixture.name,
+          buildInput: fixture.buildInput,
+          driver: fixture.providers.find((provider) => provider.driver === "claudeAgent")!,
+          harness: ClaudeOrchestratorReplayHarness,
+          materializeWorkspace: (transcript, workspace) =>
+            Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+        }).pipe(Effect.provide(NodeCrypto.layerSecureRandom));
+        yield* Effect.gen(function* () {
+          const threads = [...result.projections.values()].map((projection) => projection.thread);
+          yield* createProject(threads[0]!.projectId);
+          const sink = yield* EventSink.EventSinkV2;
+          for (const change of result.domainEvents) yield* sink.write({ events: [change] });
+          const sql = yield* SqlClient.SqlClient;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+          const compare = Effect.fn(function* () {
+            let rebuilt = 0;
+            for (const { id, projectId } of threads) {
+              const shown = (yield* projections.getThreadProjection(id)).nodes;
+              const evidence = host.bind({
+                scope: { ...scope, projectId, threadId: id },
+                version: "3",
+                isCurrent: Effect.succeed(true),
+              });
+              const page = yield* evidence.query({ kind: "node", limit: 100 });
+              expect(page.completeness).toBe("complete");
+              const ids = page.items.map((item) => item.id);
+              const records =
+                ids.length === 0
+                  ? []
+                  : (yield* evidence.readRecords!({ kind: "node", ids, revision: page.revision }))
+                      .records;
+              const served = yield* Effect.forEach(records, ({ json }) => decodeNode(json));
+              const byId = (nodes: ReadonlyArray<OrchestrationV2ExecutionNode>) =>
+                nodes.toSorted((a, b) => (a.id < b.id ? -1 : 1));
+              expect(byId(served)).toEqual(byId(shown));
+              const [stored] = yield* sql<{ count: number }>`
+                SELECT COUNT(*) AS count FROM orchestration_v2_projection_nodes WHERE thread_id = ${id}`;
+              rebuilt += served.length - stored!.count;
+            }
+            return rebuilt;
+          });
+          expect(yield* compare()).toBeGreaterThan(0);
+          yield* sql`DELETE FROM orchestration_v2_projection_nodes WHERE kind = 'root_turn'`;
+          expect(yield* compare(), "a run without a saved root").toBeGreaterThan(0);
+          yield* sql`DELETE FROM orchestration_v2_projection_run_attempts`;
+          yield* sql`DELETE FROM orchestration_v2_projection_runs`;
+          expect(yield* compare(), "a deleted run").toBe(0);
+        }).pipe(Effect.provide(layerProgress));
+      }),
   );
 });

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeMessage, makeThread, messageUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
@@ -288,6 +289,7 @@ describe("OrchestrationEventStore project changes", () => {
         const events = yield* store;
         const sql = yield* SqlClient.SqlClient;
         events.recent.live = true;
+        events.nameProgressChanges();
         yield* projectThread(A, P);
         yield* events.publishCommitted([yield* append("thread.created", A, P)]);
         const message = makeMessage(A, MessageId.make("project-changes:message"), now);
@@ -328,7 +330,10 @@ describe("OrchestrationEventStore project changes", () => {
           })
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* sql.withTransaction(
-          events.recordProgressChanges(events.recent.reserveSequence(0, 2), progress.slice(1)),
+          events.recordProgressChanges(
+            events.recent.reserveSequence(events.recent.allocationHead + 1),
+            progress.slice(1),
+          ),
         );
         assert.equal(yield* Fiber.join(watch), "changed");
         const throughSequence = yield* events.latestEvidenceSequence;
@@ -357,6 +362,48 @@ describe("OrchestrationEventStore project changes", () => {
         ]);
         assert.equal(events.recent.shellRejectedThrough, -1);
       }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layer))),
+  );
+
+  it.effect("wakes workers of every version, and of owners a save changed without a name", () =>
+    Effect.gen(function* () {
+      const events = yield* store;
+      const sql = yield* SqlClient.SqlClient;
+      events.nameProgressChanges();
+      yield* projectThread(A, P);
+      yield* projectThread(B, Q);
+      yield* append("thread.created", A, P);
+      const afterSequence = yield* events.latestEvidenceSequence;
+      const execution = {
+        prunedThrough: 0,
+        coveredAfter: yield* events.executionEvidenceCoveredAfter,
+      };
+      const wait = (input: { projectId: typeof P; execution?: typeof execution }) =>
+        events
+          .awaitProjectChange({ afterSequence, ...input })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+      const waiting = [
+        yield* wait({ projectId: P }),
+        yield* wait({ projectId: P, execution }),
+        yield* wait({ projectId: Q, execution }),
+      ];
+      const message = makeMessage(A, MessageId.make("project-changes:owner"), now);
+      const revision = events.recent.reserveSequence(afterSequence + 1);
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          // A node that moves a provider thread marks the other thread's owner at this position.
+          yield* sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
+            VALUES (${B}, ${revision})`;
+          yield* events.recordProgressChanges(revision, [
+            { sequence: 1, commandId: null, event: messageUpdatedEvent("owner", message) },
+          ]);
+        }),
+      );
+      for (const fiber of waiting)
+        assert.equal(
+          yield* Fiber.join(fiber).pipe(Effect.timeout("2 seconds"), TestClock.withLive),
+          "changed",
+        );
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layer))),
   );
 
   it.effect("reports removed membership to the old owner after moves and deletes", () =>

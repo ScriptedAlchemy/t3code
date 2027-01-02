@@ -10,9 +10,8 @@ import * as Schema from "effect/Schema";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
-import * as Latch from "effect/Latch";
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
-import { isStepChange } from "./stepEvidence.ts";
+import * as StepSaver from "./StepSaver.ts";
 import type { ProjectionStoreV2Error, ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import type { TurnItemPositionStoreV2Shape } from "./TurnItemPositionStore.ts";
 
@@ -23,7 +22,7 @@ export const publishedHead = Context.Reference<number | undefined>("t3/progress/
   defaultValue: () => undefined,
 });
 type Stored = OrchestrationV2StoredEvent;
-type Entry = { stored: Stored; bytes: number; runId: RunId; key: string; step: boolean };
+type Entry = { stored: Stored; bytes: number; runId: RunId; key: string };
 type Buffer = Effect.Success<ReturnType<typeof make>>;
 
 // The store and its read-only consumers are built before the sink. Bind the buffer
@@ -71,9 +70,7 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
   );
   const pending = new Map<ThreadId, Map<string, Entry>>();
   const failures = new Map<RunId, Deferred.Deferred<never, ProgressRejected>>();
-  // The status last reported for each step, so plugins can be shown a step that changed at once.
-  const reported = new Map<RunId, Map<string, string>>();
-  const stepPending = Latch.makeUnsafe();
+  const steps = yield* StepSaver.make((ids) => commit(save(ids)), writing);
   const wake = yield* Queue.sliding<void>(1);
   let bytes = 0;
   let size = 0;
@@ -82,18 +79,6 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
     Array.from(id === undefined ? pending.values() : [pending.get(id)], (rows) =>
       Array.from(rows?.values() ?? [], (entry) => entry.stored),
     ).flat();
-  const hasStep = (id?: ThreadId) =>
-    (id === undefined ? [...pending.values()] : [pending.get(id)]).some((rows) =>
-      rows?.values().some((entry) => entry.step),
-    );
-  const changesStep = ({ event }: Stored, runId: RunId) => {
-    if (event.type !== "turn-item.updated") return false;
-    const steps = reported.get(runId) ?? new Map<string, string>();
-    const { id, status } = event.payload;
-    const changed = isStepChange(steps.get(id), status);
-    reported.set(runId, steps.set(id, status));
-    return changed;
-  };
   const put = (stored: Stored, key: string, runId: RunId) => {
     const id = stored.event.threadId;
     const rows = pending.get(id) ?? new Map<string, Entry>();
@@ -101,9 +86,8 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
     const length = estimateSerializedBytes(stored);
     bytes += length - (previous?.bytes ?? 0);
     if (!previous) size++;
-    const step = changesStep(stored, runId) || previous?.step === true;
-    if (step) Latch.openUnsafe(stepPending);
-    rows.set(key, { stored, bytes: length, runId, key, step });
+    rows.set(key, { stored, bytes: length, runId, key });
+    steps.report(stored, runId);
     pending.set(id, rows);
     if (size === 1 && !previous) Queue.offerUnsafe(wake, undefined);
   };
@@ -134,7 +118,6 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
     const entries = captured.filter(
       ({ stored }) => stored.sequence > (heads.get(stored.event.threadId) ?? 0),
     );
-    if (!entries.length) return;
     const failed: Array<{ entry: Entry; cause: unknown }> = [];
     const attempt = (rows: Entry[]) =>
       sql.withTransaction(
@@ -194,7 +177,7 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
           bytes -= entry.bytes;
           if (event.type === "turn-item.updated") positions.persisted(event.payload);
         }
-        if (!hasStep()) Latch.closeUnsafe(stepPending);
+        steps.settle(captured, entries);
         if (ids === undefined || !size) blocked = false;
         for (const { entry, cause } of failed) {
           yield* invalidate(entry.stored.event.threadId);
@@ -245,8 +228,6 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
     due,
     head,
     has: (ids: ReadonlyArray<ThreadId>) => ids.some((id) => pending.has(id)),
-    hasStep,
-    stepPending,
     blocked: () => blocked && size > 0,
     watch: <A, E, R>(runId: RunId, consume: Effect.Effect<A, E, R>) =>
       Effect.suspend(() => {
@@ -255,10 +236,8 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
         return Effect.raceFirst(consume, Deferred.await(failure)).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (failures.get(runId) === failure) {
-                failures.delete(runId);
-                reported.delete(runId);
-              }
+              if (failures.get(runId) === failure) failures.delete(runId);
+              steps.forget(runId);
             }),
           ),
         );
@@ -301,21 +280,3 @@ export const capture =
 
 export const flush = (sql: SqlClient.SqlClient, threadId?: ThreadId) =>
   Effect.suspend(() => forDatabase(sql)?.flush(threadId) ?? Effect.void);
-
-/**
- * Saves the batch of one thread, or every batch, if a step in it started or changed status. Text
- * that streams into a step waits for the window: a save for each delta would undo the batching, and
- * would wake the plugin worker whose read caused it.
- */
-export const flushSteps = (sql: SqlClient.SqlClient, threadId?: ThreadId) =>
-  Effect.suspend(() => {
-    const buffer = forDatabase(sql);
-    return buffer?.hasStep(threadId) ? buffer.flush(threadId) : Effect.void;
-  });
-
-/** Waits until a step that started or changed status is not saved yet. */
-export const awaitStep = (sql: SqlClient.SqlClient) =>
-  Effect.suspend(() => {
-    const buffer = forDatabase(sql);
-    return buffer === undefined ? Effect.never : Latch.await(buffer.stepPending);
-  });

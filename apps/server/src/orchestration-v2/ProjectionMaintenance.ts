@@ -20,6 +20,7 @@ import { purgeDeletedProjects } from "../plugins/ProjectPluginData.ts";
 import { isMissingIndexEntry } from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { compactProviderHandoffSummary } from "./providerHandoffSummary.ts";
+import * as ProgressChanges from "../persistence/progressChanges.ts";
 import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 
 const { EVENT_LOG_PRUNE_MARK, EVENT_LOG_PRUNED_THROUGH, LEGACY_THREAD_PROJECT_PRUNED_THROUGH } =
@@ -239,22 +240,6 @@ export const layerFromEventStore = Layer.effect(
           sql`REINDEX orchestration_events`.pipe(Effect.andThen(phase)),
         ),
       );
-
-    // The feed asks for a resync below the boundary, so these names are never read again.
-    const pruneProgressChanges = Effect.fnUntraced(function* (
-      throughSequence: number,
-      betweenPages: Effect.Effect<void>,
-    ) {
-      for (;;) {
-        const removed = yield* sql`DELETE FROM orchestration_v2_progress_changes
-          WHERE sequence IN (
-            SELECT sequence FROM orchestration_v2_progress_changes
-            WHERE sequence <= ${throughSequence} ORDER BY sequence LIMIT ${REFERENCE_SCAN_WINDOW}
-          ) RETURNING 1`;
-        yield* betweenPages;
-        if (removed.length < REFERENCE_SCAN_WINDOW) return;
-      }
-    });
 
     const pruneEvents = Effect.fnUntraced(function* (
       throughSequence: number,
@@ -1315,7 +1300,7 @@ export const layerFromEventStore = Layer.effect(
               Effect.uninterruptible,
             );
           }
-          yield* pruneProgressChanges(throughSequence, betweenPages);
+          yield* ProgressChanges.prune(sql, throughSequence, betweenPages);
           deletedEventCount += offline
             ? yield* repairIndexesOnce(
                 pruneEventsOffline(throughSequence, head, legacyProjectPrunedThrough),

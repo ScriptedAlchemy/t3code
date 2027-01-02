@@ -799,7 +799,8 @@ const layerBase: Layer.Layer<
         saveProgress: (events, durableFloor) =>
           Effect.suspend(() => {
             // One for each record, and the last for owners that the save invalidates without a name.
-            const revision = recent.reserveSequence(durableFloor, events.length + 1);
+            const floor = Math.max(recent.allocationHead, durableFloor ?? 0) + events.length;
+            const revision = recent.reserveSequence(floor);
             return projectionStore.saveProgress(events, revision).pipe(
               Effect.andThen(eventStore.recordProgressChanges(revision, events)),
               Effect.tap((ids) => featureDomains?.bumpCoreRevisions(ids) ?? Effect.void),

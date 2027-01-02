@@ -1,5 +1,5 @@
 import { RecentEvents, ReplayGap } from "../orchestration-v2/RecentEvents.ts";
-import { nameProgressChanges } from "../orchestration-v2/stepEvidence.ts";
+import * as ProgressChanges from "./progressChanges.ts";
 import {
   ApplicationEventMetadata,
   ApplicationProjectEvent,
@@ -79,6 +79,7 @@ export function evidenceRevisionSql(
   kind: "thread" | "execution" | "linked-pr",
   /** Ignore session and handoff writes on this thread and lifecycle events for this run. */
   runStart?: { readonly runId: RunId; readonly after: number },
+  countProgress = kind !== "linked-pr",
 ) {
   const threadSequence =
     kind === "linked-pr"
@@ -97,12 +98,7 @@ export function evidenceRevisionSql(
     COALESCE((SELECT MAX(sequence) FROM orchestration_events
       WHERE aggregate_kind = 'project' AND stream_id = ${scope.projectId}), 0),
     COALESCE((${threadSequence}), 0),
-    ${
-      kind === "linked-pr"
-        ? sql``
-        : sql`COALESCE((SELECT MAX(sequence) FROM orchestration_v2_progress_changes
-      WHERE thread_id = ${scope.threadId}), 0),`
-    }
+    ${countProgress ? ProgressChanges.latest(sql, scope.threadId) : sql`0`},
     COALESCE((SELECT last_sequence FROM orchestration_v2_projection_metadata
       WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}), 0)
     ${
@@ -250,10 +246,8 @@ export class OrchestrationEventStore extends Context.Service<
 
     readonly latestEvidenceSequence: Effect.Effect<number, OrchestrationEventStoreError>;
     readonly markProgressRejected: Effect.Effect<void, OrchestrationEventStoreError>;
-    /**
-     * Names what one progress save changed, at the sequences reserved through `revision`. Returns
-     * every thread whose evidence the save changed.
-     */
+    /** From the first call on, saved progress is named in the change feeds. */
+    readonly nameProgressChanges: () => void;
     readonly recordProgressChanges: (
       revision: number,
       saved: ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -1129,18 +1123,18 @@ const makeEventStore = Effect.gen(function* () {
 
   // Retention reserves a sequence without emitting an application event. Evidence cursors
   // must see that gap even if no one ever writes to this thread again.
+  const latestProgressChange = ProgressChanges.latestSequence(sql).pipe(
+    Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.latestProgressChange")),
+  );
   const latestEvidenceSequence = Effect.gen(function* () {
     const head = yield* diskApplicationSequence;
-    const [changes] = yield* sql<{ sequence: number }>`
-      SELECT MAX(
-        COALESCE((SELECT MAX(sequence) FROM orchestration_v2_execution_evidence_changes), 0),
-        COALESCE((SELECT MAX(sequence) FROM orchestration_v2_progress_changes), 0)
-      ) AS sequence
+    const [changes] = yield* sql<{ sequence: number | null }>`
+      SELECT MAX(sequence) AS sequence FROM orchestration_v2_execution_evidence_changes
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.latestEvidenceSequence")),
     );
-    return Math.max(head, changes?.sequence ?? 0);
+    return Math.max(head, changes?.sequence ?? 0, yield* latestProgressChange);
   });
 
   const prunedThroughSequence = sql<{ readonly last_sequence: number }>`
@@ -1282,13 +1276,7 @@ const makeEventStore = Effect.gen(function* () {
         SELECT sequence, 'thread', thread_id,
           ${input.includeExecutionInvalidations ? "execution-evidence.invalidated" : "thread.invalidated"}, '{}', thread_id
         FROM (${foreignInvalidations(input)})
-        UNION ALL
-        SELECT sequence, 'thread', thread_id, event_type, '{}', thread_id FROM (
-          SELECT * FROM orchestration_v2_progress_changes
-          WHERE sequence ${input.afterThreadId !== undefined ? sql`>=` : sql`>`} ${input.afterSequence}
-            AND sequence <= ${input.throughSequence}
-          ${input.limit === undefined ? sql`` : sql`ORDER BY sequence LIMIT ${input.limit + 2}`}
-        )
+        UNION ALL ${ProgressChanges.ofProjects(sql, input)}
       ), page AS ${input.limit === undefined ? sql`NOT MATERIALIZED` : sql`MATERIALIZED`} (
         SELECT * FROM candidates
         ${
@@ -1509,36 +1497,10 @@ const makeEventStore = Effect.gen(function* () {
     Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.markProgressRejected")),
   );
 
+  let progressIsNamed = false;
   const recordProgressChanges = Effect.fn("OrchestrationEventStore.recordProgressChanges")(
     function* (revision: number, saved: ReadonlyArray<OrchestrationV2StoredEvent>) {
-      const rows = nameProgressChanges(
-        revision,
-        saved.flatMap(({ event }) =>
-          "id" in event.payload
-            ? [{ thread_id: event.threadId, event_type: event.type, entity_id: event.payload.id }]
-            : [],
-        ),
-      ).map(({ name, sequence }) => ({ ...name, sequence }));
-      const [first, ...others] = rows;
-      if (first === undefined) return [];
-      const [, , changed] = yield* sql.batch([
-        sql`UPDATE sqlite_sequence SET seq = MAX(seq, ${revision}) WHERE name = 'orchestration_events'`,
-        sql`INSERT INTO orchestration_v2_progress_changes ${sql.insert([first, ...others])}
-          ON CONFLICT(entity_id, event_type) DO UPDATE SET
-            sequence = excluded.sequence, thread_id = excluded.thread_id`,
-        sql`SELECT changed.thread_id, thread.project_id FROM (
-            SELECT thread_id FROM orchestration_v2_progress_changes
-            WHERE sequence BETWEEN ${first.sequence} AND ${revision}
-            UNION
-            SELECT thread_id FROM orchestration_v2_execution_evidence_changes
-            WHERE sequence = ${revision}
-          ) AS changed
-          LEFT JOIN orchestration_v2_projection_threads AS thread USING (thread_id)`,
-      ]);
-      const owners = changed as ReadonlyArray<{
-        thread_id: ThreadId;
-        project_id: ProjectId | null;
-      }>;
+      const owners = yield* ProgressChanges.record(sql, revision, saved, progressIsNamed);
       yield* sql.afterCommit(
         Effect.sync(() => {
           for (const { project_id } of owners) {
@@ -1601,10 +1563,7 @@ const makeEventStore = Effect.gen(function* () {
       SELECT sequence, 'thread',
         ${input.includeExecutionInvalidations ? "execution-evidence.invalidated" : "thread.invalidated"}, NULL
       FROM (${foreignInvalidations(input)})
-      UNION ALL
-      SELECT sequence, 'thread', event_type, entity_id FROM orchestration_v2_progress_changes
-      WHERE thread_id = ${input.threadId}
-        AND sequence > ${input.afterSequence} AND sequence <= ${input.throughSequence}
+      UNION ALL ${ProgressChanges.ofThread(sql, input)}
       ORDER BY sequence ASC LIMIT ${input.limit}
     `.pipe(
       NodeSqliteClient.readOnly,
@@ -1706,6 +1665,7 @@ const makeEventStore = Effect.gen(function* () {
     latestEvidenceSequence,
     invalidateRetainedSteps,
     markProgressRejected,
+    nameProgressChanges: () => void (progressIsNamed = true),
     recordProgressChanges,
     latestApplicationSequence,
     awaitApplicationChange,

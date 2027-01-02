@@ -222,6 +222,7 @@ import {
   type ThreadHistoryPrefix,
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
+import * as StepNodes from "./stepNodes.ts";
 import { resumingMessageCondition } from "./resumingMessage.ts";
 import { policyFenceStops } from "../plugins/threadPolicyStopFence.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -1154,12 +1155,6 @@ export interface ProjectionStoreV2Shape {
     payloadJson: string,
     sequence: number,
   ) => Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>, ProjectionStoreV2Error>;
-  /** SQL for the step nodes that are not stored, as `missingSteps` rebuilds them. */
-  readonly stepNodeRows: (
-    threadId: ThreadId,
-    filter: Pick<ProjectionRecordFilter, "nodeIds" | "nodeRunId">,
-    includeFinished: boolean,
-  ) => Effect.Effect<Statement.Fragment>;
   readonly saveProgress: (
     events: ReadonlyArray<OrchestrationV2StoredEvent>,
     evidenceSequence?: number,
@@ -4050,9 +4045,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             filter.nodeIds !== undefined
               ? sql`INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx`
               : includeFinished
-                ? filter.nodeRunId === undefined
-                  ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx`
-                  : sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx`
+                ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx`
                 : sql`INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx`
           }
         CROSS JOIN orchestration_v2_projection_run_attempts attempt
@@ -4062,9 +4055,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             filter.nodeIds !== undefined
               ? sql`AND item.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))`
               : includeFinished
-                ? filter.nodeRunId === undefined
-                  ? sql``
-                  : sql`AND item.inline_work_output >= 0`
+                ? sql`AND item.inline_work_output >= 0`
                 : sql`AND item.status IN ('pending','running','waiting')`
           }
           ${filter.nodeRunId === undefined ? sql`` : sql`AND item.run_id = ${filter.nodeRunId}`}
@@ -4088,6 +4079,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<PayloadRow>`
       SELECT ${stepPayload} AS payload_json FROM (${missingStepRows(threadId, filter)})
     `.pipe(Effect.flatMap(decodeRows(decodeNodePayload, threadId)));
+
+    StepNodes.provide(sql, { rows: missingStepRows, payload: stepPayload });
 
     // Invalidation writes can change last_insert_rowid() before the prepared projection runs.
     const insertedPayload = (event: OrchestrationV2DomainEvent) =>
@@ -17932,11 +17925,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         method(...args).pipe(NodeSqliteClient.readOnly, ProgressBuffer.capture(sql));
 
     return {
-      stepNodeRows: (threadId, filter, includeFinished) =>
-        Effect.sync(
-          () => sql`SELECT node_id, thread_id, run_id, ${stepPayload} AS payload_json
-          FROM (${missingStepRows(threadId, filter, includeFinished)})`,
-        ),
       apply: (event) => apply(event),
       saveProgress: Effect.fnUntraced(
         function* (events, evidenceSequence) {

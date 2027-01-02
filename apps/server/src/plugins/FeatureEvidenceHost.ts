@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Use native realpath and bigint directory identities for Git checkout evidence.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "@effect/platform-node/NodePath";
-import { EnvironmentId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2TurnItemStatus,
@@ -50,10 +50,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ProgressBuffer from "../orchestration-v2/ProgressBuffer.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { recordSources, savesStepsFirst } from "../orchestration-v2/stepEvidence.ts";
+import * as StepNodes from "../orchestration-v2/stepNodes.ts";
+import * as StepSaver from "../orchestration-v2/StepSaver.ts";
+import { recordSources } from "../orchestration-v2/stepEvidence.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -74,6 +75,7 @@ type EvidenceSelection = Pick<
 > & {
   readonly threadId: ThreadId;
   readonly afterId?: string;
+  readonly afterNode?: StepNodes.NodePosition;
 };
 
 const evidenceTable = (kind: FeatureEvidenceKind) => {
@@ -130,6 +132,20 @@ const Cursor = Schema.fromJsonString(
     turnItemFilter: FeatureEvidenceQuery.fields.turnItemFilter,
     messageMetadata: FeatureEvidenceQuery.fields.messageMetadata,
     afterId: FeatureEvidenceRecordQuery.fields.id,
+    afterNode: Schema.optionalKey(
+      Schema.Union([
+        Schema.Struct({
+          in: Schema.Literal("stored"),
+          runId: Schema.NullOr(Schema.String),
+          row: Schema.Int,
+        }),
+        Schema.Struct({
+          in: Schema.Literal("items"),
+          ordinal: Schema.Finite,
+          itemId: Schema.String,
+        }),
+      ]),
+    ),
   }),
 );
 const decodeCursor = Schema.decodeUnknownEffect(Cursor);
@@ -272,6 +288,8 @@ export class EvidenceChangeObservation extends Context.Service<
 export class FeatureEvidenceHost extends Context.Service<
   FeatureEvidenceHost,
   {
+    /** Call when a plugin that declares evidence starts. Until then, saves name no records. */
+    readonly prepare: () => void;
     readonly bind: (input: {
       readonly scope: PluginOperationScope;
       readonly version?: "1" | "2" | "3";
@@ -393,69 +411,21 @@ const make = Effect.gen(function* () {
 
   const rebuildsSteps = (kind: FeatureEvidenceKind) => recordSources(kind).includes("rebuilt");
 
-  /** The rows of these ids, with the steps T3 rebuilds for its own readers in place of stored ones. */
-  const evidenceSource = Effect.fnUntraced(function* (
+  const evidenceSource = (
     kind: FeatureEvidenceKind,
     threadId: ThreadId,
     ids: ReadonlyArray<string>,
-  ) {
-    const { table } = evidenceTable(kind);
-    if (!rebuildsSteps(kind)) return sql`${sql(table)}`;
-    const nodeIds = ids.map((id) => NodeId.make(id));
-    const steps = yield* projections.stepNodeRows(threadId, { nodeIds }, true);
-    return sql`(
-      SELECT node_id, thread_id, payload_json FROM ${sql(table)}
-      WHERE node_id IN (SELECT value FROM json_each(${yield* encodeRecordIds(ids)}))
-      UNION ALL
-      SELECT node_id, thread_id, payload_json
-      FROM (${steps})
-    )`;
-  });
-
-  const readNodePage = Effect.fn("FeatureEvidenceHost.readNodePage")(function* (
-    input: EvidenceSelection,
-  ) {
-    const active = input.activeOnly === true;
-    const after = input.afterId === undefined ? sql`` : sql`AND node_id > ${input.afterId}`;
-    const steps = yield* projections.stepNodeRows(
-      input.threadId,
-      input.runId === undefined ? {} : { nodeRunId: input.runId },
-      !active,
-    );
-    // Choose the page before rebuilding any step: that parses an item, which may be megabytes.
-    const page = yield* sql<{ id: string; runId: RunId | null; characters: number | null }>`
-      SELECT * FROM (
-        SELECT * FROM (
-          SELECT node_id AS id, run_id AS "runId", length(payload_json) AS characters
-          FROM orchestration_v2_projection_nodes
-            ${active ? sql`INDEXED BY orchestration_v2_projection_nodes_evidence_active_idx` : sql``}
-          WHERE thread_id = ${input.threadId} ${active ? sql`AND ${evidenceActive("node")}` : sql``}
-            ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId}`} ${after}
-          ORDER BY node_id LIMIT ${input.limit}
-        )
-        UNION ALL
-        SELECT * FROM (
-          SELECT node_id AS id, run_id AS "runId", NULL AS characters FROM (${steps})
-          WHERE TRUE ${after} ORDER BY node_id LIMIT ${input.limit}
-        )
-      ) ORDER BY id LIMIT ${input.limit}
-    `;
-    const nodeIds = page.flatMap((row) => (row.characters === null ? [NodeId.make(row.id)] : []));
-    const rebuilt =
-      nodeIds.length === 0
-        ? []
-        : yield* sql<{ id: string; characters: number }>`
-          SELECT node_id AS id, length(payload_json) AS characters
-          FROM (${yield* projections.stepNodeRows(input.threadId, { nodeIds }, true)})
-        `;
-    const sizes = new Map(rebuilt.map((row) => [row.id, row.characters]));
-    return page.map((row) => ({ ...row, characters: row.characters ?? sizes.get(row.id)! }));
-  });
+  ) =>
+    rebuildsSteps(kind)
+      ? StepNodes.withStored(sql, threadId, ids)
+      : sql`${sql(evidenceTable(kind).table)}`;
+  // The ids already choose the rows. Without the plus, SQLite reads every node of the thread.
+  const evidenceRecordOwner = (kind: FeatureEvidenceKind, threadId: ThreadId) =>
+    rebuildsSteps(kind) ? sql`+thread_id = ${threadId}` : evidenceOwner(kind, threadId);
 
   const readEvidenceRecords = Effect.fn("FeatureEvidenceHost.readEvidenceRecords")(function* (
     input: EvidenceSelection,
   ) {
-    if (rebuildsSteps(input.kind)) return yield* readNodePage(input);
     if (input.turnItemFilter === "messages") {
       // Plan the page from index columns before reading any bodies, even for a tool-heavy run.
       const index =
@@ -503,6 +473,19 @@ const make = Effect.gen(function* () {
       `;
   });
 
+  const readEvidencePage = (input: EvidenceSelection) =>
+    rebuildsSteps(input.kind)
+      ? StepNodes.page(sql, {
+          threadId: input.threadId,
+          ...(input.runId === undefined ? {} : { runId: input.runId }),
+          activeOnly: input.activeOnly === true,
+          ...(input.afterId === undefined || input.afterNode === undefined
+            ? {}
+            : { after: { id: input.afterId, position: input.afterNode } }),
+          limit: input.limit,
+        })
+      : readEvidenceRecords(input);
+
   const readEvidenceRecord = Effect.fn("FeatureEvidenceHost.readEvidenceRecord")(function* (
     input: FeatureEvidenceRecordQuery & {
       readonly threadId: ThreadId;
@@ -520,8 +503,8 @@ const make = Effect.gen(function* () {
           length(${evidencePayload(input.kind)}) AS characters,
           length(substr(${evidencePayload(input.kind)}, ${input.offset + 1}, ${input.limit})) AS "readCharacters"
           ${input.includeRecordRevision ? sql`, evidence_revision AS "recordRevision"` : sql``}
-        FROM ${yield* evidenceSource(input.kind, input.threadId, [input.id])}
-        WHERE ${evidenceOwner(input.kind, input.threadId)} AND ${sql(table.id)} = ${input.id}
+        FROM ${evidenceSource(input.kind, input.threadId, [input.id])}
+        WHERE ${evidenceRecordOwner(input.kind, input.threadId)} AND ${sql(table.id)} = ${input.id}
         LIMIT 1
       `;
     return rows[0] ?? null;
@@ -537,7 +520,7 @@ const make = Effect.gen(function* () {
       const table = evidenceTable(input.kind);
       const maximum = FEATURE_EVIDENCE_RECORDS_MAX_CHARACTERS;
       const ids = yield* encodeRecordIds(input.ids);
-      const source = yield* evidenceSource(input.kind, input.threadId, input.ids);
+      const source = evidenceSource(input.kind, input.threadId, input.ids);
       // Choose what fits before transferring from SQLite: a historical tool result may be megabytes.
       return yield* sql<{
         id: string;
@@ -551,7 +534,7 @@ const make = Effect.gen(function* () {
           SELECT requested.position, requested.id, length(${evidencePayload(input.kind)}) AS characters
           FROM requested CROSS JOIN ${source} AS record
             ON record.${sql(table.id)} = requested.id
-          WHERE ${evidenceOwner(input.kind, input.threadId)}
+          WHERE ${evidenceRecordOwner(input.kind, input.threadId)}
         ), filled AS (
           SELECT position, id, characters,
             SUM(CASE WHEN characters <= ${maximum} THEN characters ELSE 0 END)
@@ -726,14 +709,18 @@ const make = Effect.gen(function* () {
         .pipe(
           NodeSqliteClient.readOnly,
           Effect.tap(() => current),
+          Effect.tap(() => StepSaver.reading(sql, scope.threadId)),
           mapEvidenceError,
           Effect.map(freezeDecodedInput),
         );
 
-    const saveSteps = (read: { readonly boundToSnapshot: boolean }) =>
-      savesStepsFirst(read)
-        ? ProgressBuffer.flushSteps(sql, scope.threadId).pipe(mapEvidenceError)
-        : Effect.void;
+    /** A read that starts a snapshot shows every step reported at least one gap ago. */
+    const saveSteps = (boundToSnapshot: boolean) =>
+      StepSaver.beforeRead(sql, {
+        threadId: scope.threadId,
+        projectId: scope.projectId,
+        boundToSnapshot,
+      }).pipe(mapEvidenceError);
 
     // The live thread payload also contains the branch and worktree path. Protect both its
     // chunks and their reported lengths, while leaving messages and tool history available.
@@ -1048,7 +1035,7 @@ const make = Effect.gen(function* () {
       ),
     );
     return FeatureEvidence.of({
-      readWorkspace: saveSteps({ boundToSnapshot: false }).pipe(
+      readWorkspace: saveSteps(false).pipe(
         Effect.andThen(
           readWorkspaceRecord(true, (snapshot) =>
             Effect.gen(function* () {
@@ -1285,9 +1272,7 @@ const make = Effect.gen(function* () {
             (query.revision !== undefined && query.revision !== cursor.revision))
         )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-        yield* saveSteps({
-          boundToSnapshot: cursor !== undefined || query.revision !== undefined,
-        });
+        yield* saveSteps(cursor !== undefined || query.revision !== undefined);
         return yield* readEvidence(query.kind)(false, (snapshot) =>
           Effect.gen(function* () {
             if (
@@ -1307,17 +1292,21 @@ const make = Effect.gen(function* () {
               threadId: scope.threadId,
               ...(query.runId === undefined ? {} : { runId: query.runId }),
               ...(cursor === undefined ? {} : { afterId: cursor.afterId }),
+              ...(cursor?.afterNode === undefined ? {} : { afterNode: cursor.afterNode }),
               limit: query.limit + 1,
             };
             const rows = query.messageMetadata
               ? yield* readMessageMetadata(selection)
-              : yield* readEvidenceRecords({
+              : yield* readEvidencePage({
                   ...selection,
                   kind: query.kind,
                   ...filters,
                 });
-            const items = rows.slice(0, query.limit);
-            const last = items.at(-1);
+            const pageRows: ReadonlyArray<
+              (typeof rows)[number] & { readonly position?: StepNodes.NodePosition }
+            > = rows.slice(0, query.limit);
+            const items = pageRows.map(({ position: _position, ...item }) => item);
+            const last = pageRows.at(-1);
             const more = rows.length > query.limit;
             const nextCursor =
               more && last !== undefined
@@ -1331,6 +1320,7 @@ const make = Effect.gen(function* () {
                     ...filters,
                     ...(query.messageMetadata ? { messageMetadata: query.messageMetadata } : {}),
                     afterId: last.id,
+                    ...(last.position === undefined ? {} : { afterNode: last.position }),
                   })
                 : null;
             return yield* decodePage({
@@ -1413,7 +1403,7 @@ const make = Effect.gen(function* () {
       }),
       readChanges: Effect.fn("FeatureEvidence.readChanges")(function* (input) {
         const query = yield* decodeChangesQuery(input).pipe(asInvalidEvidence("invalid-input"));
-        yield* saveSteps({ boundToSnapshot: query.throughSequence !== undefined });
+        yield* saveSteps(query.throughSequence !== undefined);
         const observed = yield* read(true, (snapshot) =>
           Effect.gen(function* () {
             const throughSequence = query.throughSequence ?? snapshot.watermark;
@@ -1454,7 +1444,11 @@ const make = Effect.gen(function* () {
     });
   };
   return FeatureEvidenceHost.of({
-    bind,
+    prepare: events.nameProgressChanges,
+    bind: (input) => {
+      events.nameProgressChanges();
+      return bind(input);
+    },
     bindProject: ({
       projectId,
       workspaceAccess,
@@ -1464,6 +1458,7 @@ const make = Effect.gen(function* () {
       isCurrent,
       awaitClosed = Effect.never,
     }) => {
+      events.nameProgressChanges();
       const current = Effect.gen(function* () {
         if (!(yield* isCurrent)) return yield* new FeatureEvidenceError({ reason: "stale" });
         const project = yield* projects.get(projectId);
@@ -1471,61 +1466,56 @@ const make = Effect.gen(function* () {
           return yield* new FeatureEvidenceError({ reason: "invalid-scope" });
       }).pipe(mapEvidenceError);
       return FeatureProjectEvidence.of({
-        awaitChange: Effect.fn("FeatureProjectEvidence.awaitChange")(function* (input) {
-          const cursor = yield* decodeProjectCursorText(input).pipe(
-            Effect.flatMap(decodeProjectCursor),
-            asInvalidEvidence("invalid-input"),
-          );
-          if (
-            cursor.environmentId !== environmentId ||
-            cursor.projectId !== projectId ||
-            cursor.workerId !== workerId ||
-            cursor.throughSequence !== null ||
-            (version === "1" && cursor.evidenceVersion !== undefined)
-          )
-            return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-          yield* current;
-          if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
-            return yield* new FeatureEvidenceError({ reason: "stale" });
-          const { prunedThrough, coveredAfter } = cursor;
-          const execution =
-            version === "2" &&
-            cursor.evidenceVersion === "2" &&
-            prunedThrough !== undefined &&
-            coveredAfter !== undefined
-              ? { prunedThrough, coveredAfter }
-              : undefined;
-          if (version === "2" && execution === undefined)
-            return yield* new FeatureEvidenceError({ reason: "stale" });
-          // A worker must not sleep through a step until the window ends. Saving it wakes its project.
-          const saveEachStep = ProgressBuffer.awaitStep(sql).pipe(
-            Effect.andThen(ProgressBuffer.flushSteps(sql)),
-            Effect.forever,
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not save a step for a waiting plugin", { cause }).pipe(
-                Effect.andThen(Effect.never),
-              ),
-            ),
-          );
-          const change = yield* events
-            .awaitProjectChange({
-              projectId,
-              afterSequence: cursor.afterSequence,
-              ...(execution === undefined ? {} : { execution }),
-            })
-            .pipe(
-              Effect.raceFirst(saveEachStep),
-              Effect.raceFirst(
-                awaitClosed.pipe(
-                  Effect.andThen(Effect.fail(new FeatureEvidenceError({ reason: "stale" }))),
-                ),
-              ),
+        awaitChange: Effect.fn("FeatureProjectEvidence.awaitChange")(
+          function* (input) {
+            const cursor = yield* decodeProjectCursorText(input).pipe(
+              Effect.flatMap(decodeProjectCursor),
+              asInvalidEvidence("invalid-input"),
             );
-          if (change === "stale") return yield* new FeatureEvidenceError({ reason: "stale" });
-          if (change === "ahead")
-            return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-          yield* current;
-        }, mapEvidenceError),
+            if (
+              cursor.environmentId !== environmentId ||
+              cursor.projectId !== projectId ||
+              cursor.workerId !== workerId ||
+              cursor.throughSequence !== null ||
+              (version === "1" && cursor.evidenceVersion !== undefined)
+            )
+              return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+            yield* current;
+            if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
+              return yield* new FeatureEvidenceError({ reason: "stale" });
+            const { prunedThrough, coveredAfter } = cursor;
+            const execution =
+              version === "2" &&
+              cursor.evidenceVersion === "2" &&
+              prunedThrough !== undefined &&
+              coveredAfter !== undefined
+                ? { prunedThrough, coveredAfter }
+                : undefined;
+            if (version === "2" && execution === undefined)
+              return yield* new FeatureEvidenceError({ reason: "stale" });
+            // While this worker waits, one saver shared by all of them saves its project's steps.
+            yield* StepSaver.follow(sql, projectId);
+            const change = yield* events
+              .awaitProjectChange({
+                projectId,
+                afterSequence: cursor.afterSequence,
+                ...(execution === undefined ? {} : { execution }),
+              })
+              .pipe(
+                Effect.raceFirst(
+                  awaitClosed.pipe(
+                    Effect.andThen(Effect.fail(new FeatureEvidenceError({ reason: "stale" }))),
+                  ),
+                ),
+              );
+            if (change === "stale") return yield* new FeatureEvidenceError({ reason: "stale" });
+            if (change === "ahead")
+              return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+            yield* current;
+          },
+          Effect.scoped,
+          mapEvidenceError,
+        ),
         thread: Effect.fn("FeatureProjectEvidence.thread")(function* (input) {
           const threadId = yield* decodeThreadId(input).pipe(asInvalidEvidence("invalid-input"));
           yield* current;
@@ -1559,8 +1549,10 @@ const make = Effect.gen(function* () {
               (version === "1" && cursor.evidenceVersion !== undefined))
           )
             return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-          if (savesStepsFirst({ boundToSnapshot: cursor?.throughSequence != null }))
-            yield* ProgressBuffer.flushSteps(sql).pipe(mapEvidenceError);
+          yield* StepSaver.beforeRead(sql, {
+            projectId,
+            boundToSnapshot: cursor?.throughSequence != null,
+          }).pipe(mapEvidenceError);
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
