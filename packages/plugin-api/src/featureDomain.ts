@@ -52,6 +52,12 @@ export {
   FeatureTaskDeclaration,
   validateFeatureDomainDeclaration,
 };
+export {
+  FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS,
+  FEATURE_TASK_MAX_TIMEOUT_MS,
+  featureGenerationMaxTimeoutMs,
+  featureTaskMaxTimeoutMs,
+} from "./featureTaskLimits.ts";
 export type FeatureDomainCommandDeclaration = typeof FeatureDomainCommandDeclaration.Type;
 export type FeatureDomainEventDeclaration = typeof FeatureDomainEventDeclaration.Type;
 export type FeatureTaskDeclaration = typeof FeatureTaskDeclaration.Type;

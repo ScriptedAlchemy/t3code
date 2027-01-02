@@ -300,6 +300,7 @@ export function ThreadPullRequestsScreen() {
       environmentId: thread.environmentId,
       projectId: thread.projectId,
       fromLinkedList: true,
+      linkedThreadId: thread.id,
       host: link.host,
       repository: link.repository,
       number: link.number,

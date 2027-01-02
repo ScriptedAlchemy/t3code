@@ -875,60 +875,72 @@ describe("pull request panel context beside a thread", () => {
     const reference = { environmentId: "environment-a", threadId: "thread-a" };
     const thread = { ...stackThread, environmentId: "environment-a", id: "thread-a" };
     const review = surface(10832);
-    expect(pullRequestFeatureScope("environment-a", review, reference, thread)).toEqual({
+    expect(pullRequestFeatureScope("environment-a", review, reference, [thread])).toEqual({
       environmentId: "environment-a",
       projectId: "proj-a",
       threadId: "thread-a",
     });
-    expect(pullRequestFeatureScope("environment-b", review, reference, thread)).toBeNull();
+    expect(pullRequestFeatureScope("environment-b", review, reference, [thread])).toBeNull();
     expect(
-      pullRequestFeatureScope("environment-a", review, reference, {
-        ...thread,
-        environmentId: "environment-b",
-      }),
+      pullRequestFeatureScope("environment-a", review, reference, [
+        { ...thread, environmentId: "environment-b" },
+      ]),
     ).toBeNull();
     expect(
-      pullRequestFeatureScope("environment-a", review, reference, {
-        ...thread,
-        id: "thread-b",
-      }),
+      pullRequestFeatureScope("environment-a", review, reference, [
+        { ...thread, projectId: "proj-b" },
+      ]),
     ).toBeNull();
     expect(
-      pullRequestFeatureScope("environment-a", review, reference, {
-        ...thread,
-        projectId: "proj-b",
-      }),
+      pullRequestFeatureScope("environment-a", surface(12320), reference, [thread]),
     ).toBeNull();
-    expect(pullRequestFeatureScope("environment-a", surface(12320), reference, thread)).toBeNull();
-    expect(pullRequestFeatureScope("environment-a", review, reference, null)).toBeNull();
+    expect(pullRequestFeatureScope("environment-a", review, reference, [])).toBeNull();
     expect(
       pullRequestFeatureScope(
         "environment-a",
         surface(10832, { host: "github.example.com" }),
         reference,
-        thread,
+        [thread],
       ),
     ).toBeNull();
     expect(
-      pullRequestFeatureScope(
-        "environment-a",
-        surface(10832, { host: undefined }),
-        reference,
+      pullRequestFeatureScope("environment-a", surface(10832, { host: undefined }), reference, [
         thread,
-      ),
+      ]),
     ).toBeNull();
     const legacyThread = { ...thread, pullRequests: [] };
     expect(pullRequestPanelContext(legacyThread, surface(10856))).toBe("thread");
     expect(
-      pullRequestFeatureScope("environment-a", surface(10856), reference, legacyThread),
+      pullRequestFeatureScope("environment-a", surface(10856), reference, [legacyThread]),
     ).toBeNull();
     expect(
       pullRequestFeatureScope(
         "environment-a",
         surface(10856, { host: "github.example.com" }),
         reference,
-        legacyThread,
+        [legacyThread],
       ),
+    ).toBeNull();
+  });
+
+  it("finds the thread that links a review opened from the list, in its own project only", () => {
+    const thread = { ...stackThread, environmentId: "environment-a", id: "thread-a" };
+    const review = surface(10832);
+    // No thread was the way in: the one that links the pull request is found.
+    expect(pullRequestFeatureScope("environment-a", review, null, [thread])?.threadId).toBe(
+      "thread-a",
+    );
+    // The way in was a thread that does not link it: the one that does still counts.
+    const elsewhere = { environmentId: "environment-a", threadId: "thread-z" };
+    expect(pullRequestFeatureScope("environment-a", review, elsewhere, [thread])?.threadId).toBe(
+      "thread-a",
+    );
+    // Another project's or environment's thread linking the same pull request is never taken.
+    expect(
+      pullRequestFeatureScope("environment-a", review, null, [
+        { ...thread, projectId: "proj-b" },
+        { ...thread, environmentId: "environment-b" },
+      ]),
     ).toBeNull();
   });
 

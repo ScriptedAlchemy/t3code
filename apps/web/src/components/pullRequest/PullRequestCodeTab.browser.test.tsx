@@ -487,7 +487,7 @@ async function expectFileHeaderShown(
 }
 
 it("keeps the live review inside a selected layout and revokes its callbacks on return to Default", async () => {
-  const { tab } = setup({ paged: true });
+  const { tab, environmentId } = setup({ paged: true });
   mocks.projectCode = true;
   const key = "t3code.pullRequestCodeView";
   window.localStorage.removeItem(key);
@@ -553,7 +553,14 @@ it("keeps the live review inside a selected layout and revokes its callbacks on 
   await inspect.click();
   await expectFileHeaderShown(screen, container, "late.test.ts");
   const [view, features] = capture.mock.calls[0]!;
-  expect(view.featureContext).toBeUndefined();
+  // No thread is linked, so the layout is told the review's project and which of its own plugin's
+  // reads are open there: none here, as the environment runs no release of it.
+  expect(view.featureContext).toEqual({
+    scope: { environmentId, projectId: detail.projectId, threadId: null },
+    operations: [],
+  });
+  expect(view.title).toBe(detail.title);
+  expect(view.description).toBe(detail.body);
   // A layout asks the same question again to learn whether the workspace changed.
   const freshness = () =>
     view.queryProjectCode!({ operation: "freshness" }, new AbortController().signal);

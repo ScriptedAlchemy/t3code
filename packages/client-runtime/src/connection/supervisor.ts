@@ -56,6 +56,13 @@ const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
+// The system can break every socket of a route at once while the network works, as when a
+// tailnet's routes change. A session that lived this long and then broke was working, which
+// is not a host dropping sessions in a rapid loop, so it is redialled without the retry ladder.
+const SESSION_LOSS_REDIAL_AFTER_MS = 2_000;
+// A lost session stays on screen this long while its replacement connects, so a gap this short
+// shows no reconnect notice and clears nothing.
+const SESSION_LOSS_GRACE = "3 seconds";
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
@@ -425,9 +432,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Set while a phone app is closed and no work in it needs this environment.
   let unusedSinceMs: number | null = null;
   let backgroundWorkChanged = false;
+  // When the app last moved between front and background, for the loss record.
+  let appStateSinceMs: number | undefined;
   const { appState } = wakeups;
   if (appState !== undefined) {
     const clock = yield* Clock.Clock;
+    appStateSinceMs = clock.currentTimeMillisUnsafe();
     let closed = appState.current() === "background";
     const track = () => {
       const unused = closed && !isUsedInBackground(target.environmentId);
@@ -438,6 +448,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         track();
         const stopAppState = appState.onChange((current) => {
           closed = current === "background";
+          appStateSinceMs = clock.currentTimeMillisUnsafe();
           track();
         });
         const stopUse = onBackgroundUseChange(() => {
@@ -1122,6 +1133,51 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
     return yield* connectBeside(lease, plan.entry, plan.options, setup.record);
   });
+  // Connects a replacement beside a session whose socket broke, and says whether it is
+  // connected: true, false once it failed, undefined while it is still connecting after the
+  // grace or once the session is to end anyway.
+  const redialBeside = Effect.fnUntraced(function* (lease: ConnectedLease) {
+    let graceEndsAt: bigint | undefined;
+    for (;;) {
+      // A closed app that no work needs does not connect. Nobody sees its lost session, which
+      // stays until the app opens, so that returning shows the last data while this connects.
+      const connects =
+        unusedSinceMs === null ||
+        (yield* Clock.currentTimeMillis) - unusedSinceMs < CONNECTS_AFTER_USE_MS;
+      if (connects && graceEndsAt === undefined) {
+        if (replacement === undefined) {
+          yield* Effect.sleep(
+            Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2)),
+          );
+          replacementProgress = new EstablishmentProgress();
+          replacement = yield* connectReplacement(lease, replacementProgress).pipe(
+            Effect.forkIn(supervisorScope),
+          );
+        }
+        graceEndsAt =
+          (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(SESSION_LOSS_GRACE);
+      }
+      const dial = graceEndsAt === undefined ? undefined : replacement;
+      const remaining =
+        graceEndsAt === undefined ? undefined : graceEndsAt - (yield* Clock.monotonicTimeNanos);
+      const next = yield* Effect.raceAllFirst([
+        Queue.take(signals),
+        dial === undefined
+          ? Effect.never
+          : Fiber.await(dial).pipe(Effect.map((exit) => Exit.isSuccess(exit))),
+        remaining === undefined
+          ? Effect.never
+          : Effect.sleep(Duration.nanos(remaining > 0n ? remaining : 0n)).pipe(
+              Effect.as(undefined),
+            ),
+      ]);
+      if (typeof next !== "object") return next;
+      // Other signals only matter to a live session; the app opening shows in `unusedSinceMs`.
+      const end = yield* connectedLeaseEnd(next, lease);
+      if (end !== undefined) return end === "reset" ? true : undefined;
+    }
+  });
+
   // Uninterruptible: an interrupt between taking the fiber and closing its
   // scope would leave a connected session that nothing owns.
   const closeReplacement = (running: Replacement) =>
@@ -1198,10 +1254,30 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return exit !== undefined && Exit.isSuccess(exit) && exit.value.upgraded === true;
   };
 
+  // What ended the live session, and the probe that was running on it, for the loss record.
+  let sessionEnd: string | undefined;
+  let sessionCheck:
+    | {
+        readonly trigger: string;
+        readonly timeoutMs: number;
+        readonly startedAt: bigint;
+        readonly frames: number;
+      }
+    | undefined;
+  const checkOf = (signal: ConnectedLeaseSignal, timeout: Duration.Input) => ({
+    trigger:
+      signal._tag === "Wakeup"
+        ? signal.reason
+        : signal._tag === "NetworkChanged"
+          ? `network-${signal.network}`
+          : signal._tag,
+    timeoutMs: Duration.toMillis(Duration.fromInputUnsafe(timeout)),
+  });
+
   let wokeDuringSetup = false;
-  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
-    // A primary attempt keeps running through an offline report, so the
-    // network returning restarts it in case it stalled meanwhile.
+  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* () {
+    // The device saying offline is often wrong, so an attempt keeps running
+    // through it and ends only by its own time limits.
     let deviceOffline = (yield* connectivity.status) === "offline";
     for (;;) {
       const next = yield* Queue.take(signals);
@@ -1216,14 +1292,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
           break;
         case "NetworkChanged":
-          if (target._tag !== "PrimaryConnectionTarget") {
-            if (next.network === "offline" && !ignoreOffline) {
-              return false;
-            }
-          } else if (next.network === "offline") {
+          if (next.network === "offline") {
             deviceOffline = true;
           } else if (deviceOffline) {
-            return true;
+            // The network returning restarts a primary attempt in case it stalled meanwhile.
+            if (target._tag === "PrimaryConnectionTarget") return true;
+            // A phone's report can flip several times a minute, which would restart every
+            // attempt. Let this one finish; if it did stall, it retries soon after it fails.
+            deviceOffline = false;
+            wokeDuringSetup = true;
           }
           break;
         case "ConnectRequested":
@@ -1307,7 +1384,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       case "RetryRequested":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
       case "NetworkChanged":
-        return next.network === "offline" ? QUICK_CONNECTION_PROBE_TIMEOUT : undefined;
+        if (next.network !== "offline") return undefined;
+        // An offline report is only a reason to check, so the route decides how long the
+        // socket gets, as below. A phone's report flips while a VPN renegotiates.
+        return answersQuickly(routeKind)
+          ? QUICK_CONNECTION_PROBE_TIMEOUT
+          : CONNECTION_PROBE_TIMEOUT;
       case "Wakeup":
         if (next.reason === "application-active") {
           return CONNECTION_PROBE_TIMEOUT;
@@ -1488,6 +1570,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       );
       let longResumeStartedAt = yield* Clock.monotonicTimeNanos;
       let deadline = longResumeStartedAt + Duration.toNanosUnsafe(probeTimeout);
+      sessionCheck = {
+        ...checkOf(next, probeTimeout),
+        startedAt: longResumeStartedAt,
+        frames: yield* lease.session.inboundFrames,
+      };
       for (;;) {
         const remaining = deadline - (yield* Clock.monotonicTimeNanos);
         const probeEvent = yield* Effect.raceAllFirst([
@@ -1530,6 +1617,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ReplacementReady") {
           yield* stopSilentSocketCheck;
           replacementReady = true;
+          sessionEnd = "replacement-answered-first";
           return true;
         }
         if (probeEvent._tag === "SocketAlive") {
@@ -1552,7 +1640,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // The host is reachable, so replace the socket at once, even while
           // the network reports offline.
           yield* stopSilentSocketCheck;
-          return true;
+          if (resuming) {
+            sessionEnd = "silent-socket";
+            return true;
+          }
+          // Outside a resume nothing has killed the socket, and it may only be stalled: a
+          // tailnet renegotiating, a lost packet, a busy host. Its replacement connects
+          // beside it, and whichever answers first wins.
+          silentSocket = undefined;
+          replacementDue ??= yield* Effect.forkChild(Effect.void);
+          continue;
         }
         if (probeEvent._tag === "TimedOut") {
           if (toleratesMiss) {
@@ -1563,6 +1660,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             continue;
           }
           yield* stopSilentSocketCheck;
+          sessionEnd = longResume ? "long-resume-timeout" : "probe-timeout";
           // A long suspension leaves the socket suspect even when the network
           // reports offline, so it is replaced like a silent one.
           if (longResume) return true;
@@ -1579,6 +1677,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             yield* Ref.set(probeUnanswered, false);
             yield* cancelLosingReplacement;
             if (resuming) yield* confirmResume;
+            sessionCheck = undefined;
+          } else {
+            sessionEnd = "probe-failed";
           }
           yield* probeEvent.exit;
           break;
@@ -1602,7 +1703,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* armReplacement(probeEvent.signal);
           const signalDeadline =
             (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(signalTimeout);
-          if (signalDeadline < deadline) deadline = signalDeadline;
+          if (signalDeadline < deadline) {
+            deadline = signalDeadline;
+            if (sessionCheck !== undefined) {
+              sessionCheck = { ...sessionCheck, ...checkOf(probeEvent.signal, signalTimeout) };
+            }
+          }
         }
       }
     }
@@ -1655,7 +1761,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           exit,
         })),
       ),
-      waitForEstablishmentInterrupt(ignoreOffline).pipe(
+      waitForEstablishmentInterrupt().pipe(
         Effect.map((resetRetry): EstablishmentEvent => ({
           _tag: "Interrupted",
           resetRetry,
@@ -1734,7 +1840,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
     const active = establishment.exit.value;
     const currentIntent = yield* Ref.get(intent);
-    if (!currentIntent.desired || (currentIntent.network === "offline" && !ignoreOffline)) {
+    // A session that came up is kept whatever the device reports: it is proof of a network.
+    if (!currentIntent.desired) {
       return {
         _tag: "Interrupted",
         established: false,
@@ -1825,6 +1932,65 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ).pipe(Effect.exit);
     const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
     const stable = connectedForMs >= BACKOFF_RESET_AFTER_MS;
+    // A monitor that ends the session without naming a cause moved it to a better route.
+    const ended = Exit.isFailure(connectedExit)
+      ? (sessionEnd ?? "socket-closed")
+      : connectedExit.value
+        ? (sessionEnd ?? "better-route")
+        : undefined;
+    const check = sessionCheck;
+    sessionEnd = undefined;
+    sessionCheck = undefined;
+    const broke = yield* connectedLease.session.broke ?? Effect.succeed(false);
+    // One record for every session that ends without being asked to, with what decided it: a
+    // connection that keeps dropping is explained by its records, not by guessing.
+    if (ended !== undefined) {
+      const failure = Exit.isFailure(connectedExit)
+        ? connectedExit.cause.reasons.find(Cause.isFailReason)?.error.error
+        : undefined;
+      const attributes = {
+        "environment.id": target.environmentId,
+        "environment.label": target.label,
+        "environment.target.kind": target._tag,
+        "connection.connected_ms": connectedForMs,
+        "connection.loss.kind": (yield* leaseRouteKind(connectedLease)) ?? "unknown",
+        "connection.loss.host": connectedLease.prepared.httpBaseUrl.replace(
+          /^[a-z]+:\/\/|[/?#].*$/g,
+          "",
+        ),
+        "connection.loss.cause": ended,
+        "connection.loss.broke": broke,
+        "connection.loss.appState": appState?.current() ?? "unknown",
+        ...(appStateSinceMs === undefined
+          ? {}
+          : {
+              "connection.loss.appStateForMs": (yield* Clock.currentTimeMillis) - appStateSinceMs,
+            }),
+        "connection.loss.network": yield* connectivity.status,
+        ...(check === undefined
+          ? {}
+          : {
+              "connection.loss.check.trigger": check.trigger,
+              "connection.loss.check.timeout_ms": check.timeoutMs,
+              "connection.loss.check.waited_ms": Number(
+                ((yield* Clock.monotonicTimeNanos) - check.startedAt) / 1_000_000n,
+              ),
+              // Zero means the socket stayed silent for the whole check.
+              "connection.loss.check.frames":
+                (yield* connectedLease.session.inboundFrames) - check.frames,
+            }),
+        ...(failure === undefined
+          ? {}
+          : {
+              "connection.failure.reason": failure.reason,
+              "connection.failure.detail": failure.detail,
+            }),
+      };
+      yield* Effect.logInfo("Connection lost.").pipe(
+        Effect.annotateLogs(attributes),
+        Effect.withSpan("EnvironmentSupervisor.connectionLost", { root: true, attributes }),
+      );
+    }
     if (Exit.isSuccess(connectedExit)) {
       return {
         _tag: "Interrupted",
@@ -1840,19 +2006,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     yield* logUnexpectedFailure("attempt", connectedExit.cause);
     const outcome = failureFromCause(target, connectedExit.cause, true, stable);
-    yield* Effect.void.pipe(
-      Effect.withSpan("EnvironmentSupervisor.connectionLost", {
-        root: true,
-        attributes: {
-          "environment.id": target.environmentId,
-          "environment.label": target.label,
-          "environment.target.kind": target._tag,
-          "connection.connected_ms": connectedForMs,
-          "connection.failure.reason": outcome.failure.error.reason,
-          "connection.failure.detail": outcome.failure.error.detail,
-        },
-      }),
-    );
+    if (ended === "socket-closed" && broke && connectedForMs >= SESSION_LOSS_REDIAL_AFTER_MS) {
+      const connected = yield* redialBeside(connectedLease);
+      // One that failed leaves the retry ladder to decide. One still connecting is adopted by
+      // the next attempt, which shows the reconnect.
+      if (connected !== false) {
+        replacementReady = connected === true;
+        return {
+          _tag: "Interrupted",
+          established: true,
+          stable,
+          resetRetry: true,
+        } satisfies AttemptOutcome;
+      }
+    }
     return outcome;
   }, Effect.ensuring(keepOrClearLease));
 

@@ -25,7 +25,12 @@ function takeLatestPress(): () => boolean {
   return () => press === latestPress;
 }
 
-type PullRequestContext = { readonly environmentId: string; readonly projectId: string };
+type PullRequestContext = {
+  readonly environmentId: string;
+  readonly projectId: string;
+  /** The thread the link is opened from. The pull request screen checks that it links the request. */
+  readonly threadId?: string;
+};
 
 // Avoid useRoute so layouts without route context can open any thread's pull requests.
 export function useNavigateToPullRequest(options?: { readonly replace?: boolean }) {
@@ -104,6 +109,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
     const params = withKnownPullRequestSummary({
       ...destination,
       ...(destination.navigationUrl ? { navigationId: nextLinkNavigationId() } : {}),
+      ...(context?.threadId === undefined ? {} : { linkedThreadId: context.threadId }),
     });
     if (replace) navigation.dispatch(StackActions.replace("PullRequest", params));
     else navigation.dispatch(StackActions.push("PullRequest", params));
@@ -141,7 +147,11 @@ export function useOpenPullRequest(options?: {
     navigateToPullRequest(
       url,
       environmentId && projectId
-        ? { environmentId: String(environmentId), projectId: String(projectId) }
+        ? {
+            environmentId: String(environmentId),
+            projectId: String(projectId),
+            ...(threadId === undefined ? {} : { threadId }),
+          }
         : null,
     );
 }

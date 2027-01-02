@@ -52,4 +52,35 @@ describe("workspaceConnectionStatusPresentation", () => {
     expect(status(false)?.label).toBe("Syncing threads...");
     expect(status(true)).toBeNull();
   });
+
+  it("does not call the device offline while a machine is connected", () => {
+    const project = (environments: ReadonlyArray<WorkspaceEnvironment>) =>
+      projectWorkspaceState({
+        isReady: true,
+        networkStatus: "offline",
+        environments,
+        shellSummary: { hasSnapshot: true, hasSynchronizingShell: false, firstError: null },
+        hasSyncingConnectedEnvironment: false,
+      });
+    const answering = project([
+      machine("server", { connectionState: "connected" }),
+      machine("laptop", { connectionState: "offline" }),
+    ]);
+    expect(answering.hasReadyEnvironment).toBe(true);
+    expect(workspaceConnectionStatusPresentation(answering)).toBeNull();
+    // A machine that never connects does not hold a notice up beside one that is connected.
+    const beside = projectWorkspaceState({
+      isReady: true,
+      networkStatus: "online",
+      environments: [
+        machine("server", { connectionState: "connected" }),
+        machine("unreachable", { connectionState: "reconnecting", connectionError: "No route." }),
+      ],
+      shellSummary: { hasSnapshot: true, hasSynchronizingShell: false, firstError: null },
+      hasSyncingConnectedEnvironment: false,
+    });
+    expect(workspaceConnectionStatusPresentation(beside)).toBeNull();
+    const alone = project([machine("server", { connectionState: "offline" })]);
+    expect(workspaceConnectionStatusPresentation(alone)?.label).toBe("You are offline");
+  });
 });

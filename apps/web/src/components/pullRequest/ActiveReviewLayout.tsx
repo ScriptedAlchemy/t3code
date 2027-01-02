@@ -1,6 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  PULL_REQUEST_CODE_VIEW_READ_DEADLINE_MS,
+  pullRequestCodeViewReads,
   pullRequestRevisionFile,
   readProjectCodeForCodeView,
 } from "@t3tools/client-runtime/pluginRuntime/pullRequestCodeView";
@@ -22,13 +24,13 @@ import type {
 import type { RegisteredPullRequestCodeView } from "@t3tools/plugin-api/ui-registry";
 import * as Schema from "effect/Schema";
 import { useMessages } from "gt-react";
-import { useContext, useInsertionEffect, useRef } from "react";
+import { useContext, useInsertionEffect, useRef, useState } from "react";
 
 import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { unavailableFeatureClient } from "~/federation/unavailableFeatureClient";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveFileDiffPath } from "~/lib/diffRendering";
-import { useThreadShell } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import { projectCode } from "~/state/projectCode";
 import { serverEnvironment } from "~/state/server";
 import { pullRequestFeatureScope } from "./pullRequestDetail.logic";
@@ -59,12 +61,26 @@ export function ActiveReviewLayout({
 }) {
   const m = useMessages();
   const linked = threadRef?.environmentId === props.environmentId ? threadRef : null;
-  const thread = useThreadShell(linked);
   const host = reference.host ?? (URL.canParse(props.url) ? new URL(props.url).host : null);
-  const scope =
+  // A review opened from the list is linked to the thread that opened its pull request, when this
+  // client knows one. The thread it resolved to is kept, so it does not move under the reader.
+  const [resolved, setResolved] = useState<string | null>(null);
+  const threadId = useAtomValue(environmentThreadShells.threadShellsAtom, (threads) =>
     host === null
       ? null
-      : pullRequestFeatureScope(props.environmentId, { ...reference, host }, linked, thread);
+      : (pullRequestFeatureScope(
+          props.environmentId,
+          { ...reference, host },
+          linked,
+          threads,
+          resolved,
+        )?.threadId ?? null),
+  );
+  if (threadId !== resolved) setResolved(threadId);
+  const scope =
+    threadId === null
+      ? null
+      : { environmentId: props.environmentId, projectId: reference.projectId, threadId };
   const registry = useContext(RegistryContext);
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canRead = useAtomValue(projectCode.query.permissionAtom(props.environmentId));
@@ -128,7 +144,8 @@ export function ActiveReviewLayout({
       environmentId: props.environmentId,
       input: {
         projectId: reference.projectId,
-        ...(scope && linked ? { threadId: linked.threadId } : {}),
+        // Only the thread the review was opened from lends its checkout, as before.
+        ...(linked && scope?.threadId === linked.threadId ? { threadId: linked.threadId } : {}),
         query,
       },
     };
@@ -150,21 +167,20 @@ export function ActiveReviewLayout({
     revealLocation,
     queryProjectCode: canQuery ? queryProjectCode : undefined,
   };
-  if (scope === null) {
-    return (
-      <FeatureClientProvider client={unavailableFeatureClient}>
-        <layout.Component {...view} />
-      </FeatureClientProvider>
-    );
-  }
+  // A review linked to no thread still belongs to its project, where its layout reads its own plugin.
+  const owner = scope ?? { environmentId: props.environmentId, projectId: reference.projectId };
   return (
-    <HostFeatureClientProvider pluginId={layout.pluginId} key={JSON.stringify(scope)} scope={scope}>
-      <LinkedReviewLayout {...view} layout={layout} scope={scope} />
+    <HostFeatureClientProvider pluginId={layout.pluginId} key={JSON.stringify(owner)} scope={owner}>
+      <ReviewLayoutWithReads
+        {...view}
+        layout={layout}
+        scope={{ ...owner, threadId: scope?.threadId ?? null }}
+      />
     </HostFeatureClientProvider>
   );
 }
 
-function LinkedReviewLayout({
+function ReviewLayoutWithReads({
   layout,
   scope,
   ...props
@@ -176,29 +192,31 @@ function LinkedReviewLayout({
   const config = useAtomValue(
     serverEnvironment.configValueAtom(EnvironmentId.make(scope.environmentId)),
   );
-  const operations: PullRequestFeatureContext["operations"] = (
-    config?.featurePlugins ?? []
-  ).flatMap(({ pluginId, releaseId, hostApiVersion, operations }) => {
-    const identity = { pluginId, releaseId, hostApiVersion };
-    return operations
-      .filter(
-        // A review names a project or a thread, which no environment operation accepts.
-        (entry): entry is typeof entry & { readonly scope: "project" | "thread" } =>
-          entry.scope !== "environment" &&
-          entry.access === "read" &&
-          client.availability(identity, entry, scope).available,
-      )
-      .map((entry) => ({
-        ...identity,
-        ...entry,
-        read: (input: unknown, signal: AbortSignal) =>
-          client.invoke(
-            identity,
-            { ...entry, input: Schema.Unknown, output: Schema.Unknown, error: Schema.Never },
-            input,
-            { scope, signal, deadlineMs: 20_000 },
-          ),
-      }));
+  const operations: PullRequestFeatureContext["operations"] = pullRequestCodeViewReads({
+    featurePlugins: config?.featurePlugins,
+    scope,
+    own: (pluginId) => pluginId === layout.pluginId,
+    available: (identity, operation, target) =>
+      client.availability(identity, operation, target).available,
+  }).map(({ operation, scope: target }) => {
+    const { pluginId, releaseId, hostApiVersion, ...declared } = operation;
+    return {
+      ...operation,
+      read: (input: unknown, signal: AbortSignal) =>
+        client.invoke(
+          { pluginId, releaseId, hostApiVersion },
+          { ...declared, input: Schema.Unknown, output: Schema.Unknown, error: Schema.Never },
+          input,
+          { scope: target, signal, deadlineMs: PULL_REQUEST_CODE_VIEW_READ_DEADLINE_MS },
+        ),
+    };
   });
-  return <layout.Component {...props} featureContext={{ scope, operations }} />;
+  const rendered = <layout.Component {...props} featureContext={{ scope, operations }} />;
+  // Without a thread the layout's own feature client stays closed, as it was before such a review
+  // had reads: it reaches only the reads listed for it.
+  return scope.threadId === null ? (
+    <FeatureClientProvider client={unavailableFeatureClient}>{rendered}</FeatureClientProvider>
+  ) : (
+    rendered
+  );
 }
