@@ -329,7 +329,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     "the ticket after an ignored header upgrade keeps the time a new token gives it",
     () => {
       const relay = "https://slow-ticket.example.test";
-      const lan = "http://192.168.1.62:3773";
+      // Cleartext LAN ranks below the relay, which would consume the new token first.
+      const lan = "https://192.168.1.62:3773";
       const box = Story.Host.define("env-slow-ticket", {
         label: "Slow Ticket",
         httpBaseUrl: relay,
