@@ -8,12 +8,15 @@ import type {
   ModelEvaluationGuidance,
   ModelEvaluationRecord,
 } from "@t3tools/contracts/modelEvaluation";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { PeerLinkStatus } from "@t3tools/contracts/peerLink";
 import type { PluginPreviewError } from "@t3tools/contracts/pluginPreview";
 import {
   FeatureOperationDeclaration,
   type PluginOperationJson,
   type PluginOperationScope,
 } from "@t3tools/contracts/plugins";
+import type { HostPressureKind, HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -84,12 +87,41 @@ export interface FeatureCheckout {
   readonly worktreePath: string | null;
 }
 
+/** Why `readPeer` has no answer. */
+export const FeaturePeerFailure = Schema.Literals([
+  /** The machine did not answer, or the connection dropped. */
+  "unreachable",
+  /** The link needs a new pairing code. */
+  "expired",
+  /** The plugin is off or absent there, or its release there has no such linked tool. */
+  "not-enabled",
+  /** Another release of the plugin runs there. */
+  "other-version",
+  /** The named thread is absent, deleted or archived there. */
+  "thread-not-found",
+  /** The link no longer allows the read, such as one revoked there. */
+  "refused",
+  /** The machine took the read and did not finish it in time. */
+  "timed-out",
+]);
+export type FeaturePeerFailure = typeof FeaturePeerFailure.Type;
+
 export class FeatureDomainReadError extends Schema.TaggedError<
   FeatureDomainReadError,
   { readonly brand: unique symbol }
 >()("FeatureDomainReadError", {
   reason: Schema.Literals(["unavailable", "incompatible", "internal"]),
+  /** Set by `readPeer` when the host knows the cause. */
+  peerFailure: Schema.optionalKey(FeaturePeerFailure),
 }) {}
+
+/** A type and not an interface, so a plugin can return it as JSON. */
+export type FeaturePeer = {
+  readonly environmentId: string;
+  readonly label: string;
+  readonly status: PeerLinkStatus;
+  readonly access: AuthMcpClientAccess;
+};
 
 export class FeatureInvocation extends Context.Service<
   FeatureInvocation,
@@ -113,14 +145,20 @@ export class FeatureInvocation extends Context.Service<
       },
       FeatureDomainReadError
     >;
-    /** Available only during a local call with an authorized peer transport. */
-    readonly listPeers?: () => Effect.Effect<
-      ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
+    /** This machine's own ID and current label. Absent from a linked or delegated call. */
+    readonly readEnvironment?: Effect.Effect<
+      { readonly environmentId: string; readonly label: string },
       FeatureDomainReadError
     >;
+    /**
+     * Available only during a local call with an authorized peer transport. Includes expired links,
+     * and waits up to three seconds for machines that do not answer.
+     */
+    readonly listPeers?: () => Effect.Effect<ReadonlyArray<FeaturePeer>, FeatureDomainReadError>;
     readonly readPeer?: (request: {
       readonly environmentId: string;
-      readonly threadId: string;
+      /** A thread there. Required for a thread tool and refused for an environment tool. */
+      readonly threadId?: string;
       readonly toolId: string;
       readonly input: typeof PluginOperationJson.Type;
     }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
@@ -262,6 +300,29 @@ export class FeatureHistory extends Context.Reference<
   | ((request: ExternalHistoryRequest) => Effect.Effect<ExternalHistoryResponse, HistoryFailure>)
   | undefined
 >("@t3tools/plugin-api/featureServer/FeatureHistory", { defaultValue: () => undefined }) {}
+
+/** What `t3_environment_read` reports about the machine, unrounded. Null where it cannot be read. */
+export type FeatureHostLoad = {
+  readonly sampledAt: number;
+  readonly cpuCount: number;
+  /** From 0 to 1. */
+  readonly cpuUtilization: number | null;
+  readonly availableMemoryBytes: number;
+  readonly totalMemoryBytes: number;
+  /** The fullest volume that holds T3's data or worktrees. */
+  readonly diskFreeBytes: number | null;
+  readonly diskTotalBytes: number | null;
+  /** Whether work is stalling, by cause. Busy is not stalling, and `unknown` is not measured here. */
+  readonly pressure: Readonly<Record<HostPressureKind, HostPressureLevel | "unknown">>;
+};
+
+/**
+ * Reads this machine's current load in an operation of any scope. Set only for a release that
+ * declares `hostResources`, and only until that operation ends.
+ */
+export class FeatureHostResources extends Context.Reference<
+  Effect.Effect<FeatureHostLoad, { readonly reason: "unavailable" }> | undefined
+>("@t3tools/plugin-api/featureServer/FeatureHostResources", { defaultValue: () => undefined }) {}
 
 const Evaluation = Schema.Struct({
   rubricVersion: Schema.NonEmptyString.check(Schema.isMaxLength(64)),

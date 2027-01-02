@@ -94,6 +94,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   agentCommands: unsupportedDeclaration,
   skillPack: unsupportedDeclaration,
   nativeInput: unsupportedDeclaration,
+  hostResources: unsupportedDeclaration,
   finalizations: unsupportedDeclaration,
   subscriptions: unsupportedDeclaration,
   resources: unsupportedDeclaration,
@@ -203,6 +204,8 @@ const newerReleaseFields = {
   projectStorageWatch: Schema.optionalKey(Schema.Literal("1")),
   /** Lets this release's plans use the `thread.wake` intent. */
   threadWake: Schema.optionalKey(Schema.Literal("1")),
+  /** Lets this release's operations read `FeatureHostResources`. */
+  hostResources: Schema.optionalKey(Schema.Literal("1")),
   projectWorkers: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureProjectWorkerDeclaration).check(Schema.isMaxLength(16)),
   ),
@@ -530,6 +533,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     throw new Error(
       "Project collection watches require format 29 and declared project collections.",
     );
+  if (release.hostResources && release.format < 29)
+    throw new Error("Host resources require manifest format 29 or later.");
   if (release.threadWake && (release.format < 29 || !release.domains))
     throw new Error("Waking a thread requires format 29 and a declared domain.");
   const collectionIds = new Set<string>();
@@ -780,10 +785,10 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
           (release.format < 29 ||
             tool.resultMedia !== undefined ||
             tool.descendantRead !== undefined ||
-            tool.linkedEnvironments !== undefined)
+            (tool.linkedEnvironments !== undefined && operation.scope === "project"))
         )
           throw new Error(
-            "A project or environment tool requires format 29 and cannot read previews, descendants or linked environments.",
+            "A project or environment tool requires format 29 and cannot read previews, descendants or linked environments, except that an environment tool can serve linked environments.",
           );
       } else {
         if (release.format < 24)

@@ -57,6 +57,8 @@ import {
   type FeatureCompanionFiles,
   FeatureDomainReadError,
   FeatureHistory,
+  FeatureHostResources,
+  type FeatureHostLoad,
   FeatureInvocation,
   validateFeatureOperationHandlers,
   type HistorySearch,
@@ -109,6 +111,8 @@ import { companionProblem } from "./FeaturePluginInstaller.ts";
 import * as FeatureTaskResources from "./FeatureTaskResources.ts";
 import { serveInstalledNode } from "./installedNodeArtifacts.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import type { HostPressureKind } from "@t3tools/contracts/resourceTelemetry";
 import { IssueService } from "../issue/IssueService.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { FeatureProviders } from "../textGeneration/FeatureProviders.ts";
@@ -383,6 +387,7 @@ interface Activation {
   readonly nativeInput?: FeatureNativeInputDeclaration | undefined;
   readonly commands?: AgentCommands.StagedCommands | undefined;
   readonly historySearch?: HistorySearch;
+  readonly hostResources?: boolean;
   readonly releaseId: string;
   readonly generation: string;
   readonly scope: Scope.Closeable;
@@ -1165,6 +1170,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         commands,
         operations,
         ...(plugin.historySearch && { historySearch: plugin.historySearch }),
+        hostResources: release.hostResources !== undefined,
         bindingsForTools,
         openIssues: release.evidence?.version === "3" && release.evidence.openIssues === true,
         openPullRequests:
@@ -1754,6 +1760,30 @@ const codeReadUnavailable = () => new FeatureServiceError({ reason: "unavailable
 const toCodeReadError = ({ reason }: { readonly reason: string }) =>
   reason === "unproven-checkout" ? new FeatureServiceError({ reason }) : codeReadUnavailable();
 
+/** No agents, threads or mount paths: a linked environment may receive this. */
+const readHostLoad = (host: HostResources.HostResources["Service"]) =>
+  Effect.all([host.read, host.readPressure], { concurrency: "unbounded" }).pipe(
+    Effect.map(([snapshot, pressure]): FeatureHostLoad => {
+      const level = (kind: HostPressureKind) =>
+        pressure.unmeasured.includes(kind) ? "unknown" : pressure[kind];
+      return {
+        sampledAt: snapshot.sampledAt,
+        cpuCount: snapshot.cpuCount,
+        cpuUtilization: snapshot.cpuUtilization,
+        availableMemoryBytes: snapshot.availableMemoryBytes,
+        totalMemoryBytes: snapshot.totalMemoryBytes,
+        diskFreeBytes: snapshot.diskFreeBytes ?? null,
+        diskTotalBytes: snapshot.diskTotalBytes ?? null,
+        pressure: {
+          memory: level("memory"),
+          cpu: level("cpu"),
+          io: level("io"),
+          disk: level("disk"),
+        },
+      };
+    }),
+  );
+
 const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   activations: ReadonlyMap<string, Activation>,
   isClosed: () => boolean,
@@ -1769,6 +1799,8 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
   const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
   const nativeInputAccess = yield* Effect.serviceOption(NativeInputAccess.NativeInputAccess);
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const hostResources = yield* Effect.serviceOption(HostResources.HostResources);
   const environmentId = yield* identity.getEnvironmentId;
   const delegationLinks = (caller: AdmissionThread) =>
     threads.readDelegationLinks({
@@ -1777,9 +1809,13 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       projectId: caller.projectId,
       maxDepth: MAX_DESCENDANT_DEPTH,
     });
-  // Carry only the host's read observer across the remote boundary with the tracing context.
+  // Carry only the host's read observer and resource reader across the remote boundary, with the
+  // tracing context.
   const readContext = (context: Context.Context<never>) =>
-    Context.merge(hostTracingContext(context), Context.pick(ProjectStorageObservation)(context));
+    Context.merge(
+      hostTracingContext(context),
+      Context.pick(ProjectStorageObservation, FeatureHostResources)(context),
+    );
   const invoke = Effect.fn("FeatureRuntime.invoke")(function* (
     input: PluginOperationInput,
     principal: FeaturePrincipal,
@@ -2088,8 +2124,10 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       environmentScope: PluginEnvironmentScope,
     ) {
       if (environmentScope.environmentId !== environmentId) return yield* failure("invalid-scope");
-      // A linked environment or a delegating parent was granted one thread, never the environment.
-      if (peer || descendant) return yield* failure("forbidden");
+      // A delegating parent was granted one thread, never the environment. A linked environment
+      // reaches only a tool declared for it, which the tool dispatch has checked.
+      const incoming = peer?.mode === "incoming";
+      if ((peer && !incoming) || descendant) return yield* failure("forbidden");
       const verifyDelivery = Effect.suspend(() =>
         isCurrent() ? Effect.void : Effect.fail(failure("unavailable")),
       );
@@ -2100,7 +2138,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       const handle = operation.handle as (
         input: unknown,
       ) => Effect.Effect<unknown, unknown, FeatureOperationServices<"environment">>;
-      const queryHistory = activation.historySearch && history?.();
+      const queryHistory = incoming ? undefined : activation.historySearch && history?.();
       let open = true;
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
       const value = yield* Effect.suspend(() => handle(decoded)).pipe(
@@ -2431,6 +2469,14 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                   ),
               }
             : {};
+        const readEnvironment =
+          incoming || descendant || Option.isNone(environment)
+            ? undefined
+            : withinInvocation(() =>
+                environment.value.getDescriptor.pipe(
+                  Effect.map(({ label }) => Object.freeze({ environmentId, label })),
+                ),
+              );
         const canReadDescendants = () =>
           !incoming &&
           !descendant &&
@@ -2561,6 +2607,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
             readDomainSnapshot:
               (incoming ? undefined : activation.readDomain?.(scope)) ??
               (() => Effect.fail(new FeatureDomainReadError({ reason: "unavailable" }))),
+            ...(readEnvironment && { readEnvironment }),
             ...peerReads,
             ...(activation.hasGenerationTasks &&
               !incoming &&
@@ -2613,6 +2660,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         (request.operationId === "code-repositories" &&
           "worktrees" in request.input &&
           request.input.worktrees === true));
+    let ended = false;
     const execute = (
       requestScope.type === "project"
         ? projectExecution(requestScope)
@@ -2620,6 +2668,21 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           ? environmentExecution(requestScope)
           : threadExecution(requestScope)
     ).pipe(
+      Effect.provideService(
+        FeatureHostResources,
+        activation.hostResources && Option.isSome(hostResources)
+          ? Effect.suspend(() =>
+              !ended && isCurrent()
+                ? readHostLoad(hostResources.value)
+                : Effect.fail({ reason: "unavailable" as const }),
+            )
+          : undefined,
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          ended = true;
+        }),
+      ),
       Effect.scoped,
       Effect.timeoutOrElse({
         duration:

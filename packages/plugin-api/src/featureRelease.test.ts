@@ -295,6 +295,29 @@ describe("format 29 feature declarations", () => {
     expect(() => decodeTool({ ...command, linkedEnvironments: true })).toThrow();
   });
 
+  it("admits a linked environment tool and declared host resources", () => {
+    const load = { ...release.operations[0]!, scope: "environment" } as const;
+    const { descendantRead: _, ...plain } = { ...readTool, descendantRead: true } as const;
+    const linked = { ...plain, operationId: load.localId, linkedEnvironments: true } as const;
+    const declares = {
+      ...release,
+      format: 29,
+      operations: [load],
+      contributions: [],
+      artifacts: { node: release.artifacts.node },
+      tools: [linked],
+      hostResources: "1",
+    };
+    expect(decode(declares)).toEqual(selection(declares));
+    expect(() => decode({ ...declares, operations: [{ ...load, scope: "project" }] })).toThrow(
+      "cannot read previews, descendants or linked",
+    );
+    expect(() => decode({ ...declares, tools: [{ ...linked, descendantRead: true }] })).toThrow();
+    expect(() => decode({ ...declares, operations: release.operations, format: 28 })).toThrow(
+      "Host resources require manifest format 29",
+    );
+  });
+
   it("requires a skill pack to reference a declared project read", () => {
     const operation = { ...release.operations[0]!, scope: "project" } as const;
     const declares = {

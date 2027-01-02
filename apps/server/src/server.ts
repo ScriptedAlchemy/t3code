@@ -422,8 +422,10 @@ const layerUsage = UsageService.layer.pipe(
   Layer.provide(layerServerSettings),
 );
 
+const layerHostResources = HostResources.layer.pipe(Layer.provide(layerNativeTelemetry));
+
 const layerResourceDiagnostics = Layer.mergeAll(
-  HostResources.layer.pipe(Layer.provide(layerNativeTelemetry)),
+  layerHostResources,
   layerResourceTelemetry,
   ProcessDiagnostics.layer.pipe(Layer.provide(layerResourceTelemetry)),
   ProcessResourceMonitor.layer.pipe(Layer.provide(layerResourceTelemetry)),
@@ -896,6 +898,8 @@ const layerFeatureRuntime = FeatureRuntime.layer.pipe(
   ),
   Layer.provide(layerIssueService),
   Layer.provide(layerPullRequestService),
+  Layer.provide(layerHostResources),
+  Layer.provide(layerServerEnvironment),
   Layer.provide(ProjectionStoreV2.layer),
   Layer.tap((context) =>
     Effect.all([

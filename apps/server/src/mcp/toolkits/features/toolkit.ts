@@ -43,6 +43,7 @@ import {
   isLiveCallerShell,
   readCaller,
 } from "../../threadAccess.ts";
+import { linkedReadRefusal, type LinkedReadRefusal } from "./peerReadRules.ts";
 import { bindPeerReads, peerOperation } from "./peerReads.ts";
 
 const orchestrationRequired = new OrchestratorMcpFailure({
@@ -92,6 +93,16 @@ const featureUnavailableToLink = new OrchestratorMcpFailure({
   code: "capability_denied",
   message: "This feature tool is unavailable to linked environments.",
 });
+
+const linkedReadFailures: Record<LinkedReadRefusal, OrchestratorMcpFailure> = {
+  "further-hop": new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: "A linked caller cannot forward a feature tool to a further environment.",
+  }),
+  "other-operation": featureUnavailableToLink,
+  "links-off": PeerForwarding.linkedEnvironmentsOff,
+  "thread-required": linkedThreadRequired,
+};
 
 const previewClickInput = Schema.Struct({
   sessionId: PluginPreviewClickInput.fields.sessionId,
@@ -165,6 +176,13 @@ const confirmedField = ({ title, message }: PluginCommandConfirmation) => ({
 const confirmation = ({ confirm }: FeatureToolBinding) =>
   confirm === undefined ? ({} as ReturnType<typeof confirmedField>) : confirmedField(confirm);
 
+const forwardedOperation = (operation: string) =>
+  Schema.optionalKey(
+    Schema.Literal(operation).annotate({
+      description: "Set by T3 when a linked environment forwards this read. Omit.",
+    }),
+  );
+
 export const describeFeatureTools = (
   bindings: ReadonlyArray<FeatureToolBinding>,
   /** Every plugin's tools, read live: they share one click tool. */
@@ -202,30 +220,32 @@ export const describeFeatureTools = (
                   ...confirmation(binding),
                   expectedRevision: PluginCommandInput.fields.expectedRevision,
                 })
-            : linkedEnvironments
+            : linkedEnvironments && binding.scope === "environment"
               ? Schema.Struct({
-                  projectId: Schema.optionalKey(ProjectId),
                   environmentId: OrchestratorMcpEnvironmentTarget,
-                  peerOperation: Schema.optionalKey(
-                    Schema.Literal(operation).annotate({
-                      description: "Set by T3 when a linked environment forwards this read. Omit.",
-                    }),
-                  ),
-                  threadId: Schema.optionalKey(
-                    ThreadId.annotate({
-                      description:
-                        "Required with a linked environment. Use that environment's thread ID.",
-                    }),
-                  ),
+                  peerOperation: forwardedOperation(operation),
                   input: Schema.toEncoded(binding.input),
                 })
-              : binding.scope === "environment"
-                ? Schema.Struct({ input: Schema.toEncoded(binding.input) })
-                : Schema.Struct({
+              : linkedEnvironments
+                ? Schema.Struct({
                     projectId: Schema.optionalKey(ProjectId),
-                    threadId: Schema.optionalKey(ThreadId),
+                    environmentId: OrchestratorMcpEnvironmentTarget,
+                    peerOperation: forwardedOperation(operation),
+                    threadId: Schema.optionalKey(
+                      ThreadId.annotate({
+                        description:
+                          "Required with a linked environment. Use that environment's thread ID.",
+                      }),
+                    ),
                     input: Schema.toEncoded(binding.input),
-                  }),
+                  })
+                : binding.scope === "environment"
+                  ? Schema.Struct({ input: Schema.toEncoded(binding.input) })
+                  : Schema.Struct({
+                      projectId: Schema.optionalKey(ProjectId),
+                      threadId: Schema.optionalKey(ThreadId),
+                      input: Schema.toEncoded(binding.input),
+                    }),
       success:
         binding.declaration.access === "command"
           ? Schema.Struct({
@@ -376,7 +396,10 @@ export const make = (
     );
     return {};
   });
-  /** `invoke` refused linked callers, and McpToolAccess held a thread's agent to its own project. */
+  /**
+   * `invoke` admitted a linked caller to an environment tool only, and McpToolAccess held a
+   * thread's agent to its own project.
+   */
   const invokeThreadlessTool = Effect.fn("FeatureMcpTool.invokeThreadless")(function* (
     binding: FeatureToolBinding,
     invocation: McpInvocationContext.McpInvocationScope,
@@ -398,9 +421,11 @@ export const make = (
         message: "Specify projectId when calling a project tool outside a T3 thread.",
       });
     const requestId = yield* (yield* SecureRandom.SecureRandom).uuidV4();
-    const reads = invocation.capabilities.has("project-code")
-      ? [AuthOrchestrationReadScope, AuthFilesystemReadScope]
-      : [AuthOrchestrationReadScope];
+    const linked = invocation.client?.linked === true;
+    const reads =
+      !linked && invocation.capabilities.has("project-code")
+        ? [AuthOrchestrationReadScope, AuthFilesystemReadScope]
+        : [AuthOrchestrationReadScope];
     const target = {
       name: binding.name,
       environmentId: invocation.environmentId,
@@ -408,6 +433,7 @@ export const make = (
       requestId,
       input: input.input,
     };
+    const peer = linked ? ({ mode: "incoming" } as const) : undefined;
     const { commandId } = input;
     if (binding.declaration.access === "command" && commandId === undefined)
       return yield* new OrchestratorMcpFailure({
@@ -419,7 +445,7 @@ export const make = (
     });
     if (commandId === undefined) {
       const answer = yield* Effect.result(
-        dispatch.invokeTool(target, { sessionId, scopes: reads }),
+        dispatch.invokeTool({ ...target, ...(peer && { peer }) }, { sessionId, scopes: reads }),
       );
       if (!binding.isCurrent() || (yield* sessionEnded)) return yield* callerRequired;
       return yield* Effect.fromResult(answer);
@@ -471,19 +497,19 @@ export const make = (
         // Only a linked environment's forwarded read names the agreed operation, and it must.
         if (input.peerOperation !== undefined && !linked) return yield* featureUnavailableToLink;
         if (linked) {
-          if (input.environmentId !== invocation.environmentId)
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "A linked caller cannot forward a feature tool to a further environment.",
-            });
-          if (operation === undefined || input.peerOperation !== operation)
-            return yield* featureUnavailableToLink;
-          if (invocation.linkedEnvironments === false)
-            return yield* PeerForwarding.linkedEnvironmentsOff;
-          if (input.threadId === undefined) return yield* linkedThreadRequired;
+          const refusal = linkedReadRefusal({
+            namesThisEnvironment: input.environmentId === invocation.environmentId,
+            served: operation,
+            requested: input.peerOperation,
+            linksOn: invocation.linkedEnvironments !== false,
+            scope: binding.scope,
+            namesThread: input.threadId !== undefined,
+          });
+          if (refusal !== undefined) return yield* linkedReadFailures[refusal];
         }
         if (input.environmentId !== undefined && input.environmentId !== invocation.environmentId) {
-          if (input.threadId === undefined) return yield* linkedThreadRequired;
+          if (input.threadId === undefined && binding.scope === "thread")
+            return yield* linkedThreadRequired;
           if (operation === undefined || !invocation.thread) return yield* featureUnavailableToLink;
           const bound = yield* bindPeerReads(binding, invocation.thread.threadId, peerTargets);
           if (!bound) return yield* featureUnavailableToLink;
@@ -491,7 +517,7 @@ export const make = (
             .forward(
               {
                 environmentId: input.environmentId,
-                threadId: input.threadId,
+                ...(input.threadId !== undefined && { threadId: input.threadId }),
                 toolId: binding.declaration.localId,
                 input: input.input,
               },

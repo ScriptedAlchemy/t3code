@@ -227,6 +227,7 @@ const IDENTITY_FIELDS = new Set([
 const SERVER_FIELDS = new Set([
   "operations",
   "historySearch",
+  "hostResources",
   "evidence",
   "contexts",
   "providedServices",
