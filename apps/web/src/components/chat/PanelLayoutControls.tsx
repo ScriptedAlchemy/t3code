@@ -173,20 +173,35 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
 
 export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl({
   maximized,
+  showsScreenView = false,
   onToggle,
   shortcutLabel,
 }: {
   maximized: boolean;
+  /** The panel shows a plugin's live view, which fills the window or docks beside the chat. */
+  showsScreenView?: boolean;
   onToggle: () => void;
   shortcutLabel: string | null;
 }) {
   const gt = useGT();
-  const label = maximized ? gt`Restore panel size` : gt`Maximize panel`;
-  const tooltipLabel = shortcutLabel
+  const label = showsScreenView
     ? maximized
-      ? gt`Restore panel size (${{ shortcut: shortcutLabel }})`
-      : gt`Maximize panel (${{ shortcut: shortcutLabel }})`
-    : label;
+      ? gt({ context: "verb, puts a full view back beside the chat" })`Dock`
+      : gt`Full view`
+    : maximized
+      ? gt`Restore panel size`
+      : gt`Maximize panel`;
+  const tooltipLabel = !shortcutLabel
+    ? label
+    : showsScreenView
+      ? maximized
+        ? gt({
+            context: "verb, puts a full view back beside the chat",
+          })`Dock (${{ shortcut: shortcutLabel }})`
+        : gt`Full view (${{ shortcut: shortcutLabel }})`
+      : maximized
+        ? gt`Restore panel size (${{ shortcut: shortcutLabel }})`
+        : gt`Maximize panel (${{ shortcut: shortcutLabel }})`;
   return (
     <SharedTooltipTrigger
       render={
@@ -229,6 +244,7 @@ export function WorkspaceTitlebarControls(props: {
   readonly rightPanelOpen: boolean;
   readonly animationsActive: boolean;
   readonly maximized: boolean;
+  readonly showsScreenView: boolean;
   readonly onToggleMaximized: () => void;
   readonly maximizeShortcutLabel: string | null;
   readonly children: ReactNode;
@@ -282,6 +298,7 @@ export function WorkspaceTitlebarControls(props: {
         >
           <RightPanelMaximizeControl
             maximized={props.maximized}
+            showsScreenView={props.showsScreenView}
             onToggle={props.onToggleMaximized}
             shortcutLabel={props.maximizeShortcutLabel}
           />

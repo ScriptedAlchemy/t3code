@@ -12,7 +12,8 @@ import type {
 } from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, use, useState } from "react";
-import { useUiComposition } from "../../federation/uiComposition";
+import { useUiComposition, useUiCompositionValue } from "../../federation/uiComposition";
+import { ScreenViewSlot } from "../plugins/ScreenViewSlot";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
@@ -110,6 +111,30 @@ function WorkspacePanelContent(props: {
       />
     </Suspense>
   );
+}
+
+function PluginPanelTab(
+  props: RightPanelSurfaceContentProps & { readonly contributionId: string },
+) {
+  const { contributionId, threadRef, files } = props;
+  const background = use(BackgroundThreadContext);
+  const isView = useUiCompositionValue((snapshot) =>
+    snapshot.screenViews.some((view) => view.id === contributionId),
+  );
+  if (!files.projectId) return null;
+  // The view stands beside an unsent thread too. Its stage decides what it may do there.
+  if (isView) return background ? null : <ScreenViewSlot viewId={contributionId} />;
+  return props.serverThreadRef &&
+    scopedThreadKey(props.serverThreadRef) === scopedThreadKey(threadRef) ? (
+    <WorkspacePanelContent
+      contributionId={contributionId}
+      threadRef={threadRef}
+      projectId={files.projectId}
+      workspaceRoot={files.workspaceRoot}
+      followSession={props.followSession}
+      composerDraftTarget={props.composerDraftTarget}
+    />
+  ) : null;
 }
 
 interface RightPanelSurfaceContentProps {
@@ -290,19 +315,8 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
   if (surface === null) return null;
   switch (surface.kind) {
     case "plugin-panel":
-      return visible &&
-        props.activeSurfaceId === surface.id &&
-        props.files.projectId &&
-        props.serverThreadRef &&
-        scopedThreadKey(props.serverThreadRef) === scopedThreadKey(threadRef) ? (
-        <WorkspacePanelContent
-          contributionId={surface.contributionId}
-          threadRef={threadRef}
-          projectId={props.files.projectId}
-          workspaceRoot={props.files.workspaceRoot}
-          followSession={props.followSession}
-          composerDraftTarget={props.composerDraftTarget}
-        />
+      return visible && props.activeSurfaceId === surface.id ? (
+        <PluginPanelTab {...props} contributionId={surface.contributionId} />
       ) : null;
     case "plugin-preview":
       return (

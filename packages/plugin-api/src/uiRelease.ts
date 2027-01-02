@@ -7,6 +7,19 @@ export * from "./uiMetadata.ts";
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
+/** Every declared view has an exported component, and every exported view is declared. */
+function validateScreenViews(exported: unknown, declared: ReadonlyArray<string>): void {
+  if (!isRecord(exported)) throw new Error("A UI remote has invalid screen views.");
+  const localIds = Object.keys(exported);
+  if (localIds.some((localId) => !declared.includes(localId)))
+    throw new Error("A UI remote has an undeclared screen view.");
+  for (const localId of declared) {
+    const view = localIds.includes(localId) ? exported[localId] : undefined;
+    if (!isRecord(view) || typeof view.Component !== "function")
+      throw new Error(`A UI remote must export a component for its screen view '${localId}'.`);
+  }
+}
+
 export function validateUiPluginIdentity(
   module: unknown,
   release: BrowserUiPluginRelease,
@@ -139,6 +152,7 @@ export function validateUiPluginIdentity(
       );
     }
   }
+  validateScreenViews(plugin.views ?? {}, release.views ?? []);
   const validated = plugin as unknown as UiPlugin;
   return exported === undefined ? validated : { ...validated, providedServices };
 }

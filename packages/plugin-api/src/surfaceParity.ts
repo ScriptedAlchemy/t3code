@@ -73,6 +73,7 @@ export const PLUGIN_RELEASE_SURFACE_KINDS = [
   "installation",
   "screen",
   ...SCREEN_PLACEMENTS.map((placement) => `screen.placement:${placement}` as const),
+  "screen.view",
   "settings.model-role",
   "provider",
   "provider.preparation",
@@ -176,6 +177,8 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   "screen.placement:sidebar": everywhere("host-drawn"),
   "screen.placement:thread-actions": everywhere("host-drawn"),
   "screen.placement:composer-actions": everywhere("host-drawn"),
+  // A screen's live view. Each mobile client draws the screen itself until its runtime mounts views.
+  "screen.view": webOnly,
   "settings.model-role": everywhere("host-drawn"),
   provider: everywhere("host-drawn"),
   "provider.preparation": everywhere("host-drawn"),
@@ -316,7 +319,12 @@ export function pluginSurfaceParity(input: unknown): ReadonlyArray<PluginSurface
             add("screen", screen.localId);
             for (const placement of Array.isArray(screen.placements) ? screen.placements : [])
               add(`screen.placement:${text(placement, "<invalid>")}`, screen.localId);
+            if (screen.view !== undefined) add("screen.view", screen.localId);
           }
+          break;
+        case "views":
+          // A browser release names its screens' views, without the screens.
+          for (const localId of Array.isArray(value) ? value : []) add("screen.view", localId);
           break;
         case "tools":
           for (const tool of entries(value)) add("tool", tool.localId);

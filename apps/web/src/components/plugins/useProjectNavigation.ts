@@ -10,10 +10,7 @@ import type {
   PluginProjectNavigation,
   WorkspaceActionResult,
 } from "@t3tools/plugin-api/ui";
-import type {
-  RegisteredPluginPage,
-  RegisteredWorkspacePanel,
-} from "@t3tools/plugin-api/ui-registry";
+import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -44,6 +41,7 @@ import {
   projectNavigationDestinations,
   type ProjectNavigationProject,
 } from "./pluginPageNavigation";
+import { isRegistered, sameRegistration, type RegisteredSurface } from "./registration";
 import { isThreadConnected } from "./requestDecision";
 import {
   readRuntimeRequestSession,
@@ -56,8 +54,6 @@ declare module "@tanstack/react-router" {
   }
 }
 
-type NavigationEntry = RegisteredPluginPage | RegisteredWorkspacePanel;
-type EntryIdentity = Pick<NavigationEntry, "id" | "pluginId" | "releaseId" | "instanceId">;
 type ProjectPageLink = ReturnType<typeof pluginPageLink>;
 
 /** One listed project a host action may use. `isCurrent` outlives the page that asked. */
@@ -81,17 +77,9 @@ const noSession: ReturnType<typeof environmentSession.transportSessionAtom> = At
   AsyncResult.success(Option.none()),
 );
 
-function sameRegistration(entry: EntryIdentity, candidate: EntryIdentity) {
-  return (
-    candidate.pluginId === entry.pluginId &&
-    candidate.releaseId === entry.releaseId &&
-    candidate.instanceId === entry.instanceId
-  );
-}
-
 export function bindProjectNavigation(input: {
   readonly environmentId: EnvironmentId;
-  readonly entry: EntryIdentity;
+  readonly entry: RegisteredSurface;
   readonly readProjects: () => ReadonlyArray<ProjectNavigationProject>;
   readonly readPages: () => ReadonlyArray<RegisteredPluginPage>;
   readonly isCurrent: () => boolean;
@@ -250,7 +238,7 @@ export function bindProjectNavigation(input: {
 }
 
 interface NavigationOwner {
-  readonly entry: NavigationEntry | undefined;
+  readonly entry: RegisteredSurface | undefined;
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
   readonly threadId: string | undefined;
@@ -283,19 +271,11 @@ function bindNavigationOwner(
     return undefined;
   }
 
-  const hostIsCurrent = () => {
-    if (
-      readPreparedConnection(environmentId) !== connection ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationReadScope) ||
-      getUiComposition() !== registry
-    ) {
-      return false;
-    }
-    const { pages, workspacePanels } = registry.getSnapshot();
-    return ("kind" in entry ? pages : workspacePanels).some(
-      (candidate) => candidate.id === entry.id && sameRegistration(entry, candidate),
-    );
-  };
+  const hostIsCurrent = () =>
+    readPreparedConnection(environmentId) === connection &&
+    readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
+    getUiComposition() === registry &&
+    isRegistered(registry, entry);
   const thread =
     owner.threadId === undefined
       ? null
@@ -406,7 +386,7 @@ function bindNavigationOwner(
 }
 
 export function useProjectNavigation(input: {
-  readonly entry: NavigationEntry | undefined;
+  readonly entry: RegisteredSurface | undefined;
   readonly scope: PluginPageScope;
   readonly originIsCurrent: () => boolean;
   readonly subscribeOrigin?: (listener: () => void) => () => void;

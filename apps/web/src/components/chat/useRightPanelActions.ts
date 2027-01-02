@@ -66,6 +66,8 @@ interface RightPanelActionsInput {
   readonly rightPanelOpen: boolean;
   readonly canMaximizeRightPanel: boolean;
   readonly rightPanelMaximized: boolean;
+  /** Set while the panel shows a plugin's live view, which owns its own size. */
+  readonly resizeScreenView: ((size: "docked" | "full") => void) | undefined;
   readonly supportsPullRequests: boolean;
   readonly pullRequestsSurfaceAvailable: boolean;
   readonly subagentsSurfaceAvailable: boolean;
@@ -106,6 +108,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     rightPanelOpen,
     canMaximizeRightPanel,
     rightPanelMaximized,
+    resizeScreenView,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
     subagentsSurfaceAvailable,
@@ -311,7 +314,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
     if (!canMaximizeRightPanel) return;
     if (!rightPanelMaximized) requestWorkspaceFocus({ area: "panel" }, view.document);
-    useRightPanelStore.getState().setMaximized(activeThreadRef, !rightPanelMaximized);
+    if (resizeScreenView) resizeScreenView(rightPanelMaximized ? "docked" : "full");
+    else useRightPanelStore.getState().setMaximized(activeThreadRef, !rightPanelMaximized);
   };
   const toggleRightPanelMaximizedStable = useStableCallback(toggleRightPanelMaximized);
   const moveRightPanelSurfaces = (surfaceIds: readonly string[], targetId: string) => {

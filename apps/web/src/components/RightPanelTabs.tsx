@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import type { OperatorActivity } from "./plugins/operatorActivity";
 import { useWorkspacePanelActions } from "./plugins/useFollowWorkspacePanel";
+import { useScreenViewActions } from "./plugins/useScreenViewActions";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -1395,7 +1396,12 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
-  const pluginPanels = useWorkspacePanelActions(props.pluginThreadRef);
+  const viewActions = useScreenViewActions(
+    props.environmentId && props.operatorOwnerProjectId
+      ? { environmentId: props.environmentId, projectId: props.operatorOwnerProjectId }
+      : null,
+  );
+  const pluginPanels = viewActions.concat(useWorkspacePanelActions(props.pluginThreadRef));
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;

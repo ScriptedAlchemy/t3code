@@ -826,6 +826,38 @@ describe("feature browser contribution registration", () => {
     expect(registered(registry).searchSources).toEqual([]);
   });
 
+  it("registers a screen's view until it fails or its release goes", () => {
+    const viewed = { ...feature, views: ["world"] as const };
+    const World = () => null;
+    const { uiPlugin } = featureModule();
+    const module = { uiPlugin: { ...uiPlugin, views: { world: { Component: World } } } };
+    const registry = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: true, release: viewed }],
+    });
+    const views = () => registry.getSnapshot().screenViews;
+    expect(views()).toEqual([]);
+    const unregister = registry.register(viewed, module);
+    const [first] = views();
+    expect(first).toMatchObject({
+      id: "tracedecay/workspace/world",
+      releaseId: feature.releaseId,
+      Component: World,
+    });
+    registry.reportRenderFailure("tracedecay/workspace/world", new Error("lost context"));
+    expect(views()).toEqual([]);
+    expect(registry.getSnapshot().diagnostics).toMatchObject([
+      { contributionId: "tracedecay/workspace/world", stage: "render" },
+    ]);
+    expect(registered(registry).panels).toEqual(["tracedecay/workspace/agents"]);
+
+    unregister();
+    registry.register(viewed, module);
+    expect(views()[0]?.instanceId).not.toBe(first?.instanceId);
+    registry.dispose();
+    expect(views()).toEqual([]);
+  });
+
   it("leaves nothing registered when a declared handler is missing", () => {
     const registry = createComposerUiRegistry({
       format: 1,

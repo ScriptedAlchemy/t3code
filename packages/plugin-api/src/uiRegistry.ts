@@ -27,6 +27,7 @@ import {
   type BrowserUiPluginSelection,
   type PluginSettingField,
 } from "./uiRelease.ts";
+import type { ScreenViewProps } from "./screenView.ts";
 import type { UiViewContribution } from "./uiViews.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
 
@@ -99,6 +100,11 @@ export type RegisteredUiView = RegisteredFeatureContribution & {
   readonly selected: boolean;
 } & Pick<UiViewContribution, "kind" | "surface" | "Component">;
 
+/** The live view of the screen with the same qualified ID, which also gives it its title. */
+export interface RegisteredScreenView extends RegisteredFeatureContribution {
+  readonly Component: ComponentType<ScreenViewProps>;
+}
+
 export interface RegisteredSearchSource extends RegisteredFeatureContribution {
   readonly search: PluginSearch;
 }
@@ -139,6 +145,7 @@ export interface ComposerUiRegistrySnapshot {
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
   readonly views: ReadonlyArray<RegisteredUiView>;
+  readonly screenViews: ReadonlyArray<RegisteredScreenView>;
   readonly searchSources: ReadonlyArray<RegisteredSearchSource>;
   readonly draftHistory: ComposerDraftHistory | null;
   /** The release whose history `draftHistory` is, so a host can check it still runs that one. */
@@ -187,6 +194,7 @@ interface PlannedContribution {
 interface Registration {
   readonly instanceId: number;
   readonly contributions: ReadonlyMap<string, UiContribution>;
+  readonly screenViews: ReadonlyArray<RegisteredScreenView>;
   readonly cleanup: () => void;
 }
 
@@ -533,6 +541,10 @@ export function createComposerUiRegistry(
           break;
       }
     }
+    // In the selection's order, whichever remote loaded first.
+    const screenViews = [...selected.keys()]
+      .flatMap((pluginId) => registrations.get(pluginId)?.screenViews ?? [])
+      .filter(({ id }) => !failedRenders.has(id));
     return Object.freeze({
       pages: Object.freeze(pages),
       settingsPages: settingsPages.length === 0 ? emptyContributions : Object.freeze(settingsPages),
@@ -550,6 +562,7 @@ export function createComposerUiRegistry(
       browserPanels: Object.freeze(browserPanels),
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
       views: Object.freeze(views),
+      screenViews: screenViews.length === 0 ? emptyContributions : Object.freeze(screenViews),
       searchSources: Object.freeze(searchSources),
       draftHistory,
       draftHistoryOwner,
@@ -648,10 +661,20 @@ export function createComposerUiRegistry(
           if (activated instanceof Promise) void activated.catch(() => {});
           throw new Error("UI activation must complete synchronously and register owned cleanup.");
         }
+        const instanceId = ++nextInstanceId;
         const registration: Registration = {
-          instanceId: ++nextInstanceId,
+          instanceId,
           contributions: new Map(
             plugin.contributions.map((entry) => [entry.localId, Object.freeze({ ...entry })]),
+          ),
+          screenViews: Object.entries(plugin.views ?? {}).map(([localId, { Component }]) =>
+            Object.freeze({
+              id: uiContributionId(release.pluginId, localId),
+              pluginId: release.pluginId,
+              releaseId: release.releaseId,
+              instanceId,
+              Component,
+            }),
           ),
           cleanup,
         };
@@ -660,8 +683,11 @@ export function createComposerUiRegistry(
         registrations.set(release.pluginId, registration);
         for (const [key, diagnostic] of diagnostics)
           if (diagnostic.pluginId === release.pluginId) diagnostics.delete(key);
-        for (const entry of expected.contributions)
-          failedRenders.delete(uiContributionId(release.pluginId, entry.localId));
+        for (const localId of [
+          ...expected.contributions.map((entry) => entry.localId),
+          ...(expected.views ?? []),
+        ])
+          failedRenders.delete(uiContributionId(release.pluginId, localId));
         publish();
         return () => {
           if (registrations.get(release.pluginId) !== registration) return;
@@ -690,12 +716,15 @@ export function createComposerUiRegistry(
       publishAround(() => registration?.cleanup());
     },
     reportRenderFailure: (contributionId: string, error: unknown) => {
-      const entry = planned.find((candidate) => candidate.id === contributionId);
-      if (!entry || !renderedKind(entry.declaration.kind) || failedRenders.has(contributionId))
-        return;
+      const entry = planned.find(
+        ({ id, declaration }) => id === contributionId && renderedKind(declaration.kind),
+      );
+      const owner =
+        entry?.release ?? snapshot.screenViews.find((view) => view.id === contributionId);
+      if (!owner || failedRenders.has(contributionId)) return;
       failedRenders.add(contributionId);
       record({
-        pluginId: entry.release.pluginId,
+        pluginId: owner.pluginId,
         contributionId,
         stage: "render",
         message: errorMessage(error),
