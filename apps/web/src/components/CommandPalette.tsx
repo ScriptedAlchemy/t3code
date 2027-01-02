@@ -922,17 +922,6 @@ function OpenCommandPaletteDialog(props: {
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
   // The popup stays mounted while closing. Never replay its query on the destination route.
   const paletteOpen = useCommandPaletteStore((state) => state.open);
-  const pluginItems = usePluginPaletteItems(
-    query === deferredQuery &&
-      !isBrowsing &&
-      !isLinkedThreadSearch &&
-      !workspaceFolder &&
-      !isRemoteProjectCloneFlow &&
-      !newProjectFlow
-      ? threadSearchQuery
-      : "",
-    paletteOpen ? pluginScope : undefined,
-  );
   const pluginCommandItems = usePluginCommandItems(paletteOpen ? pluginScope : undefined);
   const browseDirectoryPath = browsePath.directoryPath;
   const paletteMode = getCommandPaletteMode({ currentView, isBrowsing });
@@ -986,6 +975,18 @@ function OpenCommandPaletteDialog(props: {
       !isScratchProject(currentProject, scratchWorkspaceRootFor(currentProject.environmentId))
       ? scopeThreadRef(activeThread.environmentId, activeThread.id)
       : undefined,
+  );
+  const pluginItems = usePluginPaletteItems(
+    query === deferredQuery &&
+      !isBrowsing &&
+      !isLinkedThreadSearch &&
+      !workspaceFolder &&
+      !isRemoteProjectCloneFlow &&
+      !newProjectFlow
+      ? threadSearchQuery
+      : "",
+    paletteOpen ? pluginScope : undefined,
+    workspacePanels,
   );
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
   const currentThreadActionItems = useCommandPaletteThreadActions({
@@ -1845,6 +1846,9 @@ function OpenCommandPaletteDialog(props: {
         value: `plugin-panel:${panel.id}`,
         searchTerms: [panel.title, "workspace", "panel"],
         title: panel.title,
+        ...(pluginItems.pagePluginIds.has(panel.pluginId) && {
+          description: gt`Beside this thread`,
+        }),
         icon: <PlugIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
           panel.onOpen();

@@ -972,3 +972,24 @@ it("opens the page of a plugin that has no panel from the thread details card", 
   await expect.element(screen.getByText("The whole board")).toBeVisible();
   expect(router.history.location.pathname).not.toBe(chat);
 });
+
+it("tells a plugin's panel and its page apart in the command palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { screen: rendered } = await openBoardThread(stack, "board-palette-both", true);
+  await using screen = rendered;
+  await act(() => openCommandPalette());
+  await page.getByRole("dialog").getByRole("combobox").fill("board");
+  await expect.element(page.getByText("Beside this thread")).toBeVisible();
+  await page.getByText("Full page").click();
+  await expect.element(screen.getByText("The whole board")).toBeVisible();
+});
+
+it("adds nothing to the only palette entry of a plugin that has no panel", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { screen: rendered } = await openBoardThread(stack, "board-palette-page", false);
+  await using _screen = rendered;
+  await act(() => openCommandPalette());
+  await page.getByRole("dialog").getByRole("combobox").fill("board");
+  await expect.element(page.getByRole("option", { name: "Board" })).toBeVisible();
+  await expect.element(page.getByText("Full page")).not.toBeAttached();
+});
