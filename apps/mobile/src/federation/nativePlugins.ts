@@ -18,6 +18,7 @@ import { Platform, View } from "react-native";
 import reactNativePackage from "react-native/package.json";
 
 import { initializeNativePluginRuntime } from "./nativeLoader";
+import { keepRemoteBundlesOnDevice } from "./remoteBundles";
 import { resolveNativeRuntimeVersion } from "./runtimeVersion";
 
 const identity = { react: createElement, reactNative: View, effect: Effect.succeed };
@@ -52,9 +53,14 @@ export const currentNativePluginServices = () => installed.services();
 export const useNativePluginPages = (): readonly NativePageEntry[] =>
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
+let kept: ReturnType<typeof keepRemoteBundlesOnDevice> | undefined;
+
 async function loadNativePlugin(release: NativePluginRelease): Promise<unknown> {
   const runtime = getInstance();
   if (!runtime) throw new Error("Native federation has not initialized.");
+  // Before the first load, so no plugin's code reaches the package's own download path.
+  kept ??= keepRemoteBundlesOnDevice(runtime);
+  kept.select(release.artifact.entry);
   runtime.registerRemotes([{ name: release.artifact.container, entry: release.artifact.entry }]);
   return runtime.loadRemote(`${release.artifact.container}/${release.artifact.expose.slice(2)}`);
 }
@@ -82,6 +88,8 @@ export function installNativePlugins(): () => void {
     installed = runtime;
     observe = installed.registry.subscribe(notify);
     notify();
+    // Every selected plugin has asked for its code by now, so what is left over belongs to none.
+    void runtime.ready.then(() => kept?.prune()).catch(() => undefined);
     return () => {
       runtime.dispose();
     };
