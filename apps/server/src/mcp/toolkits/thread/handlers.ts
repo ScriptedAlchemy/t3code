@@ -255,11 +255,16 @@ const handlers = (
       } = input;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       if (input.source === "threads") {
-        if (input.cursor !== undefined || input.includeArchived === true)
+        if (
+          input.cursor !== undefined ||
+          input.includeArchived === true ||
+          input.personOnly === true ||
+          input.threadId !== undefined
+        )
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message:
-              "source=threads returns one page of active threads: omit cursor and includeArchived, and raise limit for more. For archived threads, use t3_thread_list with archived.",
+              "source=threads returns one page of active threads: omit cursor, includeArchived, personOnly and threadId. For archived threads, use t3_thread_list with archived.",
           });
         const { matches } = yield* threadSearch
           .searchThreads({ ...query, ...(projectId === undefined ? {} : { projectId }) })
@@ -282,6 +287,8 @@ const handlers = (
         runtime &&
         sessionId &&
         input.source === undefined &&
+        input.personOnly !== true &&
+        input.threadId === undefined &&
         !scope.client?.linked &&
         (!caller || (caller.projectId === projectId && caller.archivedAt === null))
           ? bindThreadSearch(runtime, scope.environmentId, sessionId, scope.isSessionCurrent)

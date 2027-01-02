@@ -28,9 +28,12 @@ export const ThreadSearchCursor = Schema.Struct({
   query: SearchQuery,
   projectId: Schema.NullOr(ProjectId),
   includeArchived: Schema.Boolean,
-  rank: Schema.Literals([0, 1, 2, 3]),
+  personOnly: Schema.optionalKey(Schema.Boolean),
+  withinThreadId: Schema.optionalKey(ThreadId),
+  rank: Schema.Literals([0, 1, 2, 3, 4]),
   updatedAt: IsoDateTime,
   threadId: ThreadId,
+  messageId: Schema.optionalKey(MessageId),
 });
 
 export const OrchestrationSearchThreadsInput = Schema.Struct({
@@ -49,6 +52,7 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   source: OrchestrationThreadSearchSource,
   /** Plugin that found a related source whose text need not contain the query. */
   relatedBy: Schema.optionalKey(TrimmedNonEmptyString),
+  approximate: Schema.optionalKey(Schema.Literal(true)),
   provenance: Schema.optionalKey(OrchestrationV2MessageProvenance),
   itemId: Schema.optionalKey(TurnItemId),
   digest: Schema.optionalKey(Schema.String),

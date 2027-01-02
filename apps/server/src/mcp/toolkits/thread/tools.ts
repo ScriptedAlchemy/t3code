@@ -309,11 +309,13 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search finished messages. Related sources (relatedBy) may follow literal hits. Use source=messages for all words in one message or quote phrases. Use source=threads for active threads by title, branch, PR, project, then text. One hit per thread; limit 1–50. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read via t3_thread_read with itemId and view=activity.",
+    "Find finished messages with all query words in one message. Set personOnly=true for what a person typed, including in child threads: returns each matching message, literal hits first and spelling or word-form variants marked approximate. Quote phrases for literal matching. Pass threadId to narrow the message search. Otherwise one hit per thread; source=messages skips related sources and source=threads searches active threads. Limit 1–50. Defaults to your project, else all; includeArchived=true includes archives. Page with nextCursor and unchanged query/scope. Read via t3_thread_read with itemId and view=activity.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
     projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    personOnly: Schema.optional(Schema.Boolean),
     source: Schema.optional(Schema.Literals(["messages", "threads"])),
   }),
   success: Schema.Struct({

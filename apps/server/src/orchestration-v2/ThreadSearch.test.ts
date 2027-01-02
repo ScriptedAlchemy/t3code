@@ -174,6 +174,7 @@ const message = (
     readonly minute?: number;
     readonly streaming?: boolean;
     readonly createdBy?: "user" | "agent";
+    readonly creationSource?: "web" | "mobile" | "server";
     readonly runId?: RunId;
     readonly scheduledTaskId?: string;
   } = {},
@@ -185,7 +186,7 @@ const message = (
   occurredAt: at(options.minute ?? 1),
   payload: {
     createdBy: options.createdBy ?? (role === "user" ? "user" : "agent"),
-    creationSource: role === "user" ? "web" : "provider",
+    creationSource: options.creationSource ?? (role === "user" ? "web" : "provider"),
     ...(options.scheduledTaskId === undefined
       ? {}
       : { scheduledTaskId: ScheduledTaskId.make(options.scheduledTaskId) }),
@@ -425,6 +426,113 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         .pipe(Effect.flip);
       assert.equal(sourceMismatch.operation, "cursor");
     }),
+  );
+
+  it.effect(
+    "pages each message a person wrote in a delegated thread, without automated copies",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projectId = ProjectId.make("project:person-search");
+        const child = ThreadId.make("thread:delegated-search");
+        const parent = ThreadId.make("thread:parent-search");
+        yield* createProject(projectId);
+        yield* projections.apply(thread(parent, projectId));
+        yield* projections.apply(
+          thread(child, projectId, { subagentOf: parent, createdBy: "agent" }),
+        );
+        const runId = RunId.make("run:delegated");
+        for (const entry of [
+          message(child, "first-person", "user", "check the cabinet latch", {
+            runId,
+            creationSource: "mobile",
+          }),
+          message(child, "second-person", "user", "check the cabinet hinges", { runId }),
+          message(child, "agent-copy", "user", "check the cabinet", {
+            createdBy: "agent",
+            minute: 3,
+          }),
+          message(child, "server-copy", "user", "check the cabinet", {
+            creationSource: "server",
+            minute: 3,
+          }),
+          message(child, "scheduled-copy", "user", "check the cabinet", {
+            scheduledTaskId: "job",
+            minute: 3,
+          }),
+          message(child, "assistant-copy", "assistant", "check the cabinet", { minute: 3 }),
+          message(parent, "another-thread", "user", "check the cabinet", { minute: 3 }),
+        ])
+          yield* projections.apply(entry);
+        const request = {
+          projectId,
+          threadId: child,
+          personOnly: true,
+          query: '"check the cabinet"',
+          limit: 1,
+        };
+        const first = yield* search.search(request);
+        assert.deepEqual(
+          first.matches.map((hit) => hit.messageId),
+          [MessageId.make("first-person")],
+        );
+        const cursor = first.nextCursor;
+        if (!cursor) return assert.fail("The older hit in the same child must have a page");
+        // New activity in this thread must not displace the previous page's next item.
+        yield* projections.apply(message(child, "later-reply", "assistant", "done", { minute: 6 }));
+        const second = yield* search.search({ ...request, cursor });
+        assert.deepEqual(
+          second.matches.map((hit) => hit.messageId),
+          [MessageId.make("second-person")],
+        );
+        assert.equal(second.nextCursor, null);
+        const changed = yield* search
+          .search({ ...request, cursor, personOnly: false })
+          .pipe(Effect.flip);
+        assert.equal(changed.operation, "cursor");
+      }),
+  );
+
+  it.effect(
+    "ranks literal person messages before spelling and word-form variants, and keeps quotes literal",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projectId = ProjectId.make("project:variant-search");
+        const threadId = ThreadId.make("thread:variant-search");
+        yield* createProject(projectId);
+        yield* projections.apply(thread(threadId, projectId));
+        for (const [id, text] of [
+          ["typo", "We are rewritin extension code"],
+          ["form", "We rewrite extension code"],
+          ["literal", "We are rewriting extensions"],
+          ["unrelated", "The server started"],
+          ["short-typo", "The poll request updates the panel"],
+          ["transposition", "The paenl uses an extension"],
+        ] as const)
+          yield* projections.apply(message(threadId, id, "user", text));
+        const request = { projectId, personOnly: true, query: "rewriting extensions" };
+        const result = yield* search.search(request);
+        assert.deepEqual(
+          result.matches.map((hit) => [hit.messageId, hit.approximate]),
+          [
+            [MessageId.make("literal"), undefined],
+            [MessageId.make("form"), true],
+            [MessageId.make("typo"), true],
+          ],
+        );
+        const typo = yield* search.search({ ...request, query: 'pull "request"' });
+        assert.equal(typo.matches[0]?.messageId, MessageId.make("short-typo"));
+        const swapped = yield* search.search({ ...request, query: "panel extension" });
+        assert.equal(swapped.matches[0]?.messageId, MessageId.make("transposition"));
+        const quoted = yield* search.search({ ...request, query: '"rewriting extensions"' });
+        assert.deepEqual(
+          quoted.matches.map((hit) => hit.messageId),
+          [MessageId.make("literal")],
+        );
+      }),
   );
 
   it.effect("cited search matches every word and ranks the whole phrase first", () =>

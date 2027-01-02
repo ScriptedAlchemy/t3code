@@ -1611,6 +1611,18 @@ it.effect("thread search preserves citations and pagination and returns a thread
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(literal.structuredContent).toMatchObject({ matches: [] });
+    const person = yield* server
+      .callTool({
+        name: "t3_thread_search",
+        arguments: { query: "citation", threadId, personOnly: true },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(person.structuredContent).toMatchObject({
+      matches: [{ threadId, source: "user", approximate: true }],
+    });
     const text = result.content[0];
     expect(result.isError).not.toBe(true);
     expect(text?.type).toBe("text");
@@ -1632,8 +1644,17 @@ it.effect("thread search preserves citations and pagination and returns a thread
             Effect.map(ThreadSearch.ThreadSearch, (real) =>
               ThreadSearch.ThreadSearch.of({
                 ...real,
-                search: (_input, evidence) =>
-                  Effect.succeed({ matches: evidence ? [match] : [], nextCursor: null }),
+                search: (input, evidence) => {
+                  const { relatedBy: _relatedBy, ...citation } = match;
+                  return Effect.succeed({
+                    matches: evidence
+                      ? [match]
+                      : input.personOnly && input.threadId === threadId
+                        ? [{ ...citation, source: "user", approximate: true }]
+                        : [],
+                    nextCursor: null,
+                  });
+                },
               }),
             ),
           ),
