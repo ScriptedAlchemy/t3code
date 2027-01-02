@@ -1,6 +1,5 @@
 import { useGT } from "gt-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { StartWorkspaceTurn } from "@t3tools/plugin-api/ui";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -12,8 +11,10 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { StartWorkspaceTurn } from "@t3tools/plugin-api/ui";
 import { lazy, Suspense, use, useState } from "react";
-import { useUiComposition } from "../../federation/uiComposition";
+import { useUiComposition, useUiCompositionValue } from "../../federation/uiComposition";
+import { ScreenViewSlot } from "../plugins/ScreenViewSlot";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
@@ -115,9 +116,32 @@ function WorkspacePanelContent(props: {
   );
 }
 
+function PluginPanelTab(
+  props: RightPanelSurfaceContentProps & { readonly contributionId: string },
+) {
+  const { contributionId, threadRef, files } = props;
+  const background = use(BackgroundThreadContext);
+  const isView = useUiCompositionValue((snapshot) =>
+    snapshot.screenViews.some((view) => view.id === contributionId),
+  );
+  if (!files.projectId) return null;
+  // The view stands beside an unsent thread too. Its stage decides what it may do there.
+  if (isView) return background ? null : <ScreenViewSlot viewId={contributionId} />;
+  return props.serverThreadRef &&
+    scopedThreadKey(props.serverThreadRef) === scopedThreadKey(threadRef) ? (
+    <WorkspacePanelContent
+      contributionId={contributionId}
+      threadRef={threadRef}
+      projectId={files.projectId}
+      workspaceRoot={files.workspaceRoot}
+      followSession={props.followSession}
+      composerDraftTarget={props.composerDraftTarget}
+      onStartTurn={props.onStartPanelTurn}
+    />
+  ) : null;
+}
+
 interface RightPanelSurfaceContentProps {
-  /** Sends a plugin panel's message on this thread. Absent where the chat has no composer. */
-  readonly onStartPanelTurn?: StartWorkspaceTurn | undefined;
   readonly followSession?: object | undefined;
   readonly surface: RightPanelSurface | null;
   /** Every open tab of this panel; a kept document leaves when its tab closes. */
@@ -129,6 +153,8 @@ interface RightPanelSurfaceContentProps {
   readonly environmentId: EnvironmentId;
   readonly visible: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  /** Sends a plugin panel's message on this thread. Absent where the chat has no composer. */
+  readonly onStartPanelTurn?: StartWorkspaceTurn | undefined;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly previewScripts: ReadonlyArray<ProjectScript> | undefined;
   readonly workspaceMutationId: string | null;
@@ -295,20 +321,8 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
   if (surface === null) return null;
   switch (surface.kind) {
     case "plugin-panel":
-      return visible &&
-        props.activeSurfaceId === surface.id &&
-        props.files.projectId &&
-        props.serverThreadRef &&
-        scopedThreadKey(props.serverThreadRef) === scopedThreadKey(threadRef) ? (
-        <WorkspacePanelContent
-          contributionId={surface.contributionId}
-          threadRef={threadRef}
-          projectId={props.files.projectId}
-          workspaceRoot={props.files.workspaceRoot}
-          followSession={props.followSession}
-          composerDraftTarget={props.composerDraftTarget}
-          onStartTurn={props.onStartPanelTurn}
-        />
+      return visible && props.activeSurfaceId === surface.id ? (
+        <PluginPanelTab {...props} contributionId={surface.contributionId} />
       ) : null;
     case "plugin-preview":
       return (

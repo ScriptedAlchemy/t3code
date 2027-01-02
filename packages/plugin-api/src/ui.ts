@@ -153,6 +153,14 @@ export {
   type WorkspaceLabels,
   type WorkspacePanelProps,
 } from "./workspace.ts";
+import type { ScreenViewProps } from "./screenView.ts";
+export type {
+  ScreenViewHand,
+  ScreenViewProps,
+  ScreenViewStay,
+  ScreenViewThread,
+  ScreenViewThreadTools,
+} from "./screenView.ts";
 export {
   PluginHostProvider,
   PluginSwitch,
@@ -418,12 +426,19 @@ export interface PluginSearchPage {
 
 export type PluginSearch = (request: PluginSearchRequest) => Promise<PluginSearchPage>;
 
+export interface UiScreenView {
+  /** Export a function or class; wrap memo, lazy, or forwardRef exports in a function. */
+  readonly Component: ComponentType<ScreenViewProps>;
+}
+
 export interface UiPlugin {
   readonly pluginId: string;
   readonly releaseId: string;
   readonly hostApiVersion: string;
   readonly target: "web";
   readonly contributions: ReadonlyArray<UiContribution>;
+  /** The live view of each screen declared with `view: true`, by the screen's local ID. */
+  readonly views?: Readonly<Record<string, UiScreenView>>;
   /** Web services this release declares in `providedServices`. */
   readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
   readonly activate?: (onCleanup: (cleanup: () => void) => void) => void;

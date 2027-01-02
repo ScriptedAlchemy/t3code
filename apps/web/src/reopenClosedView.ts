@@ -136,10 +136,11 @@ function reopenPanelTab(
   switch (surface.kind) {
     case "plugin-panel": {
       if (!workspaceAvailable || decodePluginPanelSurface(surface)?.id !== surface.id) return false;
-      const panel = getUiComposition()
-        .getSnapshot()
-        .workspacePanels.find((entry) => entry.id === surface.contributionId);
-      return !!panel && panels.openPluginPanel(ref, panel.id, panel.title) !== null;
+      const { workspacePanels, screenViews } = getUiComposition().getSnapshot();
+      const title =
+        workspacePanels.find((entry) => entry.id === surface.contributionId)?.title ??
+        (screenViews.some((entry) => entry.id === surface.contributionId) && surface.title);
+      return !!title && panels.openPluginPanel(ref, surface.contributionId, title) !== null;
     }
     case "preview":
       if (surface.resourceId !== null) return false;

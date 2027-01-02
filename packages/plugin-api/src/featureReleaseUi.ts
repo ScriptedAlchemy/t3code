@@ -1,3 +1,4 @@
+import type { PluginScreenDeclaration } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
 
 import type { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
@@ -207,6 +208,7 @@ export interface FeatureUiReleaseSource {
   readonly hostApiVersion: string;
   readonly reactVersion: string;
   readonly contributions: ReadonlyArray<FeatureUiContributionDeclaration>;
+  readonly screens?: ReadonlyArray<PluginScreenDeclaration> | undefined;
   readonly artifacts: {
     readonly web?: BrowserUiPluginRelease["artifacts"]["web"] | undefined;
   };
@@ -214,6 +216,10 @@ export interface FeatureUiReleaseSource {
   readonly requiredServices?: ReadonlyArray<FeatureServiceDependency> | undefined;
   readonly optionalServices?: ReadonlyArray<FeatureServiceDependency> | undefined;
 }
+
+/** The local IDs of the screens whose live view the release's web remote must export. */
+export const declaredScreenViews = (release: Pick<FeatureUiReleaseSource, "screens">) =>
+  (release.screens ?? []).flatMap(({ localId, view }) => (view ? [localId] : []));
 
 /** The browser composes only web-target services. Node and native targets stay on their hosts. */
 function webServices<Service extends FeatureProvidedService>(
@@ -234,8 +240,10 @@ export function projectFeatureUiRelease(
   const providedServices = webServices(release.providedServices);
   const requiredServices = webServices(release.requiredServices);
   const optionalServices = webServices(release.optionalServices);
+  const views = declaredScreenViews(release);
   if (
     release.contributions.length === 0 &&
+    views.length === 0 &&
     !providedServices &&
     !requiredServices &&
     !optionalServices
@@ -262,6 +270,7 @@ export function projectFeatureUiRelease(
     hostApiVersion: release.hostApiVersion,
     reactVersion: release.reactVersion,
     contributions,
+    ...(views.length > 0 && { views }),
     artifacts: { web: { entry: web.entry, expose: web.expose } },
     ...(providedServices && { providedServices }),
     ...(requiredServices && { requiredServices }),

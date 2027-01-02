@@ -40,6 +40,7 @@ import {
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { ScreenViewStage } from "./plugins/ScreenViewStage";
 import { QuitHoldOverlay } from "./QuitHoldOverlay";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -193,6 +194,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
                   threadId={threadRef.threadId}
                   routeKind="server"
                 />
+                <ScreenViewStage />
               </ComposerHandleContext>
             </SharedTooltipProvider>
           </PortalContainerContext>

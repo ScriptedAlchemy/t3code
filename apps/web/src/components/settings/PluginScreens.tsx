@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { pluginCommandProblem } from "@t3tools/client-runtime/pluginCatalog/actions";
 import {
@@ -95,10 +95,14 @@ export function PluginScreens({
   const gt = useGT();
   const { environmentId, serverConfig } = environment;
   const projectId = useScopedProject(environmentId);
+  const router = useRouter();
   const { screens } = pluginHostSurface(serverConfig, pluginId);
+  const views = useUiCompositionValue((snapshot) => snapshot.screenViews);
   const pages = useUiCompositionValue((snapshot) => snapshot.pages).filter(
     (page) =>
       page.pluginId === pluginId &&
+      // A screen's live view is listed once, under its screen.
+      !views.some((view) => view.id === page.id) &&
       !screens.some(
         (screen) =>
           page.id === `${pluginId}/${screen.localId}` &&
@@ -152,7 +156,7 @@ export function PluginScreens({
                 disabled={needsProject}
                 aria-label={gt`Open ${{ screen: entry.title }}`}
                 onClick={() =>
-                  openPluginScreen(pluginSettingsTarget(entry, environmentId, projectId))
+                  openPluginScreen(pluginSettingsTarget(entry, environmentId, projectId), router)
                 }
               >
                 <T context="verb, opens a screen">Open</T>

@@ -3004,6 +3004,670 @@ export const guards: ReadonlyArray<Guard> = [
     property: "neverBringsBackARemovedOption",
     steps: ["userOpensOption", "otherDeviceRemovesIt", "userChangesIt"],
   },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "projectId is VisitedProjectId => projectId !== conversation.projectId;",
+        "projectId is VisitedProjectId => true;",
+      ],
+    ],
+    property: "returnAlwaysWorks",
+    steps: ["historyRestoresAVisit"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "  a.environmentId === b.environmentId && a.projectId === b.projectId;",
+        "  a.projectId === b.projectId;",
+      ],
+    ],
+    property: "anotherMachineChangesNothing",
+    steps: ['userOpens("p")', "farProjectIsRemoved"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "        location.stand.conversation.environmentId === place.environmentId\n",
+        "        true\n",
+      ],
+    ],
+    property: "opensWhatWasAsked",
+    steps: ["userOpensResult", 'userOpens("far")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "beside !== null && samePlace(beside, place)",
+        "beside !== null",
+      ],
+    ],
+    property: "opensWhatWasAsked",
+    steps: ['userPicksThread("a")', 'userOpens("q")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "      if (placeOf(location)?.environmentId !== event.conversation.environmentId) return NOWHERE;\n",
+        "",
+      ],
+    ],
+    property: "aThreadChoiceNeverOpensAnotherWorld",
+    steps: ['userPicksThread("a")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  location.on === "conversation" ? location.size : size;',
+        "  size;",
+      ],
+    ],
+    property: "onlyTheUserResizes",
+    steps: ["userOpensResult", 'userResizes("full")', 'userPicksThread("a")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'if (conversation.kind !== "draft" || conversation.draftId !== event.draftId) return location;',
+        'if (conversation.kind !== "draft") return location;',
+      ],
+    ],
+    property: "dockNeedsAConversation",
+    steps: ['userOpens("p")', 'userPicksThread("draft")', "otherDraftIsSent"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "stand: standIn(sent, openPlace(location).projectId)",
+        "stand: home(sent)",
+      ],
+    ],
+    property: "aTripLeadsElsewhere",
+    steps: [
+      'userOpens("p")',
+      'userPicksThread("draft")',
+      'userOpens("q")',
+      'userTravels("p")',
+      "draftIsSent",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'location.on === "conversation" && location.stand.at === "home"\n',
+        'location.on === "conversation"\n',
+      ],
+    ],
+    property: "onlyTravelLeavesAProject",
+    steps: ["historyRestoresAVisit", "userClosesResult"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "event.to === openPlace(location).projectId ? null : { id: event.trip, to: event.to }",
+        "{ id: event.trip, to: event.to }",
+      ],
+    ],
+    property: "aTripLeadsElsewhere",
+    steps: ['userOpens("p")', 'userTravels("p")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "      if (location.trip.id !== event.trip) return location;\n",
+        "",
+      ],
+    ],
+    property: "noStaleArrival",
+    steps: ['userOpens("p")', 'userTravels("p")', 'userTravels("q")', 'hostAnswers("older",TRUE)'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'location.on === "nothing" || location.trip?.id !== event.trip) return location;',
+        'location.on === "nothing") return location;',
+      ],
+    ],
+    property: "anOldAnswerKeepsTheNewTrip",
+    steps: ['userOpens("p")', 'userTravels("p")', 'userTravels("q")', 'hostAnswers("older",FALSE)'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return conversation.kind === "thread" && conversation.threadId === event.threadId\n',
+        'return conversation.kind === "thread"\n',
+      ],
+    ],
+    property: "onlyTheChatsOwnRequestDocks",
+    steps: ["userOpensResult", 'userResizes("full")', 'userOpensRequest("b")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "      if (!sameConversation(location.stand.conversation, event.conversation)) return location;\n",
+        "",
+      ],
+    ],
+    property: "anotherThreadsEndChangesNothing",
+    steps: ["userOpensResult", 'threadIsDeleted("b")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return location.size === "docked" ? NOWHERE : onProject(openPlace(location));',
+        "return onProject(openPlace(location));",
+      ],
+    ],
+    property: "onlyTheUserResizes",
+    steps: ["userOpensResult", 'threadIsDeleted("a")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return location.size === "docked" ? NOWHERE : onProject(openPlace(location));',
+        'return location.size === "docked" ? location : onProject(openPlace(location));',
+      ],
+    ],
+    property: "dockNeedsAConversation",
+    steps: ["userOpensResult", 'threadIsDeleted("a")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "        if (samePlace(stand.conversation, event.place)) return NOWHERE;\n",
+        "",
+      ],
+    ],
+    property: "dockNeedsAConversation",
+    steps: ['userOpens("p")', 'userPicksThread("b")', "projectIsRemoved"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "        if (samePlace(openPlace(location), event.place))\n          return inProject(location, stand.conversation.projectId);\n",
+        "",
+      ],
+    ],
+    property: "everyProjectIsListed",
+    steps: ["historyRestoresAVisit", "projectIsRemoved"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "      } else if (samePlace(location.place, event.place)) return NOWHERE;\n",
+        "      }\n",
+      ],
+    ],
+    property: "everyProjectIsListed",
+    steps: ['userOpens("q")', "projectIsRemoved"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "      return withoutTripTo(location, event.place);\n    case",
+        "      return location;\n    case",
+      ],
+    ],
+    property: "everyProjectIsListed",
+    steps: ['userOpens("p")', 'userTravels("q")', "projectIsRemoved"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return location.on === "nothing" ? location : withoutTripTo(location, event.place);',
+        "return location;",
+      ],
+    ],
+    property: "noStaleArrival",
+    steps: [
+      'userOpens("p")',
+      'userTravels("q")',
+      "projectIsReplaced",
+      'hostAnswers("newest",TRUE)',
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '    case "hide":\n    case "revoke":\n      return withoutTrip(location);',
+        '    case "hide":\n    case "revoke":\n      return location;',
+      ],
+    ],
+    property: "noStaleArrival",
+    steps: [
+      'userOpens("p")',
+      'userTravels("q")',
+      'viewIsHiddenOrRevoked("revoke")',
+      'hostAnswers("newest",TRUE)',
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  return { at: trip?.to === thread.projectId ? "returning" : "elsewhere", thread };',
+        '  return { at: "elsewhere", thread };',
+      ],
+    ],
+    property: "returnAlwaysWorks",
+    steps: ["historyRestoresAVisit"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  if (stand.at === "home") return { at: "here"',
+        '  if (true) return { at: "here"',
+      ],
+    ],
+    property: "returnAlwaysWorks",
+    steps: ["historyRestoresAVisit"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'projectId: stand.at === "visit" ? stand.projectId : stand.conversation.projectId',
+        "projectId: stand.conversation.projectId",
+      ],
+    ],
+    property: "returnAlwaysWorks",
+    steps: ["historyRestoresAVisit"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  if (stand.at === "home") return { at: "here"',
+        '  if (true) return { at: "here"',
+      ],
+    ],
+    property: "toolsNeedTheThreadHere",
+    steps: ['userOpens("p")', "slotAppears", 'viewTravels("q")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'if (event.type === "expire") return stage.is === "held" ? endScene(stage) : stage;',
+        'if (event.type === "expire") return endScene(stage);',
+      ],
+    ],
+    property: "theSceneIsKept",
+    steps: ['userOpens("p")', "slotAppears", "holdRunsOut"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'if (event.type === "expire") return stage.is === "held" ? endScene(stage) : stage;',
+        'if (event.type === "expire") return stage;',
+      ],
+    ],
+    property: "aHeldSceneCanEnd",
+    steps: ['userOpens("p")', "slotAppears", "slotGoes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '(stage.is === "live" && event.type !== "hide")',
+        '(stage.is === "live")',
+      ],
+    ],
+    property: "aSceneRunsOnlyInASlot",
+    steps: ['userOpens("p")', "slotAppears", "slotGoes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'const shown = event.type === "show" || (stage.is === "live" && event.type !== "hide");',
+        "const shown = true;",
+      ],
+    ],
+    property: "aSceneRunsOnlyInASlot",
+    steps: ['userOpens("p")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'event.type === "revoke" ? endScene(stage) : stage',
+        "stage",
+      ],
+    ],
+    property: "aRevokedSceneEnds",
+    steps: ['userOpens("p")', "slotAppears", "accessChanges"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "return shown && place !== null ? startScene(kept, place) : kept;",
+        "return place !== null ? startScene(kept, place) : kept;",
+      ],
+    ],
+    property: "aSceneRunsOnlyInASlot",
+    steps: ['userOpens("p")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  if (place === null) return { ...kept, is: "held" };',
+        "  if (place === null) return endScene(kept);",
+      ],
+    ],
+    property: "theSceneIsKept",
+    steps: ['userOpens("p")', "slotAppears", "userCloses"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "  if (kept.place.environmentId !== place.environmentId)\n    return shown ? startScene(kept, place) : endScene(kept);\n",
+        "",
+      ],
+    ],
+    property: "aSceneStaysOnItsMachine",
+    steps: ['userOpens("p")', "slotAppears", "userOpensAnotherMachine"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "    return shown ? startScene(kept, place) : endScene(kept);\n",
+        "    return startScene(kept, place);\n",
+      ],
+    ],
+    property: "aSceneRunsOnlyInASlot",
+    steps: ['userOpens("p")', "slotAppears", "slotGoes", "userOpensAnotherMachine"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "  if (samePlace(kept.place, place) && !replaced) return { ...kept, is };",
+        "  return { ...kept, is, place };",
+      ],
+    ],
+    property: "onlyCurrentAnswersAreShown",
+    steps: ['userOpens("p")', "slotAppears", "pluginAsks", 'projectIsReplaced("p")', "answerComes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "  if (samePlace(kept.place, place) && !replaced) return { ...kept, is };",
+        "  if (samePlace(kept.place, place)) return { ...kept, is };",
+      ],
+    ],
+    property: "onlyCurrentAnswersAreShown",
+    steps: ['userOpens("p")', "slotAppears", "pluginAsks", 'projectIsReplaced("p")', "answerComes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "  if (samePlace(kept.place, place) && !replaced) return { ...kept, is };",
+        "  if (samePlace(kept.place, place) && !replaced) return { ...kept, is };\n  if (shown) return startScene(kept, place);",
+      ],
+    ],
+    property: "theSceneIsKept",
+    steps: ['userOpens("p")', "slotAppears", 'viewTravels("q")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'event.type === "projectReplaced" && samePlace(event.place, place)',
+        'event.type === "projectReplaced"',
+      ],
+    ],
+    property: "onlyCurrentAnswersAreShown",
+    steps: ['userOpens("p")', "slotAppears", "pluginAsks", 'projectIsReplaced("q")', "answerComes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'stage.is === "held" ? endScene(stage) : stage;',
+        'stage.is === "held" ? EMPTY_STAGE : stage;',
+      ],
+    ],
+    property: "oneScene",
+    steps: ['userOpens("p")', "slotAppears", "slotGoes", "holdRunsOut", "slotAppears"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "  if (samePlace(kept.place, place) && !replaced) return { ...kept, is };",
+        "  return { ...kept, is };",
+      ],
+    ],
+    property: "theSceneShowsThePlace",
+    steps: ['userOpens("p")', "slotAppears", 'viewTravels("q")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "? withConversation(event.size, home(beside))",
+        '? withConversation("docked", home(beside))',
+      ],
+    ],
+    property: "aPhoneIsAlwaysFull",
+    steps: ["runsOnAPhone", 'userPicksThread("a")', 'userOpens("p")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return location.size === "docked" ? NOWHERE : onProject(openPlace(location));',
+        'return location.size === "docked" ? NOWHERE : location;',
+      ],
+    ],
+    property: "aFullViewKeepsTheChatsConversation",
+    steps: ["runsOnAPhone", "userOpensResult", 'threadIsDeleted("a")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "return inProject(location, location.trip.to);",
+        'return { ...inProject(location, location.trip.to), size: "full" };',
+      ],
+    ],
+    property: "travelKeepsPlacementAndTheHand",
+    steps: ["userOpensResult", 'userTravels("q")', 'hostAnswers("newest",TRUE)'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "? { ...location, size: event.size } : location;",
+        "? withConversation(event.size, home(location.stand.conversation)) : location;",
+      ],
+    ],
+    property: "resizingMovesNothing",
+    steps: ["historyRestoresAVisit", 'userResizes("full")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "      return withConversation(sizeOr(location, event.size), home(event.conversation));",
+        '      return withConversation(sizeOr(location, event.size), home(event.conversation, handOf(location).at === "here" ? handOf(location).resultKey : null));',
+      ],
+    ],
+    property: "aResultNeedsItsThread",
+    steps: ["userOpensResult", 'userPicksThread("b")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  if (stage.is !== "live") return null;',
+        '  if (stage.is === "none") return null;',
+      ],
+    ],
+    property: "toolsNeedTheThreadHere",
+    steps: ['userOpens("p")', "slotAppears", "slotGoes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "asked.stay === now.stay && asked.threadId === now.threadId",
+        "asked.threadId === now.threadId",
+      ],
+    ],
+    property: "onlyCurrentAnswersAreShown",
+    steps: ['userOpens("p")', "slotAppears", "pluginAsks", 'projectIsReplaced("p")', "answerComes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "asked.stay === now.stay && asked.threadId === now.threadId",
+        "asked.stay === now.stay",
+      ],
+    ],
+    property: "onlyCurrentAnswersAreShown",
+    steps: ['userOpens("p")', "slotAppears", "pluginAsks", "userPicksOtherThread", "answerComes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  if (stand.conversation.kind === "draft") return { at: "none" };\n',
+        "",
+      ],
+    ],
+    property: "aDraftIsNotInHand",
+    steps: ['userOpens("p")', 'userPicksThread("draft")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "  return samePlace({ environmentId, projectId: location.trip.to }, place)\n    ? withoutTrip(location)\n    : location;",
+        "  return withoutTrip(location);",
+      ],
+    ],
+    property: "anotherMachineChangesNothing",
+    steps: ['userOpens("p")', 'userTravels("q")', "farProjectIsRemoved"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return location.on === "nothing" ? location : withoutTripTo(location, event.place);',
+        "return withoutTrip(location);",
+      ],
+    ],
+    property: "anotherProjectKeepsTheTrip",
+    steps: ['userOpens("q")', 'userTravels("p")', "projectIsReplaced"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'threadId: hand.at === "here" ? hand.thread.threadId : null',
+        'threadId: hand.at !== "none" ? hand.thread.threadId : null',
+      ],
+    ],
+    property: "toolsNeedTheThreadHere",
+    steps: ['userOpens("p")', "slotAppears", 'viewTravels("q")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  stage.is === "live" || location.on === "nothing"\n    ? stage',
+        '  stage.is !== "none" || location.on === "nothing"\n    ? stage',
+      ],
+    ],
+    property: "aSceneRunsOnlyInASlot",
+    steps: ['userOpens("p")', "slotAppears", "viewClosesInItsSlot", 'userOpens("p")'],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.
@@ -3013,6 +3677,10 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
   "apps/server/src/plugins/codeSearchChoice.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/steerDelivery.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/twoSteers.tla.ts": { maxStoredValues: 2_000_000 },
+  "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts": {
+    maxStoredValues: 1_000_000,
+  },
+  "packages/client-runtime/src/pluginRuntime/screenViewTravel.tla.ts": { maxStoredValues: 500_000 },
   "tla/linked-items-arrangement.tla.ts": { maxStoredValues: 1_500_000 },
 };
 

@@ -224,6 +224,10 @@ export type UiPluginRelease = typeof UiPluginRelease.Type;
 export const BrowserUiPluginRelease = Schema.Struct({
   ...UiPluginRelease.fields,
   contributions: Schema.Array(BrowserUiContributionDeclaration),
+  /** Local IDs of the screens with a live view, projected by the server. */
+  views: Schema.optionalKey(
+    Schema.NonEmptyArray(LocalId).check(Schema.isMaxLength(16), Schema.isUnique()),
+  ),
 });
 export type BrowserUiPluginRelease = typeof BrowserUiPluginRelease.Type;
 
@@ -290,11 +294,13 @@ function validateSelection<Selection extends BrowserUiPluginSelection>(
       ...(release.requiredServices ?? []),
       ...(release.optionalServices ?? []),
     ];
-    if (release.contributions.length === 0 && services.length === 0)
+    const views = release.views ?? [];
+    if (release.contributions.length === 0 && services.length === 0 && views.length === 0)
       throw new Error(`UI plugin '${release.pluginId}' declares no contribution or service.`);
     if (services.some(({ token }) => token.target !== "web"))
       throw new Error(`UI plugin '${release.pluginId}' declares a service for another target.`);
-    const localIds = new Set<string>();
+    // A view and a contribution share one namespace, so a diagnostic names exactly one of them.
+    const localIds = new Set<string>(views);
     for (const contribution of release.contributions) {
       if (localIds.has(contribution.localId))
         throw new Error(

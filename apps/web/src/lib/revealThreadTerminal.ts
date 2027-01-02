@@ -1,5 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
+import { uncoverChat } from "../components/plugins/screenViewNavigation";
 import {
   selectThreadRightPanelState,
   useRightPanelStore,
@@ -31,6 +32,7 @@ export function uncoverTerminalDrawer(
     );
     return true;
   }
+  if (uncoverChat(threadRef)) return true;
   if (!shown.maximized) return false;
   panels.setMaximized(threadRef, false);
   return true;

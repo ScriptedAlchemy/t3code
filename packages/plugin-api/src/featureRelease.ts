@@ -39,6 +39,7 @@ import {
 import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
 import {
   FeatureUiContributionDeclaration,
+  declaredScreenViews,
   projectFeatureUiRelease,
   validateFeatureUiContributions,
 } from "./featureReleaseUi.ts";
@@ -455,7 +456,8 @@ function validateSelectedFeatures(selection: Pick<InstalledFeatureSelection, "pl
     format: 1,
     plugins: selection.plugins.flatMap(({ enabled, release }) =>
       (!("operations" in release) || isHostedFeatureRelease(release)) &&
-      release.contributions.length > 0
+      (release.contributions.length > 0 ||
+        ("screens" in release && declaredScreenViews(release).length > 0))
         ? [{ enabled, release: toFeatureUiRelease(release) }]
         : [],
     ),
@@ -745,6 +747,10 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       const operation = release.operations.find((entry) => entry.localId === screen.operationId);
       if (operation === undefined || operation.scope === "thread")
         throw new Error("A plugin screen requires a declared environment or project operation.");
+      if (screen.view && operation.scope !== "project")
+        throw new Error("A plugin screen with a view requires a project operation.");
+      if (screen.view && release.artifacts.web === undefined)
+        throw new Error("A plugin screen with a view requires a browser artifact.");
     }
   }
   if (release.tools !== undefined) {

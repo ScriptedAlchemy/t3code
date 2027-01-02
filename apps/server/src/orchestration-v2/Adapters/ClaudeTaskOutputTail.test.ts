@@ -66,8 +66,10 @@ describe("tailClaudeTaskOutput", () => {
         }).pipe(Effect.forkScoped);
         assert.equal(yield* Queue.take(chunks), "start\n");
 
-        // The skip lands on the second byte of a two-byte é.
-        yield* fileSystem.writeFileString(file, `start\n${"é\n".repeat(1_000_000)}end.\n`);
+        // Publish the whole write at once so the skip lands on the second byte of é.
+        const next = `${file}.next`;
+        yield* fileSystem.writeFileString(next, `start\n${"é\n".repeat(1_000_000)}end.\n`);
+        yield* fileSystem.rename(next, file);
         const flooded = yield* Queue.take(chunks);
         assert.isAtMost(flooded.length, 256 * 1024 + 1);
         assert.equal(flooded.slice(0, 3), "\n\né");

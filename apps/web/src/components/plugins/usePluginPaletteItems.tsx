@@ -12,6 +12,7 @@ import type { PluginSearchResult } from "@t3tools/plugin-api/ui";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
   RegisteredPluginPage,
+  RegisteredScreenView,
   RegisteredSearchSource,
   RegisteredSettingsPage,
 } from "@t3tools/plugin-api/ui-registry";
@@ -35,11 +36,14 @@ import { readPluginSettingsWorld } from "./openSiblingPage";
 import {
   livePluginWorktree,
   pluginPageLink,
+  readPluginPageResultKey,
   type validatePluginPageSearch,
 } from "./pluginPageNavigation";
 import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
 import { openPluginScreen } from "./pluginScreenNavigation";
 import { queryPluginSource } from "./queryPluginSource";
+import { openScreenView, openScreenViewResult } from "./screenViewNavigation";
+import { screenViewEntries } from "./useScreenViewActions";
 import {
   readRuntimeRequestSession,
   workspaceRuntimeRequestGeneration,
@@ -51,8 +55,12 @@ const noThread = Atom.make(null);
 
 type Scope = Omit<ReturnType<typeof validatePluginPageSearch>, "resultKey">;
 
-/** A search hit opens a navigation page in the palette's scope, or a settings page on its project. */
+/**
+ * A search hit opens a screen's live view or a navigation page in the palette's scope, or a
+ * settings page on its project.
+ */
 type PaletteDestination =
+  | { readonly kind: "screenViews"; readonly entry: RegisteredScreenView }
   | { readonly kind: "pages"; readonly entry: RegisteredPluginPage }
   | { readonly kind: "settingsPages"; readonly entry: RegisteredSettingsPage };
 
@@ -132,7 +140,7 @@ function releaseIsCurrent(
 
 export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   const registry = useUiComposition();
-  const { pages, settingsPages, searchSources } = useSyncExternalStore(
+  const { pages, settingsPages, searchSources, screenViews } = useSyncExternalStore(
     registry.subscribe,
     registry.getSnapshot,
     registry.getSnapshot,
@@ -302,6 +310,20 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
           ))
       )
         return;
+      if (destination.kind === "screenViews") {
+        const { environmentId, projectId, threadId } = owner;
+        const key = readPluginPageResultKey(resultKey);
+        if (key !== undefined && threadId)
+          openScreenViewResult(
+            window,
+            router,
+            page.id,
+            { kind: "thread", environmentId, projectId, threadId },
+            key,
+          );
+        else openScreenView(window, router, page.id, { environmentId, projectId });
+        return;
+      }
       if (destination.kind === "pages") {
         await router.navigate(pluginPageLink(destination.entry, scope, resultKey));
         return;
@@ -327,8 +349,15 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   }
   const visible = (entry: Pick<RegisteredPluginPage, "pluginId" | "releaseId">) =>
     generation(owner.config, owner.environmentId, entry) !== null;
-  const visiblePages = pages.filter(visible);
+  const views = screenViewEntries(owner.config, owner, screenViews.filter(visible));
+  // A screen's live view is listed once, under its screen.
+  const visiblePages = pages.filter(
+    (page) => visible(page) && !views.some((view) => view.id === page.id),
+  );
   const destinations: readonly PaletteDestination[] = [
+    ...screenViews
+      .filter((entry) => views.some((view) => view.id === entry.id))
+      .map((entry) => ({ kind: "screenViews" as const, entry })),
     ...visiblePages.map((entry) => ({ kind: "pages" as const, entry })),
     ...settingsPages.filter(visible).map((entry) => ({ kind: "settingsPages" as const, entry })),
   ];
@@ -348,10 +377,14 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
     ? pluginScreenEntries(owner.config, "thread-actions", owner)
     : [];
   const pageItems = remotePages.concat(
-    threadScreens
-      .filter(
-        ({ target }) =>
-          !visiblePages.some((page) => page.id === `${target.pluginId}/${target.screenId}`),
+    views
+      .concat(
+        threadScreens.filter(
+          ({ target }) =>
+            ![...visiblePages, ...views].some(
+              ({ id }) => id === `${target.pluginId}/${target.screenId}`,
+            ),
+        ),
       )
       .map<CommandPaletteActionItem>(({ id, title, target }) => ({
         kind: "action",
@@ -385,7 +418,13 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
                 entry.releaseId === source.releaseId &&
                 entry.instanceId === source.instanceId,
             );
-            if (!destination) return [];
+            const resultKey = hit.destination?.resultKey;
+            // A live view shows a result with the thread it came from in hand.
+            if (
+              !destination ||
+              (destination.kind === "screenViews" && resultKey !== undefined && !owner.threadId)
+            )
+              return [];
             return [
               {
                 kind: "action",
@@ -393,7 +432,7 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
                 title: hit.title,
                 searchTerms: [owner.query],
                 icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-                run: openPage(destination, hit.destination?.resultKey, source),
+                run: openPage(destination, resultKey, source),
               },
             ];
           }),

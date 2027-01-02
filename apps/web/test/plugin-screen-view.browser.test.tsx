@@ -1,0 +1,751 @@
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { SCREEN_VIEW_HOLD_MS } from "@t3tools/client-runtime/pluginRuntime/screenView";
+import {
+  AuthFilesystemReadScope,
+  AuthStandardClientScopes,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import type { PluginCatalog } from "@t3tools/contracts/pluginCatalog";
+import type { PluginOperationInput } from "@t3tools/contracts/plugins";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import type { PluginSearchRequest, ScreenViewProps } from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Schema from "effect/Schema";
+import { useEffect, useRef } from "react";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
+import { within } from "@testing-library/dom";
+
+import "~/index.css";
+import "~/components/ChatView";
+import { openCommandPalette } from "~/commandPaletteBus";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { installUiComposition } from "~/federation/uiComposition";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
+import { closeThreadPopout, openThreadPopout } from "~/threadPopoutStore";
+import { useUiStateStore } from "~/uiStateStore";
+import { asLocator, pressKeys, typeKeys } from "./browserActions";
+import {
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
+  installFakeEnvironment,
+  makeServerConfig,
+  publishFakeThreads,
+  publishServerConfig,
+  threadWithHistory,
+  withRequest,
+  type FakeThread,
+} from "./fakeEnvironment";
+import { openApp } from "./openApp";
+import { act } from "./render";
+
+const source = { kind: "search.source", localId: "decisions", order: 1 } as const;
+const overview = {
+  kind: "navigation.page",
+  localId: "overview",
+  title: "Overview",
+  order: 0,
+} as const;
+const release = {
+  format: 1,
+  pluginId: "example/world",
+  releaseId: "v1",
+  ...uiHostCompatibility,
+  contributions: [overview, source],
+  views: ["village"],
+  artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
+} as const;
+const viewId = `${release.pluginId}/village`;
+const survey = { localId: "survey", scope: "project", access: "read", version: "1" } as const;
+const notes = { localId: "notes", scope: "thread", access: "read", version: "1" } as const;
+const schemas = { input: Schema.String, output: Schema.String, error: Schema.String };
+const readSurvey = defineFeatureOperation({ ...survey, ...schemas });
+const readNotes = defineFeatureOperation({ ...notes, ...schemas });
+const TITLE = "Village";
+const plugin = {
+  pluginId: release.pluginId,
+  releaseId: release.releaseId,
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+  generation: "active",
+  available: true,
+  operations: [survey, notes],
+  screens: [
+    {
+      localId: "village",
+      title: TITLE,
+      operationId: "survey",
+      placements: ["sidebar"],
+      view: true,
+    },
+  ],
+} as const;
+const PROJECT_KEY = `${ENVIRONMENT_ID}:/workspace/render`;
+const other = { id: ProjectId.make("project-other"), title: "Other project" };
+
+/** Every control under `root` a user would read as a way into the view. */
+const named = (root: ParentNode) =>
+  [...root.querySelectorAll<HTMLElement>("button, a, [role=menuitem], [role=option]")].filter(
+    (element) => element.checkVisibility() && element.textContent?.trim() === TITLE,
+  );
+const sidebar = () => document.querySelector('[data-sidebar="sidebar"]')!;
+const details = () => named(document).filter((element) => !sidebar().contains(element));
+
+const catalog: PluginCatalog = {
+  registries: [],
+  plugins: [
+    {
+      pluginId: release.pluginId,
+      kind: "feature",
+      title: "World",
+      description: "A fixture",
+      installed: { releaseId: release.releaseId, enabled: true },
+      update: "none",
+      usedBy: [],
+      hasSettings: false,
+    },
+  ],
+  restartRequired: false,
+  canRollback: { provider: false, feature: false },
+  overridden: { provider: false, feature: false },
+};
+
+/** What the fixture view saw of its own life, over every scene of one test. */
+function createProbe() {
+  const canvases = new Set<HTMLCanvasElement>();
+  return {
+    mounts: 0,
+    unmounts: 0,
+    canvases,
+    frames: 0,
+    held: new Set<string>(),
+    blurs: 0,
+    props: undefined as unknown as ScreenViewProps,
+    client: undefined as unknown as FeatureClient,
+  };
+}
+type Probe = ReturnType<typeof createProbe>;
+
+/** A canvas that draws while it has a size, a field, and the keys the user holds down. */
+function createWorld(probe: Probe) {
+  return function World(props: ScreenViewProps) {
+    probe.props = props;
+    probe.client = useFeatureClient();
+    const canvas = useRef<HTMLCanvasElement>(null);
+    useEffect(() => {
+      const element = canvas.current!;
+      const view = element.ownerDocument.defaultView!;
+      probe.mounts += 1;
+      probe.canvases.add(element);
+      let frame = 0;
+      const draw = () => {
+        probe.frames += 1;
+        frame = view.requestAnimationFrame(draw);
+      };
+      const size = new ResizeObserver(([entry]) => {
+        view.cancelAnimationFrame(frame);
+        if (entry!.contentRect.width > 0) draw();
+      });
+      size.observe(element);
+      const down = (event: KeyboardEvent) => void probe.held.add(event.key);
+      const up = (event: KeyboardEvent) => void probe.held.delete(event.key);
+      view.addEventListener("keydown", down);
+      view.addEventListener("keyup", up);
+      return () => {
+        probe.unmounts += 1;
+        view.cancelAnimationFrame(frame);
+        size.disconnect();
+        view.removeEventListener("keydown", down);
+        view.removeEventListener("keyup", up);
+      };
+    }, []);
+    const { hand, place } = props;
+    return (
+      <section
+        aria-label="World"
+        className="flex flex-1 flex-col"
+        onBlur={() => {
+          probe.blurs += 1;
+          probe.held.clear();
+        }}
+      >
+        <canvas ref={canvas} className="h-40 w-full" />
+        <input aria-label="Name" />
+        <output data-testid="stand">
+          {[place.projectId, hand.at, hand.at === "none" ? "" : hand.thread.threadId].join(" ")}
+        </output>
+        {hand.at === "here" && hand.result ? <h2>{hand.result.key}</h2> : null}
+      </section>
+    );
+  };
+}
+
+function installWorld(probe: Probe, release_: typeof release | Omit<typeof release, "views">) {
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release: release_ }],
+  });
+  const search = async ({ query }: PluginSearchRequest) => ({
+    results: query.startsWith("quay")
+      ? [
+          {
+            id: "hit",
+            title: "Build the quay",
+            destination: { pageId: viewId, resultKey: "decision:7" },
+          },
+        ]
+      : [],
+  });
+  registry.register(release_, {
+    uiPlugin: {
+      ...release_,
+      target: "web",
+      contributions: [
+        { ...overview, Component: () => <p>Overview page</p> },
+        { ...source, search },
+      ],
+      ...("views" in release_ && { views: { village: { Component: createWorld(probe) } } }),
+    },
+  });
+  return installUiComposition(registry);
+}
+
+const first = threadWithHistory("first", 1);
+const second = threadWithHistory("second", 1);
+const routeOf = (thread: Pick<FakeThread, "id">) => `/${ENVIRONMENT_ID}/${thread.id}`;
+const pagePath = `/extensions/${viewId}?environmentId=${ENVIRONMENT_ID}&projectId=${PROJECT_ID}`;
+
+async function openWorld(
+  path: string,
+  options: { threads?: ReadonlyArray<FakeThread>; withoutView?: true } = {},
+) {
+  await using stack = new AsyncDisposableStack();
+  await page.viewport(1440, 900);
+  const { view: _view, ...screen } = plugin.screens[0];
+  stack.use(
+    installFakeEnvironment(options.threads ?? [first, second], {
+      extraProjects: [other],
+      featurePlugins: [{ ...plugin, screens: options.withoutView ? [screen] : plugin.screens }],
+    }),
+  );
+  stack.use(answerRpc(WS_METHODS.serverListPlugins, () => Effect.succeed(catalog)));
+  const { environment } = makeServerConfig([CODEX_PROVIDER]);
+  publishServerConfig({
+    environment: {
+      ...environment,
+      capabilities: { ...environment.capabilities, pluginCatalog: true },
+    },
+  });
+  // The panel remembers each thread's tabs across tests.
+  const panels = useRightPanelStore.getState();
+  stack.defer(() => void useRightPanelStore.setState(panels));
+  // The sidebar offers a screen for the one project it is filtered to.
+  useUiStateStore.getState().setSidebarProjectScopeKeys([PROJECT_KEY]);
+  stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys([]));
+  const probe = createProbe();
+  const { views: _views, ...plain } = release;
+  const install = () => installWorld(probe, options.withoutView ? plain : release);
+  let uninstall = install();
+  stack.defer(() => uninstall());
+  const app = stack.use(await openApp(path, (router) => stack.defer(startWorkspaceFocus(router))));
+  const stand = app.getByTestId("stand");
+  const standsAt = (text: string) => expect.element(stand).toHaveText(text);
+  return {
+    app: stack.move(),
+    screen: app,
+    router: app.router,
+    probe,
+    standsAt,
+    open: (thread: Pick<FakeThread, "id">) =>
+      act(() => app.router.navigate({ href: routeOf(thread) })),
+    openFromSidebar: async () => {
+      await rs.waitFor(() => expect(named(sidebar())).toHaveLength(1));
+      await asLocator(named(sidebar())[0]!).click();
+    },
+    reload: () => {
+      uninstall();
+      uninstall = install();
+    },
+    oneScene: () => {
+      expect({ mounts: probe.mounts, unmounts: probe.unmounts }).toEqual({
+        mounts: 1,
+        unmounts: 0,
+      });
+      expect(probe.canvases.size).toBe(1);
+      expect(document.querySelectorAll('section[aria-label="World"]')).toHaveLength(1);
+    },
+  };
+}
+
+/** Whether the user can write to the thread while the view is on screen. */
+const chatIs = (state: "beside" | "covered") =>
+  rs.waitFor(() =>
+    expect(document.querySelector<HTMLElement>("[data-chat-column]")?.inert).toBe(
+      state === "covered",
+    ),
+  );
+
+/** Runs the hold's timer on demand, and leaves every other timer real. */
+function holdTimer() {
+  const real = window.setTimeout.bind(window);
+  const waiting = new Map<number, () => void>();
+  const set = rs.spyOn(window, "setTimeout").mockImplementation(((
+    callback: (...args: unknown[]) => void,
+    delay?: number,
+    ...args: unknown[]
+  ) => {
+    if (delay !== SCREEN_VIEW_HOLD_MS) return real(callback, delay, ...args);
+    const id = real(() => undefined, 0);
+    waiting.set(id, () => callback(...args));
+    return id;
+  }) as typeof window.setTimeout);
+  const clear = rs.spyOn(window, "clearTimeout").mockImplementation(((id?: number) => {
+    if (id !== undefined) waiting.delete(id);
+  }) as typeof window.clearTimeout);
+  return {
+    isWaiting: () => waiting.size > 0,
+    runOut: () =>
+      act(() => {
+        for (const [id, run] of waiting) {
+          waiting.delete(id);
+          run();
+        }
+      }),
+    [Symbol.dispose]: () => {
+      set.mockRestore();
+      clear.mockRestore();
+    },
+  };
+}
+
+it("keeps one mount and one canvas wherever the view is shown", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  const { screen, probe, standsAt, oneScene } = world;
+
+  await world.openFromSidebar();
+  await standsAt(`${PROJECT_ID} here first`);
+  await chatIs("beside");
+  oneScene();
+  const docked = probe.canvases.values().next().value!.getBoundingClientRect().width;
+
+  await screen.getByRole("button", { name: "Full view" }).first().click();
+  await chatIs("covered");
+  await rs.waitFor(() =>
+    expect([...probe.canvases][0]!.getBoundingClientRect().width).toBeGreaterThan(docked),
+  );
+  oneScene();
+
+  // The next conversation takes the view at the size the user gave it.
+  await world.open(second);
+  await standsAt(`${PROJECT_ID} here second`);
+  await chatIs("covered");
+  await screen.getByRole("button", { name: "Dock" }).first().click();
+  await chatIs("beside");
+  oneScene();
+
+  // A visit keeps the chat and its size, and only the way back leads home.
+  const atHome = probe.props.travel;
+  await expect(act(() => atHome.go(other.id))).resolves.toEqual({ status: "completed" });
+  await standsAt(`${other.id} elsewhere second`);
+  await chatIs("beside");
+  const away = probe.props.hand;
+  if (away.at !== "elsewhere") throw new Error("The view did not leave its thread's project");
+  await expect(act(() => away.back())).resolves.toEqual({ status: "completed" });
+  await standsAt(`${PROJECT_ID} here second`);
+  oneScene();
+
+  openCommandPalette({ query: "quay" });
+  await page.getByRole("option", { name: /Build the quay/ }).click();
+  await expect.element(screen.getByRole("heading", { name: "decision:7" })).toBeVisible();
+  await standsAt(`${PROJECT_ID} here second`);
+  const found = probe.props.hand;
+  if (found.at !== "here") throw new Error("The result lost its thread");
+  await act(() => found.result!.close());
+  await expect.element(screen.getByRole("heading", { name: "decision:7" })).not.toBeAttached();
+  oneScene();
+
+  // Another tab hides it, and its own tab brings the same scene back.
+  const ref = scopeThreadRef(ENVIRONMENT_ID, second.id);
+  await act(() => useRightPanelStore.getState().open(ref, "files"));
+  await expect.element(screen.getByTestId("stand")).not.toBeVisible();
+  await act(() => Promise.resolve());
+  const still = probe.frames;
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  expect(probe.frames - still).toBeLessThanOrEqual(1);
+  await act(() => useRightPanelStore.getState().openPluginPanel(ref, viewId, TITLE));
+  await standsAt(`${PROJECT_ID} here second`);
+  await rs.waitFor(() => expect(probe.frames).toBeGreaterThan(still + 1));
+  oneScene();
+
+  // Its own page has no thread, and picking one docks it beside that thread.
+  await act(() => world.router.navigate({ href: pagePath }));
+  await standsAt(`${PROJECT_ID} none`);
+  oneScene();
+  await expect(act(() => probe.props.travel.go(other.id))).resolves.toEqual({
+    status: "completed",
+  });
+  await standsAt(`${other.id} none`);
+  expect(world.router.state.location.search).toEqual({
+    environmentId: ENVIRONMENT_ID,
+    projectId: other.id,
+  });
+  await act(() => world.router.history.back());
+  await standsAt(`${PROJECT_ID} none`);
+  oneScene();
+  await world.open(first);
+  await standsAt(`${PROJECT_ID} here first`);
+  await chatIs("beside");
+  oneScene();
+});
+
+it("ends a hidden scene when its hold runs out, and starts a new one when shown again", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  using hold = holdTimer();
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  expect(hold.isWaiting()).toBe(false);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, first.id);
+  await act(() => useRightPanelStore.getState().open(ref, "files"));
+  await rs.waitFor(() => expect(hold.isWaiting()).toBe(true));
+  world.oneScene();
+  await hold.runOut();
+  expect(world.probe).toMatchObject({ mounts: 1, unmounts: 1 });
+
+  await act(() => useRightPanelStore.getState().openPluginPanel(ref, viewId, TITLE));
+  await world.standsAt(`${PROJECT_ID} here first`);
+  expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
+  expect(world.probe.canvases.size).toBe(2);
+});
+
+it.each(["moveBefore", "appendChild"] as const)(
+  "keeps focus and held keys between the page and the panel with %s",
+  async (method) => {
+    const native = Object.getOwnPropertyDescriptor(Element.prototype, "moveBefore");
+    if (method === "moveBefore") expect(native).toBeDefined();
+    else Reflect.deleteProperty(Element.prototype, "moveBefore");
+    using _method = {
+      [Symbol.dispose]: () => {
+        if (native) Object.defineProperty(Element.prototype, "moveBefore", native);
+      },
+    };
+    const world = await openWorld(routeOf(first));
+    await using _app = world.app;
+    await world.openFromSidebar();
+    await world.standsAt(`${PROJECT_ID} here first`);
+    const field = within(document.body).getByRole("textbox", { name: "Name" });
+    await typeKeys(field, "harbor");
+    await pressKeys("{w>}");
+    expect([...world.probe.held]).toContain("w");
+    world.probe.blurs = 0;
+    await act(() => world.router.navigate({ href: pagePath }));
+    await world.standsAt(`${PROJECT_ID} none`);
+    expect(document.activeElement).toBe(field);
+    expect(world.probe.blurs).toBe(0);
+    expect([...world.probe.held]).toContain("w");
+    await pressKeys("{/w}");
+    expect([...world.probe.held]).not.toContain("w");
+    world.oneScene();
+  },
+);
+
+it("drops an answer asked for with another thread in hand, or in another stay", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  const answers: Array<() => void> = [];
+  using _reads = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) => {
+    const reply = Promise.withResolvers<string>();
+    answers.push(() => reply.resolve("late"));
+    // Uninterruptible, so an answer can still arrive after its reader was revoked.
+    return Effect.promise(() => reply.promise).pipe(
+      Effect.map((value) => ({ requestId: input.requestId, value })),
+      Effect.uninterruptible,
+    );
+  });
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  const threadScope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: first.id };
+  const projectScope = {
+    type: "project",
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+  } as const;
+  await rs.waitFor(() =>
+    expect(world.probe.client.availability(plugin, readNotes, threadScope).available).toBe(true),
+  );
+  const client = world.probe.client;
+  const pending = client.invoke(plugin, readNotes, "notes", { scope: threadScope });
+  await rs.waitFor(() => expect(answers).toHaveLength(1));
+  await world.open(second);
+  await world.standsAt(`${PROJECT_ID} here second`);
+  answers[0]!();
+  await expect(pending).resolves.toMatchObject({ ok: false, code: "cancelled" });
+
+  // The same thread again, but after a visit: the project read belongs to the stay before it.
+  const before = world.probe.client;
+  const stay = world.probe.props.place.stay;
+  const outdated = before.invoke(plugin, readSurvey, "survey", { scope: projectScope });
+  await rs.waitFor(() => expect(answers).toHaveLength(2));
+  await act(() => world.probe.props.travel.go(other.id));
+  // No tool of the thread works while the view is away from its project.
+  expect(
+    world.probe.client.availability(plugin, readNotes, { ...threadScope, threadId: second.id }),
+  ).toMatchObject({ available: false });
+  await act(() => world.probe.props.travel.go(PROJECT_ID));
+  await world.standsAt(`${PROJECT_ID} here second`);
+  expect(world.probe.props.place.stay).not.toBe(stay);
+  answers[1]!();
+  await expect(outdated).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  const current = world.probe.client.invoke(plugin, readSurvey, "survey", { scope: projectScope });
+  await rs.waitFor(() => expect(answers).toHaveLength(3));
+  answers[2]!();
+  await expect(current).resolves.toEqual({ ok: true, value: "late" });
+  world.oneScene();
+});
+
+it("starts a new scene when a grant is withdrawn or the plugin reloads", async () => {
+  const world = await openWorld(routeOf(first));
+  await using app = world.app;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  const access = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  const grant = (scopes: ReadonlyArray<AuthEnvironmentScope>) => {
+    const session = AsyncResult.getOrThrow(appAtomRegistry.get(access));
+    appAtomRegistry
+      .ensureNode(access)
+      .setInitialValue(AsyncResult.success({ ...session, scopes: [...scopes] }));
+  };
+  // The session outlives this test's environment.
+  app.defer(() => grant(AuthStandardClientScopes));
+  const { client } = world.probe;
+  await act(() =>
+    grant(AuthStandardClientScopes.filter((scope) => scope !== AuthFilesystemReadScope)),
+  );
+  await world.standsAt(`${PROJECT_ID} here first`);
+  expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
+  expect(
+    client.availability(plugin, readSurvey, {
+      type: "project",
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+    }).available,
+  ).toBe(false);
+  await act(world.reload);
+  await world.standsAt(`${PROJECT_ID} here first`);
+  expect(world.probe).toMatchObject({ mounts: 3, unmounts: 2 });
+});
+
+it("docks beside an unsent thread, and its first send fills the hand in place", async () => {
+  const draftId = DraftId.make("draft-village");
+  const sent = { ...threadWithHistory("sent-village", 1) };
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make(sent.id),
+    });
+  const world = await openWorld(`/draft/${draftId}`, { threads: [first] });
+  await using _app = world.app;
+  await chatIs("beside");
+  await act(() => useRightPanelStore.getState().show(scopeThreadRef(ENVIRONMENT_ID, sent.id)));
+  await page
+    .getByRole("group", { name: "Open a surface" })
+    .getByRole("button", { name: TITLE })
+    .click();
+  await world.standsAt(`${PROJECT_ID} none`);
+  await chatIs("beside");
+  await act(() => publishFakeThreads([first, sent]));
+  await world.standsAt(`${PROJECT_ID} here sent-village`);
+  world.oneScene();
+});
+
+it("answers the chat's own request in the chat, and another thread's over the view", async () => {
+  const own = withRequest(first);
+  const elsewhere = withRequest(second);
+  const world = await openWorld(routeOf(own), { threads: [own, elsewhere] });
+  await using _app = world.app;
+  using _membership = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+    ({ threadIds }: { threadIds: ThreadId[] }) =>
+      Effect.succeed(
+        Object.fromEntries(threadIds.map((id) => [id, { title: id, projectId: PROJECT_ID }])),
+      ),
+  );
+  const requestOf = (thread: FakeThread) =>
+    ({
+      kind: "runtime-request",
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      threadId: thread.id,
+      requestId: thread.runtimeRequests!.at(-1)!.id,
+    }) as const;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  const fullView = world.screen.getByRole("button", { name: "Full view" }).first();
+  await fullView.click();
+  await chatIs("covered");
+
+  await rs.waitFor(() => expect(world.probe.props.place.actions).toBeDefined());
+  await expect(
+    world.probe.props.place.actions!.openRuntimeRequest(requestOf(elsewhere)),
+  ).resolves.toMatchObject({ status: "completed" });
+  const dialog = page.getByRole("dialog", { name: elsewhere.title });
+  await expect.element(dialog).toBeVisible();
+  // The world stays full underneath.
+  await expect
+    .element(world.screen.getByRole("button", { name: "Dock", includeHidden: true }).first())
+    .toBeAttached();
+  await pressKeys("{Escape}");
+  await expect.element(dialog).not.toBeAttached();
+
+  await expect(
+    world.probe.props.place.actions!.openRuntimeRequest(requestOf(own)),
+  ).resolves.toMatchObject({ status: "completed" });
+  await expect.element(fullView).toBeVisible();
+  expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe(
+    requestOf(own).requestId,
+  );
+  expect(world.router.state.location.pathname).toBe(routeOf(own));
+  world.oneScene();
+});
+
+it("keeps a full view of a deleted thread as its project's page, and closes with its tab", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+
+  // Settings covers the chat. The same scene is there when it closes.
+  await act(() => world.router.navigate({ to: "/settings/general" }));
+  await expect.element(world.screen.getByTestId("stand")).not.toBeVisible();
+  await world.open(first);
+  await expect.element(world.screen.getByTestId("stand")).toBeVisible();
+  world.oneScene();
+
+  await world.screen.getByRole("button", { name: "Full view" }).first().click();
+  await chatIs("covered");
+  await act(() => publishFakeThreads([{ ...first, deleted: true }, second]));
+  await world.standsAt(`${PROJECT_ID} none`);
+  await rs.waitFor(() =>
+    expect(world.router.state.location.pathname).toBe(`/extensions/${viewId}`),
+  );
+  world.oneScene();
+
+  await world.open(second);
+  await world.standsAt(`${PROJECT_ID} here second`);
+  await chatIs("beside");
+  const ref = scopeThreadRef(ENVIRONMENT_ID, second.id);
+  const tab = `plugin-panel:${encodeURIComponent(viewId)}`;
+  await act(() => useRightPanelStore.getState().closeSurface(ref, tab));
+  await expect.element(world.screen.getByTestId("stand")).not.toBeVisible();
+  // A closed view does not come along to the next thread.
+  await act(() => publishFakeThreads([second, { ...first, id: ThreadId.make("third") }]));
+  await world.open({ id: ThreadId.make("third") });
+  await rs.waitFor(() =>
+    expect(document.querySelector("[data-chat-column]")?.getAttribute("data-chat-thread-key")).toBe(
+      `${ENVIRONMENT_ID}:third`,
+    ),
+  );
+  await expect.element(world.screen.getByTestId("stand")).not.toBeVisible();
+});
+
+it("gives a thread pop-out its own scene and leaves the main window's alone", async () => {
+  const world = await openWorld(routeOf(second));
+  await using _app = world.app;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here second`);
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "width: 1200px; height: 800px;";
+  document.body.appendChild(frame);
+  const target = scopeThreadRef(ENVIRONMENT_ID, first.id);
+  using _frame = {
+    [Symbol.dispose]: () => {
+      closeThreadPopout(target);
+      frame.remove();
+    },
+  };
+  using _window = rs.spyOn(window, "open").mockReturnValue(frame.contentWindow);
+  await act(() => openThreadPopout(target, () => import("~/components/threadPopoutChat")));
+  await act(() => useRightPanelStore.getState().openPluginPanel(target, viewId, TITLE));
+  await rs.waitFor(() => expect(world.probe.mounts).toBe(2));
+  const scenes = [...world.probe.canvases];
+  expect(scenes.map((canvas) => canvas.ownerDocument)).toEqual([document, frame.contentDocument]);
+  await act(() => closeThreadPopout(target));
+  await rs.waitFor(() => expect(world.probe.unmounts).toBe(1));
+  expect(scenes[0]!.isConnected).toBe(true);
+  await world.standsAt(`${PROJECT_ID} here second`);
+});
+
+it.each([{ withoutView: undefined }, { withoutView: true }] as const)(
+  "lists the screen once in every menu (without a view: $withoutView)",
+  async ({ withoutView }) => {
+    const world = await openWorld(routeOf(first), { ...(withoutView && { withoutView }) });
+    await using _app = world.app;
+    await rs.waitFor(() => expect(named(sidebar())).toHaveLength(1));
+    await rs.waitFor(() => expect(details()).toHaveLength(1));
+
+    await page.getByRole("combobox", { name: /^Projects/ }).click();
+    const project = page.getByRole("option", { name: /render/ }).first();
+    await project.click({ button: "right" });
+    await rs.waitFor(() => expect(named(menu())).toHaveLength(1));
+    await pressKeys("{Escape}{Escape}");
+    await expect.element(page.getByRole("menu")).not.toBeAttached();
+
+    // The right panel offers only what can stand beside the chat.
+    const inPanel = withoutView ? 0 : 1;
+    const ref = scopeThreadRef(ENVIRONMENT_ID, first.id);
+    await act(() => useRightPanelStore.getState().show(ref));
+    await expect.element(page.getByRole("group", { name: "Open a surface" })).toBeVisible();
+    const launcher = within(document.body).getByRole("group", { name: "Open a surface" });
+    expect(named(launcher)).toHaveLength(inPanel);
+    await act(() => useRightPanelStore.getState().open(ref, "files"));
+    await page.getByRole("button", { name: "Add panel surface" }).click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    expect(named(menu())).toHaveLength(inPanel);
+    await pressKeys("{Escape}");
+    await expect.element(page.getByRole("menu")).not.toBeAttached();
+
+    // Without a view, a screen that only the sidebar lists is not in the palette.
+    openCommandPalette({ query: TITLE });
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    if (!withoutView) await expect.element(page.getByRole("option", { name: TITLE })).toBeVisible();
+    expect(named(within(document.body).getByRole("dialog"))).toHaveLength(inPanel);
+    await pressKeys("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  },
+);
+
+const menu = () => within(document.body).getByRole("menu");
+
+it.each([{ withoutView: undefined }, { withoutView: true }] as const)(
+  "opens the screen once from Settings (without a view: $withoutView)",
+  async ({ withoutView }) => {
+    const world = await openWorld(
+      `/settings/plugins/${release.pluginId}?project=${encodeURIComponent(PROJECT_KEY)}&machine=${ENVIRONMENT_ID}`,
+      { ...(withoutView && { withoutView }) },
+    );
+    await using _app = world.app;
+    const open = page.getByRole("button", { name: `Open ${TITLE}` });
+    await expect.element(open).toBeEnabled();
+    expect(within(document.body).getAllByRole("button", { name: `Open ${TITLE}` })).toHaveLength(1);
+    await open.click();
+    if (withoutView) await expect.element(page.getByRole("dialog")).toBeVisible();
+    else {
+      // No chat is on screen, so the view takes its own page.
+      await world.standsAt(`${PROJECT_ID} none`);
+      world.oneScene();
+    }
+  },
+);
