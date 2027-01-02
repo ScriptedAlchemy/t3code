@@ -102,6 +102,7 @@ it.effect("waits for a newly configured provider and preserves its active auth s
       client,
       initialConfig: Effect.succeed(config),
       subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
+      socketOpened: Effect.void,
       ready: Effect.void,
       probe: Effect.void,
       inboundFrames: Effect.succeed(0),

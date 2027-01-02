@@ -96,6 +96,7 @@ export function policyClientSession(
     client: client as unknown as WsRpcProtocolClient,
     initialConfig,
     subscribeServerConfig: () => Stream.empty,
+    socketOpened: Effect.void,
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
