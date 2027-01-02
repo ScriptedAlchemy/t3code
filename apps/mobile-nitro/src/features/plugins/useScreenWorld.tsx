@@ -46,6 +46,7 @@ import { View } from "nitro-ui-renderer";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import { useAccessibilityHidden } from "../../ui/uikit.ts";
 import { PluginRuntimeView, usePluginRuntimeFailureText } from "./PluginRuntimeView.tsx";
 import { invokeFeature, readFeatureBridgeContext } from "./useFeatureBridge.ts";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions.ts";
@@ -203,6 +204,7 @@ export function useScreenWorld(input: {
   const failureText = usePluginRuntimeFailureText();
   const served = entry !== null || selection.status === "loading";
   const shown = shownFace(faces);
+  const hideCovered = useAccessibilityHidden(shown !== "world");
   return {
     shown: mount === null ? "list" : shown,
     offered: served && standing !== null ? offeredFace(faces) : null,
@@ -213,6 +215,7 @@ export function useScreenWorld(input: {
     layer:
       mount && state && faces.page !== "failed" ? (
         <View
+          ref={hideCovered}
           layout={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
           // Only a laid out, unhidden web view draws, and `ready` waits for it to have drawn.
           isUserInteractionEnabled={shown === "world"}
