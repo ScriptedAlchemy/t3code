@@ -289,6 +289,14 @@ export function approvalTextParts(
   };
 }
 
+/** What each kind of approval is called, on every client's card. */
+export const APPROVAL_LABELS = {
+  command: msg("Command approval"),
+  "file-change": msg("File change approval"),
+  "file-read": msg("File read approval"),
+  permission: msg("App permission approval"),
+  "mcp-elicitation": msg("App access approval"),
+} satisfies Record<ThreadPendingApproval["requestKind"], string>;
 export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");
 export const PROJECT_APPROVAL_LABEL = msg("Always allow in this project");
 export const PUSH_HOOKS_APPROVAL_QUESTION = msg("Run this repository's push hooks?");

@@ -1,4 +1,5 @@
 import {
+  APPROVAL_LABELS,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
@@ -17,13 +18,16 @@ import { TimelineRowCtx } from "./timelineRowContext";
 
 const APPROVAL_PRESENTATION = {
   command: {
-    label: msg("Command approval"),
+    label: APPROVAL_LABELS.command,
     detailLabel: msg({ context: "noun, shell command awaiting approval" })`Command`,
   },
-  "file-change": { label: msg("File change approval"), detailLabel: msg("File change") },
-  "file-read": { label: msg("File read approval"), detailLabel: msg("File to read") },
-  permission: { label: msg("App permission approval"), detailLabel: msg("Permission request") },
-  "mcp-elicitation": { label: msg("App access approval"), detailLabel: msg("App access request") },
+  "file-change": { label: APPROVAL_LABELS["file-change"], detailLabel: msg("File change") },
+  "file-read": { label: APPROVAL_LABELS["file-read"], detailLabel: msg("File to read") },
+  permission: { label: APPROVAL_LABELS.permission, detailLabel: msg("Permission request") },
+  "mcp-elicitation": {
+    label: APPROVAL_LABELS["mcp-elicitation"],
+    detailLabel: msg("App access request"),
+  },
 } satisfies Record<PendingApproval["requestKind"], { label: string; detailLabel: string | Msg }>;
 
 /** A pending approval as one card: what is asked, the request itself, then the answers. */
