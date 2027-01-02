@@ -1681,15 +1681,19 @@ layer("ProviderEventIngestorV2", (it) => {
           createdBy: "agent",
           creationSource: "provider",
         });
-        const ingest = (appThread: OrchestrationV2AppThread) =>
-          ingestor.ingestNormalized({
+        const ingest = (appThread: OrchestrationV2AppThread, target = ingestor) =>
+          target.ingestNormalized({
             providerSessionId: ProviderSessionId.make("policy-session"),
             providerInstanceId: modelSelection.instanceId,
             threadId: root.threadId,
             event: { type: "app_thread.created", driver: CODEX_DRIVER, appThread },
           });
-        yield* ingest(child);
+        yield* ingest({
+          ...child,
+          takenOver: { at: DateTime.formatIso(now), lineage: child.lineage },
+        });
         const saved = yield* projections.getThread(child.id);
+        assert.isNull(saved.takenOver ?? null);
         assert.deepEqual(yield* projections.getThreadPolicyBinding(saved), {
           ...policy,
           revision: 1,
@@ -1729,6 +1733,43 @@ layer("ProviderEventIngestorV2", (it) => {
         };
         assert.isTrue(Exit.isFailure(yield* ingest(unrelated).pipe(Effect.exit)));
         assert.isNull(yield* projections.findThread(unrelated.id));
+
+        const nextPolicy = { ...policy, revision: 3 };
+        const nextConfig = { label: "Updated label" };
+        const rebind = sink.write({
+          events: [
+            {
+              id: yield* ids.allocate.event({ threadId: root.threadId }),
+              type: "thread.policy-summary-bound",
+              threadId: root.threadId,
+              occurredAt: now,
+              payload: {
+                previousRevision: policy.revision,
+                policy: nextPolicy,
+                config: nextConfig,
+              },
+            },
+          ],
+        });
+        const changingSink = EventSink.EventSinkV2.of({
+          ...sink,
+          write: (input) => rebind.pipe(Effect.andThen(sink.write(input))),
+        });
+        const racingIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2.pipe(
+          Effect.provide(Layer.fresh(ProviderEventIngestor.layer)),
+          Effect.provideService(EventSink.EventSinkV2, changingSink),
+        );
+        const pending = { ...child, id: ThreadId.make("racing-policy-child") };
+        const refused = yield* ingest(pending, racingIngestor).pipe(Effect.flip);
+        assert.equal(refused._tag, "ProviderEventPublishError");
+        assert.isNull(yield* projections.findThread(pending.id));
+        yield* ingest(pending);
+        const retried = yield* projections.getThread(pending.id);
+        assert.deepEqual(yield* projections.getThreadPolicyBinding(retried), {
+          ...nextPolicy,
+          revision: 1,
+          config: nextConfig,
+        });
       }),
   );
 
@@ -1751,6 +1792,14 @@ layer("ProviderEventIngestorV2", (it) => {
         const runId = RunId.make("in-flight-run");
         const attemptId = RunAttemptId.make("in-flight-attempt");
         const nodeId = NodeId.make("in-flight-node");
+        const run = makeRun(threadId, runId, now, {
+          providerThreadId,
+          rootNodeId: nodeId,
+          activeAttemptId: attemptId,
+          status: "running",
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+        });
         yield* sink.write({
           events: [
             root,
@@ -1777,14 +1826,7 @@ layer("ProviderEventIngestorV2", (it) => {
               type: "run.created",
               threadId,
               occurredAt: now,
-              payload: makeRun(threadId, runId, now, {
-                providerThreadId,
-                rootNodeId: nodeId,
-                activeAttemptId: attemptId,
-                status: "running",
-                providerInstanceId: modelSelection.instanceId,
-                modelSelection,
-              }),
+              payload: run,
             },
             {
               id: yield* ids.allocate.event({ threadId }),
@@ -1834,14 +1876,14 @@ layer("ProviderEventIngestorV2", (it) => {
           createdBy: "agent",
           creationSource: "provider",
         });
-        const ingest = (sessionId: ProviderSessionId) =>
-          ingestor.ingestNormalized({
+        const ingest = (sessionId: ProviderSessionId, appThread = child, target = ingestor) =>
+          target.ingestNormalized({
             providerSessionId: sessionId,
             providerInstanceId: modelSelection.instanceId,
             threadId,
             runId,
             nodeId,
-            event: { type: "app_thread.created", driver: CODEX_DRIVER, appThread: child },
+            event: { type: "app_thread.created", driver: CODEX_DRIVER, appThread },
           });
         assert.isTrue(
           Exit.isFailure(
@@ -1852,6 +1894,35 @@ layer("ProviderEventIngestorV2", (it) => {
         yield* ingest(providerSessionId);
         const saved = yield* projections.getThread(child.id);
         assert.deepEqual(saved.lineage, { ...child.lineage, rootThreadId: captainId });
+
+        const stoppedAt = DateTime.add(movedAt, { seconds: 1 });
+        const stop = sink.write({
+          events: [
+            {
+              id: yield* ids.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              occurredAt: stoppedAt,
+              payload: { ...run, status: "interrupted", completedAt: stoppedAt },
+            },
+          ],
+        });
+        const stoppingSink = EventSink.EventSinkV2.of({
+          ...sink,
+          write: (input) => stop.pipe(Effect.andThen(sink.write(input))),
+        });
+        const racingIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2.pipe(
+          Effect.provide(Layer.fresh(ProviderEventIngestor.layer)),
+          Effect.provideService(EventSink.EventSinkV2, stoppingSink),
+        );
+        const late = { ...child, id: ThreadId.make("native-child-after-stop") };
+        const raced = yield* ingest(providerSessionId, late, racingIngestor).pipe(Effect.flip);
+        assert.equal(raced._tag, "ProviderEventPublishError");
+        const stopped = yield* projections.getRun(threadId, runId);
+        assert.equal(stopped?.activeAttemptId, attemptId);
+        const refused = yield* ingest(providerSessionId, late).pipe(Effect.flip);
+        assert.equal(refused._tag, "ProviderEventNormalizeError");
+        assert.isNull(yield* projections.findThread(late.id));
       }),
   );
 
