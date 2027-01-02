@@ -12,17 +12,14 @@ export const readGenerationModels = Effect.fn("FeatureInvocation.generationModel
   isCurrent: Effect.Effect<boolean>,
 ) {
   if (!(yield* isCurrent)) return yield* unavailable();
-  let modelsCurrent = () => true;
+  let currentOffers = () => models;
   const models = yield* providers
-    .models(projectId, (check) => {
-      modelsCurrent = check;
+    .models(projectId, (current) => {
+      currentOffers = current;
     })
     .pipe(Effect.mapError(unavailable));
-  const choices = models.map(({ instanceId, model, revision }) => ({
-    instanceId,
-    model,
-    revision,
-  }));
-  if (!(yield* isCurrent) || !modelsCurrent()) return yield* unavailable();
-  return choices;
+  if (!(yield* isCurrent)) return yield* unavailable();
+  const current = currentOffers();
+  if (models.length && !current.length) return yield* unavailable();
+  return current.map(({ instanceId, model, revision }) => ({ instanceId, model, revision }));
 });

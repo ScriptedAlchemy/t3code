@@ -15,6 +15,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { CursorDriver } from "@t3tools/provider-cursor/server";
 import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
@@ -68,6 +69,7 @@ import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import type * as VcsProcess from "../vcs/VcsProcess.ts";
 import { FeatureProjectRepositoryError } from "./FeatureProjectRepositories.ts";
 import * as GenerationPort from "./GenerationPort.ts";
+import { readGenerationModels } from "./FeatureGenerationModels.ts";
 import {
   claim,
   GENERATOR_ID,
@@ -1070,6 +1072,79 @@ it.effect.each(["account", "domain"] as const)(
   },
 );
 
+it.effect("keeps the picker's selection usable while unrelated providers fail discovery", () => {
+  const driver = ProviderDriverKind.make("fixture");
+  const flaky = ProviderInstanceId.make("flaky-provider");
+  const disabled = ProviderInstanceId.make("disabled-provider");
+  let ready = false;
+  const transport = layerTransport({
+    settings: {
+      pluginGeneration: { [claim.pluginId]: { enabled: true } },
+      providerInstances: {
+        [flaky]: { driver, enabled: true },
+        [disabled]: { driver, enabled: false },
+      },
+    },
+    otherProviders: (instance) => {
+      const snapshot = () => ({
+        ...instance.snapshot.currentSnapshot!(),
+        instanceId: flaky,
+        status: ready ? ("ready" as const) : ("error" as const),
+      });
+      return [
+        {
+          ...instance,
+          instanceId: flaky,
+          snapshot: {
+            ...instance.snapshot,
+            currentSnapshot: snapshot,
+            getSnapshot: Effect.sync(snapshot),
+          },
+          textGeneration: {
+            ...instance.textGeneration,
+            featureGenerationRoutes: Effect.fail(
+              new TextGenerationError({
+                operation: "generateFeature",
+                detail: "Fixture model listing failed",
+              }),
+            ),
+          },
+        },
+        { ...instance, instanceId: disabled, enabled: false },
+      ];
+    },
+    account: () => "fixture@example.invalid",
+    native: ({ beforeDispatch }) => beforeDispatch.pipe(Effect.as({ answer: "ok" })),
+  });
+  return Effect.gen(function* () {
+    const providers = yield* FeatureProviders.FeatureProviders;
+    const choices = yield* readGenerationModels(
+      claim.scope.projectId,
+      providers,
+      Effect.succeed(true),
+    );
+    assert.deepEqual(
+      choices.map(({ instanceId, model }) => ({ instanceId, model })),
+      [{ instanceId: PROVIDER_CHOICE.instanceId, model: PROVIDER_CHOICE.model }],
+    );
+    let checks = 0;
+    const generation = yield* (yield* GenerationPort.GenerationPort).forTask({
+      claim,
+      isCurrent: () => true,
+      admitted: Effect.sync(() => {
+        if (++checks === 2) ready = true;
+        return true;
+      }),
+    });
+    const taskChoices = yield* generation.provider!.models;
+    assert.deepEqual(taskChoices, choices);
+    assert.deepEqual(
+      yield* generation.provider!.generate({ ...providerRequest, modelSelection: taskChoices[0]! }),
+      { answer: "ok" },
+    );
+  }).pipe(Effect.scoped, Effect.provide(transport));
+});
+
 it.effect("requires fresh consent for an older selection without a revision", () =>
   Effect.gen(function* () {
     const { generation, rows } = yield* bindTransport();
@@ -1082,7 +1157,7 @@ it.effect("requires fresh consent for an older selection without a revision", ()
         modelSelection: legacy as typeof choice,
       })
       .pipe(Effect.flip);
-    assert.strictEqual(failure.code, "stale");
+    assert.strictEqual(failure.code, "provider-changed");
     assert.isEmpty(yield* rows);
   }).pipe(Effect.scoped, Effect.provide(layerTransport({}))),
 );
@@ -1115,7 +1190,7 @@ it.effect.each(["configuration", "unidentified account"] as const)(
       const failure = yield* generation
         .provider!.generate({ ...providerRequest, modelSelection })
         .pipe(Effect.flip);
-      assert.strictEqual(failure.code, "stale");
+      assert.strictEqual(failure.code, "provider-changed");
       assert.isEmpty(yield* rows);
     }).pipe(Effect.scoped, Effect.provide(transport));
   },
@@ -1203,7 +1278,7 @@ it.effect("keeps consent across restart only for the same pinned route and crede
     ]) {
       assert.include(yield* run(generate, options).pipe(Effect.flip), {
         _tag: "FeatureGenerationError",
-        code: "stale",
+        code: "provider-changed",
       });
     }
   }).pipe(
@@ -1347,7 +1422,10 @@ it.effect("keeps accountless Cursor plugin consent for the same saved key and en
       [undefined, "https://other-cursor-fixture.invalid"],
       [undefined, undefined, "other@example.invalid"],
     ] as const) {
-      assert.strictEqual((yield* run(generate, ...changed).pipe(Effect.flip)).code, "stale");
+      assert.strictEqual(
+        (yield* run(generate, ...changed).pipe(Effect.flip)).code,
+        "provider-changed",
+      );
     }
     switchDuringCall = true;
     const withdrawn = yield* run(generate).pipe(Effect.flip);
