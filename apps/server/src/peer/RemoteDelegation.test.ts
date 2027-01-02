@@ -4469,6 +4469,137 @@ it.effect("a parent stopped while the box is unreachable still stops its task th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect.each(["same server", "after restart"] as const)(
+  "a silent box fails its task once and receives the owed stop %s",
+  (recovery) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+        const retries = yield* steppedRetries;
+        const before = yield* Effect.gen(function* () {
+          const a = yield* makeLaptop(database, offers, linking);
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedParent(a);
+          yield* Ref.set(
+            thread.afterLaunch,
+            Ref.set(b.descriptor, descriptorOf("environment-elsewhere", "Elsewhere")),
+          );
+          const { taskId } = yield* delegateToBox(a);
+          yield* Queue.take(retries.failed);
+          yield* TestClock.adjust("5 minutes");
+          yield* Queue.offer(retries.retry, undefined);
+          // Either the wait failed again, or the task ended and its owed stop could not reach the box.
+          yield* Queue.take(retries.failed);
+          const { subagents } = yield* a.projections.getThreadRecords(parentThreadId, [
+            "subagents",
+          ]);
+          const failed = subagents.find((task) => task.id === taskId);
+          expect(failed).toMatchObject({
+            status: "failed",
+            result: "Box stopped answering. Its worker may still be running there.",
+            remoteChild: { stoppedThere: false },
+          });
+          yield* SubscriptionRef.changes(offers).pipe(
+            Stream.filter((seen) => seen.some((offer) => offer.threadId === parentThreadId)),
+            Stream.runHead,
+          );
+          return { a, taskId, failed };
+        }).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          recovery === "after restart" ? Effect.scoped : (effect) => effect,
+        );
+
+        expect(yield* Ref.get(thread.interrupted)).toBe(0);
+        // The old worker's result is available when the box returns.
+        yield* Ref.set(thread.reply, "Late result from the box.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        yield* Ref.set(b.descriptor, box);
+        const a =
+          recovery === "after restart" ? yield* makeLaptop(database, offers, linking) : before.a;
+        if (recovery === "after restart") yield* a.remote.start();
+        else yield* Queue.offer(retries.retry, undefined);
+
+        expect(yield* stoppedThere(a, before.taskId, null)).toMatchObject({
+          status: "failed",
+          result: before.failed?.result,
+          completedAt: before.failed?.completedAt,
+        });
+        expect(yield* a.projections.getOpenRemoteDelegatedTasks).toEqual([]);
+        expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
+        expect(yield* Ref.get(thread.waitedFor)).toEqual([]);
+        expect(
+          (yield* SubscriptionRef.get(offers)).filter((offer) => offer.threadId === parentThreadId),
+        ).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each(["a successful answer", "a peer error"] as const)(
+  "%s resets the silent box deadline",
+  (answerKind) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offline = Ref.set(b.descriptor, descriptorOf("environment-elsewhere", "Elsewhere"));
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+        const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+        const answer = yield* Ref.make(false);
+        const withBlip = Context.add(linking, PeerMcpClient.PeerMcpClient, {
+          call: (input) =>
+            Effect.gen(function* () {
+              if (input.tool !== "t3_thread_wait" || !(yield* Ref.getAndSet(answer, false)))
+                return yield* client.call(input);
+              if (answerKind === "a successful answer")
+                return yield* client.call(input).pipe(Effect.tap(() => offline));
+              yield* offline;
+              return yield* new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "The box answered with a temporary service error.",
+              });
+            }),
+        });
+        const retries = yield* steppedRetries;
+        const a = yield* makeLaptop(database, offers, withBlip).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        yield* Ref.set(thread.afterLaunch, offline);
+        const { taskId } = yield* delegateToBox(a);
+        yield* Queue.take(retries.failed);
+        yield* TestClock.adjust("4 minutes");
+        yield* Ref.set(b.descriptor, box);
+        yield* Ref.set(answer, true);
+        yield* Deferred.succeed(thread.finished, undefined);
+        yield* Queue.offer(retries.retry, undefined);
+        yield* Queue.take(retries.failed);
+        if (answerKind === "a peer error") {
+          yield* Queue.offer(retries.retry, undefined);
+          yield* Queue.take(retries.failed);
+        }
+        yield* TestClock.adjust("2 minutes");
+        yield* Queue.offer(retries.retry, undefined);
+        yield* Queue.take(retries.failed);
+        expect(
+          (yield* a.projections.getThreadRecords(parentThreadId, ["subagents"])).subagents[0],
+        ).toMatchObject({ id: taskId, result: null });
+        expect(yield* SubscriptionRef.get(offers)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a task cancelled while the box is unreachable is stopped there after a restart", () =>
   Effect.scoped(
     Effect.gen(function* () {
