@@ -20,7 +20,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
-import { PlugIcon } from "lucide-react";
+import { PuzzleIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { shallow } from "zustand/shallow";
 
@@ -381,7 +381,7 @@ export function usePluginPaletteItems(
       ...(owner.config?.featurePlugins?.find((plugin) => plugin.pluginId === page.pluginId)
         ?.navigationPageSearchTerms?.[page.id] ?? []),
     ],
-    icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+    icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
     run: openPage({ kind: "pages", entry: page }),
   }));
   const threadScreens = owner.threadId
@@ -396,13 +396,13 @@ export function usePluginPaletteItems(
     ),
   );
   const pageItems = remotePages.concat(
-    screens.map<CommandPaletteActionItem>(({ id, title, target }) => ({
+    screens.map<CommandPaletteActionItem>(({ id, title, description, target }) => ({
       kind: "action",
       value: `plugin-screen:${id}`,
       title,
       ...pageDescription(target.pluginId),
-      searchTerms: [title],
-      icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+      searchTerms: description === undefined ? [title] : [title, description],
+      icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         if (
           committed.current === owner &&
@@ -442,7 +442,7 @@ export function usePluginPaletteItems(
                 value: JSON.stringify(["plugin-search", source.id, hit.id]),
                 title: hit.title,
                 searchTerms: [owner.query],
-                icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+                icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
                 run: openPage(destination, resultKey, source),
               },
             ];

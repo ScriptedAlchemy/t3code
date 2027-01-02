@@ -260,6 +260,17 @@ function mountUpdateButton(
   }
 }
 
+/** The server went away during startup. The page reloads by itself once it answers. */
+export function showBootReconnecting() {
+  const progress = document.getElementById("boot-shell-progress");
+  const title = document.getElementById("boot-shell-progress-title");
+  if (!progress || !title) return;
+  title.textContent = "Reconnecting…";
+  title.setAttribute("role", "status");
+  progress.replaceChildren(title);
+  progress.hidden = false;
+}
+
 export function showBootError(error: unknown) {
   console.error("T3 Code failed to start.", error);
   const bootShell = document.getElementById("boot-shell");

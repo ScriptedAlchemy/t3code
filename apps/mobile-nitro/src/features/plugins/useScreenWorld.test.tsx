@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- The hook reads the app's connection, grants and thread list, and its page is a native web view. The view's rules, the runtime host and the bridge are real. */
 import { RegistryContext } from "@effect/atom-react";
-import type { PluginScreen } from "@t3tools/client-runtime/pluginCatalog/screens";
+import { pluginScreenReleaseKey } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { ProjectNavigationProject } from "@t3tools/client-runtime/pluginRuntime/projectNavigation";
 import type { PluginRuntimeHandlers } from "@t3tools/client-runtime/pluginRuntime/host";
 import type {
@@ -13,8 +13,10 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -22,6 +24,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, type ReactNode, type Ref, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, rs } from "@rstest/core";
+import { mSource } from "gt-i18n";
 
 interface WebViewProps {
   readonly onAttach: (post: unknown, run: (script: string) => void) => () => void;
@@ -94,9 +97,9 @@ rs.mock("../../platform/native.ts", () => ({}));
 rs.mock("../../ui/theme.ts", () => ({ useAppearance: () => "dark", useTheme: () => ({}) }));
 rs.mock("../forge/ForgeUI.tsx", () => ({ TextButton: () => null }));
 rs.mock("../../i18n/messages.ts", () => ({
-  m: (message: string) => message,
+  m: mSource,
   useLocale: () => "en",
-  useMessages: () => (message: string) => message,
+  useMessages: () => mSource,
 }));
 rs.mock("../../lib/screenState.ts", () => ({
   useAppForeground: () => true,
@@ -192,7 +195,12 @@ rs.mock("./useWorkspaceSurface.ts", () => ({
 }));
 
 import { PluginRuntimeView } from "./PluginRuntimeView.tsx";
-import { type ScreenWorld, useScreenWorld, type WorldRoute } from "./useScreenWorld.tsx";
+import {
+  type ScreenWorld,
+  useRoutedScreen,
+  useScreenWorld,
+  type WorldRoute,
+} from "./useScreenWorld.tsx";
 
 const environmentId = EnvironmentId.make("env");
 const source = {
@@ -202,11 +210,18 @@ const source = {
   generation: "g",
   operationVersion: "1",
 };
-const screen = { localId: "world", title: "Bramblewick", view: true, source } as PluginScreen;
-const config = {
-  environment: { environmentId },
-  featurePlugins: [{ ...source, available: true, operations: [] }],
-} as unknown as ServerConfig;
+const plugin = {
+  ...source,
+  available: true,
+  operations: [{ localId: "survey", scope: "project", access: "read", version: "1" }],
+  screens: [{ localId: "world", title: "Bramblewick", operationId: "survey", view: true }],
+};
+/** What the environment says of the plugin. A release that does not run has no generation. */
+const configOf = (said: object = {}) =>
+  ({
+    environment: { environmentId, label: "Studio" },
+    featurePlugins: [{ ...plugin, ...said }],
+  }) as unknown as ServerConfig;
 const routeTo = (threadId: string): WorldRoute => ({
   environmentId,
   projectId: ProjectId.make("p"),
@@ -234,8 +249,10 @@ function appAtoms() {
   return {
     connection: Atom.make(Option.some({ httpBaseUrl: "https://env.example/" })),
     session: Atom.make(AsyncResult.success(Option.some({ connection: 1 }))),
-    auth: Atom.make(signedIn("orchestration:read", "filesystem:read")),
-    config: Atom.make(config),
+    auth: Atom.make<AsyncResult.AsyncResult<AuthSessionState, unknown>>(
+      signedIn("orchestration:read", "filesystem:read"),
+    ),
+    config: Atom.make(configOf()),
     projects: Atom.make<ReadonlyArray<ProjectNavigationProject>>([projectOf("p"), projectOf("q")]),
     shell: Atom.make({ projectId: "p" }),
     thread: Atom.family((_id: string) =>
@@ -320,9 +337,21 @@ async function open({ olderClient = false } = {}) {
     olderClient,
   });
   let world: ScreenWorld;
-  const Screen = (props: { readonly route: WorldRoute }) => {
-    world = useScreenWorld({ route: props.route, screen, config });
+  let text: string | null = null;
+  const World = (props: Parameters<typeof useScreenWorld>[0]) => {
+    world = useScreenWorld(props);
     return world.layer;
+  };
+  const Screen = (props: { readonly route: WorldRoute }) => {
+    const routed = useRoutedScreen(props.route);
+    text = routed.text;
+    return routed.shown ? (
+      <World
+        key={pluginScreenReleaseKey(routed.shown.screen)}
+        route={props.route}
+        {...routed.shown}
+      />
+    ) : null;
   };
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -347,6 +376,8 @@ async function open({ olderClient = false } = {}) {
     container,
     turn: (event: Parameters<ScreenWorld["turn"]>[0]) => act(async () => world.turn(event)),
     shown: () => world.shown,
+    /** What the screen says in place of the world. */
+    says: () => text ?? world.problem,
     set: <A,>(atom: Atom.Writable<A>, value: A) => act(async () => registry.set(atom, value)),
   };
 }
@@ -452,4 +483,64 @@ it("leaves room for the bar and home indicator once around a plugin's full page"
     ),
   );
   expect(room(container)).toEqual({ top: 116, bottom: 34 });
+});
+
+const startup = { status: "starting", phase: "activate", canRetry: false };
+const notRunning = { available: false, generation: undefined };
+/** The server stops, and the phone loses its connection. */
+const stop = async (phone: Awaited<ReturnType<typeof open>>) => {
+  await phone.set(phone.atoms.session, AsyncResult.success(Option.none<{ connection: number }>()));
+  await phone.set(phone.atoms.connection, Option.none<{ httpBaseUrl: string }>());
+};
+
+it.each(["world", "list"] as const)(
+  "brings the view back in its place, on the %s, when its server restarts",
+  async (face) => {
+    const phone = await open();
+    await post({ _tag: "screenViewReady" });
+    await ask("screenView.go", { projectId: "q" });
+    if (face === "list") await phone.turn("chooseList");
+    const { stay } = asker();
+
+    await stop(phone);
+    expect(phone.says()).toBe("Reconnecting…");
+    expect(phone.shown()).toBe("list");
+    await phone.set(phone.atoms.config, configOf({ ...notRunning, startup }));
+    await phone.set(phone.atoms.connection, Option.some({ httpBaseUrl: "https://env.example/" }));
+    await phone.set(phone.atoms.session, AsyncResult.success(Option.some({ connection: 2 })));
+    expect(phone.says()).toBe("Still starting. It becomes available here when it is ready.");
+
+    // Each start of a server runs the release as another generation.
+    await phone.set(phone.atoms.config, configOf({ generation: "restarted" }));
+    expect(phone.says()).toBeNull();
+    await load();
+    await post({ _tag: "screenViewReady" });
+    expect(phone.shown()).toBe(face);
+    expect(stands()).toBe("q elsewhere a");
+    expect(asker().stay).not.toBe(stay);
+    expect(app.pages).toBe(2);
+  },
+);
+
+it("says why a view is gone in words that help, and shows it again when it can", async () => {
+  const phone = await open();
+  await phone.set(phone.atoms.config, configOf(notRunning));
+  expect(phone.says()).toBe("Bramblewick isn't running on this environment.");
+  await phone.set(phone.atoms.config, configOf({ generation: "again" }));
+  expect(phone.says()).toBeNull();
+  await phone.set(phone.atoms.config, configOf({ releaseId: "2", generation: "newer" }));
+  expect(phone.says()).toBe("Ready. Reload to use it here.");
+  await phone.set(phone.atoms.config, configOf());
+
+  await stop(phone);
+  const refusal = new EnvironmentAuthInvalidError({
+    code: "auth_invalid",
+    reason: "invalid_credential",
+    traceId: "t",
+  });
+  await phone.set(
+    phone.atoms.auth,
+    AsyncResult.failure<AuthSessionState, unknown>(Cause.fail(refusal)),
+  );
+  expect(phone.says()).toBe("This device's access to Studio was revoked");
 });

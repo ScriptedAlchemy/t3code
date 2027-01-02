@@ -9,9 +9,10 @@ import {
 import { pluginScreenQuery } from "@t3tools/client-runtime/pluginCatalog/screenRequest";
 import {
   externalHistoryNeedsUpdate,
+  currentPluginScreenTarget,
   linkedPluginScreen,
   pluginRequestThread,
-  pluginScreenForTarget,
+  pluginScreenReleaseKey,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
   pluginScreenAsksForCorrection,
@@ -65,6 +66,7 @@ import { confirmAlert, revealFocusedInput } from "../../ui/uikit.ts";
 import {
   opensWorld,
   type ScreenWorld,
+  useRoutedScreen,
   useScreenWorld,
   type WorldRoute,
 } from "../plugins/useScreenWorld.tsx";
@@ -82,18 +84,29 @@ const NOT_READING = Atom.make(AsyncResult.initial<PluginScreenView, never>());
 export function PluginViewScreen() {
   const m = useMessages();
   const params = useRoute().params as SettingsRoutes["PluginView"];
-  const config = useAtomValue(serverEnvironment.configValueAtom(params.environmentId));
-  const screen = pluginScreenForTarget(config, params);
-  if (screen && config) {
+  const { environmentId } = params;
+  const navigation = useNavigation<StackNavigationProp<Pick<SettingsRoutes, "Plugin">>>();
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const { shown, condition, text } = useRoutedScreen(params);
+  if (shown) {
+    const { screen } = shown;
+    const body = { params, screen, providers: shown.config.providers };
     // An open screen can be asked for again from another environment's thread.
-    const key = JSON.stringify([params.environmentId, pluginScreenAccessKey(screen)]);
-    const body = { params, screen, providers: config.providers };
     return opensWorld(screen, params) ? (
-      <WorldScreenBody key={key} {...body} route={params} config={config} />
+      <WorldScreenBody
+        key={JSON.stringify([environmentId, pluginScreenReleaseKey(screen)])}
+        {...body}
+        route={params}
+        config={shown.config}
+      />
     ) : (
-      <ScreenBody key={key} {...body} />
+      <ScreenBody key={JSON.stringify([environmentId, pluginScreenAccessKey(screen)])} {...body} />
     );
   }
+  const updated =
+    condition === "updated" && params.releaseId !== undefined
+      ? currentPluginScreenTarget(config, params)
+      : undefined;
   // Saved history links open here directly, also on a server that can't show the search.
   const isHistory = params.pluginId === EXTERNAL_HISTORY_PLUGIN_ID;
   return (
@@ -105,8 +118,27 @@ export function PluginViewScreen() {
             ? m(externalHistoryUpdateNotice)
             : isHistory && externalHistoryNeedsPlugin(config)
               ? m(externalHistoryPluginNotice)
-              : m(msg("This screen isn't available. Check that the plugin is running."))}
+              : (text ?? m(msg("This screen isn't available. Check that the plugin is running.")))}
         </Note>
+        {updated ? (
+          <GroupedSection>
+            <ActionRow
+              icon="arrow.clockwise"
+              title={m(msg("Reload"))}
+              onPress={() => navigation.setParams(updated)}
+            />
+          </GroupedSection>
+        ) : text !== null && condition === "off" ? (
+          <GroupedSection>
+            <ActionRow
+              icon="puzzlepiece.extension"
+              title={m(msg("Plugins"))}
+              onPress={() =>
+                navigation.navigate("Plugin", { environmentId, pluginId: params.pluginId })
+              }
+            />
+          </GroupedSection>
+        ) : null}
       </SettingsPage>
     </View>
   );
@@ -520,11 +552,15 @@ function ScreenBody(props: ScreenBodyProps & { readonly world?: ScreenWorld }) {
       {world?.loading ? (
         <ScreenNote key="world-loading">{m(msg`Loading ${{ name: screen.title }}…`)}</ScreenNote>
       ) : world?.problem ? (
-        <RetrySection
-          key="world-problem"
-          problem={world.problem}
-          onRetry={() => world.turn("retry")}
-        />
+        world.canRetry ? (
+          <RetrySection
+            key="world-problem"
+            problem={world.problem}
+            onRetry={() => world.turn("retry")}
+          />
+        ) : (
+          <ScreenNote key="world-problem">{world.problem}</ScreenNote>
+        )
       ) : null}
       {unanswered !== null ? (
         <RetrySection

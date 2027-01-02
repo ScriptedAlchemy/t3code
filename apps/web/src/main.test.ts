@@ -28,7 +28,9 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
     const { boot } = await import("./bootstrap");
     await boot;
     const { reloadOnChunkLoadError } = await import("./lib/chunkReloadGuard");
-    reloadOnChunkLoadError(new Error("Loading CSS chunk 2 failed."));
+    // A reload first hears from the server.
+    if (reloadOnChunkLoadError(new Error("Loading CSS chunk 2 failed.")))
+      await rs.waitFor(() => expect(reload).toHaveBeenCalled());
     return reload;
   } finally {
     rs.unstubAllGlobals();

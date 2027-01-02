@@ -152,6 +152,7 @@ interface HomeScreenProps {
   readonly onOpenThread: OpenThread;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectMenu: ReadonlyArray<AppBarMenuItem>;
+  readonly projectActions: ReadonlyArray<AppBarMenuItem>;
   /** Of `projects`, for the selected environment and grouping. */
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
@@ -992,6 +993,7 @@ export function HomeScreen(props: HomeScreenProps) {
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
           projectMenu={props.projectMenu}
+          projectActions={props.projectActions}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectTitle={scopedProjectGroup?.title ?? null}
           onEnvironmentChange={props.onEnvironmentChange}
@@ -1009,7 +1011,10 @@ export function HomeScreen(props: HomeScreenProps) {
   );
 
   if (!hasAnyThreads) {
-    const showFilters = Platform.OS === "ios" && workspace && props.projectMenu.length > 1;
+    const showFilters =
+      Platform.OS === "ios" &&
+      workspace &&
+      (props.projectMenu.length > 1 || props.projectActions.length > 0);
     return (
       <View className={containerClassName}>
         <SidebarCollectionPages

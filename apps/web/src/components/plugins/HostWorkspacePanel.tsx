@@ -20,6 +20,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { usePreparedConnection } from "~/state/session";
 import { pluginControls } from "./PluginControls";
 import { usePluginPresentation } from "./pluginPresentation";
+import { PluginStopped } from "./PluginStatus";
 import { useProjectNavigation } from "./useProjectNavigation";
 import { useThreadSession, useThreadTools } from "./useThreadTools";
 import { WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
@@ -86,6 +87,7 @@ function WorkspacePanelInstance(props: {
             contributionId={props.entry.id}
             panelProps={panelProps}
             fallback={<PanelUnavailable />}
+            renderStopped={(again) => <PluginStopped name={props.entry.title} onRetry={again} />}
           />
         </div>
         <WorkspaceSourceDialog host={captures} />

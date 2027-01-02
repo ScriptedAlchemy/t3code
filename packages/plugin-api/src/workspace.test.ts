@@ -430,7 +430,7 @@ describe("workspace contribution lifetimes", () => {
     owner.dispose();
   });
 
-  it("isolates a failed pane without removing other contribution kinds", () => {
+  it("keeps a failed pane listed, beside other contribution kinds", () => {
     const selected: UiPluginRelease = {
       ...release,
       contributions: [...release.contributions, { kind: "toolbar", localId: "toolbar", order: 0 }],
@@ -449,7 +449,9 @@ describe("workspace contribution lifetimes", () => {
       },
     });
     registry.reportRenderFailure("example/workspace/pane", new Error("pane failed"));
-    expect(registry.getSnapshot().workspacePanels).toEqual([]);
+    expect(registry.getSnapshot().workspacePanels.map(({ id }) => id)).toEqual([
+      "example/workspace/pane",
+    ]);
     expect(registry.getSnapshot().toolbar.map(({ id }) => id)).toEqual([
       "example/workspace/toolbar",
     ]);

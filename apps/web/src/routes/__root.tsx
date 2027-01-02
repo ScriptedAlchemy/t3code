@@ -15,7 +15,7 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -76,7 +76,12 @@ import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/serv
 import { readProject } from "../state/entities";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
-import { isChunkLoadError, reloadOnChunkLoadError } from "../lib/chunkReloadGuard";
+import {
+  isChunkLoadError,
+  pageServerAway,
+  reloadOnChunkLoadError,
+  reloadWhenServed,
+} from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
 // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
@@ -292,24 +297,26 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
   const report = errorReport(error, pathname);
+  const away = useSyncExternalStore(pageServerAway.subscribe, pageServerAway.getSnapshot);
   const restoreBundledFrontend = window.desktopBridge?.isCustomFrontend?.()
     ? window.desktopBridge.restoreBundledFrontend
     : undefined;
 
   return (
     <StandalonePage>
-      <StandalonePageHeader title={gt`Something went wrong.`} description={message} />
+      <StandalonePageHeader
+        title={away ? gt`Reconnecting…` : gt`Something went wrong.`}
+        description={message}
+      />
 
       <div className="mt-5 flex flex-wrap gap-2">
         <Button
           size="sm"
-          onClick={() =>
-            isChunkLoadError(error) ? window.location.reload() : void router.invalidate()
-          }
+          onClick={() => (isChunkLoadError(error) ? reloadWhenServed() : void router.invalidate())}
         >
           <T>Try again</T>
         </Button>
-        <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
+        <Button size="sm" variant="outline" onClick={reloadWhenServed}>
           <T>Reload app</T>
         </Button>
         {restoreBundledFrontend ? (

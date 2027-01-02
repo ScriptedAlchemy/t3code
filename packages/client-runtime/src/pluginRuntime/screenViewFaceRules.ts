@@ -29,7 +29,9 @@ export type ViewFaceEvent =
   | "listUsed"
   | "chooseWorld"
   | "chooseList"
-  | "retry";
+  | "retry"
+  /** The environment can show the view again, after it could not. */
+  | "reconnected";
 
 const again = (faces: ViewFaces, face: ViewFace): ViewFaces => ({
   face,
@@ -57,6 +59,8 @@ export function turnFace(faces: ViewFaces, event: ViewFaceEvent): ViewFaces {
       return face === "list" ? faces : { ...faces, face: "list" };
     case "retry":
       return page === "failed" ? again(faces, "auto") : faces;
+    case "reconnected":
+      return page === "failed" ? again(faces, face) : faces;
     default: {
       const _exhaustive: never = event;
       return _exhaustive;

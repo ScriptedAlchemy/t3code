@@ -31,8 +31,8 @@ export function openPluginScreen(target: PluginScreenTarget, router: AppRouter):
     candidates.find(
       (entry) =>
         entry.id === `${pluginId}/${screenId}` &&
-        pluginScreenForTarget(config, target) &&
-        workspaceRuntimeRequestGeneration(config, target, entry) === target.generation,
+        pluginScreenForTarget(config, target)?.source.generation ===
+          workspaceRuntimeRequestGeneration(config, target, entry),
     );
   const view = running(surfaces.screenViews);
   if (view && projectId) {

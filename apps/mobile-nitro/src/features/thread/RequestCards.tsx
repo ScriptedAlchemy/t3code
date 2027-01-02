@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  APPROVAL_LABELS,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
@@ -74,8 +75,8 @@ export function Card(props: { readonly children: React.ReactNode }) {
 export function Eyebrow(props: { readonly children: string }) {
   const theme = useTheme();
   return (
-    <Text fontSize={11} fontWeight="bold" color={theme.secondary}>
-      {props.children.toUpperCase()}
+    <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
+      {props.children}
     </Text>
   );
 }
@@ -253,7 +254,9 @@ export function PendingApprovalCard(props: {
     <Card>
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
       <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
-        {pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : (approval.appName ?? approval.requestKind)}
+        {pushHooks
+          ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+          : (approval.appName ?? m(APPROVAL_LABELS[approval.requestKind]))}
       </Text>
       {pushHooks ? (
         <View layout={{ gap: 6 }}>

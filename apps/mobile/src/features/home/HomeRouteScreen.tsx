@@ -55,6 +55,7 @@ import {
   homeListFilterEnvironments,
   useHomeProjectMenu,
 } from "./home-list-filter-menu";
+import { useProjectPluginActions } from "./useProjectPluginActions";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -174,10 +175,10 @@ export function HomeRouteScreen() {
   const projectMenu = useHomeProjectMenu({
     scopes: projectScopes,
     threads,
-    selectedEnvironmentId,
     selectedProject,
     onProjectChange: setSelectedProjectKey,
   });
+  const projectActions = useProjectPluginActions(selectedProject, selectedEnvironmentId);
   const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
@@ -218,6 +219,7 @@ export function HomeRouteScreen() {
             {
               environments,
               projectMenu,
+              ...(Platform.OS === "android" && { projectActions }),
               selectedEnvironmentId,
               onEnvironmentChange: setSelectedEnvironmentId,
               ...(hasSelectableThreads && !effectiveSelection.active
@@ -282,6 +284,7 @@ export function HomeRouteScreen() {
         onStartNewTask={startNewTask}
         pendingTasks={pendingTasks}
         projectMenu={projectMenu}
+        projectActions={projectActions}
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
         projectScopes={projectScopes}
