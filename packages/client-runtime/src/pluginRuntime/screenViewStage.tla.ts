@@ -4,6 +4,7 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import {
+  accessEvent,
   admitsAnswer,
   clientOf,
   EMPTY_STAGE,
@@ -13,6 +14,7 @@ import {
   stageAfter,
   stageInSlot,
   type ThreadConversation,
+  type ViewAccess,
   type ViewClient,
   type ViewEvent,
   type ViewLocation,
@@ -28,6 +30,7 @@ const inQ = { environmentId: HERE, projectId: Q };
 const farP = { environmentId: "far" as EnvironmentId, projectId: P };
 const threadA: ThreadConversation = { ...inP, kind: "thread", threadId: "a" as ThreadId };
 const threadB: ThreadConversation = { ...inP, kind: "thread", threadId: "b" as ThreadId };
+const ACCESS: ViewAccess = { session: "s1", grants: "g1", generation: "r1" };
 const IDS = 3;
 
 let location: ViewLocation = NOWHERE;
@@ -81,6 +84,7 @@ const send = (event: ViewEvent) => {
   if (
     standsIn !== stoodIn ||
     event.type === "revoke" ||
+    event.type === "renew" ||
     (event.type === "expire" && before.is === "held") ||
     (event.type === "projectReplaced" && to?.projectId === event.place.projectId)
   )
@@ -162,6 +166,25 @@ export function accessChanges() {
   send({ type: "revoke" });
 }
 
+/** A phone learns of other access, and keeps its page where the rule lets it. */
+export function phoneAccessChanges(what: "session" | "grants" | "release" | "firstGrants") {
+  if (spent() || stage.is === "none") return;
+  const before = sceneOf(stage);
+  const event =
+    what === "session"
+      ? accessEvent(ACCESS, { session: "s2", grants: "g1", generation: "r1" })
+      : what === "grants"
+        ? accessEvent(ACCESS, { session: "s1", grants: "g2", generation: "r1" })
+        : what === "release"
+          ? accessEvent(ACCESS, { session: "s1", grants: "g1", generation: "r2" })
+          : accessEvent({ session: "s1", grants: null, generation: "r1" }, ACCESS);
+  outdated = true;
+  if (event !== null) send(event);
+  if (what === "grants" || what === "release")
+    requireThat(sceneOf(stage) !== before, "aRevokedSceneEnds");
+  else requireThat(sceneOf(stage) === before, "theSceneIsKept");
+}
+
 export function userCloses() {
   if (location.on === "nothing") return;
   slot = false;
@@ -191,7 +214,7 @@ export function answerComes() {
   outdated = false;
 }
 
-/** Only revocation, another machine or a hold that ran out ends a scene. */
+/** Only revocation, another machine or a hold that ran out ends a scene. A reconnect does not. */
 export const theSceneIsKept = () => broke !== "theSceneIsKept";
 export const aSceneStaysOnItsMachine = () => broke !== "aSceneStaysOnItsMachine";
 export const aRevokedSceneEnds = () => broke !== "aRevokedSceneEnds";

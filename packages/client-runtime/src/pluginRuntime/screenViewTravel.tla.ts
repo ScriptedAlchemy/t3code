@@ -10,7 +10,9 @@ import {
   NOWHERE,
   placementOf,
   placeOf,
+  projectListEvents,
   type ThreadConversation,
+  threadIsGone,
   type ViewEvent,
   type ViewLocation,
 } from "./screenViewRules.ts";
@@ -198,8 +200,21 @@ export function userOpensRequest(thread: "a" | "b") {
   requireThat(placementOf(location) === (own ? "docked" : before), "onlyTheChatsOwnRequestDocks");
 }
 
+const threadLeaves = (thread: "a" | "b", isGone: boolean) => {
+  if (isGone) letGoOf(thread);
+  requireThat(nameOf(conversationOf(location)) !== thread, "aGoneThreadIsLetGo");
+};
+
 /** The user deletes a thread, here or on another device. */
 export function threadIsDeleted(thread: "a" | "b") {
+  threadLeaves(thread, threadIsGone(true, null));
+}
+
+export function threadIsArchived(thread: "a" | "b") {
+  threadLeaves(thread, threadIsGone(false, { deletedAt: null, archivedAt: "now" }));
+}
+
+const letGoOf = (thread: "a" | "b") => {
   const gone = thread === "a" ? threadA : threadB;
   const own = nameOf(onScreen) === thread;
   const before = location;
@@ -207,7 +222,10 @@ export function threadIsDeleted(thread: "a" | "b") {
   send({ type: "conversationGone", conversation: gone });
   if (own) wanted = 0;
   else requireThat(location === before, "anotherThreadsEndChangesNothing");
-}
+};
+
+const LISTED_P = { projectId: "p", generation: "1" };
+const LISTED_Q = { projectId: "q", generation: "1" };
 
 export function projectIsRemoved() {
   if (!qListed) return;
@@ -215,7 +233,7 @@ export function projectIsRemoved() {
   if (onScreen?.projectId === Q) onScreen = null;
   const before = projectOnShow();
   const waited = location.on !== "nothing" && location.trip?.to === Q;
-  send({ type: "projectGone", place: inQ });
+  for (const event of projectListEvents(HERE, [LISTED_P, LISTED_Q], [LISTED_P])) send(event);
   // A view sent home from q has nothing left to wait for.
   if (waited || projectOnShow() !== before) wanted = 0;
 }
@@ -233,7 +251,9 @@ export function farProjectIsRemoved() {
 export function projectIsReplaced() {
   if (!qListed) return;
   const waited = location.on !== "nothing" && location.trip?.to === Q;
-  send({ type: "projectReplaced", place: inQ });
+  const replaced = { projectId: "q", generation: "2" };
+  for (const event of projectListEvents(HERE, [LISTED_P, LISTED_Q], [LISTED_P, replaced]))
+    send(event);
   if (waited) wanted = 0;
   requireThat(
     wanted === 0 || (location.on !== "nothing" && location.trip?.id === wanted),
@@ -312,3 +332,5 @@ export const returnAlwaysWorks = () => {
 };
 /** A phone has nowhere to dock. */
 export const aPhoneIsAlwaysFull = () => !phone || placementOf(location) !== "docked";
+/** A thread deleted or archived anywhere is not in the view's hand, nor its way home. */
+export const aGoneThreadIsLetGo = () => broke !== "aGoneThreadIsLetGo";

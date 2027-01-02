@@ -58,7 +58,7 @@ const send = (event: ViewEvent) => {
   location = move(location, event);
   stage = stageAfter(stage, event, location);
 };
-/** A move of the open view. Only new access is a new web view, which then loads. */
+/** A move of the open view. Only a revoked one is a new web view, which then loads. */
 const update = (event: ViewEvent) => {
   send(event);
   const next = pageKey();
@@ -95,6 +95,11 @@ export function tripEnds(admitted: boolean) {
 export function accessChanges() {
   if (webView === "" || stage.last >= IDS) return;
   update({ type: "revoke" });
+}
+
+export function phoneReconnects() {
+  if (webView === "" || stage.last >= IDS) return;
+  update({ type: "renew" });
 }
 
 export function pageDraws() {
@@ -145,7 +150,7 @@ export const theListIsAtMostOneActionAway = () =>
 export const onlyADrawnWorldShows = () => shownFace(faces) === "list" || faces.page === "ready";
 /** The world does not take over from a list the user scrolls, taps or chose. */
 export const aListInUseStays = () => broke !== "aListInUseStays";
-/** Travel, another thread and a refused trip keep the web view the phone mounted. */
+/** Travel, another thread, a refused trip and a reconnect keep the web view the phone mounted. */
 export const aViewUpdateNeverChangesTheWebView = () =>
   broke !== "aViewUpdateNeverChangesTheWebView";
 /** A failed page never comes back by itself: trying again is another web view. */
