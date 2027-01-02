@@ -64,6 +64,14 @@ export class PeerMcpClient extends Context.Service<
   }
 >()("t3/peer/PeerMcpClient") {}
 
+/**
+ * Set around calls this server makes with no user behind them: neither they nor their handshake
+ * renew the link. Only for peers with the `delegationClaims` capability; older ones renew anyway.
+ */
+export const KeepLinkExpiry = Context.Reference<boolean>("t3/peer/PeerMcpClient/KeepLinkExpiry", {
+  defaultValue: () => false,
+});
+
 const ToolCallResponse = Schema.Struct({
   jsonrpc: Schema.Literal("2.0"),
   id: Schema.Number,
@@ -190,7 +198,7 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
 }) {}
 
 /** A peer link problem, as the agent that asked hears it. */
-const fromLinkError = (error: PeerLinkError) =>
+export const fromLinkError = (error: PeerLinkError) =>
   PeerLinks.isLinkedPeerSilent(error)
     ? // No address answered as this peer, so the token never left.
       PeerTransportFailure.from(
@@ -311,7 +319,7 @@ const make = Effect.gen(function* () {
     );
 
   const openSession = Effect.fn("PeerMcpClient.openSession")(
-    function* (resolved: PeerLinks.ResolvedPeerLink, limitHeader: Record<string, string>) {
+    function* (resolved: PeerLinks.ResolvedPeerLink, callHeaders: Record<string, string>) {
       const { url, token } = resolved;
       const initialized = yield* post(
         url,
@@ -326,7 +334,7 @@ const make = Effect.gen(function* () {
             clientInfo: { name: "t3code-peer", version: "1" },
           },
         },
-        limitHeader,
+        callHeaders,
       );
       if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
       const sessionId = initialized.headers["mcp-session-id"];
@@ -350,7 +358,7 @@ const make = Effect.gen(function* () {
         url,
         token,
         { jsonrpc: "2.0", method: "notifications/initialized" },
-        { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
+        { ...callHeaders, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
       );
       if (notified.status >= 500) {
         return yield* new PeerGatewayError({ status: notified.status, toolRequestSent: false });
@@ -371,8 +379,9 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
-      const limitHeader = {
+      const callHeaders = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
+        ...((yield* KeepLinkExpiry) ? { [McpInvocationContext.KEEP_LINK_EXPIRY_HEADER]: "1" } : {}),
       };
       const senderHeader =
         input.sender === undefined
@@ -411,7 +420,7 @@ const make = Effect.gen(function* () {
             params: { name: input.tool, arguments: input.arguments },
           },
           {
-            ...limitHeader,
+            ...callHeaders,
             ...senderHeader,
             ...(input.questionCursor === undefined
               ? {}
@@ -423,7 +432,7 @@ const make = Effect.gen(function* () {
         );
       });
       // Never send a replacement pairing through an earlier credential's initialized session.
-      const initialize = openSession(resolved, limitHeader).pipe(
+      const initialize = openSession(resolved, callHeaders).pipe(
         Effect.tap((sessionId) =>
           Ref.update(sessions, (current) =>
             new Map(current).set(sessionKey, { pairingId: resolved.pairingId, sessionId }),

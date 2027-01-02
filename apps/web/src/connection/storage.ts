@@ -19,6 +19,7 @@ import {
   Persistence,
   StoredServerConfig,
   ThreadPolicyRecoveryStore,
+  storedServerConfig,
   ThreadTriageOutboxStore,
   decodeStoredServerConfig,
   decodeStoredShellRows,
@@ -1058,11 +1059,9 @@ export const layer = Layer.effectContext(
       ),
       saveServerConfig: Effect.fn("storage.saveServerConfig")(
         function* (environmentId, config) {
-          const encoded = yield* encodeStoredServerConfig({
-            schemaVersion: 1,
-            environmentId,
-            config,
-          }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
+          const encoded = yield* encodeStoredServerConfig(
+            storedServerConfig(environmentId, config),
+          ).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
           yield* writeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId, encoded);
           serverConfigReuse.forget(environmentId);
         },

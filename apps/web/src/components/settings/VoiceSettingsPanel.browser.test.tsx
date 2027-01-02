@@ -332,7 +332,8 @@ it("tests the selected model after download and preserves its transcript across 
           blocksSubmission: false,
           freezesEditor: false,
           start: async () => {
-            input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
+            const text = input.readDraft().text + transcript;
+            input.commitDraft(text, { start: text.length, end: text.length });
           },
           submitAfterDictation: () => {},
           stop: async () => {},
@@ -407,6 +408,14 @@ it("tests the selected model after download and preserves its transcript across 
           await asLocator(french).click();
           await pressKeys("{Escape}");
           await expect.element(result).toBeVisible();
+          await rs.waitFor(() =>
+            expect(
+              screen.container.querySelector('[aria-label="Test transcript"]')?.textContent,
+            ).toBe(transcript),
+          );
+          await screen.getByRole("button", { name: "Close model test" }).click();
+          await expect.element(result).not.toBeAttached();
+          await testModel.click();
           await rs.waitFor(() =>
             expect(
               screen.container.querySelector('[aria-label="Test transcript"]')?.textContent,

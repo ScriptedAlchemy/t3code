@@ -389,6 +389,14 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal((yield* projections.getThreadShell(mismatched))?.delegatedFrom, undefined);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
+      const workflowRun = {
+        environmentId: "environment-laptop",
+        runId: "run",
+        workflow: "fix",
+        step: "write",
+      };
+      const step = yield* launch(laptop, "Step of the laptop's run", { workflowRun });
+      assert.deepEqual((yield* projections.getThread(step)).workflowRun, workflowRun);
     }),
   );
 
@@ -413,7 +421,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.isDefined(first);
       assert.equal(
         withMessageSenderNote(first!, first!.text),
-        '[T3 Code: the agent in T3 thread "thread:laptop-parent" on linked environment "environment-laptop" sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\nDo the work.',
+        '[T3 Code: the agent in T3 thread "thread:laptop-parent" on another environment "environment-laptop" sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\nDo the work.',
       );
 
       const messageId = MessageId.make("message:person-queued");
@@ -498,6 +506,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create:groups-parent"),
+        linkOrigin: { sessionId: "trusted", label: "Laptop", access: "full-access" },
         threadId: parent,
         projectId,
         title: "Ship the importer",
@@ -588,8 +597,26 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
-      const retry = { clientRequestId: "first-worker" };
+      // An agent in a thread a link started passes the link on, but cannot claim a parent or run.
+      const retry = {
+        clientRequestId: "first-worker",
+        delegatedFrom: {
+          environmentId: "environment:laptop",
+          threadId: parent,
+          title: "Ship the importer",
+        },
+        workflowRun: {
+          environmentId: "environment:laptop",
+          runId: "run",
+          workflow: "fix",
+          step: "write",
+        },
+      };
       const first = yield* launch(agent(true), "First worker", retry);
+      const worker = yield* projections.getThread(first);
+      assert.equal(worker.linkOrigin?.sessionId, "trusted");
+      assert.isUndefined(worker.delegatedFrom);
+      assert.isUndefined(worker.workflowRun);
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");
       // One command groups both, so no client sees the parent grouped alone or the worker ungrouped.

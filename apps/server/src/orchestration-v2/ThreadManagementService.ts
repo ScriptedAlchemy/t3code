@@ -565,6 +565,7 @@ export interface ThreadManagementServiceShape {
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
   readonly hasPendingPolicyApproval: Orchestrator.OrchestratorV2["Service"]["hasPendingPolicyApproval"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
+  readonly getNestedThreadIds: Orchestrator.OrchestratorV2["Service"]["getNestedThreadIds"];
   readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
   readonly admitDelegation: Orchestrator.OrchestratorV2["Service"]["admitDelegation"];
@@ -3096,6 +3097,7 @@ const make = Effect.gen(function* () {
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
     hasPendingPolicyApproval: orchestrator.hasPendingPolicyApproval,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
+    getNestedThreadIds: orchestrator.getNestedThreadIds,
     hasUnreadSteer: orchestrator.hasUnreadSteer,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
     getThreadProjection,

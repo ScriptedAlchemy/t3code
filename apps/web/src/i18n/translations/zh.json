@@ -1119,8 +1119,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total"], " 个智能体中有 ", ["live"], " 个正在工作"],
-  "fdef871fce25764a": [["count", "plural", { "other": [["count"], " 个智能体已完成"] }]],
   "7ac271fd763812bc": "排队消息",
   "45fefda8ed839d5d": "无法同步会话。",
   "da591440b6b0d949": "无法加载更早的活动。",
@@ -3349,6 +3347,8 @@
   "857a246a038cdef7": "该项目未出现在桌面应用中。",
   "408c27891222a45e": [["organization"], " 已关闭产品使用数据。"],
   "004b2b37fbbf025e": ["由 ", ["organization"], " 管理。"],
+  "3ec291a05872d6fc": "使用电脑时暂缓手机提醒",
+  "cfeaffbcbdad649a": "已完成的轮次最多等待两分钟，若先读过则不再提醒。审批、提问和失败会立即提醒。",
   "32fc030f2962f0cf": "连接此服务器以检查版本。",
   "86fc7cdafcf9b958": "连接一个服务器以检查版本。",
   "b7aedb07ed89a954": "无法判断此环境是否运行在这台计算机上。",
@@ -10483,6 +10483,7 @@
   "f1c5283ef348ebb4": "会话 超时 活动 侧边栏",
   "06fc34ffaa476b64": "通知 声音 提醒 完成 输入 批准 桌面",
   "0aa70bdc67e51816": "通知 声音 静音 完成 已完成 批准 输入 失败",
+  "9323375520089c56": "手机 移动 推送 通知 延迟 安静 静音 已读 活跃 桌前 离开",
   "e53926e46882fb86": "通知 提示 弹窗 完成 输入 批准 失败",
   "5ac8ffe5a0115823": "语言 区域 翻译 english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 简体中文 japanese 日本語 korean 한국어 russian русский 瑞典语 swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "时间格式 时钟 区域 系统 浏览器 操作系统 12 小时 24 小时",

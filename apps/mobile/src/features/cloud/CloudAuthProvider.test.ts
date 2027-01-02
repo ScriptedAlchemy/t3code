@@ -32,6 +32,12 @@ rs.mock("../../connection/catalog", () => ({
   },
 }));
 
+rs.mock("expo-secure-store", () => ({
+  getItem: rs.fn(() => null),
+  setItem: rs.fn(),
+  deleteItemAsync: rs.fn(async () => undefined),
+}));
+
 rs.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
 rs.mock("./connectOnboarding", () => ({
   clearConnectOnboardingRequest: rs.fn(),

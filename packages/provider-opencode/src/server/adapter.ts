@@ -491,6 +491,7 @@ interface ActiveOpenCodeTurn {
   stoppedAwaitingApproval?: Set<string>;
   mcpServerNames?: ReadonlyArray<string>;
   providerTurn: OrchestrationV2ProviderTurn;
+  reportedModel: string | undefined;
   // The last running text or reasoning node sent; deltas repeat it until the part completes.
   lastRunningTextNode: string | null;
   nextItemOrdinal: number;
@@ -1717,6 +1718,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             status,
             completedAt,
             ...(promptDropped ? { promptDropped: true } : {}),
+            ...(completedAt === null || turn.reportedModel === undefined
+              ? {}
+              : { model: turn.reportedModel }),
             ...(completedAt === null
               ? {}
               : {
@@ -3165,6 +3169,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             toolNamesByCallId: new Map(),
             openTools: new Map(),
             providerTurn,
+            reportedModel: undefined,
             lastRunningTextNode: null,
             nextItemOrdinal: 1,
             nativeUserMessageId: message.id,
@@ -3324,25 +3329,25 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           const message = event.properties.info;
           state.messageRoles.set(message.id, message.role);
           if (message.role === "assistant") {
-            const usage = state.activeTurn?.usage;
-            if (usage === undefined) return;
+            const activeTurn = state.activeTurn;
+            if (activeTurn === null) return;
+            const usage = activeTurn.usage;
             // A step uses the observed user history through its parent. Never credit a
             // later input or an unobserved admission merely because it was submitted first.
-            const turn = state.activeTurn;
-            if (turn?.runId != null && turn.steerIds?.size) {
+            if (activeTurn.runId != null && activeTurn.steerIds?.size) {
               const parent = state.userMessageIds.lastIndexOf(message.parentID);
-              for (const [id, steer] of turn.steerIds) {
+              for (const [id, steer] of activeTurn.steerIds) {
                 if (
                   id !== message.parentID &&
                   (parent < 0 || state.userMessageIds.lastIndexOf(id, parent) < 0)
                 )
                   continue;
-                turn.steerIds.delete(id);
+                activeTurn.steerIds.delete(id);
                 yield* emitProviderEvent({
                   type: "steer.updated",
                   driver: OPENCODE_PROVIDER,
-                  threadId: turn.threadId,
-                  runId: turn.runId,
+                  threadId: activeTurn.threadId,
+                  runId: activeTurn.runId,
                   messageId: steer,
                   status: "completed",
                   atPromptStart: true,
@@ -3359,6 +3364,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                     ? "owned"
                     : "other";
             usage.assistantOwnershipByMessageId.set(message.id, ownership);
+            if (ownership === "owned") {
+              activeTurn.reportedModel = `${message.providerID}/${message.modelID}`;
+            }
             if (ownership !== "unknown") {
               const steps = usage.unresolvedStepsByMessageId.get(message.id);
               if (ownership === "owned") {
@@ -3367,8 +3375,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 }
               }
               usage.unresolvedStepsByMessageId.delete(message.id);
-              if (ownership === "owned" && steps !== undefined && state.activeTurn !== null) {
-                yield* reportRunningUsage(state, state.activeTurn);
+              if (ownership === "owned" && steps !== undefined) {
+                yield* reportRunningUsage(state, activeTurn);
               }
             }
             return;
@@ -5237,6 +5245,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 toolNamesByCallId: new Map(),
                 openTools: new Map(),
                 providerTurn,
+                reportedModel: undefined,
                 lastRunningTextNode: null,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
                 nativeUserMessageId: null,

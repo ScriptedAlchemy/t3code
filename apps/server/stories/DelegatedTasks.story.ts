@@ -1007,7 +1007,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         notification: { source: { kind: "subagent" }, outcome: "completed", summary: "Done" },
       },
     ],
-    ["an unread user steer", "keeps", undefined],
+    ["a provider-declined user steer", "keeps", undefined],
   ] as const)(
     "a usage-limited follow-up task with %s queued %s its parent's wait",
     ([, outcome, wake]) => {
@@ -1031,7 +1031,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
               Story.when(Thread.steer(child, "Check the tests too")),
               Story.call(Provider.steerTurn, { threadId: child }),
               Story.succeed(Provider.steerTurn),
-              Story.emit(Provider.steerUpdated(child, { status: "pending" })),
+              Story.emit(Provider.steerUpdated(child, { status: "pending", declined: true })),
             ]
           : [Story.when(Thread.queue(child, "Background work done", wake))]),
         Story.emit(

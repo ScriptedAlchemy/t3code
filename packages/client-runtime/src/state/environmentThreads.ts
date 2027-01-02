@@ -326,13 +326,12 @@ function onlyOpenStatsChanged(
 }
 
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
+  const live = value.status === "live" && Option.isSome(value.data);
   return {
     ...value,
     data: Option.map(value.data, restoreCachedProjectionVisibility),
-    status:
-      value.status === "deleted" || (value.status === "live" && Option.isSome(value.data))
-        ? value.status
-        : statusWithoutLiveData(value.data),
+    status: value.status === "deleted" || live ? value.status : statusWithoutLiveData(value.data),
+    unconfirmed: live ? true : undefined,
     error: Option.none(),
     history: { ...value.history, loading: false, error: null },
   };
@@ -702,6 +701,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           : waiting
             ? ("synchronizing" as const)
             : ("live" as const),
+        unconfirmed: undefined,
         error,
         history,
         sequence,
@@ -1089,6 +1089,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             {
               ...current,
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
+              unconfirmed: undefined,
               sequence: committedSequence,
             },
           ];
@@ -1177,9 +1178,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* SubscriptionRef.updateSome(state, (current) =>
         Option.isSome(current.data) &&
         current.status !== "deleted" &&
-        current.status !== "live" &&
+        (current.status !== "live" || current.unconfirmed === true) &&
         Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
+          ? Option.some({ ...current, status: "live" as const, unconfirmed: undefined })
           : Option.none(),
       );
       return;

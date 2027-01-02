@@ -1219,8 +1219,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " agent sur ", ["total"], " en cours"], "other": [["live"], " agents sur ", ["total"], " en cours"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent terminé"], "other": [["count"], " agents terminés"] }]],
   "7ac271fd763812bc": "Message en file d’attente",
   "45fefda8ed839d5d": "Impossible de synchroniser le fil.",
   "da591440b6b0d949": "Impossible de charger l’activité antérieure.",
@@ -4265,6 +4263,8 @@
   "857a246a038cdef7": "Le projet n’est pas apparu dans l’app desktop.",
   "408c27891222a45e": [["organization"], " a désactivé les données d’utilisation du produit."],
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
+  "3ec291a05872d6fc": "Retenir les alertes du téléphone quand vous êtes à l’ordinateur",
+  "cfeaffbcbdad649a": "Un tour terminé attend jusqu’à deux minutes, et le lire avant annule l’alerte. Les approbations, questions et échecs alertent tout de suite.",
   "32fc030f2962f0cf": "Connectez-vous à ce serveur pour vérifier les versions.",
   "86fc7cdafcf9b958": "Connectez-vous à un serveur pour vérifier les versions.",
   "b7aedb07ed89a954": "Impossible de savoir si cet environnement tourne sur cet ordinateur.",
@@ -11522,6 +11522,7 @@
   "f1c5283ef348ebb4": "fil délai activité barre latérale",
   "06fc34ffaa476b64": "notification son alerte fin saisie approbation bureau",
   "0aa70bdc67e51816": "notification son silencieux fin terminé approbation saisie échec",
+  "9323375520089c56": "mobile téléphone push notification délai silencieux muet lu actif bureau absent",
   "e53926e46882fb86": "notification toast popup fin saisie approbation échec",
   "5ac8ffe5a0115823": "langue traduction locale english anglais deutsch allemand español espagnol français french português portugais brasil brésilien chinois 中文 japonais 日本語 coréen 한국어 russe русский suédois swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "horodatage horloge locale système navigateur os 12 heures 24 heures",

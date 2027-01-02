@@ -228,6 +228,34 @@ export const readClaudeProjectOAuthToken = Effect.fn("readClaudeProjectOAuthToke
   return undefined;
 });
 
+// Only keys use the real path: the spawn keeps the literal path, which names the Keychain login.
+const canonicalClaudeHomePath = Effect.fn("canonicalClaudeHomePath")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
+  const path = yield* Path.Path;
+  let prefix = resolvedHomePath;
+  for (;;) {
+    const resolved = yield* Effect.result(fileSystem.realPath(prefix));
+    if (resolved._tag === "Success") {
+      return path.resolve(resolved.success, path.relative(prefix, resolvedHomePath));
+    }
+    const parent = path.dirname(prefix);
+    if (resolved.failure.reason._tag !== "NotFound" || parent === prefix) return resolvedHomePath;
+    prefix = parent;
+  }
+});
+
+/** Names the login, which lives in the home. Signing in or out stops every session under this key. */
+export const makeClaudeCredentialKey = Effect.fn("makeClaudeCredentialKey")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  return `claude:home:${yield* canonicalClaudeHomePath(config, environment)}`;
+});
+
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (
     config: Pick<ClaudeSettings, "homePath">,
@@ -235,21 +263,19 @@ export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationG
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    // The spawn keeps the literal login path. For continuation, resolve the existing prefix
-    // so creating a new home inside a symlinked directory doesn't change its key.
-    let prefix = resolvedHomePath;
-    for (;;) {
-      const resolved = yield* Effect.result(fileSystem.realPath(prefix));
-      if (resolved._tag === "Success") {
-        return `claude:home:${path.resolve(resolved.success, path.relative(prefix, resolvedHomePath))}`;
-      }
-      const parent = path.dirname(prefix);
-      if (resolved.failure.reason._tag !== "NotFound" || parent === prefix) {
-        return `claude:home:${resolvedHomePath}`;
-      }
-      prefix = parent;
-    }
+    // Resuming needs only the session files, so instances whose homes or `projects` folders are linked
+    // to one place can resume each other's sessions even when each keeps its own login.
+    const sessionsPath = yield* fileSystem
+      .realPath(path.join(yield* resolveClaudeHomePath(config, environment), "projects"))
+      .pipe(
+        // A new home has no `projects` folder until its first session.
+        Effect.catch(() =>
+          canonicalClaudeHomePath(config, environment).pipe(
+            Effect.map((home) => path.join(home, "projects")),
+          ),
+        ),
+      );
+    return `claude:sessions:${sessionsPath}`;
   },
 );
 

@@ -250,7 +250,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
               }),
             )
           : snapshot.getSnapshot,
-      listsWorkspaceModels: true,
+      needsWorkspaceModelScan: () => Effect.succeed(true),
       orchestrationAdapter,
       textGeneration,
       auth,

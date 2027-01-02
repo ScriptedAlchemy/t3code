@@ -105,6 +105,8 @@ export interface ConnectionConnectOptions {
   readonly silentRouteOffset?: number;
   /** Remembered route that keeps its own head start ahead of same-kind peers. */
   readonly prioritizedRouteId?: string;
+  /** Runs for each route that fails, before the attempt goes on with the others. */
+  readonly onRouteFailure?: (error: ConnectionAttemptError) => void;
   /** Dials this route alone; the others stay in the entry for a credential it borrows. */
   readonly onlyRouteId?: string;
 }
@@ -161,6 +163,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     );
     if (result._tag === "Failure") {
       const credentialId = credentialConnectionId(connectionRouteId(route.target));
+      options?.onRouteFailure?.(result.failure);
       if (result.failure._tag === "ConnectionTransientError") {
         if (!transient.has(credentialId)) transient.set(credentialId, result.failure);
         firstTransient ??= result.failure;
@@ -411,19 +414,7 @@ export const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  const appClosed =
-    appState === undefined
-      ? Effect.never
-      : Effect.callback<void>((resume) => {
-          const check = (current: string | null | undefined) => {
-            if (current !== "background") return;
-            stop();
-            resume(Effect.void);
-          };
-          const stop = appState.onChange(check);
-          check(appState.current());
-          return Effect.sync(stop);
-        });
+  const appClosed = ConnectionWakeups.awaitAppClosed(appState);
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.

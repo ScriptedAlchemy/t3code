@@ -1200,8 +1200,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " of ", ["total"], " agent working"], "other": [["live"], " of ", ["total"], " agents working"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent done"], "other": [["count"], " agents done"] }]],
   "7ac271fd763812bc": "Queued message",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
@@ -3739,6 +3737,8 @@
   "857a246a038cdef7": "The project did not appear in the desktop app.",
   "408c27891222a45e": [["organization"], " turned off product usage data."],
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
+  "3ec291a05872d6fc": "Hold phone alerts while you're at your computer",
+  "cfeaffbcbdad649a": "A finished turn waits up to two minutes, and reading it first skips the alert. Approvals, questions and failures alert right away.",
   "32fc030f2962f0cf": "Connect to this server to check releases.",
   "86fc7cdafcf9b958": "Connect to a server to check releases.",
   "b7aedb07ed89a954": "Could not tell whether this environment runs on this computer.",
@@ -10922,6 +10922,7 @@
   "f1c5283ef348ebb4": "thread timeout activity sidebar",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
   "0aa70bdc67e51816": "notification sound quiet completion finished approval input failure",
+  "9323375520089c56": "mobile push notification delay quiet mute read active desk away",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "timestamp clock locale system browser os 12 hour 24 hour",

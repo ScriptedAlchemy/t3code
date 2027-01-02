@@ -109,6 +109,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  withLiteralBareMarkers,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -504,6 +505,7 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly activeAgentCount?: number;
+  readonly workflowAgents?: ThreadFeedDisplay["workflowAgents"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -2739,7 +2741,10 @@ function renderFeedEntry(
       : presentation.text;
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
-    const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+    const hasWideBlock = hasWideMarkdownBlock(
+      withLiteralBareMarkers(renderedText),
+      WIDE_MARKDOWN_BLOCK_OPTIONS,
+    );
     const showAssistantMeta =
       entry.terminalAssistant &&
       !feedReplyIsInProgress(message, {
@@ -3521,7 +3526,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   if (!hasReviewComment) {
     return (
       <SelectableMarkdownText
-        markdown={text}
+        markdown={withLiteralBareMarkers(text)}
         userMessage
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
@@ -3555,7 +3560,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         return (
           <SelectableMarkdownText
             key={segment.id}
-            markdown={text}
+            markdown={withLiteralBareMarkers(text)}
             userMessage
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}
@@ -3627,6 +3632,7 @@ function useThreadFeedPresentation(
       {
         hasSubagents: props.onOpenAgents !== undefined,
         activeAgentCount: props.activeAgentCount,
+        workflowAgents: props.workflowAgents,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",

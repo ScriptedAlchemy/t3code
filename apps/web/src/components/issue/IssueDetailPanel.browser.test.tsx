@@ -1,7 +1,9 @@
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 
@@ -81,6 +83,7 @@ rs.mock(import("~/state/use-atom-command"), () => {
 rs.mock(import("~/state/session"), () => ({
   ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
 }));
 rs.mock(import("~/state/issues"), () => {
   const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
@@ -142,6 +145,7 @@ rs.mock(import("~/state/issues"), () => {
     },
   };
 });
+import { issueEnvironment } from "~/state/issues";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 import { asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
@@ -223,18 +227,69 @@ describe("IssueDetailPanel", () => {
     await expect.element(input).not.toBeAttached();
     await expect.element(editDescriptionButton).toBeFocused();
 
-    // An editor opened after the save was sent stays open, even for the same field.
+    // An editor opened after the save was sent stays open and keeps focus.
     const savedAgain = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockImplementationOnce(() => savedAgain.promise);
     await page.getByRole("button", { name: "Edit title" }).click();
     await typeKeys(input, " again");
     await pressKeys("{Enter}");
     await editDescriptionButton.click();
-    await page.getByRole("button", { name: "Edit title" }).click();
+    const description = page.getByRole("textbox", { name: "Description" });
+    await typeKeys(description, "Steps");
     await expect.element(input).toBeDisabled();
     await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
-    await expect.element(input).toBeEnabled();
-    await expect.element(input).toHaveValue("Something is broken again");
+    await expect.element(input).not.toBeAttached();
+    await expect.element(description).toBeFocused();
+    await expect.element(description).toHaveValue("Steps");
+  });
+
+  it("keeps a typed description while the title is edited and saved", async () => {
+    setComments([]);
+    const registry = AtomRegistry.make();
+    // Linear puts the title in the issue's URL, so the refresh after a save changes both.
+    state.update.mockClear().mockImplementationOnce(async () => {
+      const refreshed = {
+        ...detail,
+        title: "Something is broken again",
+        url: `${detail.url}/again`,
+      };
+      const detailAtom = issueEnvironment.detail({
+        environmentId: EnvironmentId.make("env-1"),
+        input: reference,
+      });
+      registry.set(detailAtom as never, AsyncResult.success(refreshed) as never);
+      return AsyncResult.success(undefined);
+    });
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </RegistryContext>,
+    );
+    const title = page.getByRole("textbox", { name: "Issue title" });
+    const description = page.getByRole("textbox", { name: "Description" });
+    await page.getByRole("button", { name: "Edit description" }).click();
+    await typeKeys(description, "Steps to reproduce");
+
+    await page.getByRole("button", { name: "Edit title" }).click();
+    await expect.element(description).toHaveValue("Steps to reproduce");
+
+    await typeKeys(title, " again");
+    await pressKeys("{Enter}");
+    await expect.element(title).not.toBeAttached();
+    await expect
+      .element(page.getByRole("heading", { name: "Something is broken again" }))
+      .toBeVisible();
+    await expect.element(description).toHaveValue("Steps to reproduce");
+
+    await page.getByRole("button", { name: "Edit title" }).click();
+    await typeKeys(title, " today");
+    await page.getByRole("button", { name: "Save" }).last().click();
+    await expect.element(description).not.toBeAttached();
+    await expect.element(title).toHaveValue("Something is broken again today");
+    expect(state.update.mock.calls).toEqual([
+      [expect.objectContaining({ input: { ...reference, title: "Something is broken again" } })],
+      [expect.objectContaining({ input: { ...reference, body: "Steps to reproduce" } })],
+    ]);
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {

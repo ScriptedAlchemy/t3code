@@ -291,7 +291,9 @@ const make = Effect.gen(function* () {
         if (existing !== undefined) return resultOf(existing);
       }
       const parent = yield* threadManagement
-        .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
+        .getThreadRecords(threadId, ["runs"], {
+          runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+        })
         .pipe(Effect.mapError(unreadable));
       const run = ThreadManagementService.latestActiveRun(parent);
       if (
