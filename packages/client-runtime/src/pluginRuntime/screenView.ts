@@ -26,6 +26,9 @@ export interface ScreenView {
   readonly stage: ViewStage;
 }
 
+/** How long a scene waits without a slot, so moving between surfaces or looking away keeps it. */
+export const SCREEN_VIEW_HOLD_MS = 20_000;
+
 export const CLOSED_SCREEN_VIEW: ScreenView = { location: NOWHERE, stage: EMPTY_STAGE };
 
 export function advanceScreenView(view: ScreenView, event: ViewEvent): ScreenView {

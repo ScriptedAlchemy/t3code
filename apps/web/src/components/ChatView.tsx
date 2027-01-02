@@ -66,6 +66,8 @@ import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
+import { useConversationScreenView } from "./plugins/useConversationScreenView";
+import type { ShownConversation } from "./plugins/screenViewNavigation";
 import { useFollowWorkspacePanel } from "./plugins/useFollowWorkspacePanel";
 import { WorkspaceSourceDialog } from "./plugins/WorkspaceSourceDialog";
 import {
@@ -1338,17 +1340,54 @@ export default function ChatView(props: ChatViewProps) {
   if (anchorRunSettled) {
     setTimelineAnchor({ threadKey: activeThreadKey, messageId: null });
   }
+  const activeThreadEnvironmentId = activeThread?.environmentId;
+  const activeThreadProjectId = activeThread?.projectId;
+  const activeProjectRef =
+    activeThreadEnvironmentId !== undefined && activeThreadProjectId !== undefined
+      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
+      : null;
+  const activeProject = useProject(activeProjectRef);
+  const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  const activeProjectIsScratch =
+    activeProject !== null &&
+    isScratchProject(
+      activeProject,
+      environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
+    );
+  const unsentDraftId = useComposerDraftStore((store) =>
+    isServerThread ? null : (draftId ?? store.getDraftIdByRef(routeThreadRef)),
+  );
+  const shownConversation = ((): ShownConversation | null | undefined => {
+    if (!activeThread || !activeProject || !activeThreadRef) return undefined;
+    if (activeProjectIsScratch) return null;
+    const place = { environmentId: activeThread.environmentId, projectId: activeProject.id };
+    const beside = { panel: activeThreadRef, workspaceRoot: workspacePath };
+    if (isServerThread)
+      return { ...beside, conversation: { ...place, kind: "thread", threadId: activeThread.id } };
+    return unsentDraftId === null
+      ? undefined
+      : { ...beside, conversation: { ...place, kind: "draft", draftId: unsentDraftId } };
+  })();
   const storedRightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
   const rightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
       null)
     : null;
+  const screenView = useConversationScreenView({
+    embedded,
+    shown: shownConversation,
+    surfaces: rightPanelState.surfaces,
+    front: activeRightPanelSurface,
+  });
+  // A live view owns its own size. The panel's other tabs share one.
+  const panelWantsMaximized =
+    screenView.size === null ? rightPanelState.maximized === true : screenView.size === "full";
+  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && !panelWantsMaximized;
   const diffOpen = activeRightPanelSurface?.kind === "diff";
   const activePreviewMiniPlayer = usePreviewMiniPlayerStore((state) =>
     selectThreadPreviewMiniPlayer(state.byThreadKey, activeThreadRef),
@@ -1392,22 +1431,13 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
-  const rightPanelMaximized =
-    !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;
+  const rightPanelMaximized = !embedded && canMaximizeRightPanel && panelWantsMaximized;
   const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
 
   const latestRunSettled = isLatestRunSettled(activeLatestRun, activeRuntime);
-  const activeThreadEnvironmentId = activeThread?.environmentId;
-  const activeThreadProjectId = activeThread?.projectId;
-  const activeProjectRef =
-    activeThreadEnvironmentId !== undefined && activeThreadProjectId !== undefined
-      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
-      : null;
-  const activeProject = useProject(activeProjectRef);
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
-  const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError =
     missingPath !== undefined || serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE;
@@ -1524,12 +1554,6 @@ export default function ChatView(props: ChatViewProps) {
       connection: activeEnvironment.connection,
     };
   })() as EnvironmentUnavailableState | null;
-  const activeProjectIsScratch =
-    activeProject !== null &&
-    isScratchProject(
-      activeProject,
-      environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
-    );
   const pluginThreadRef =
     !embedded && isServerThread && activeProject && !activeProjectIsScratch
       ? activeThreadRef
@@ -2564,13 +2588,15 @@ export default function ChatView(props: ChatViewProps) {
     hasActiveSubagents,
     onDiffPanelOpen,
   });
+  const resizeScreenViewStable = useStableCallback(screenView.resize);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
   useEffect(() => {
     if (!canMaximizeRightPanel) return;
     if (useRightPanelStore.getState().consumeMaximizeRequest(routeThreadRef)) {
       useRightPanelStore.getState().setMaximized(routeThreadRef, true);
+      resizeScreenViewStable("full");
     }
-  }, [canMaximizeRightPanel, routeThreadRef]);
+  }, [canMaximizeRightPanel, resizeScreenViewStable, routeThreadRef]);
   const {
     closeSurface: closeRightPanelSurface,
     closeSelectedSurfaces: closeSelectedRightPanelSurfaces,
@@ -2996,6 +3022,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelOpen,
     canMaximizeRightPanel,
     rightPanelMaximized,
+    resizeScreenView: screenView.size === null ? undefined : screenView.resize,
     supportsPullRequests,
     pullRequestsSurfaceAvailable: linkedItemsSurfaceAvailable,
     subagentsSurfaceAvailable,
@@ -4260,6 +4287,7 @@ export default function ChatView(props: ChatViewProps) {
       rightPanelOpen={rightPanelOpen}
       animationsActive={panelAnimationsActive}
       maximized={rightPanelMaximized}
+      showsScreenView={screenView.size !== null}
       onToggleMaximized={toggleRightPanelMaximizedStable}
       maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}
     >
@@ -5085,6 +5113,7 @@ export default function ChatView(props: ChatViewProps) {
               <div className="mr-px flex items-center gap-1">
                 <RightPanelMaximizeControl
                   maximized={rightPanelMaximized}
+                  showsScreenView={screenView.size !== null}
                   onToggle={toggleRightPanelMaximizedStable}
                   shortcutLabel={rightPanelMaximizeShortcutLabel}
                 />

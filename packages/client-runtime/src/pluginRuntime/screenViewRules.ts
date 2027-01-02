@@ -115,7 +115,7 @@ export type ViewEvent =
 
 export const NOWHERE: ViewLocation = { on: "nothing" };
 
-const samePlace = (a: ViewPlace, b: ViewPlace) =>
+export const samePlace = (a: ViewPlace, b: ViewPlace) =>
   a.environmentId === b.environmentId && a.projectId === b.projectId;
 
 const isElsewhere = (
@@ -183,7 +183,7 @@ const withoutTripTo = (location: OpenLocation, place: ViewPlace): ViewLocation =
     : location;
 };
 
-const sameConversation = (a: Conversation, b: Conversation) =>
+export const sameConversation = (a: Conversation, b: Conversation) =>
   a.kind === "thread"
     ? b.kind === "thread" && a.threadId === b.threadId
     : b.kind === "draft" && a.draftId === b.draftId;
@@ -348,6 +348,12 @@ export function stageAfter(stage: ViewStage, event: ViewEvent, location: ViewLoc
   if (samePlace(kept.place, place) && !replaced) return { ...kept, is };
   return { ...kept, is, place, stay: kept.last + 1, last: kept.last + 1 };
 }
+
+/** A slot already on screen shows whatever is opened in it. No new slot appears to say so. */
+export const stageInSlot = (stage: ViewStage, location: ViewLocation): ViewStage =>
+  stage.is === "live" || location.on === "nothing"
+    ? stage
+    : stageAfter(stage, { type: "show" }, location);
 
 /** What the view's feature client may reach, and the stay it was made in. */
 export interface ViewClient extends FeatureOwner {

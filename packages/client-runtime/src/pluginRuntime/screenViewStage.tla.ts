@@ -11,6 +11,7 @@ import {
   NOWHERE,
   placeOf,
   stageAfter,
+  stageInSlot,
   type ThreadConversation,
   type ViewClient,
   type ViewEvent,
@@ -59,6 +60,7 @@ const send = (event: ViewEvent) => {
   const before = stage;
   location = move(location, event);
   stage = stageAfter(stage, event, location);
+  if (slot) stage = stageInSlot(stage, location);
   const to = placeOf(location);
   const ends = event.type === "revoke" || event.type === "expire";
   if (sceneOf(before) !== 0 && !ends) {
@@ -166,6 +168,12 @@ export function userCloses() {
   send({ type: "close" });
 }
 
+/** A removed project or thread closes the view while its tab or page is still on screen. */
+export function viewClosesInItsSlot() {
+  if (!slot || location.on === "nothing") return;
+  send({ type: "close" });
+}
+
 export function pluginAsks() {
   if (asked !== null) return;
   asked = clientOf(stage, location);
@@ -174,7 +182,7 @@ export function pluginAsks() {
 
 export function answerComes() {
   if (asked === null) return;
-  const current = !outdated && slot && asked.threadId === threadHere();
+  const current = !outdated && slot && location.on !== "nothing" && asked.threadId === threadHere();
   requireThat(
     admitsAnswer(asked, clientOf(stage, location)) === current,
     "onlyCurrentAnswersAreShown",

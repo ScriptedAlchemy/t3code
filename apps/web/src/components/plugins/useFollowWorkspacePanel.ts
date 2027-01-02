@@ -4,7 +4,11 @@ import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "@t3tools/plug
 import { isHostPath } from "@t3tools/shared/path";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
-import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
+import {
+  getUiComposition,
+  useUiComposition,
+  useUiCompositionValue,
+} from "~/federation/uiComposition";
 import {
   type RightPanelSurface,
   selectActiveRightPanelSurface,
@@ -33,7 +37,11 @@ export function openRegisteredWorkspacePanel(
 
 export function useWorkspacePanelActions(thread: ScopedThreadRef | undefined) {
   const registry = useUiComposition();
-  const panels = useWorkspacePanels(registry);
+  const views = useUiCompositionValue((snapshot) => snapshot.screenViews);
+  // A screen's live view is listed once, under its screen.
+  const panels = useWorkspacePanels(registry).filter(
+    (panel) => !views.some((view) => view.id === panel.id),
+  );
   return thread
     ? panels.map((panel) => ({
         id: panel.id,
@@ -45,6 +53,7 @@ export function useWorkspacePanelActions(thread: ScopedThreadRef | undefined) {
     : [];
 }
 
+type PanelTab = Extract<RightPanelSurface, { kind: "plugin-panel" }>;
 type DisplacedFile = {
   readonly file: Extract<RightPanelSurface, { kind: "file" }>;
   readonly workspaceRoot: string;
@@ -53,6 +62,35 @@ type DisplacedFile = {
 
 // A hint belongs to the actual destination tabs, never to a saved path or reopened tab.
 const previousFiles = new WeakMap<ComposerUiRegistry, WeakMap<RightPanelSurface, DisplacedFile>>();
+
+/** The file each followed tab took the place of, which its plugin may open at. */
+export const displacedFiles = {
+  remember(
+    tab: PanelTab,
+    file: DisplacedFile["file"],
+    workspaceRoot: string,
+    instanceId: number,
+    registry = getUiComposition(),
+  ) {
+    const path = file.relativePath;
+    if (
+      file.attachment ||
+      isHostPath(path) ||
+      /[\0\\:]/.test(path) ||
+      !path.split("/").every((part) => part && part !== "." && part !== "..")
+    )
+      return;
+    let files = previousFiles.get(registry);
+    if (!files) {
+      files = new WeakMap();
+      previousFiles.set(registry, files);
+    }
+    files.set(tab, { file, workspaceRoot, instanceId });
+  },
+  forget(tab: PanelTab, registry = getUiComposition()) {
+    previousFiles.get(registry)?.delete(tab);
+  },
+};
 
 export function followedFile(
   thread: ScopedThreadRef,
@@ -63,22 +101,21 @@ export function followedFile(
   const panel = selectActiveRightPanelSurface(byThreadKey, thread);
   if (panel?.kind !== "plugin-panel" || panel.contributionId !== contributionId) return;
   const registry = getUiComposition();
-  const files = previousFiles.get(registry);
-  const previous = files?.get(panel);
+  const previous = previousFiles.get(registry)?.get(panel);
   if (!previous) return;
+  const { workspacePanels, screenViews } = registry.getSnapshot();
+  const followers = [
+    ...workspacePanels.filter((entry) => entry.followActiveThread),
+    ...screenViews,
+  ];
   if (
     previous.workspaceRoot !== workspaceRoot ||
-    !registry
-      .getSnapshot()
-      .workspacePanels.some(
-        (entry) =>
-          entry.id === contributionId &&
-          entry.instanceId === previous.instanceId &&
-          entry.followActiveThread,
-      ) ||
+    !followers.some(
+      (entry) => entry.id === contributionId && entry.instanceId === previous.instanceId,
+    ) ||
     !selectThreadRightPanelState(byThreadKey, thread).surfaces.includes(previous.file)
   ) {
-    files?.delete(panel);
+    displacedFiles.forget(panel);
     return;
   }
   return previous.file.relativePath;
@@ -104,23 +141,9 @@ export function followWorkspacePanel(
     thread,
     selectThreadRightPanelState(store.byThreadKey, from).maximized === true,
   );
-  if (!workspaceRoot || destination?.kind !== "file" || destination.attachment) return;
-  const path = destination.relativePath;
-  if (
-    isHostPath(path) ||
-    /[\0\\:]/.test(path) ||
-    !path.split("/").every((part) => part && part !== "." && part !== "..")
-  )
-    return;
-  let files = previousFiles.get(registry);
-  if (!files) {
-    files = new WeakMap();
-    previousFiles.set(registry, files);
-  }
-  files.set(opened, { file: destination, workspaceRoot, instanceId: panel.instanceId });
-  return () => {
-    files.delete(opened);
-  };
+  if (!workspaceRoot || destination?.kind !== "file") return;
+  displacedFiles.remember(opened, destination, workspaceRoot, panel.instanceId, registry);
+  return () => displacedFiles.forget(opened, registry);
 }
 
 export function useFollowWorkspacePanel(

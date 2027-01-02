@@ -3793,6 +3793,18 @@ export const guards: ReadonlyArray<Guard> = [
     property: "onlyADrawnWorldShows",
     steps: [],
   },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  stage.is === "live" || location.on === "nothing"\n    ? stage',
+        '  stage.is !== "none" || location.on === "nothing"\n    ? stage',
+      ],
+    ],
+    property: "aSceneRunsOnlyInASlot",
+    steps: ['userOpens("p")', "slotAppears", "viewClosesInItsSlot", 'userOpens("p")'],
+  },
 ];
 
 // Models whose state space needs more than the defaults below.
