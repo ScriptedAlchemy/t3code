@@ -15,6 +15,7 @@ import {
   type HostViewData,
   PluginSettingState,
   type PluginRuntimeMount,
+  type PullRequestCodeViewData,
   type PullRequestCodeViewMount,
   type SettingsPageMount,
   type SidebarCollectionMount,
@@ -79,6 +80,7 @@ type Bridge = Pick<
   | "post"
   | "request"
   | "onUpdate"
+  | "onCodeView"
   | "onSettings"
   | "onCollection"
   | "onQuery"
@@ -138,9 +140,7 @@ export function PluginRuntimeSurface(props: {
       return (
         <Boundary bridge={props.bridge}>
           <Mounted bridge={props.bridge}>
-            <FeatureClientProvider client={unavailableFeatureClient}>
-              <view.Component {...pullRequestCodeViewProps(props.bridge, mount)} />
-            </FeatureClientProvider>
+            <CodeViewRuntime bridge={props.bridge} mount={mount} Component={view.Component} />
           </Mounted>
         </Boundary>
       );
@@ -1008,10 +1008,19 @@ function NavigationPage(props: {
   );
 }
 
-function pullRequestCodeViewProps(
-  bridge: Bridge,
-  mount: PullRequestCodeViewMount,
-): PullRequestCodeViewProps {
+/**
+ * A plugin's code view over the review the native client has loaded. More files, a new grant or the
+ * plugin's reads arriving reach it as new props, so what the reader selected in the view stays.
+ */
+function CodeViewRuntime(props: {
+  readonly bridge: Bridge;
+  readonly mount: PullRequestCodeViewMount;
+  readonly Component: ComponentType<PullRequestCodeViewProps>;
+}) {
+  const { bridge, mount } = props;
+  const [data, setData] = useState<PullRequestCodeViewData>(mount);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native client sends the review's data again as it loads more of it, as desktop re-renders its layout
+  useEffect(() => bridge.onCodeView(setData), [bridge]);
   const reveal = (
     path: string,
     position?: { readonly side: "left" | "right"; readonly line: number },
@@ -1022,33 +1031,50 @@ function pullRequestCodeViewProps(
       ...(position ? { position } : {}),
       ...(options ? { pathSide: options.pathSide } : {}),
     }) as Promise<PullRequestCodeRevealResult>;
+  const readRevisionFile = (path: string) =>
+    bridge.request("pullRequest.readRevisionFile", { path }) as Promise<PullRequestRevisionFile>;
   const queryProjectCode: PullRequestRead = (input, signal) =>
     bridge.request("projectCode.query", { input }, signal) as ReturnType<PullRequestRead>;
-  const { featureContext } = mount;
-  return {
-    ...mount.props,
-    readRevisionFile: (path) =>
-      bridge.request("pullRequest.readRevisionFile", { path }) as Promise<PullRequestRevisionFile>,
-    revealLocation: reveal,
-    ...(mount.canQueryProjectCode ? { queryProjectCode } : {}),
-    ...(featureContext
+  // The view's own feature client, as a page has one: the host checks each call again. It reads
+  // and commands; the host opens no watch to a code view, so none is offered. It is made anew only
+  // when the context the host gives changes, not for every new page of files.
+  const featureKey = JSON.stringify(data.feature ?? null);
+  const bridged = () => ({
+    key: featureKey,
+    features: data.feature
       ? {
-          featureContext: {
-            scope: featureContext.scope,
-            operations: featureContext.operations.map((operation) => ({
-              ...operation,
-              read: (input: unknown, signal: AbortSignal) =>
-                bridge.request(
-                  "feature.read",
-                  { operation, input },
-                  signal,
-                ) as ReturnType<PullRequestRead>,
-            })),
-          },
+          ...createBridgedFeatureClient(bridge, data.feature),
+          subscriptionAvailability: unavailableFeatureClient.subscriptionAvailability,
+          watch: unavailableFeatureClient.watch,
+          projectCollectionAvailability: unavailableFeatureClient.projectCollectionAvailability,
+          watchProjectCollection: unavailableFeatureClient.watchProjectCollection,
         }
-      : {}),
-    children: <ChangedFiles files={mount.props.files} reveal={reveal} />,
+      : unavailableFeatureClient,
+  });
+  const [own, setOwn] = useState(bridged);
+  if (own.key !== featureKey) setOwn(bridged());
+  const { featureContext } = data;
+  const features = featureContext && {
+    scope: featureContext.scope,
+    operations: featureContext.operations.map((operation) => ({
+      ...operation,
+      read: (input: unknown, signal: AbortSignal) =>
+        bridge.request("feature.read", { operation, input }, signal) as ReturnType<PullRequestRead>,
+    })),
   };
+  return (
+    <FeatureClientProvider client={own.features}>
+      <props.Component
+        {...data.props}
+        readRevisionFile={readRevisionFile}
+        revealLocation={reveal}
+        {...(data.canQueryProjectCode ? { queryProjectCode } : {})}
+        {...(features ? { featureContext: features } : {})}
+      >
+        <ChangedFiles files={data.props.files} reveal={reveal} />
+      </props.Component>
+    </FeatureClientProvider>
+  );
 }
 
 /** The host's diff lives in the native client; each file opens it at that file. */

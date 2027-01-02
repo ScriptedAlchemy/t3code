@@ -69,6 +69,10 @@ export interface FeatureGenerationRequest<Output> {
   readonly purpose?: string;
   /** Provider-enforced completion budget, including reasoning tokens where the provider counts them. */
   readonly maxOutputTokens?: number;
+  /**
+   * How long to wait for the answer, at most `capabilities().maxTimeoutMs`: 30 seconds, or as long
+   * as the task itself may run when it declares more. Without it the request waits that maximum.
+   */
   readonly timeoutMs?: number;
 }
 

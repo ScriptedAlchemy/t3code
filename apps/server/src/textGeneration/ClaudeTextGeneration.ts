@@ -18,6 +18,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { deepMerge } from "@t3tools/shared/Struct";
 
+import { FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
@@ -620,7 +621,12 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         );
       }),
       Effect.scoped,
-      Effect.timeoutOption(investigate?.timeoutMs ?? CLAUDE_TIMEOUT_MS),
+      // A plugin's request is ended by the host's own deadline for its task, which may be longer
+      // than this command otherwise gets; the command must not end it sooner.
+      Effect.timeoutOption(
+        investigate?.timeoutMs ??
+          (feature ? FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS : CLAUDE_TIMEOUT_MS),
+      ),
       Effect.flatMap(
         Option.match({
           onNone: () =>

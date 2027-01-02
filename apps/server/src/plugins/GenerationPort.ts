@@ -7,7 +7,13 @@ import {
   textGeneratorForSelection,
   type ServerSettings as Settings,
 } from "@t3tools/contracts/settings";
-import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import {
+  FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS,
+  FEATURE_TASK_MAX_TIMEOUT_MS,
+  featureGenerationMaxTimeoutMs,
+  type FeatureTaskClaim,
+  type FeatureTaskDeclaration,
+} from "@t3tools/plugin-api/feature-domain";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   type FeatureGeneration,
@@ -22,6 +28,7 @@ import * as Context from "effect/Context";
 import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
@@ -37,12 +44,15 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviderDispatches from "../textGeneration/FeatureProviderDispatches.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
+import { GENERATE_TIMEOUT } from "../textGeneration/textGeneratorDrivers.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GenerationWorkspace from "./GenerationWorkspace.ts";
 
 export interface GenerationTaskBinding {
   readonly claim: FeatureTaskClaim;
+  /** The task's declared timing, which bounds how long one of its requests may wait. */
+  readonly task?: Pick<FeatureTaskDeclaration, "resourceClass" | "lane" | "timeoutMs">;
   readonly workspaceAccess?: WorkspaceAccess;
   readonly isCurrent: () => boolean;
   readonly admitted: Effect.Effect<boolean>;
@@ -68,7 +78,6 @@ const withDispatchAdmission: FeatureGeneration["Service"]["withDispatchAdmission
   );
 
 const maxOutputTokens = 16_384;
-const maxTimeoutMs = 30_000;
 const maxPromptBytes = 65_536;
 const defaultOutputTokens = 4_096;
 const maxWorkspaceFiles = 4;
@@ -80,7 +89,10 @@ const Request = Schema.Struct({
   prompt: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(32_768)),
   purpose: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128))),
   timeoutMs: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxTimeoutMs })),
+    // The widest any task allows; each request is then held to its own task's limit.
+    Schema.Int.check(
+      Schema.isBetween({ minimum: 1, maximum: FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS }),
+    ),
   ),
   output: Schema.Unknown,
 });
@@ -131,19 +143,23 @@ const WorkspaceFileSelection = Schema.Struct({
 });
 const encodeJsonLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const capabilities: FeatureGenerationCapabilities = Object.freeze({
-  tools: Object.freeze(["none", "read-only"] as const),
-  history: Object.freeze(["isolated", "thread"] as const),
-  workspace: Object.freeze(["none", "read-only"] as const),
-  userInstructions: Object.freeze(["none"] as const),
-  maxOutputTokens,
-  maxTimeoutMs,
-  maxPromptBytes,
-});
-const withInstructions: FeatureGenerationCapabilities = Object.freeze({
-  ...capabilities,
-  userInstructions: Object.freeze(["none", "inherit"] as const),
-});
+const generatorCapabilities = (
+  maxTimeoutMs: number,
+  instructions: boolean,
+): FeatureGenerationCapabilities =>
+  Object.freeze({
+    tools: Object.freeze(["none", "read-only"] as const),
+    history: Object.freeze(["isolated", "thread"] as const),
+    workspace: Object.freeze(["none", "read-only"] as const),
+    userInstructions: Object.freeze(
+      instructions ? (["none", "inherit"] as const) : (["none"] as const),
+    ),
+    maxOutputTokens,
+    maxTimeoutMs,
+    maxPromptBytes,
+  });
+/** A configured generator's own driver ends a request at this, whatever its task allows. */
+const generatorTimeoutMs = Duration.toMillis(Duration.fromInputUnsafe(GENERATE_TIMEOUT));
 
 export class GenerationPort extends Context.Service<
   GenerationPort,
@@ -214,6 +230,7 @@ const make = Effect.gen(function* () {
   return GenerationPort.of({
     forTask: Effect.fn("GenerationPort.forTask")(function* ({
       claim,
+      task,
       workspaceAccess,
       isCurrent: taskCurrent,
       admitted,
@@ -224,6 +241,9 @@ const make = Effect.gen(function* () {
     }) {
       const scope = yield* Effect.scope;
       const fence = EffectOutbox.taskClaimFence(claim);
+      // One request waits at most as long as its task may run; 30 seconds when the task says no more.
+      const maxTimeoutMs = task ? featureGenerationMaxTimeoutMs(task) : FEATURE_TASK_MAX_TIMEOUT_MS;
+      const maxGeneratorTimeoutMs = Math.min(maxTimeoutMs, generatorTimeoutMs);
       const closed = yield* Deferred.make<void>();
       yield* Scope.addFinalizer(scope, Deferred.succeed(closed, undefined));
       const isCurrent = () =>
@@ -367,7 +387,7 @@ const make = Effect.gen(function* () {
             current: () => boolean,
           ) => Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
           output: Schema.Codec<Output, unknown>,
-          timeoutMs: number | undefined,
+          timeoutMs: number,
           usesThreadHistory: boolean,
         ) {
           // A project override can disappear and return while admission or discovery waits.
@@ -428,7 +448,7 @@ const make = Effect.gen(function* () {
             ...sourceChanges,
           ]).pipe(
             Effect.timeoutOrElse({
-              duration: timeoutMs ?? maxTimeoutMs,
+              duration: timeoutMs,
               orElse: () => new FeatureGenerationError({ code: "deadline", retryable: false }),
             }),
             Effect.catch((error) =>
@@ -501,6 +521,7 @@ const make = Effect.gen(function* () {
             request: FeatureProviderRequest<Output>,
           ) {
             const input = yield* decodeProviderRequest(request).pipe(Effect.mapError(invalidInput));
+            if ((input.timeoutMs ?? 0) > maxTimeoutMs) return yield* invalidInput();
             const prompt = yield* formatPrompt(input.prompt, request.output);
             const { revision, ...modelSelection } = input.modelSelection;
             return yield* execute(
@@ -528,7 +549,7 @@ const make = Effect.gen(function* () {
                   retainCheck,
                 ),
               request.output,
-              input.timeoutMs,
+              input.timeoutMs ?? maxTimeoutMs,
               false,
             );
           }),
@@ -547,7 +568,10 @@ const make = Effect.gen(function* () {
           yield* runner.checkConfig.pipe(Effect.mapError(stale));
           yield* assertCurrent();
           return {
-            value: runner.featureInstructions === undefined ? capabilities : withInstructions,
+            value: generatorCapabilities(
+              maxGeneratorTimeoutMs,
+              runner.featureInstructions !== undefined,
+            ),
             current: () => runner.isConfigCurrent?.() !== false,
           };
         }, lookup),
@@ -555,6 +579,7 @@ const make = Effect.gen(function* () {
           request: FeatureGenerationRequest<Output>,
         ) {
           const input = yield* decodeGeneratorRequest(request).pipe(Effect.mapError(invalidInput));
+          if ((input.timeoutMs ?? 0) > maxGeneratorTimeoutMs) return yield* invalidInput();
           const { modelSelection, policy, workspaceFiles } = input;
           const outputTokens = input.maxOutputTokens ?? defaultOutputTokens;
           if (
@@ -697,7 +722,7 @@ const make = Effect.gen(function* () {
             (settings) => textGeneratorForSelection(settings, modelSelection.instanceId),
             operation,
             request.output,
-            input.timeoutMs,
+            input.timeoutMs ?? maxGeneratorTimeoutMs,
             policy.history === "thread",
           );
         }),

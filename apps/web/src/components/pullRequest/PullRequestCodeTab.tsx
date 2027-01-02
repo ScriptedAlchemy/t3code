@@ -2261,6 +2261,8 @@ function PullRequestCodeTab({
             layout={layout}
             environmentId={environmentId}
             url={detail.url}
+            title={detail.title}
+            description={detail.body}
             commitOid={commit}
             headOid={detail.headSha ?? null}
             hasMoreFiles={nextCursor !== null}

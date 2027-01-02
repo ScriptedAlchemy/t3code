@@ -19,7 +19,11 @@ import {
 } from "./browser.ts";
 import { capabilityHandlers } from "./capabilities.ts";
 import { createPluginRuntimeClient } from "./client.ts";
-import { pluginRuntimeContributions, readPluginRuntimeSelection } from "./contributions.ts";
+import {
+  pluginRuntimeContributions,
+  readPluginRuntimeSelection,
+  readSharedPluginRuntimeSelection,
+} from "./contributions.ts";
 import { createPluginRuntimeHost } from "./host.ts";
 import type { BrowserViewData, PluginRuntimeMount } from "./protocol.ts";
 
@@ -314,5 +318,38 @@ describe("browser extensions on mobile", () => {
       deniedOrigins: [],
       blocksAll: true,
     });
+  });
+});
+
+// regression: each of a thread screen's plugin views read the selection itself on every config change
+describe("a server's plugin selection shared by every view that shows it", () => {
+  it("is read once for one config, again for the next, and again after a failed read", async () => {
+    const fetch = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json(selection([])));
+    try {
+      const config = ["the config's plugins"];
+      const views = await Promise.all(
+        Array.from({ length: 7 }, () =>
+          readSharedPluginRuntimeSelection("https://shared.example/", config),
+        ),
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(new Set(views).size).toBe(1);
+      // Another server, and a changed config on the same one, are each their own read.
+      await readSharedPluginRuntimeSelection("https://other.example/", config);
+      await readSharedPluginRuntimeSelection("https://shared.example/", [...config]);
+      expect(fetch).toHaveBeenCalledTimes(3);
+
+      fetch.mockRejectedValueOnce(new Error("offline"));
+      const failed = ["a config read while offline"];
+      await expect(
+        readSharedPluginRuntimeSelection("https://shared.example/", failed),
+      ).rejects.toThrow("offline");
+      await readSharedPluginRuntimeSelection("https://shared.example/", failed);
+      expect(fetch).toHaveBeenCalledTimes(5);
+    } finally {
+      fetch.mockRestore();
+    }
   });
 });

@@ -74,13 +74,27 @@ const ChangedRange = Schema.Struct({
   endLine: Schema.Int,
 });
 
-export const PullRequestCodeViewMount = Schema.Struct({
-  surface: Schema.Literal("pull-request.code-view"),
-  /** `<pluginId>/<localId>` of the contribution to render. */
-  contributionId: Id,
+/**
+ * The longest pull request description a code view is sent. A longer one is left out rather than
+ * cut short, so a view never takes half a description for the whole.
+ */
+export const PULL_REQUEST_DESCRIPTION_MAX_LENGTH = 65_536;
+export const PULL_REQUEST_TITLE_MAX_LENGTH = 1024;
+
+/**
+ * A code view's review data and what the session lets it call. The mount carries it, and the host
+ * sends it again whenever it changes, so more files or a new grant never reload the page.
+ */
+export const PullRequestCodeViewData = Schema.Struct({
   props: Schema.Struct({
     environmentId: Id,
     url: Schema.String.check(Schema.isMaxLength(2048)),
+    title: Schema.optionalKey(
+      Schema.String.check(Schema.isMaxLength(PULL_REQUEST_TITLE_MAX_LENGTH)),
+    ),
+    description: Schema.optionalKey(
+      Schema.String.check(Schema.isMaxLength(PULL_REQUEST_DESCRIPTION_MAX_LENGTH)),
+    ),
     headOid: Oid,
     commitOid: Oid,
     baseOid: Schema.optionalKey(Oid),
@@ -99,11 +113,25 @@ export const PullRequestCodeViewMount = Schema.Struct({
   }),
   featureContext: Schema.NullOr(
     Schema.Struct({
-      scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Id }),
+      /** A review linked to no thread names none, and then offers only project reads. */
+      scope: Schema.Struct({ environmentId: Id, projectId: Id, threadId: Schema.NullOr(Id) }),
       operations: Schema.Array(PluginRuntimeOperation).check(Schema.isMaxLength(256)),
     }),
   ),
   canQueryProjectCode: Schema.Boolean,
+  /**
+   * Present when the host lets the view call its own plugin through the feature client: in the
+   * review's project, and in its thread when it is linked to one. A command needs that thread.
+   */
+  feature: Schema.optionalKey(FeatureBridgeContext),
+});
+export type PullRequestCodeViewData = typeof PullRequestCodeViewData.Type;
+
+export const PullRequestCodeViewMount = Schema.Struct({
+  surface: Schema.Literal("pull-request.code-view"),
+  /** `<pluginId>/<localId>` of the contribution to render. */
+  contributionId: Id,
+  ...PullRequestCodeViewData.fields,
 });
 export type PullRequestCodeViewMount = typeof PullRequestCodeViewMount.Type;
 
@@ -1047,12 +1075,20 @@ export const PluginRuntimeMethods = {
       "workspace.panel",
       "screen.view",
       "composer.context",
+      "pull-request.code-view",
     ],
     params: FeatureInvokeParams,
   },
   /** A plugin domain command, only with the operate grant the host gave the mount. */
   "feature.command": {
-    surfaces: ["view", "settings.page", "navigation.page", "workspace.panel", "screen.view"],
+    surfaces: [
+      "view",
+      "settings.page",
+      "navigation.page",
+      "workspace.panel",
+      "screen.view",
+      "pull-request.code-view",
+    ],
     params: FeatureCommandParams,
   },
   /** A live domain subscription. Frames arrive as `feed`; the response ends the watch. */
@@ -1323,6 +1359,8 @@ export const PluginRuntimeInbound = Schema.Union([
   Schema.TaggedStruct("feed", { id: RequestId, seq: FeedSeq, update: Schema.Unknown }),
   /** New data for a mounted host view. */
   Schema.TaggedStruct("update", { data: HostViewData }),
+  /** A mounted code view's review data and grants as they are now, for the same head and commit. */
+  Schema.TaggedStruct("codeView", PullRequestCodeViewData.fields),
   /** The native draft as it is now, for a mounted composer part. */
   Schema.TaggedStruct("composerUpdate", {
     composer: PluginRuntimeComposer,

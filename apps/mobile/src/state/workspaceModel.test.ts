@@ -63,19 +63,25 @@ const CACHED_SHELL_SUMMARY: EnvironmentShellSummary = {
 };
 
 describe("mobile workspace projection", () => {
-  it("reports offline before stale connected presentations", () => {
-    const environments = [projectWorkspaceEnvironment(ENVIRONMENT_ID, environment("connected"))];
-    const state = projectWorkspaceState({
-      isReady: true,
-      networkStatus: "offline",
-      environments,
-      shellSummary: EMPTY_SHELL_SUMMARY,
-      hasSyncingConnectedEnvironment: false,
-    });
+  it("reports offline only while no environment is connected", () => {
+    const project = (phase: EnvironmentPresentation["connection"]["phase"]) =>
+      projectWorkspaceState({
+        isReady: true,
+        networkStatus: "offline",
+        environments: [projectWorkspaceEnvironment(ENVIRONMENT_ID, environment(phase))],
+        shellSummary: EMPTY_SHELL_SUMMARY,
+        hasSyncingConnectedEnvironment: false,
+      });
 
-    expect(state.connectionState).toBe("offline");
-    expect(state.networkStatus).toBe("offline");
-    expect(state.hasReadyEnvironment).toBe(false);
+    // The device's report is often wrong, and a connected environment is the better witness.
+    const connected = project("connected");
+    expect(connected.connectionState).toBe("connected");
+    expect(connected.hasReadyEnvironment).toBe(true);
+
+    const offline = project("offline");
+    expect(offline.connectionState).toBe("offline");
+    expect(offline.networkStatus).toBe("offline");
+    expect(offline.hasReadyEnvironment).toBe(false);
   });
 
   it("keeps retained snapshots visible while reconnecting without claiming readiness", () => {

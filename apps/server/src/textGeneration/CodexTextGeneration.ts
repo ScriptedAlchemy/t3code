@@ -30,6 +30,7 @@ import {
   probeCodexCliVersion,
   withCodexAppServerClient,
 } from "../provider/CodexProvider.ts";
+import { FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
@@ -965,7 +966,12 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     return yield* Effect.gen(function* () {
       yield* runCodexCommand().pipe(
         Effect.scoped,
-        Effect.timeoutOption(investigate?.timeoutMs ?? CODEX_TIMEOUT_MS),
+        // A plugin's request is ended by the host's own deadline for its task, which may be longer
+        // than this command otherwise gets; the command must not end it sooner.
+        Effect.timeoutOption(
+          investigate?.timeoutMs ??
+            (feature ? FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS : CODEX_TIMEOUT_MS),
+        ),
         Effect.flatMap(
           Option.match({
             onNone: () =>

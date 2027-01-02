@@ -11,7 +11,7 @@ import type {
 import { startsNewPluginRuntimePage } from "@t3tools/client-runtime/pluginRuntime/protocol";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { act, type ReactNode, type Ref, useImperativeHandle } from "react";
+import { act, type ReactNode, type Ref, useEffect, useImperativeHandle } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, rs } from "@rstest/core";
 
@@ -28,12 +28,17 @@ interface WebViewProps {
   readonly onError: () => void;
   readonly onContentProcessDidTerminate: () => void;
   readonly onRenderProcessGone: () => void;
+  readonly incognito?: boolean;
+  readonly cacheEnabled?: boolean;
+  readonly sharedCookiesEnabled?: boolean;
 }
 
 const native = rs.hoisted(() => ({
   props: null as WebViewProps | null,
   injected: [] as string[],
   reloads: 0,
+  /** Web views created so far: a second one is a page the reader lost their place in. */
+  webViews: 0,
   connection: { current: null as null | { httpBaseUrl: string } },
   layout: { bar: 0, bottom: 0, keyboard: 0, os: "ios" as "ios" | "android" },
   frames: [] as Array<Record<string, unknown> | undefined>,
@@ -64,6 +69,7 @@ rs.mock("react-native-webview", () => ({
       injectJavaScript: (script: string) => void native.injected.push(script),
       reload: () => void (native.reloads += 1),
     }));
+    useEffect(() => void (native.webViews += 1), []);
     return null;
   },
 }));
@@ -165,6 +171,7 @@ function setup() {
   native.props = null;
   native.injected = [];
   native.reloads = 0;
+  native.webViews = 0;
   native.layout = { bar: 0, bottom: 0, keyboard: 0, os: "ios" };
   native.frames = [];
   native.theme = "dark";
@@ -574,7 +581,7 @@ it("restyles the mounted page when the app's appearance changes, without remount
   });
 });
 
-it("reloads the page after the environment comes back from a disconnect longer than the load deadline", async () => {
+it("loads a page again after the environment comes back, however long it was away while the page was still loading", async () => {
   rs.useFakeTimers({ now: 0 });
   onTestFinished(() => void rs.useRealTimers());
   const { root, container } = setup();
@@ -592,7 +599,6 @@ it("reloads the page after the environment comes back from a disconnect longer t
   render();
   loadStart();
   await post({ _tag: "ready" });
-  await post({ _tag: "mounted" });
 
   native.connection.current = null;
   render();
@@ -602,10 +608,158 @@ it("reloads the page after the environment comes back from a disconnect longer t
   render();
   expect(native.props).not.toBeNull();
   expect(container.textContent).not.toContain("couldn't load");
+  expect(container.textContent).not.toContain("needs a newer version");
   native.injected = [];
   loadStart();
   await post({ _tag: "ready" });
   expect(delivered().map(({ _tag }) => _tag)).toEqual(["mount"]);
+});
+
+// regression: every reconnect replaced the page with a message, so the reader lost their selection
+it("keeps a mounted page through a disconnect: its calls end, and the same page serves the environment when it is back", async () => {
+  rs.useFakeTimers({ now: 0 });
+  onTestFinished(() => void rs.useRealTimers());
+  const { root, container } = setup();
+  const reads: Read[] = [];
+  const render = () =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers(reads)}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render();
+  loadStart();
+  await post({ _tag: "ready" });
+  await post({ _tag: "mounted" });
+  await request(0, "before disconnect");
+
+  native.connection.current = null;
+  render();
+  expect(reads[0]!.signal.aborted).toBe(true);
+  reads[0]!.settle({ ok: true, value: "late" });
+  await flush();
+  expect(container.textContent).not.toContain("Connect to this environment");
+  // Away for longer than a load may take: a page that already mounted is not timed out.
+  act(() => rs.advanceTimersByTime(PLUGIN_RUNTIME_READY_DEADLINE_MS * 3));
+  expect(container.textContent).toBe("");
+
+  native.connection.current = { httpBaseUrl: "https://env.example/" };
+  render();
+  await request(1, "after reconnect");
+  reads[1]!.settle({ ok: true, value: "after reconnect" });
+  await flush();
+  expect(native.webViews).toBe(1);
+  expect(native.reloads).toBe(0);
+  expect(delivered().filter(({ _tag }) => _tag === "mount")).toHaveLength(1);
+  expect(delivered().filter((message) => message._tag === "response")).toEqual([
+    { _tag: "response", id: 0, result: { ok: false, code: "cancelled" } },
+    { _tag: "response", id: 1, result: { ok: true, value: "after reconnect" } },
+  ]);
+});
+
+it("lets go of a kept page that fails while its environment is away, and loads it again on reconnect", async () => {
+  const { root, container } = setup();
+  const render = () =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers([])}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render();
+  loadStart();
+  await post({ _tag: "ready" });
+  await post({ _tag: "mounted" });
+  native.connection.current = null;
+  render();
+  // iOS ended the page's process and its reload cannot reach the server.
+  act(() => native.props!.onContentProcessDidTerminate());
+  act(() => native.props!.onError());
+  expect(container.textContent).toBe("Connect to this environment to open Diagrams.");
+
+  native.connection.current = { httpBaseUrl: "https://env.example/" };
+  render();
+  expect(container.textContent).toBe("");
+  expect(native.webViews).toBe(2);
+  native.injected = [];
+  loadStart();
+  await post({ _tag: "ready" });
+  expect(delivered().map(({ _tag }) => _tag)).toEqual(["mount"]);
+});
+
+it("leaves a strip out while its environment is away, so the native view shows as it is", async () => {
+  const { root, container } = setup();
+  const failures: number[] = [];
+  const render = () =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={mount}
+          handlers={handlers([])}
+          label="Strip"
+          fitContent
+          onFailed={() => failures.push(1)}
+        />,
+      ),
+    );
+  render();
+  loadStart();
+  await post({ _tag: "ready" });
+  await post({ _tag: "mounted" });
+  native.connection.current = null;
+  render();
+  expect(container.innerHTML).toBe("");
+  expect(failures).toHaveLength(1);
+});
+
+// regression: a grant or another page of files re-keyed the view, which reloaded the page
+it("sends a mounted code view more files and a new grant as data, on the page it already has", async () => {
+  const { root } = setup();
+  const reads: Read[] = [];
+  const render = (review: PullRequestCodeViewMount) =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={review}
+          codeView={review}
+          handlers={handlers(reads)}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render(mount);
+  await post({ _tag: "ready" });
+  await request(0, "held");
+  native.injected = [];
+  render(mount);
+  expect(delivered()).toEqual([]);
+
+  const more: PullRequestCodeViewMount = {
+    ...mount,
+    props: {
+      ...mount.props,
+      title: "Fix the cache",
+      files: [{ path: "src/a.ts", additions: 1, deletions: 0, unresolvedThreads: 0 }],
+      hasMoreFiles: true,
+    },
+    canQueryProjectCode: true,
+  };
+  render(more);
+  const { surface: _surface, contributionId: _contributionId, ...data } = more;
+  expect(delivered()).toEqual([{ _tag: "codeView", ...data }]);
+  expect(native.webViews).toBe(1);
+  expect(reads[0]!.signal.aborted).toBe(false);
 });
 
 it("keeps a mounted page and its work when iOS reports a jump within it, and cancels on a real reload", async () => {
@@ -724,4 +878,72 @@ it("ends a code view's calls when its connection changes, and keeps the page and
     { _tag: "response", id: 0, result: { ok: false, code: "cancelled" } },
     { _tag: "response", id: 1, result: { ok: true, value: "new connection" } },
   ]);
+});
+
+// A phone newer than its server: the page refuses the mount's newer fields.
+it("opens a code view on an older server's page, and loads it again when its files change", async () => {
+  const { root, container } = setup();
+  const current: PullRequestCodeViewMount = {
+    ...mount,
+    props: { ...mount.props, title: "Fix the cache", description: "Why." },
+    featureContext: null,
+  };
+  const render = (review: PullRequestCodeViewMount) =>
+    act(() =>
+      root.render(
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={review}
+          codeView={review}
+          handlers={handlers([])}
+          label="Diagrams"
+        />,
+      ),
+    );
+  render(current);
+  loadStart();
+  await post({ _tag: "ready" });
+  await post({ _tag: "failed", reason: "incompatible" });
+  const older = { ...mount, featureContext: null };
+  expect(
+    delivered().map((message) => (message._tag === "mount" ? message.mount : message)),
+  ).toEqual([current, older]);
+  await post({ _tag: "mounted" });
+  expect(container.textContent).toBe("");
+  expect(native.webViews).toBe(1);
+
+  native.injected = [];
+  const files = [{ path: "src/a.ts", additions: 1, deletions: 0, unresolvedThreads: 0 }];
+  render({ ...current, props: { ...current.props, files } });
+  expect(native.webViews).toBe(2);
+  expect(delivered()).toEqual([]);
+  loadStart();
+  await post({ _tag: "ready" });
+  expect(delivered()).toEqual([
+    {
+      _tag: "mount",
+      mount: { ...older, props: { ...older.props, files } },
+      theme: "dark",
+      locale: "en",
+    },
+  ]);
+});
+
+// regression: each view had a private store, so it downloaded the page's assets and plugin files again
+it("keeps a page's downloads between views, and still hands it none of the app's cookies", () => {
+  const { root } = setup();
+  act(() =>
+    root.render(
+      <PluginRuntimeView
+        environmentId={environmentId}
+        mount={mount}
+        handlers={handlers([])}
+        label="Diagrams"
+      />,
+    ),
+  );
+  // A private store, or a view told not to cache, fetches every asset on every load.
+  expect(native.props!.incognito ?? false).toBe(false);
+  expect(native.props!.cacheEnabled ?? true).toBe(true);
+  expect(native.props!.sharedCookiesEnabled).toBe(false);
 });
