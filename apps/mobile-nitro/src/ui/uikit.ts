@@ -57,7 +57,8 @@ export function useAccessibilityHidden(hidden: boolean): (view: View | null) => 
     (view) => {
       if (view === null) return;
       native ??= new T3UIKit();
-      native.setAccessibilityHidden(view, hidden);
+      // Absent from a client built before it, which can still run this JavaScript.
+      native.setAccessibilityHidden?.(view, hidden);
     },
     [hidden],
   );

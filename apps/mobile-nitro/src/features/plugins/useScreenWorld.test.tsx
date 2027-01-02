@@ -41,6 +41,8 @@ const app = rs.hoisted(() => ({
   ran: [] as unknown[],
   /** Threads the app opened for its page. */
   opened: [] as string[],
+  /** The installed client is from before `setAccessibilityHidden`. */
+  olderClient: false,
 }));
 
 rs.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -48,10 +50,12 @@ rs.mock("nitro-ui-renderer", () => ({
   View: (props: {
     readonly children?: ReactNode;
     readonly ref?: Ref<HTMLDivElement>;
+    readonly isUserInteractionEnabled?: boolean;
     readonly layout?: Partial<Record<"top" | "bottom" | "paddingTop" | "paddingBottom", number>>;
   }) => (
     <div
       ref={props.ref}
+      data-touch={props.isUserInteractionEnabled ?? true}
       style={{
         paddingTop: (props.layout?.top ?? 0) + (props.layout?.paddingTop ?? 0),
         paddingBottom: (props.layout?.bottom ?? 0) + (props.layout?.paddingBottom ?? 0),
@@ -80,8 +84,9 @@ rs.mock("../../ui/safeArea.ts", () => ({
 }));
 rs.mock("app-t3uikit", () => ({
   T3UIKit: class {
-    setAccessibilityHidden(view: HTMLElement, hidden: boolean) {
-      view.toggleAttribute("data-unread", hidden);
+    get setAccessibilityHidden() {
+      if (app.olderClient) return undefined;
+      return (view: HTMLElement, hidden: boolean) => view.toggleAttribute("data-unread", hidden);
     }
   },
 }));
@@ -300,11 +305,20 @@ const room = (container: HTMLElement) => {
   return left;
 };
 
-async function open() {
+async function open({ olderClient = false } = {}) {
   rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const registry = AtomRegistry.make();
   const atoms = appAtoms();
-  Object.assign(app, { web: null, pages: 0, injected: [], registry, atoms, ran: [], opened: [] });
+  Object.assign(app, {
+    web: null,
+    pages: 0,
+    injected: [],
+    registry,
+    atoms,
+    ran: [],
+    opened: [],
+    olderClient,
+  });
   let world: ScreenWorld;
   const Screen = (props: { readonly route: WorldRoute }) => {
     world = useScreenWorld({ route: props.route, screen, config });
@@ -332,6 +346,7 @@ async function open() {
     registry,
     container,
     turn: (event: Parameters<ScreenWorld["turn"]>[0]) => act(async () => world.turn(event)),
+    shown: () => world.shown,
     set: <A,>(atom: Atom.Writable<A>, value: A) => act(async () => registry.set(atom, value)),
   };
 }
@@ -401,6 +416,22 @@ it("starts below the bar, draws to the screen's bottom edge, and is read out onl
   expect(unread()).toBe(false);
   await phone.turn("chooseList");
   expect(unread()).toBe(true);
+});
+
+it("covers a live view in a client too old to hide it from assistive technology", async () => {
+  const phone = await open({ olderClient: true });
+  const takesTouch = () => phone.container.querySelector('[data-touch="false"] i') === null;
+  await post({ _tag: "screenViewReady" });
+  expect({ shown: phone.shown(), takesTouch: takesTouch() }).toEqual({
+    shown: "world",
+    takesTouch: true,
+  });
+  await phone.turn("chooseList");
+  expect({ shown: phone.shown(), takesTouch: takesTouch() }).toEqual({
+    shown: "list",
+    takesTouch: false,
+  });
+  expect(app.pages).toBe(1);
 });
 
 it("leaves room for the bar and home indicator once around a plugin's full page", async () => {
