@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as esbuild from "esbuild";
+import ts from "typescript-legacy";
 
 import { inspectSdkTree, sdkBuildTarget } from "./lib/feature-sdk-tree.ts";
 
@@ -17,6 +18,7 @@ const dependencies = Schema.optionalKey(Schema.Record(Schema.String, Schema.Stri
 const manifest = Schema.fromJsonString(
   Schema.Struct({
     dependencies,
+    devDependencies: dependencies,
     peerDependencies: dependencies,
     optionalDependencies: dependencies,
     peerDependenciesMeta: Schema.optionalKey(
@@ -41,6 +43,18 @@ const present = Effect.fn("FeatureSdk.present")(function* (file: string) {
     ),
   );
 });
+
+/** The packages that a source imports, and the packages that would hold their types. */
+const importedPackages = (source: string) => {
+  const { importedFiles, typeReferenceDirectives } = ts.preProcessFile(source, true, true);
+  return [...importedFiles, ...typeReferenceDirectives].flatMap(({ fileName }) => {
+    const name = fileName
+      .split("/")
+      .slice(0, fileName.startsWith("@") ? 2 : 1)
+      .join("/");
+    return [name, "@types/" + name.replace(/^@(.+)\//, "$1__")];
+  });
+};
 
 // Export the installed versions, including patched packages and platform-specific build tools.
 // Relative links preserve peer resolution and keep the archive relocatable.
@@ -120,6 +134,7 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
       : path.join(stage, "store", String(copied.size), "package");
     copied.set(source, pkg);
     yield* fs.makeDirectory(pkg, { recursive: true });
+    const imported = new Set<string>();
     if (localPackage) {
       const name = path.basename(source);
       const entries =
@@ -150,6 +165,9 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
                 const output = path.join(pkg, filename);
                 yield* fs.makeDirectory(path.dirname(output), { recursive: true });
                 yield* fs.copyFile(path.join(source, filename), output);
+                if (!name.endsWith(".json"))
+                  for (const dependency of importedPackages(yield* fs.readFileString(output)))
+                    imported.add(dependency);
               } else if (type === "SymbolicLink") {
                 return yield* new ExportError({
                   message: "Workspace source contains a link at " + filename,
@@ -176,6 +194,10 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
       ...meta.dependencies,
       ...meta.peerDependencies,
       ...meta.optionalDependencies,
+      // Plugins type-check against the shipped sources, so what those import must ship too.
+      ...Object.fromEntries(
+        Object.entries(meta.devDependencies ?? {}).filter(([name]) => imported.has(name)),
+      ),
     }).sort()) {
       if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name))
         return yield* new ExportError({ message: "Invalid dependency " + name });
