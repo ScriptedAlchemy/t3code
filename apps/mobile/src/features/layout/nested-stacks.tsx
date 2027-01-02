@@ -6,7 +6,9 @@ import { useMobileNavigationTheme } from "../../lib/useMobileNavigationTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { createV5StackNavigator } from "../../native/createV5StackNavigator";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 import type { AppScreenOptions } from "../../native/glass-header-options";
+import { useDeviceType } from "../../native/native-layout-metrics";
 import { pageRoute } from "./route-options";
 
 /**
@@ -25,6 +27,12 @@ export function useSheetStackOptions(): AppScreenOptions {
     headerStyle: { backgroundColor: NATIVE_LIQUID_GLASS_SUPPORTED ? "transparent" : background },
     headerTintColor: theme["--color-foreground"],
   };
+}
+
+// Moving the status bar during a sheet drag can trap UIKit in a layout loop on the unfolded Duo.
+export function SheetKeepsUnfoldedRail() {
+  const unfolded = useDeviceType() === "duo-unfolded";
+  return <NativeStackScreenOptions options={{ sheetPrefersHorizontalBars: !unfolded }} />;
 }
 
 const Standalone = createV5StackNavigator<{ Standalone: undefined }>();

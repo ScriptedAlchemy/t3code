@@ -728,17 +728,34 @@ func topViewController() -> UIViewController? {
   return top
 }
 
-/// The sheet's bars stay horizontal on the iPhone Duo, like `HybridModalScreen`'s sheets: with the
-/// system's vertical rail the close and search buttons leave the sheet for the rail's column and
-/// the content is inset beside it. As with react-native-screens' sheets, the screen under it keeps
-/// its rail and only the status bar moves to the top.
 private final class SheetNavigationController: UINavigationController {
   #if canImport(UIKit, _version: 9127.0.85)
+  private var keepsUnfoldedRail = false
+
   @available(iOS 27.1, *)
-  override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+  override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
+    // Forcing the floating picker to move the status bar can loop during a sheet drag.
+    if keepsUnfoldedRail, ComposeTab.isDuoDevice,
+      ComposeTab.rootTraitCollection()?.horizontalSizeClass == .regular {
+      return .automatic
+    }
+    return .disabled
+  }
 
   @available(iOS 27.1, *)
   override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
+
+  @available(iOS 27.1, *)
+  func keepUnfoldedRail() {
+    keepsUnfoldedRail = true
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(postureChanged(_:)), name: ComposeTab.chromePostureChanged, object: nil)
+  }
+
+  @available(iOS 27.1, *)
+  @objc private func postureChanged(_ notification: Notification) {
+    setNeedsUpdateOfVerticalBarConfiguration()
+  }
   #endif
 }
 
@@ -751,7 +768,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   nonisolated(unsafe) static var confirmTint: UIColor?
 
   private let root: UIViewController
-  private let navigation: UINavigationController
+  private let navigation: SheetNavigationController
   private let search = UISearchController(searchResultsController: nil)
   private let onSearchTextChanged: any Callback<(String), Void>
   private let onDismiss: any Callback<(), Void>
@@ -775,6 +792,11 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     self.onClosed = onClosed
     hasIndependentLists = !searchPlaceholder.isEmpty
     super.init()
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *), hasIndependentLists {
+      navigation.keepUnfoldedRail()
+    }
+    #endif
     root.title = title
     navigation.setNavigationBarHidden(title.isEmpty, animated: false)
     if title.isEmpty {
