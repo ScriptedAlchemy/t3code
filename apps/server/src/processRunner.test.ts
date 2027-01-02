@@ -356,7 +356,8 @@ const spawnLauncherServer = (commands: string) =>
     {
       cwd: `${import.meta.dirname}/..`,
       detached: true,
-      stdio: ["ignore", "ignore", "inherit"],
+      // The server logs to stdout, as when its launcher did not start.
+      stdio: ["ignore", "inherit", "inherit"],
     },
   );
 
@@ -378,6 +379,10 @@ const step = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) =>
       },
     }),
   );
+
+// A server whose helper did not start forks its commands, and they survive its group kill.
+const expectLaunchedByHelper = (parent: number, serverPid: number) =>
+  expect(parent, "the command's parent is the helper, not the server").not.toBe(serverPid);
 
 // A command's $PPID, required to be the helper: signalling a fallback's parent would hit the test runner.
 const expectHelperPid = (stdout: string) => {
@@ -497,16 +502,16 @@ describe("ProcessRunner.layer", () => {
         const reader = NodeChildProcess.spawn("cat", [fifo], {
           stdio: ["ignore", "pipe", "ignore"],
         });
-        const started = yield* Deferred.make<number>();
+        const started = yield* Deferred.make<Array<number>>();
         const died = yield* Deferred.make<void>();
         reader.stdout.once("data", (chunk) =>
-          Deferred.doneUnsafe(started, Exit.succeed(Number(String(chunk)))),
+          Deferred.doneUnsafe(started, Exit.succeed(String(chunk).trim().split(" ").map(Number))),
         );
         reader.once("exit", () => Deferred.doneUnsafe(died, Exit.void));
         const server = spawnLauncherServer(`
           yield* spawner.spawn(ChildProcess.make(
             "sh",
-            ["-c", 'exec > "$0"; echo $$; exec sleep 1000', ${JSON.stringify(fifo)}],
+            ["-c", 'exec > "$0"; echo $$ $PPID; exec sleep 1000', ${JSON.stringify(fifo)}],
             { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
           ));`);
         const serverPid = server.pid;
@@ -522,7 +527,9 @@ describe("ProcessRunner.layer", () => {
             }
           }),
         );
-        command = yield* step("the command started", Deferred.await(started));
+        const [pid = 0, parent = 0] = yield* step("the command started", Deferred.await(started));
+        command = pid;
+        expectLaunchedByHelper(parent, serverPid);
         process.kill(-serverPid, "SIGKILL");
 
         yield* step("the command died with the server", Deferred.await(died));
@@ -544,12 +551,12 @@ describe("ProcessRunner.layer", () => {
           const child = NodeChildProcess.spawn("cat", [fifo], {
             stdio: ["ignore", "pipe", "ignore"],
           });
-          const started = Deferred.makeUnsafe<void>();
+          const started = Deferred.makeUnsafe<string>();
           const ended = Deferred.makeUnsafe<string>();
           let text = "";
           child.stdout.on("data", (chunk) => {
             text += String(chunk);
-            Deferred.doneUnsafe(started, Exit.void);
+            Deferred.doneUnsafe(started, Exit.succeed(text));
           });
           child.once("close", () => Deferred.doneUnsafe(ended, Exit.succeed(text)));
           return { child, started: Deferred.await(started), ended: Deferred.await(ended) };
@@ -567,7 +574,7 @@ describe("ProcessRunner.layer", () => {
           yield* editor.unref;
           yield* spawner.spawn(ChildProcess.make(
             "sh",
-            ["-c", 'exec > "$0"; echo started; exec sleep 1000', ${JSON.stringify(owned)}],
+            ["-c", 'exec > "$0"; echo $PPID; exec sleep 1000', ${JSON.stringify(owned)}],
             options,
           ));`);
         const serverPid = server.pid;
@@ -579,7 +586,7 @@ describe("ProcessRunner.layer", () => {
           }),
         );
         yield* step("the editor started", editor.started);
-        yield* step("the agent started", agent.started);
+        expectLaunchedByHelper(Number(yield* step("the agent started", agent.started)), serverPid);
         process.kill(-serverPid, "SIGKILL");
         yield* step("the agent died with the server", agent.ended);
         children.push(

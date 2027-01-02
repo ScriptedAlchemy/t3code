@@ -362,8 +362,12 @@ export const make = Effect.gen(function* () {
             ? {
                 ...run,
                 status: "starting" as const,
-                // A continuation marked running may have been prompted, so it is continued, not resent.
-                startedAt: run.restartContinuationOfRunId === undefined ? null : run.startedAt,
+                // A continuation marked running may have sent its prompt before the cut.
+                startedAt:
+                  run.restartContinuationOfRunId === undefined &&
+                  run.usageLimitContinuationOfRunId === undefined
+                    ? null
+                    : run.startedAt,
               }
             : run,
         ),
@@ -968,6 +972,12 @@ export const make = Effect.gen(function* () {
         run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined ? [run.id] : [],
       );
       const limitRecovery = projection.thread.limitRecovery;
+      // A clean shutdown already ended its unsent resume, so one still open at startup was cut by a crash.
+      const crashedResumes = (limitRecovery?.crashedResumes ?? 0) + (trigger === "startup" ? 1 : 0);
+      const resumeGivenUp =
+        limitRecovery?.autoResume === true &&
+        unsentResumeRunIds.length > 0 &&
+        crashedResumes >= MAX_RESENDS;
       // The unsent resume spent the worker's request id, so a fresh one lets it send again. An
       // untagged resume from an older server stays cancelled: its copy couldn't be hidden.
       if (limitRecovery?.autoResume === true && unsentResumeRunIds.length > 0) {
@@ -978,7 +988,12 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...projection.thread,
-            limitRecovery: { ...limitRecovery, requestId: commandId },
+            limitRecovery: {
+              ...limitRecovery,
+              autoResume: !resumeGivenUp,
+              crashedResumes,
+              requestId: commandId,
+            },
             updatedAt: now,
           },
         });
@@ -1226,10 +1241,8 @@ export const make = Effect.gen(function* () {
                 : cancelledItem(item, now),
           });
         }
-        if (
-          (run.status === "queued" && !unconfirmed.has(run.id)) ||
-          unsentResumeRunIds.includes(run.id)
-        )
+        const unsentResume = unsentResumeRunIds.includes(run.id);
+        if (unsentResume ? !resumeGivenUp : run.status === "queued" && !unconfirmed.has(run.id))
           continue;
         const uncertainPrompt = unconfirmed.has(run.id)
           ? queuedMessages.find((message) => message.id === run.userMessageId)
@@ -1266,18 +1279,22 @@ export const make = Effect.gen(function* () {
                 }
               : {
                   id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "server-recovery" }),
-                  title: uncertainPrompt
-                    ? UNCONFIRMED_DELIVERY_TITLES.message
-                    : trigger === "startup"
-                      ? "Server restarted"
-                      : "Server shut down",
+                  title: unsentResume
+                    ? "Auto-resume stopped"
+                    : uncertainPrompt
+                      ? UNCONFIRMED_DELIVERY_TITLES.message
+                      : trigger === "startup"
+                        ? "Server restarted"
+                        : "Server shut down",
                   ...(uncertain === undefined
                     ? {
                         type: "system_notice" as const,
                         status: "completed" as const,
-                        message: uncertainPrompt
-                          ? `Resend your message if you still need it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
-                          : detail,
+                        message: unsentResume
+                          ? `Auto-resume is off for this thread because the server crashed ${crashedResumes} times while resuming it after the usage limit. Resume it yourself or send a message to try again.`
+                          : uncertainPrompt
+                            ? `Resend your message if you still need it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
+                            : detail,
                       }
                     : {
                         // Clients fold a notice into the ended turn, but never a failure.

@@ -9,6 +9,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -159,6 +160,7 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
+import { SNOOZED_WAKE_NOTE } from "./pullRequestWatch.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -171,6 +173,7 @@ import {
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
+  restoreDroppedRestartNotes,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
@@ -2337,6 +2340,26 @@ export const layer: Layer.Layer<
           projection.attempts.find(
             (candidate) => candidate.id === earliestCutTurn.run.activeAttemptId,
           )?.startedAt ?? earliestCutTurn.run.startedAt;
+        const { restored: restoredNotes, missing: missingWork } = restoreDroppedRestartNotes({
+          run,
+          runs: projection.runs,
+          droppedRunIds: new Set(droppedCutTurns.map((dropped) => dropped.run.id)),
+          providerTurns: projection.providerTurns,
+          attempts: projection.attempts,
+        });
+        // A steer or compaction replaces the server's message with one whose text is not ours to edit.
+        const restoredMessage =
+          missingWork.length === 0 || message.notification === undefined
+            ? undefined
+            : {
+                text: `${restartCancelledBackgroundWorkNote(missingWork)}\n\n${message.text}`,
+                notification: message.notification,
+              };
+        const notification = projection.turnItems.find(
+          (item) =>
+            item.type === "notification" &&
+            item.id === idAllocator.derive.userTurnItem({ messageId: message.id }),
+        );
         const settled = yield* eventSink.writeIfRunCurrent({
           threadId: projection.thread.id,
           runId: run.id,
@@ -2344,6 +2367,56 @@ export const layer: Layer.Layer<
           expectedStatus: "starting",
           whileProviderTurnsStopped: droppedCutTurns.map((dropped) => dropped.turn.id),
           events: [
+            ...(yield* Effect.forEach(restoredNotes, ({ run: source, work }) =>
+              Effect.map(allocateEventId(), (id) => ({
+                id,
+                type: "run.background-work-cancelled" as const,
+                threadId: projection.thread.id,
+                runId: source.id,
+                providerInstanceId: source.providerInstanceId,
+                occurredAt,
+                payload: { runId: source.id, restartCancelledBackgroundWork: work },
+              })),
+            )),
+            ...(restoredMessage === undefined
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "message.updated" as const,
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt,
+                    payload: {
+                      ...message,
+                      text: restoredMessage.text,
+                      notification: {
+                        ...restoredMessage.notification,
+                        detail: restoredMessage.text,
+                      },
+                      updatedAt: occurredAt,
+                    },
+                  },
+                ]),
+            ...(restoredMessage === undefined || notification?.type !== "notification"
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "turn-item.updated" as const,
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    nodeId: notification.nodeId ?? undefined,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt,
+                    payload: {
+                      ...notification,
+                      detail: restoredMessage.text,
+                      updatedAt: occurredAt,
+                    },
+                  },
+                ]),
             ...(yield* Effect.forEach(droppedCutTurns, (dropped) =>
               Effect.map(allocateEventId(), (id) => ({
                 id,
@@ -2493,18 +2566,27 @@ export const layer: Layer.Layer<
       );
       const provenance = messageProvenance(providerMessage);
       const purpose = liveMessagePurpose(providerMessage, projection.thread);
+      // A snooze can start or end while the wake is queued, so don't add the note to the stored wake.
+      const wakeSource = providerMessage.notification?.source;
+      const snoozedPullRequestWake =
+        wakeSource?.kind === "monitor" &&
+        wakeSource.pullRequest !== undefined &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.formatIso(projection.thread.snoozedUntil) === INDEFINITE_SNOOZE_UNTIL;
       const renderMessage = (text: string) => {
         const rendered =
           slashCommand || goalCommand
             ? text
             : formatMessageWithProvenance(text, provenance, purpose);
         const prompt = carriedText + rendered;
-        return run.outputSchema === undefined ||
+        const request =
+          run.outputSchema === undefined ||
           slashCommand ||
           goalCommand ||
           isProviderCommand(providerMessage)
-          ? prompt
-          : `${prompt}\n\n${outputInstructions(run.outputSchema)}`;
+            ? prompt
+            : `${prompt}\n\n${outputInstructions(run.outputSchema)}`;
+        return snoozedPullRequestWake ? `${request}\n\n${SNOOZED_WAKE_NOTE}` : request;
       };
       let userText = renderMessage(
         projectComposerContextForProvider({

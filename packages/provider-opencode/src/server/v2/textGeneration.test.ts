@@ -5,7 +5,9 @@ import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, expect } from "@rstest/core";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -24,11 +26,14 @@ const state = {
   connectUrls: [] as string[],
   sessionInputs: [] as unknown[],
   promptInputs: [] as unknown[],
+  modelListings: 0,
+  emptyModelListings: 0,
   permissionReplies: [] as unknown[],
   events: [] as OpenCode2Client.OpenCode2StreamEvent[],
 };
 
 let promptSent = Promise.withResolvers<void>();
+let modelListed = Promise.withResolvers<void>();
 const runtime = {
   startOpenCodeServerProcess: ({
     directory,
@@ -68,6 +73,19 @@ const client = {
     return Effect.succeed({
       client: {
         server: { info: () => Effect.succeed({ version: "2.2.6" }) },
+        model: {
+          list: () =>
+            Effect.sync(() => {
+              state.modelListings++;
+              modelListed.resolve();
+              return {
+                data:
+                  state.modelListings <= state.emptyModelListings
+                    ? []
+                    : [{ providerID: "openai", id: "gpt-5" }],
+              };
+            }),
+        },
         session: {
           create: (input: unknown) =>
             Effect.sync(() => {
@@ -180,12 +198,15 @@ const make = (
 
 beforeEach(() => {
   promptSent = Promise.withResolvers<void>();
+  modelListed = Promise.withResolvers<void>();
   state.startEnvironments.length = 0;
   state.startDirectories.length = 0;
   state.closeCalls.length = 0;
   state.connectUrls.length = 0;
   state.sessionInputs.length = 0;
   state.promptInputs.length = 0;
+  state.modelListings = 0;
+  state.emptyModelListings = 0;
   state.permissionReplies.length = 0;
   state.events = [
     {
@@ -310,6 +331,27 @@ it.layer(layer)("OpenCode2TextGeneration blind evaluation", (it) => {
         },
       });
       expect(state.closeCalls).toEqual([OWNED_SERVER_URL]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("waits for the cold evaluator model before dispatching exactly once", () =>
+    Effect.gen(function* () {
+      state.emptyModelListings = 1;
+      const textGeneration = yield* make();
+      const evaluation = yield* textGeneration
+        .generateModelEvaluation(evaluationInput)
+        .pipe(Effect.forkChild);
+
+      yield* Effect.raceFirst(
+        Effect.promise(() => modelListed.promise),
+        Fiber.await(evaluation),
+      );
+      expect(state.promptInputs).toHaveLength(0);
+      yield* TestClock.adjust("250 millis");
+      expect(yield* Fiber.join(evaluation)).toEqual(validEvaluation);
+      expect(state.modelListings).toBe(2);
+      expect(state.sessionInputs).toHaveLength(1);
+      expect(state.promptInputs).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 

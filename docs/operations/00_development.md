@@ -2,7 +2,7 @@
 
 ## First checkout
 
-Install the Node.js version in `engines.node`, then install the package manager pinned in the root manifest.
+Install the Node.js version in `engines.node` and the package manager pinned in the root manifest.
 
 ```sh
 npm install --global "$(node -p 'require("./package.json").packageManager')"
@@ -11,7 +11,7 @@ npm install --global "$(node -p 'require("./package.json").packageManager')"
 On Windows, clone with long paths enabled so `.repos/` checks out cleanly:
 
 ```powershell
-git clone -c core.longpaths=true https://github.com/pingdotgg/t3code.git
+git clone -c core.longpaths=true https://github.com/ScriptedAlchemy/t3code.git
 ```
 
 From the repository root:
@@ -25,25 +25,31 @@ Open the pairing URL printed by the dev runner (the bare origin does not authent
 
 ## Forge mirror (optional)
 
-GitHub is the source of truth; [source.tanstack.com/@pingdotgg/t3code](https://source.tanstack.com/@pingdotgg/t3code) is a two-way mirror for parallel agent work:
+The example below is the **upstream** two-way mirror. Do not repoint a fork worktree to it. If a
+checkout uses a mirror, inspect `git remote get-url origin` and use its forge tools. Fork PRs still
+must target `ScriptedAlchemy/t3code`.
 
-```sh
-git remote set-url origin https://source.tanstack.com/@pingdotgg/t3code.git
-git remote add github https://github.com/pingdotgg/t3code.git
-src auth login --web && src auth setup-git
-```
-
-With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still merge on GitHub, and numbers can differ between forges—use the GitHub number in text that reaches GitHub.
+For [upstream’s mirror](https://source.tanstack.com/@pingdotgg/t3code), use `src` instead of `gh`.
+Numbers can differ between forges: use the GitHub number in text that reaches GitHub.
 
 ## Running dev servers
 
 - `pnpm run dev` (server + web), `pnpm run dev:desktop` (Electron), `pnpm run dev:server`, `pnpm run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
 - To hot reload a trusted worktree in the desktop app you already have open, run `pnpm run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only the Rsbuild web server. The checkout needs the desktop frontend middleware in its Rsbuild config and a compatible desktop bridge and server API. Leave T3 Connect settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
-- Pass flags directly after the task name (e.g. `pnpm run dev --home-dir /tmp/t3code-dev`, `--browser`).
-- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `T3CODE_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `T3CODE_DEV_SEED=0` skips; `pnpm run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`T3CODE_PORT_OFFSET` / `T3CODE_DEV_INSTANCE` override).
+- Pass flags after the task name. Use `pnpm run dev --help` for options and `pnpm run dev --dry-run` to check the selected ports and base directory without starting a server. Read actual ports from the running server's `[dev-runner]` output (`T3CODE_PORT_OFFSET` / `T3CODE_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
-- **Sharing:** `pnpm run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `pnpm run dev:built` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—the web server proxies `/api` and `/ws` single-origin.
+- **Sharing:** `pnpm run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` with an Rsbuild watcher (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev; Rsbuild proxies `/api` and `/ws` single-origin.
 - **Startup profiling:** `pnpm run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
+
+### Dev state
+
+Never serve from `~/.t3/userdata`. The [dev runner](../../scripts/dev-runner.ts) selects the home.
+The [server](../../apps/server/src/config.ts) chooses the state directory inside it.
+An isolated `--home-dir <home>` overrides both defaults and uses `<home>/userdata`. Only the linked worktree’s own `.t3` home seeds automatically.
+
+- **Linked worktree** — the default `<worktree>/.t3/userdata` takes precedence over `T3CODE_HOME`. First start seeds an empty worktree from a read-only snapshot of the live database if it is at most 500 MiB. Use `--no-seed` or `T3CODE_DEV_SEED=0` to skip.
+- **Plain clone or main checkout** — the default is `~/.t3/dev`. Passing `~/.t3/dev` as the home would add an extra directory.
+- **Manual refresh** — follow [Protect the running app](../../AGENTS.md#protect-the-running-app). The [migration](../../apps/server/scripts/migrate-dev-db.ts) replaces the destination and needs room for the full snapshot before pruning. Its `--base-dir` and the runner's `--home-dir` must name the same isolated home.
 
 ### Measure history reads locally
 
@@ -96,6 +102,8 @@ pnpm run dist:desktop:win
 ```
 
 Run `pnpm run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
+
+### Packaged plugin defaults
 
 To ship verified plugin defaults in a custom desktop build, set
 `T3CODE_DESKTOP_PLUGIN_DEFAULTS` to a JSON object. The optional `provider` entry takes

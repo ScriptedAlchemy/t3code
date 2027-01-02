@@ -27,6 +27,7 @@ import { within } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
+const otherProjectId = ProjectId.make("other-project");
 const task: ScheduledTask = {
   id: ScheduledTaskId.make("nightly"),
   title: "Review issues",
@@ -78,6 +79,7 @@ const state = rs.hoisted(() => ({
     for (const notify of taskReaders) notify();
   },
   secondary: false,
+  projectScoped: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: rs.fn(),
@@ -102,6 +104,7 @@ function setup() {
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
   state.secondary = false;
+  state.projectScoped = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
@@ -137,7 +140,14 @@ rs.mock(import("./SettingsScopeContext"), () => {
   const scope = () => {
     const entry = environment();
     return {
-      scope: { kind: "all", label: "All", members: [], environmentIds: [environmentId] },
+      scope: state.projectScoped
+        ? {
+            kind: "project",
+            label: "Project",
+            members: [{ id: projectId, environmentId }],
+            environmentIds: [environmentId],
+          }
+        : { kind: "all", label: "All", members: [], environmentIds: [environmentId] },
       environments: state.secondary ? [entry, secondaryEnvironment()] : [entry],
       connectedEnvironments: state.connected
         ? state.secondary
@@ -211,7 +221,10 @@ rs.mock(import("../../state/environments"), () => ({
 }));
 rs.mock(import("../../state/entities"), () => ({
   ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
-  useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
+  useProjects: (() => [
+    { id: projectId, environmentId, title: "Project" },
+    { id: otherProjectId, environmentId, title: "Other project" },
+  ]) as never,
 }));
 rs.mock(import("../../hooks/useSettings"), () => ({
   ...rs.requireActual<typeof import("../../hooks/useSettings")>("../../hooks/useSettings"),
@@ -399,6 +412,43 @@ describe("ScheduledTasksSettings", () => {
       prompt: live.prompt,
       enabled: false,
     });
+  });
+
+  it("saves a task another client moved out of the project Settings shows", async () => {
+    setupEffortTask();
+    state.projectScoped = true;
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await expect.element(page.getByLabel("Project", { exact: true })).toBeVisible();
+    state.tasks = [{ ...state.tasks[0]!, projectId: otherProjectId }];
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByRole("textbox", { name: "Name" }).fill("New title");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await rs.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ title: "New title", projectId: otherProjectId }),
+      }),
+    );
+  });
+
+  it("follows a schedule type another client saved after a look at Once", async () => {
+    setupEffortTask();
+    const daily = {
+      ...state.tasks[0]!,
+      schedule: { type: "fixed_time", timeOfDay: "09:00" },
+    } as const;
+    state.tasks = [daily];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByRole("button", { name: "Once", exact: true }).click();
+    await page.getByRole("button", { name: "At a time", exact: true }).click();
+    const schedule = { type: "interval", everyMs: 7_200_000 } as const;
+    await act(() => {
+      state.tasks = [{ ...daily, schedule }];
+    });
+    await page.getByRole("textbox", { name: "Name" }).fill("New title");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await rs.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(state.upsert.mock.lastCall?.[1].input).toMatchObject({ title: "New title", schedule });
   });
 
   it("shows loading instead of disconnected while a machine's config is pending", async () => {

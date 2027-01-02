@@ -2,16 +2,24 @@
 
 Keep credentials in an external secret provider instead of storing raw values in T3 Code, and let agents request one-off secrets in a private card instead of chat history. The available providers depend on the connected environment.
 
-> Note: **Settings → Secrets** is in preview and may not appear in every build. In-thread secret request cards from agents work everywhere.
-
 ## Connect 1Password
 
-Install and sign in to the [1Password CLI](https://developer.1password.com/docs/cli/) (`op`) on the **T3 Code server machine**. On headless or remote servers, use a [1Password service account](./secrets-1password-service-account.md) or [1Password Connect](./secrets-1password-connect.md) so `op` doesn't wait for desktop approval.
+Install the [1Password CLI](https://developer.1password.com/docs/cli/) (`op`) on the host. Sign in there or configure headless access below. In **Settings → Secrets → Add provider** enter a name and account ID or sign-in address without `https://`. This preview setting may be unavailable in some builds.
 
-1. Open **Settings → Secrets → Add provider** (configured per environment).
-2. Select **1Password**, then enter a name and the account shorthand, sign-in address (without `https://`), or ID from `op account list`.
+Choose that provider in a credential field and enter `op://vault/item/field`. Use item IDs for titles with special characters. Click the check button to verify. If locked, unlock on the server and refresh the provider. Configure and unlock the vault on the server that uses it, not on the connecting device. Removing a provider clears its references in T3 Code without deleting the vault contents.
 
-Configure and unlock the provider on the T3 Code server that will use the secret. Connecting from another device does not move its vault to that device.
+## Headless 1Password
+
+**Agents can read vaults accessible to the server token.** Grant only necessary vaults. Choose one method in the server environment or a [`service.env`](./background-service.md#configure-the-service-environment) file protected with `chmod 600`.
+
+- **Service account**. In 1Password → **Developer → Service Accounts** create a read-only account and save the one-time token as `OP_SERVICE_ACCOUNT_TOKEN`. Personal, Private and Employee vaults aren't available.
+- **1Password Connect**. Deploy the API and sync containers. Set `OP_CONNECT_HOST` to the reachable HTTPS URL and `OP_CONNECT_TOKEN` to the scoped token. Leave `OP_SERVICE_ACCOUNT_TOKEN` unset. Test `curl -fsS "$OP_CONNECT_HOST/health"`.
+
+Restart with `t3 service restart`. Add the provider as above using `my.1password.com` (ignored for token access). In a shell with the same variables, verify a real reference without printing it:
+
+```sh
+op read "op://Automation/provider-token/credential" >/dev/null && echo "Secret read"
+```
 
 ## Install another vault
 
@@ -61,22 +69,9 @@ The variable holds one line of JSON from the publisher. Never put credentials in
 - **The vault is missing or unavailable:** run `t3 plugins vault status`, then check the server log for `Selected secret provider plugin is unavailable` or `Cannot use the installed secret provider plugins`. Install the same package again to repair damaged files. If `status` says the plugin was built for a different version of T3 Code, get a package from its publisher built for the same Effect version as your T3 Code. The versions must match exactly, so a T3 Code update can make an installed vault unavailable.
 - **The server doesn't start:** the variable is invalid or claims a vault type that another plugin has. Remove it and start again. A damaged or conflicting installed vault doesn't stop the server.
 
-## Use secret references
-
-Credential fields in Settings (provider env vars, source control tokens, usage keys, device host tokens) include a source picker: choose **Value** for a literal value or select your secret provider and enter a reference in the format it shows. For 1Password, use `op://vault/item/field`.
-
-- Click the check button to verify a reference immediately.
-- T3 Code reads secrets on demand (e.g. when starting a provider). If the vault is locked, unlock it on the server and click **Refresh** in **Settings → Providers**.
-- If a provider's code is disabled or unavailable, its saved configuration and references remain. Uses of those references fail until the provider is available again; they do not switch to another source.
-- Explicitly removing a configured secret provider clears fields referencing it in T3 Code without deleting credentials from the external vault.
-
 ## When an agent asks for a secret
 
-When an agent calls `request_secret`, T3 Code displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
-
-- Enter a value (or pick an external secret reference if configured and permitted) and click **Save securely**, or **Decline**.
-- The card never adds the value to conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
-- For tool and file requests, T3 Code reads an external reference when you answer and keeps the value for one use for up to 24 hours. A tool can save that value in its settings.
+Use the private request card and choose **Save securely** or **Decline**. T3 tools can use a value directly. For shell commands the agent can read the temporary file for about 24 hours. You can choose an external reference if configured and permitted; T3 Code resolves it when you answer and keeps the value for one use for up to 24 hours.
 
 ### Approve a browser fill
 
@@ -94,12 +89,8 @@ You have about two minutes to answer. If the page changes, you take control of t
 time runs out, the card closes and the agent has to ask again. This works in the browser T3 Code runs
 on the server, not in tabs the desktop app draws.
 
-## When you paste API keys
+## Pasting API keys
 
-On web and desktop, paste one key per line, on its own or as `NAME=value`. Recognized keys appear as chips. Other lines stay in the draft, so check them before sending. Detection covers common key formats, including OpenRouter, Anthropic, OpenAI and GitHub. It can miss unfamiliar formats and keys embedded in prose. Public variables such as `VITE_*` are skipped. Older servers paste everything as text.
+On web and desktop paste one key per line or `NAME=value`. Review every line before sending. Detection can miss keys and older servers paste plain text. `Cmd/Ctrl+Shift+V` bypasses detection.
 
-- Select a chip to check the value, rename it or remove it. If two keys have the same name, rename one or choose **Replace existing** on the duplicate.
-- Choose **Secure key** or **Secure all** to save each key in a private file on the server. The agent can read the files for about 24 hours. Review your message before sending. It includes the names and file references. To switch machines, remove those references from the draft and secure the keys again on the new machine.
-- **Paste as is** puts the full key in your draft after confirmation. **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS) skips detection entirely.
-- If the agent is asking for a secret, pasting a single key fills an empty hidden field on that request. You still choose whether to save it.
-- If a question requires a minimum number of selections, pasted keys stay in your thread draft. Review them after you answer the question.
+Choose **Secure key** or **Secure all** to give the agent file references for about 24 hours. Secure them again when switching machines. **Paste as is** puts the key in your message.

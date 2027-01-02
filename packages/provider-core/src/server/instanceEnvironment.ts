@@ -68,9 +68,26 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     else next[name] = expandHomeVariable(name, variable.value, home);
   }
   const host = yield* Effect.serviceOption(ProviderHost.ProviderHost);
-  const prepared =
-    Option.isSome(host) && host.value.prepareAgentEnvironment !== undefined
-      ? host.value.prepareAgentEnvironment(next)
-      : next;
-  return providerProcessEnvironment(prepared, platform);
+  const prepare = Option.isSome(host) ? host.value.prepareAgentEnvironment : undefined;
+  const prepared = providerProcessEnvironment(prepare?.(next) ?? next, platform);
+  // Inherited PATH follows host CLI installs without losing the agent command wrapper folder.
+  if (windows && !environment?.some((variable) => variable.name.toUpperCase() === "PATH")) {
+    const key = Object.keys(next).find((name) => name.toUpperCase() === "PATH");
+    if (key !== undefined && Object.hasOwn(prepared, key)) {
+      const initialPath = prepared[key];
+      Object.defineProperty(prepared, key, {
+        configurable: true,
+        enumerable: true,
+        get: () => {
+          const path = hostEnv.PATH ?? hostEnv[key];
+          return path === next[key]
+            ? initialPath
+            : prepare
+              ? prepare({ ...next, [key]: path })[key]
+              : path;
+        },
+      });
+    }
+  }
+  return prepared;
 });

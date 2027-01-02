@@ -12,9 +12,9 @@ Open **Settings → Providers → Text generators → Add generator** (**Add tex
 - **OpenRouter**: Enter an OpenRouter API key to use any model it serves.
 - **Custom (OpenAI-compatible)**: Enter a base URL (e.g. Ollama at `http://localhost:11434/v1` or LM Studio—`localhost` resolves on the environment's server).
 
-**Instructions for plugins** (optional) are sent only to plugins that ask to use them with this generator. Other text tasks never see them.
+Click **Test** beside a model picker to verify the key works, or **Show models** to refresh the catalog. On mobile, **Test** and **Models** are on the generator's own page; pull the list down to refresh it. An enabled generator that fails a request returns an error. Disabling or removing it can select a different provider, including a cloud model. Check the default and any source control or voice overrides before sending private text.
 
-Click **Test** beside a model picker to verify the key works, or **Show models** to refresh the catalog. On mobile, **Test** and **Models** are on the generator's own page; pull the list down to refresh it. Disabling or removing a generator falls back to the environment's default text generation model.
+**Instructions for plugins** are visible only to plugins that ask to use them with this generator.
 
 ## Plugin model calls
 

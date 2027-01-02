@@ -136,10 +136,13 @@ export function ThreadDetailsPrRow({
   // Mounting detail also starts its refresh timer. History already has the shared summary,
   // and opening any row explicitly loads the full panel. Only the primary row bootstraps
   // a missing snapshot so a newly linked pull request can still offer inline actions.
-  const [confirmingMerge, setConfirmingMerge] = useState(false);
+  const [confirmation, setConfirmation] = useState<{
+    key: string;
+    headSha: string | undefined;
+  } | null>(null);
   const [visible, setVisible] = useState(false);
   const needsDetail = pr === null ? !additional : pr.state === "open";
-  const live = needsDetail && (!linkedReference || visible || confirmingMerge);
+  const live = needsDetail && (!linkedReference || visible || confirmation !== null);
   const detailAtom =
     reference === null || !live
       ? null
@@ -182,12 +185,11 @@ export function ThreadDetailsPrRow({
     checks: detail?.checks ?? [],
   });
 
-  const [armedMergeHead, setArmedMergeHead] = useState<string>();
-  const { actionPending, pendingAction, perform } = usePullRequestActionRunner({
+  const { actionKey, actionPending, pendingAction, perform } = usePullRequestActionRunner({
     environmentId,
     reference,
     // The row shows no diff, so a merge lands the head it had when the confirmation opened.
-    headSha: armedMergeHead ?? detail?.headSha,
+    headSha: confirmation?.headSha ?? detail?.headSha,
     terminology,
     onSuccess: () => {
       checksQuery.refresh();
@@ -211,8 +213,11 @@ export function ThreadDetailsPrRow({
     rowAction === "merge" && detail?.unresolvedThreadsBlockMerge
       ? gt`Resolve all threads before merging`
       : null;
-  if (confirmingMerge && (rowAction !== "merge" || mergeBlockedReason !== null)) {
-    setConfirmingMerge(false);
+  if (
+    confirmation &&
+    (confirmation.key !== actionKey || rowAction !== "merge" || mergeBlockedReason !== null)
+  ) {
+    setConfirmation(null);
   }
   const conflicting = isPullRequestConflicting(detail);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
@@ -522,8 +527,8 @@ export function ThreadDetailsPrRow({
                   },
                 )})`,
                 onClick: () => {
-                  setArmedMergeHead(detail?.headSha);
-                  setConfirmingMerge(true);
+                  if (actionKey !== null)
+                    setConfirmation({ key: actionKey, headSha: detail?.headSha });
                 },
               }
             : null;
@@ -658,7 +663,13 @@ export function ThreadDetailsPrRow({
         openRow(label, "row")
       )}
       {rowAction === "merge" ? (
-        <AlertDialog open={confirmingMerge} onOpenChange={(open) => setConfirmingMerge(open)}>
+        <AlertDialog
+          key={actionKey}
+          open={confirmation !== null}
+          onOpenChange={(open) => {
+            if (!open) setConfirmation(null);
+          }}
+        >
           <AlertDialogPopup>
             <AlertDialogHeader>
               <AlertDialogTitle>
@@ -692,7 +703,7 @@ export function ThreadDetailsPrRow({
                 size="sm"
                 disabled={actionPending}
                 onClick={() => {
-                  setConfirmingMerge(false);
+                  setConfirmation(null);
                   void perform("merge", selectedMergeMethod);
                 }}
               >

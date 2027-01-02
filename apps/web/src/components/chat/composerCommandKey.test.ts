@@ -38,6 +38,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
         focus: rs.fn(),
         focusAt: rs.fn(),
         focusAtEnd: rs.fn(),
+        focusWhereLeft: rs.fn(),
         pasteAtCodeBlockEnd: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
         captureAttachmentInsertion: () => undefined,

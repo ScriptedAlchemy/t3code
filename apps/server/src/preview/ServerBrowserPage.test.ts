@@ -68,6 +68,7 @@ describe("snapshot deadline diagnostics", () => {
         page,
         cdp,
         renderScale: options.stalled === "metrics" ? "display" : 1,
+        zoomFactor: 1,
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],
@@ -162,6 +163,7 @@ describe("server browser element refs", () => {
       page,
       cdp,
       renderScale: 1,
+      zoomFactor: 1,
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
@@ -243,6 +245,26 @@ describe("server browser element refs", () => {
     ]);
   });
 
+  it("fills a large page's tree with the same lines a full read has", async () => {
+    const secret = "s3cret".repeat(40);
+    const rows = Array.from({ length: 1_500 }, (_, i) => `<li><button>Row ${i}</button></li>`);
+    const nativeRefs = (tree: unknown) => String(tree).replace(/\[ref=t3-\S+-(\w+)\]/g, "[ref=$1]");
+    await page.setContent(`<ul>${rows.join("")}</ul>`);
+    const full = await page.ariaSnapshot({ mode: "ai", boxes: true });
+    expect(full.length).toBeGreaterThan(100_000);
+    expect(nativeRefs((await takeSnapshot()).accessibilityTree)).toBe(full.slice(0, 20_000));
+
+    // Hiding the password shortens the first read below the limit, so the rest is read too.
+    const leaks = `<p>${secret}</p>`.repeat(300);
+    await page.setContent(
+      `<input type="password" value="${secret}">${leaks}<ul>${rows.join("")}</ul>`,
+    );
+    const masked = nativeRefs((await takeSnapshot()).accessibilityTree);
+    expect(masked).toHaveLength(20_000);
+    expect(masked).toContain('button "Row 1"');
+    expect(masked).not.toContain("s3cret");
+  });
+
   it("captures only pixels without revoking the refs the agent holds", async () => {
     await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
@@ -251,6 +273,7 @@ describe("server browser element refs", () => {
       page,
       cdp,
       renderScale: 1,
+      zoomFactor: 1,
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
@@ -691,6 +714,7 @@ describe("server browser snapshot screenshot", () => {
       page,
       cdp: await context.newCDPSession(page),
       renderScale: 2,
+      zoomFactor: 1,
       fullScreenshot: true,
       consoleEntries: [],
       networkEntries: [],
@@ -767,7 +791,11 @@ describe("server browser drag", () => {
     process.on("unhandledRejection", onUnhandled);
     try {
       let finished = false;
-      const settled = ServerBrowserPage.drag(page, { source: "#card", target: "#lane" }).then(
+      const settled = ServerBrowserPage.drag(
+        page,
+        { source: "#card", target: "#lane" },
+        async () => {},
+      ).then(
         () => null,
         (error: unknown) => error,
       );
@@ -810,10 +838,9 @@ describe("server browser click", () => {
       off: () => {},
     } as unknown as Page;
 
-    await expect(ServerBrowserPage.click(page, { selector: "#save" })).resolves.toEqual({
-      x: 10,
-      y: 10,
-    });
+    const pointer = rs.fn(async () => {});
+    await ServerBrowserPage.click(page, { selector: "#save" }, pointer);
+    expect(pointer).toHaveBeenCalledWith({ x: 10, y: 10 }, "click");
     expect(clicks).toHaveLength(1);
   });
 });
