@@ -4,6 +4,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2HistoricalMessage,
 } from "@t3tools/contracts/orchestrationV2";
+import * as Predicate from "effect/Predicate";
 
 type MessageSource = OrchestrationV2MessageProvenance & {
   readonly notification?: unknown;
@@ -45,6 +46,18 @@ export function liveMessagePurpose(
     : undefined;
 }
 
+/** Search reads notifications it did not decode, so the shape is checked here. */
+function wakingPlugin(notification: unknown): string | undefined {
+  if (!Predicate.hasProperty(notification, "source")) return undefined;
+  const { source } = notification;
+  return Predicate.hasProperty(source, "kind") &&
+    source.kind === "plugin" &&
+    Predicate.hasProperty(source, "pluginId") &&
+    typeof source.pluginId === "string"
+    ? source.pluginId
+    : undefined;
+}
+
 export function messageProvenance(
   message: MessageSource,
 ): OrchestrationV2MessageProvenance | undefined {
@@ -59,7 +72,9 @@ export function messageProvenance(
     !automated
   )
     return undefined;
+  const pluginId = wakingPlugin(message.notification);
   return {
+    ...(pluginId === undefined ? {} : { pluginId }),
     createdBy:
       message.senderThreadId !== undefined || message.linkedSender !== undefined
         ? "agent"
@@ -95,6 +110,7 @@ export function historicalMessageProvenance(
 export function messageProvenanceLabel(
   provenance: NonNullable<OrchestrationV2HistoricalMessage["provenance"]>,
 ): string {
+  if (provenance.pluginId !== undefined) return `plugin ${JSON.stringify(provenance.pluginId)}`;
   const linked = provenance.linkedSender;
   if (linked !== undefined)
     return `agent ${JSON.stringify(linked.title)} (thread ${JSON.stringify(linked.threadId)}, environment ${JSON.stringify(linked.environmentId)})`;
@@ -148,5 +164,6 @@ export function messageEvidenceDigestInput(
               provenance.linkedSender.title,
             ],
         text,
+        ...(provenance.pluginId === undefined ? [] : [provenance.pluginId]),
       ]);
 }

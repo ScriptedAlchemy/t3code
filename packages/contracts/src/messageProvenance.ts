@@ -31,5 +31,7 @@ export const OrchestrationV2MessageProvenance = Schema.Struct({
   creationSource: OrchestrationV2CreationSource,
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+  /** The plugin whose wake this is. */
+  pluginId: Schema.optional(Schema.String),
 });
 export type OrchestrationV2MessageProvenance = typeof OrchestrationV2MessageProvenance.Type;

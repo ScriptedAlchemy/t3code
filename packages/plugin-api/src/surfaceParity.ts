@@ -235,6 +235,7 @@ const SERVER_FIELDS = new Set([
   "threadKinds",
   "projectStorage",
   "projectStorageWatch",
+  "threadWake",
   "projectWorkers",
   "domains",
   "modelEvaluation",

@@ -72,7 +72,9 @@ export class DomainCommit extends Context.Service<
       input: PluginCommandInput,
       principal: FeaturePrincipal,
       options?: {
-        readonly effects: "data" | "host";
+        readonly effects?: "data" | "host";
+        /** Set only where a T3 client's own session sends the command. */
+        readonly requestedByPerson?: boolean;
         /** Set only by the host when it derived `commandId` itself. */
         readonly derivedCommandId?: boolean;
         readonly legacyCommandId?: (sessionId: string) => string;
@@ -654,6 +656,7 @@ export const layer = Layer.effect(
               return yield* outcome.failure;
           });
           const identity = {
+            requestedByPerson: options?.requestedByPerson,
             commandId: request.commandId,
             commandName: request.commandName,
             commandVersion: request.commandVersion,

@@ -1892,6 +1892,13 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       kind: Schema.Literal("system"),
       launchedThreadId: Schema.optional(ThreadId),
     }),
+    /** A plugin asked for this turn. Older clients read it as `background_task`. */
+    Schema.Struct({
+      kind: Schema.Literal("plugin"),
+      pluginId: TrimmedNonEmptyString,
+      /** A signed-in person's press in the plugin asked for it, not the plugin by itself. */
+      requestedByPerson: Schema.optional(Schema.Literal(true)),
+    }),
   ],
   (kind) => Schema.Struct({ kind }),
   () => ({ kind: "background_task" }),
@@ -4499,6 +4506,18 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     requestId: RuntimeRequestId,
     questions: Schema.NonEmptyArray(OrchestrationV2UserInputQuestion),
+  }),
+  /** A wake a plugin saved with its own data. The thread as it is now decides whether it is sent. */
+  Schema.Struct({
+    type: Schema.Literal("thread.plugin-wake"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    pluginId: TrimmedNonEmptyString,
+    summary: TrimmedNonEmptyString,
+    text: Schema.String,
+    requestedAt: IsoDateTime,
+    requestedByPerson: Schema.optional(Schema.Literal(true)),
   }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({

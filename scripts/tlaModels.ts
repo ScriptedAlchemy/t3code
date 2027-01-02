@@ -414,6 +414,78 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ["finishWork", 'dispatchWake("new")', "endRun(TRUE)"],
   },
   {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        "[pluginId, wake.threadId, wake.key]",
+        "[pluginId, wake.threadId, wake.text]",
+      ],
+    ],
+    property: "oneKeyWakesOnce",
+    steps: ["saveFirst(FALSE)", 'saveSecond("a",TRUE)', "deliverFirst", "deliverSecond"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        "  effect.id;",
+        "  `${effect.id}:${effect.attemptCount}`;",
+      ],
+    ],
+    property: "oneKeyWakesOnce",
+    steps: ["saveFirst(TRUE)", "deliverFirst", "crash", "deliverFirst"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        '  if (thread.queued) return "queued";\n',
+        "",
+      ],
+    ],
+    property: "aQueuedRunIsEnough",
+    steps: ["saveFirst(FALSE)", "personWrites", "personWrites", "deliverFirst"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        "!wake.byPerson || thread.stoppedAt > wake.requestedAt",
+        "wake.byPerson && thread.stoppedAt > wake.requestedAt",
+      ],
+    ],
+    property: "nothingStartsAfterStop",
+    steps: ["saveFirst(FALSE)", "personStops", "deliverFirst"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        "!wake.byPerson || thread.stoppedAt > wake.requestedAt",
+        "!wake.byPerson",
+      ],
+    ],
+    property: "nothingStartsAfterStop",
+    steps: ["saveFirst(TRUE)", "personStops", "deliverFirst"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/pluginWake.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/pluginWake.ts",
+        ">= PLUGIN_WAKE_LIMIT",
+        "> PLUGIN_WAKE_LIMIT",
+      ],
+    ],
+    property: "wakesInARowAreLimited",
+    steps: ["saveFirst(FALSE)", 'saveSecond("b",FALSE)', "deliverFirst", "deliverSecond"],
+  },
+  {
     model: "packages/client-runtime/src/pluginRuntime/pageHandshake.tla.ts",
     edits: [
       [
@@ -3812,6 +3884,7 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
   "apps/desktop/src/backend/DesktopBackendPort.tla.ts": { maxStoredValues: 4_000_000 },
   "apps/desktop/src/backend/DesktopOwnServer.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/plugins/codeSearchChoice.tla.ts": { maxStoredValues: 1_000_000 },
+  "apps/server/src/orchestration-v2/pluginWake.tla.ts": { maxStoredValues: 1_500_000 },
   "apps/server/src/orchestration-v2/steerDelivery.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/twoSteers.tla.ts": { maxStoredValues: 2_000_000 },
   "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts": {

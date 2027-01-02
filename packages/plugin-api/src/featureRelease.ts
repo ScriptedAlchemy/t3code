@@ -84,6 +84,7 @@ const HostedFeaturePluginRelease = Schema.Struct({
   threadKinds: unsupportedDeclaration,
   projectStorage: unsupportedDeclaration,
   projectStorageWatch: unsupportedDeclaration,
+  threadWake: unsupportedDeclaration,
   projectWorkers: unsupportedDeclaration,
   domains: unsupportedDeclaration,
   tools: unsupportedDeclaration,
@@ -199,6 +200,8 @@ const newerReleaseFields = {
     Schema.NonEmptyArray(FeatureProjectCollectionDeclaration).check(Schema.isMaxLength(16)),
   ),
   projectStorageWatch: Schema.optionalKey(Schema.Literal("1")),
+  /** Lets this release's plans use the `thread.wake` intent. */
+  threadWake: Schema.optionalKey(Schema.Literal("1")),
   projectWorkers: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureProjectWorkerDeclaration).check(Schema.isMaxLength(16)),
   ),
@@ -526,6 +529,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     throw new Error(
       "Project collection watches require format 29 and declared project collections.",
     );
+  if (release.threadWake && (release.format < 29 || !release.domains))
+    throw new Error("Waking a thread requires format 29 and a declared domain.");
   const collectionIds = new Set<string>();
   for (const declaration of release.projectStorage ?? []) {
     validateFeatureProjectCollectionDeclaration(declaration);

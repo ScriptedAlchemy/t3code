@@ -58,6 +58,8 @@ import {
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -257,6 +259,79 @@ it.effect("stores who sent a message only when T3 itself sent it", () => {
     expect(client).toMatchObject({ createdBy: "user", creationSource: "web" });
     for (const field of Object.keys(sender)) expect(client).not.toHaveProperty(field);
     expect(messages.find(({ text }) => text === "host")).toMatchObject(sender);
+  }).pipe(Effect.provide(makeLayer()));
+});
+
+it.effect("a saved plugin wake outlives a crash, waits for a cut turn, and is sent once", () => {
+  const threadId = ThreadId.make("thread:thread-management:wake");
+  const projectId = ProjectId.make("project:thread-management:wake");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("command:wake:create"),
+      threadId,
+      projectId,
+      title: "Wake",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const sent = Effect.map(
+      orchestrator.getThreadProjection(threadId),
+      ({ messages }) => messages.filter(({ text }) => text === "Go on.").length,
+    );
+    const commandId = CommandId.make("command:wake:plugin");
+    yield* outbox.enqueue([
+      {
+        id: "wake",
+        commandId,
+        threadId: ThreadId.make("plugin-wake:wake"),
+        request: {
+          type: "plugin.wake",
+          threadId,
+          projectId,
+          pluginId: "t3/example",
+          summary: "Work is left",
+          text: "Go on.",
+          requestedAt: DateTime.formatIso(yield* DateTime.now),
+        },
+      },
+    ]);
+
+    // The server dies after it claimed the wake and before it sent anything.
+    expect(Option.isSome(yield* outbox.claimNext({ workerId: "dead", lane: "turns" }))).toBe(true);
+    expect(yield* outbox.reconcileAfterProcessLoss).toMatchObject({ requeued: 1 });
+    yield* outbox.enqueue([
+      {
+        id: "continuation",
+        commandId,
+        threadId,
+        request: { type: "provider-runtime.continue", sourceRunId: RunId.make("run:cut") },
+        availableAt: DateTime.add(yield* DateTime.now, { minutes: 1 }),
+      },
+    ]);
+    const waking = yield* worker.runOnce({ lane: "turns" }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    expect(yield* sent).toBe(0);
+    yield* outbox
+      .cancelUnsettled({ threadId, effectTypes: ["provider-runtime.continue"], reason: "settled" })
+      .pipe(Effect.flatMap(outbox.signalCancellations));
+    yield* Fiber.join(waking);
+    expect(yield* sent).toBe(1);
+
+    // It dies again after the send and before the wake was marked as done.
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'running' WHERE effect_id = 'wake'`;
+    yield* outbox.reconcileAfterProcessLoss;
+    expect(yield* worker.runOnce({ lane: "turns" })).toBe(true);
+    expect(yield* sent).toBe(1);
   }).pipe(Effect.provide(makeLayer()));
 });
 

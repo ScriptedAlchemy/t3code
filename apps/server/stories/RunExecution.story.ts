@@ -1304,3 +1304,116 @@ describe("Spec: A question the run does not wait for", () => {
     );
   });
 });
+
+describe("Spec: A plugin's wake", () => {
+  const story = Story.make({ name: "plugin-wake" });
+  const source = /^\[T3 message source: plugin "t3\/example"\]\nThis is not a direct message/;
+
+  it.effect("starts an idle thread in the plugin's name, once per key", () => {
+    const thread = Thread.ref("wake-idle");
+    return story(
+      Story.runningTurn(thread, "start the plan"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.pluginWake(thread, "a")),
+      Story.turnStarts(thread, source),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.pluginWake(thread, "a")),
+      Story.runs(thread, ["completed", "completed"]),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.messages.findLast(({ role }) => role === "user")?.notification, {
+          source: { kind: "plugin", pluginId: "t3/example" },
+          outcome: "updated",
+          summary: "Example has work left",
+        });
+      }),
+    );
+  });
+
+  it.effect("waits for the running turn, and adds nothing behind a queued run", () => {
+    const thread = Thread.ref("wake-busy");
+    return story(
+      Story.runningTurn(thread, "start the plan"),
+      Story.when(Thread.pluginWake(thread, "a")),
+      Story.when(Thread.pluginWake(thread, "b")),
+      Story.when(Thread.pluginWake(thread, "c", { byPerson: true })),
+      Story.runs(thread, ["running", "queued"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, /WAKE a$/),
+    );
+  });
+
+  it.effect("after Stop, only a person's later press starts the thread", () => {
+    const thread = Thread.ref("wake-stopped");
+    return story(
+      Story.runningTurn(thread, "start the plan"),
+      Story.when(Thread.queue(thread, "my next message")),
+      Story.advance("1 second"),
+      Story.when(Thread.interrupt(thread, { holdQueue: true })),
+      // One wake arrives while the provider is still stopping, one after.
+      Story.when(Thread.pluginWake(thread, "stopping")),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.pluginWake(thread, "stopped")),
+      Story.when(
+        Thread.pluginWake(thread, "pressed-before-stop", {
+          byPerson: true,
+          requestedAt: "1970-01-01T00:00:00.000Z",
+        }),
+      ),
+      Story.runs(thread, ["interrupted", "queued:held"]),
+      Story.advance("1 second"),
+      // Like their own message, the press starts first and lets what Stop held follow.
+      Story.when(Thread.pluginWake(thread, "pressed", { byPerson: true })),
+      Story.turnStarts(thread, /WAKE pressed$/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "my next message"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.pluginWake(thread, "going-again")),
+      Story.turnStarts(thread, /WAKE going-again$/),
+    );
+  });
+
+  it.effect("stops after 32 in a row until anything else happens", () => {
+    const thread = Thread.ref("wake-limit");
+    const wake = (key: string, options?: { readonly byPerson: boolean }) => [
+      Story.when(Thread.pluginWake(thread, key, options)),
+      Story.turnStarts(thread, new RegExp(`WAKE ${key}$`)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.advance("1 second"),
+    ];
+    return story(
+      Story.runningTurn(thread, "start the plan"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.advance("1 second"),
+      ...Array.from({ length: 32 }, (_, index) => wake(`n${index}`)).flat(),
+      Story.when(Thread.pluginWake(thread, "one-too-many")),
+      Story.projection(thread, (p) => assert.lengthOf(p.runs, 33)),
+      ...wake("pressed", { byPerson: true }),
+      ...wake("after-press"),
+      Story.projection(thread, (p) => assert.lengthOf(p.runs, 35)),
+    );
+  });
+
+  it.effect.each(["archived", "deleted", "subagent"] as const)("never enters %s thread", (kind) => {
+    const parent = Thread.ref("wake-closed-parent");
+    const child = Thread.ref("wake-closed-child");
+    const target = kind === "subagent" ? child : parent;
+    return story(
+      Story.runningTurn(parent, "start the plan"),
+      ...(kind === "subagent"
+        ? [
+            Story.when(Thread.delegate(parent, "a task", { as: child, completionWake: "always" })),
+            Story.turnStarts(child, /a task/),
+          ]
+        : [
+            Story.emit(Provider.turnCompleted(parent)),
+            Story.when(kind === "archived" ? Thread.archive(parent) : Thread.delete(parent)),
+            Story.call(Provider.unloadThread, { threadId: parent }),
+            Story.succeed(Provider.unloadThread),
+          ]),
+      Story.when(Thread.pluginWake(target, "a", { byPerson: true })),
+      Story.projection(target, (p) => {
+        assert.isFalse(p.messages.some(({ text }) => text.includes("WAKE")));
+      }),
+    );
+  });
+});

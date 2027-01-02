@@ -148,6 +148,7 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
           ...(input.workspaceAccess && { workspaceAccess: input.workspaceAccess }),
           getQueryWorker: () => input.queryWorker,
           ...(bindThreadRepositoryQuery && { bindThreadRepositoryQuery }),
+          wakesThreads: release.threadWake !== undefined,
           isAdmitted: isCurrent,
         });
         const { isPublished } = input;

@@ -1022,12 +1022,16 @@ const make = Effect.gen(function* () {
               ),
             );
       case "message.dispatch":
+      case "thread.plugin-wake":
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
             assertProviderInstanceEnabled({
               projectId: projection.thread.projectId,
               commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+              instanceId: (
+                (command.type === "message.dispatch" ? command.modelSelection : undefined) ??
+                projection.thread.modelSelection
+              ).instanceId,
             }),
           ),
         );

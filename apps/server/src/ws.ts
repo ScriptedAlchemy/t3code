@@ -4122,7 +4122,8 @@ const layerWsRpc = (
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
           [WS_METHODS.pluginsGenerationUsage]: () => FeatureProviderDispatches.usageToday(sql),
-          [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
+          [WS_METHODS.pluginsCommand]: (input) =>
+            domainCommit.execute(input, currentSession, { requestedByPerson: true }),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
           [WS_METHODS.pluginsWatchProjectCollection]: (input) =>
             featureRuntime.watchProjectCollection(input, currentSession),

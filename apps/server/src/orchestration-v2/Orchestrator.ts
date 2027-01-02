@@ -368,6 +368,12 @@ import {
   isQuietRunForShell,
   isSilentRunForShell,
 } from "./ProjectionStore.ts";
+import {
+  isPluginWake,
+  PLUGIN_WAKE_LIMIT,
+  pluginWakeRefusal,
+  pluginWakesInARow,
+} from "./pluginWake.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -1322,6 +1328,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
     case "thread.user-input.ask":
+    case "thread.plugin-wake":
     case "thread.user-input.dismiss":
     case "checkpoint.rollback":
     case "checkpoint.rollback.fail":
@@ -9865,6 +9872,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly createsThread?: boolean;
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
       readonly holdFollowUp?: boolean;
+      /** A person's press sent it, so it starts a stopped thread again as their own message would. */
+      readonly sentByPerson?: boolean;
       /** The run that asked the question this message answers. */
       readonly answeredRunId?: RunId | undefined;
     },
@@ -10973,6 +10982,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? [activeRun]
         : [projection.runs.findLast((run) => run.status !== "queued"), latestRun ?? undefined];
     const stoppingRun =
+      options?.sentByPerson !== true &&
       command.createdBy === "agent" &&
       command.notification !== undefined &&
       command.delegatedCompletion === undefined &&
@@ -11043,7 +11053,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const heldRunsToRelease =
-      sentByUserFromClient &&
+      (sentByUserFromClient || options?.sentByPerson === true) &&
       !options?.preserveQueueHold &&
       startsOrQueuesRun &&
       !worktreeSetupUnresolved
@@ -15877,6 +15887,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     },
   );
+
+  const dispatchPluginWake = Effect.fn("Orchestrator.dispatchPluginWake")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.plugin-wake" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const { threadId, pluginId } = command;
+    const byPerson = command.requestedByPerson === true;
+    const { thread, runs } = yield* projectionStore
+      .getThreadRecords(threadId, ["runs"], { latestRunLimit: PLUGIN_WAKE_LIMIT })
+      .pipe(mapDispatchError(command));
+    const { messages } = yield* projectionStore
+      .getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user"],
+        messageRunIds: runs.map(({ id }) => id),
+      })
+      .pipe(mapDispatchError(command));
+    const waiting = runs.filter(({ status }) => status === "queued");
+    const latest = latestExecutedRun(runs);
+    const stops =
+      latest === null || !(yield* stopReachedRun(command, threadId, latest.id))
+        ? null
+        : (yield* projectionStore
+            .getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["run_interrupt_request"],
+              turnItemRunIds: [latest.id],
+            })
+            .pipe(mapDispatchError(command))).turnItems;
+    const reason = pluginWakeRefusal(
+      {
+        open:
+          thread.projectId === command.projectId &&
+          thread.archivedAt === null &&
+          thread.deletedAt === null &&
+          thread.handoff?.state !== "departing" &&
+          thread.handoff?.state !== "departed" &&
+          thread.lineage.relationshipToParent !== "subagent",
+        queued: waiting.some((run) => run.queueHeld !== true),
+        wakeHeld: waiting.some((run) =>
+          messages.some((message) => message.id === run.userMessageId && isPluginWake(message)),
+        ),
+        stoppedAt:
+          stops && Math.max(0, ...stops.map((item) => DateTime.toEpochMillis(item.updatedAt))),
+        wakesInARow: pluginWakesInARow(
+          messages.toSorted(
+            (left, right) =>
+              DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
+          ),
+        ),
+      },
+      { requestedAt: Date.parse(command.requestedAt), byPerson },
+    );
+    if (reason !== undefined) {
+      yield* Effect.logInfo("orchestration-v2.plugin-wake.dropped", { threadId, pluginId, reason });
+      return;
+    }
+    yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId: command.commandId,
+        threadId,
+        messageId: MessageId.make(`message:${command.commandId}`),
+        text: command.text,
+        notification: {
+          source: {
+            kind: "plugin",
+            pluginId,
+            ...(byPerson ? { requestedByPerson: true as const } : {}),
+          },
+          outcome: "updated",
+          summary: command.summary,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      },
+      events,
+      effects,
+      { sentByPerson: byPerson },
+    );
+  });
 
   const dispatchThreadUserInputAsk = Effect.fn("Orchestrator.dispatchThreadUserInputAsk")(
     function* (
@@ -22622,6 +22714,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "runtime-request.respond":
         yield* dispatchRuntimeRequestRespond(command, events, effects);
         break;
+      case "thread.plugin-wake":
+        yield* dispatchPluginWake(command, events, effects);
+        break;
       case "thread.user-input.ask":
         yield* dispatchThreadUserInputAsk(command, events);
         break;
@@ -23260,6 +23355,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
+          // A wake that no longer applies sends nothing, and is not tried again.
+          command.type === "thread.plugin-wake" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.

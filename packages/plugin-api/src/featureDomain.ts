@@ -118,7 +118,24 @@ const ContextSourceErasure = Schema.Struct({
   sourceId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
 });
 
+/**
+ * Gives a thread of this project another turn, once per `key`, for a release that declares
+ * `threadWake`. T3 queues it and names the plugin to the agent. It may also drop it: see "Wake a
+ * thread" in the plugin author guide.
+ */
+export const ThreadWake = Schema.Struct({
+  type: Schema.Literal("thread.wake"),
+  threadId: ThreadId,
+  key: FeatureDomainIdentifier,
+  /** One line for the person, in the thread's timeline. */
+  summary: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(200)),
+  /** What the agent reads. */
+  text: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(8_192)),
+});
+export type ThreadWake = typeof ThreadWake.Type;
+
 export const FeatureHostIntent = Schema.Union([
+  ThreadWake,
   Schema.Struct({
     type: Schema.Literal("notice.publish"),
     text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(16_384)),
@@ -199,12 +216,12 @@ export const FeatureDomainPlan = Schema.Struct({
 );
 export type FeatureDomainPlan = typeof FeatureDomainPlan.Type;
 
-/** A project command has no thread to notify, relate or queue work in, so it can only save and erase. */
+/** A project command has no thread of its own, so it can only save, erase and wake a named thread. */
 export const FeatureProjectPlan = Schema.Struct({
   result: PluginOperationJson,
   projectWrites: Schema.optionalKey(projectWrites),
   intents: Schema.optionalKey(
-    bounded(Schema.Union([ReceiptErasure, DerivedStateErasure, ContextSourceErasure])),
+    bounded(Schema.Union([ReceiptErasure, DerivedStateErasure, ContextSourceErasure, ThreadWake])),
   ),
 });
 export type FeatureProjectPlan = typeof FeatureProjectPlan.Type;

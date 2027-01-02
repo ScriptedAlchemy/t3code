@@ -1,5 +1,5 @@
 import {
-  type CommandId,
+  CommandId,
   type MessageId,
   type ProjectId,
   type RunId,
@@ -672,6 +672,32 @@ export const Thread = {
         requestId: RuntimeRequestId.make(requestId),
         questions: [{ id: "0", header: "Question", question, options: [] }],
       }),
+  }),
+
+  /** Sends what the effect worker sends for a plugin's saved `thread.wake`. */
+  pluginWake: (
+    threadId: ThreadId,
+    key: string,
+    options: { readonly byPerson?: boolean; readonly requestedAt?: string } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.plugin-wake (${key})`,
+    threadId,
+    build: Effect.fn("Story.Thread.pluginWake")(function* (ctx, tid) {
+      return {
+        type: "thread.plugin-wake" as const,
+        commandId: CommandId.make(`command:plugin-wake:${tid}:${key}`),
+        threadId: tid,
+        projectId: ctx.defaultProjectId,
+        pluginId: "t3/example",
+        summary: "Example has work left",
+        text: `WAKE ${key}`,
+        requestedAt: IsoDateTime.make(
+          options.requestedAt ?? DateTime.formatIso(yield* DateTime.now),
+        ),
+        ...(options.byPerson ? { requestedByPerson: true as const } : {}),
+      };
+    }),
   }),
 
   dismissQuestion: (
