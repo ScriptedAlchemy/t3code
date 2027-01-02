@@ -1,11 +1,13 @@
 import { describe, expect, it } from "effect-rstest";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PluginOperationScope } from "@t3tools/contracts/plugins";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeMessage, messageUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
@@ -167,6 +169,39 @@ describe("final context delivery revisions", () => {
           ON CONFLICT(thread_id) DO UPDATE SET sequence = MAX(sequence, excluded.sequence)`;
         expect(yield* changed([thread])).toBe(0);
         expect(yield* changed([execution])).toBe(1);
+      }),
+    );
+
+    it.effect("keeps versions 1 and 2 context while an agent works on, and only then", () =>
+      Effect.gen(function* () {
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+        events.nameProgressChanges();
+        const sql = yield* SqlClient.SqlClient;
+        const progress = Effect.fn(function* (id: string) {
+          const revision = events.recent.reserveSequence(
+            (yield* events.latestEvidenceSequence) + 1,
+          );
+          const message = makeMessage(unrelated, MessageId.make(id), DateTime.makeUnsafe(0));
+          yield* sql.withTransaction(
+            events.recordProgressChanges(revision, [
+              { sequence: 1, commandId: null, event: messageUpdatedEvent(id, message) },
+            ]),
+          );
+        });
+        const before = yield* threadSource(unrelated);
+        yield* progress("one");
+        const between = yield* threadSource(unrelated);
+        expect(between.revision).not.toBe(before.revision);
+        yield* progress("two");
+        expect(yield* changed([before])).toBe(0);
+        expect(yield* changed([between])).toBe(0);
+        // Version 3 reads the steps themselves, so a step that changed makes its context stale.
+        const execution = yield* threadSource(unrelated, "3");
+        yield* progress("three");
+        expect(yield* changed([execution])).toBe(1);
+        yield* appendThreadEvent(unrelated, "message.updated");
+        expect(yield* changed([before])).toBe(1);
+        expect(yield* changed([between])).toBe(1);
       }),
     );
 
