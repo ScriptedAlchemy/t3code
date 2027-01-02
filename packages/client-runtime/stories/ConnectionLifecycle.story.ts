@@ -1522,10 +1522,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       }),
     );
 
-    // The old session is given up 1 s into its probe, while the LAN still connects.
+    // On resume, the old socket is dropped 1 s into a probe if its host answers over HTTP.
     const homeAsTheSessionEnds = [
       Story.Network.setStatus("offline"),
-      ...Array.from({ length: 19 }, () => Story.advance("50 millis")),
+      Story.Network.wakeup("application-active-probe"),
+      Story.advance("950 millis"),
     ];
     const slowLanAnswers = [
       setLanSilent(false),
@@ -1553,8 +1554,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       }),
     );
 
-    it.effect("drops that connection when the account changes first", () =>
-      backWithStalledRelay("account-changes-as-session-ends", {
+    it.effect("drops that connection when the account changes first", () => {
+      let pendingLanSocket: FakeWebSocket | undefined;
+      return backWithStalledRelay("account-changes-as-session-ends", {
         onRelay: homeAsTheSessionEnds,
         back: [
           Connection.setEndpoint(box, {
@@ -1564,14 +1566,22 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           ...slowLanAnswers,
           ...Array.from({ length: 30 }, () => Story.advance("10 millis")),
           Connection.expectState(box, { phase: "connecting" }),
-          Connection.remember(box),
+          Story.do("remember the pending LAN socket", (state) => {
+            pendingLanSocket = state
+              .host(box)
+              .sockets.findLast((socket) => socket.origin === LAN.replace("http:", "ws:"));
+            expect(pendingLanSocket?.readyState).toBe(FakeWebSocket.CONNECTING);
+          }),
           Story.Network.wakeup("credentials-changed"),
-          ...Array.from({ length: 40 }, () => Story.advance("10 millis")),
-          // The old account's socket opened, and did not become the session.
+          // Give the old handshake time to finish if it was not cancelled.
+          Story.advance("400 millis"),
+          Story.do("the old account's socket was closed before it could become the session", () => {
+            expect(pendingLanSocket?.readyState).toBe(FakeWebSocket.CLOSED);
+          }),
           Connection.expectState(box, { phase: "connecting" }),
         ],
-      }),
-    );
+      });
+    });
 
     it.effect("closes that connection at once, though the next attempt looks the same", () => {
       const lanSocketWhilePreparing = (check: string, readyState: number) =>
@@ -1594,7 +1604,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           // No request is answered, so the attempt and the one after it both stay at "preparing".
           Connection.setEndpoint(box, { origin: RELAY, httpSilent: true }),
           Story.Network.setStatus("offline"),
-          ...Array.from({ length: 58 }, () => Story.advance("50 millis")),
+          Story.Network.wakeup("application-active-long"),
+          Story.advance("1500 millis"),
+          Story.Client.awaitPhase(box, "connecting"),
         ],
         back: [
           Connection.setEndpoint(box, {

@@ -90,6 +90,7 @@ import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   hashCacheDiscriminator,
+  isSameInode,
   listTranscriptFiles,
   readDirectoryVolumeId,
   readPhysicalSourceId,
@@ -119,6 +120,7 @@ import {
   readIndex,
   snapshotReader,
   type ScanIndex,
+  LEGACY_SCAN_INDEX_FILE_NAME,
   SCAN_INDEX_FILE_NAME,
 } from "./usageScanIndex.ts";
 
@@ -211,6 +213,11 @@ function usageInstanceEnabled(
   return instance.driver === "grok"
     ? grokInstanceEnabled(instance)
     : resolveProviderInstanceEnabled(instance);
+}
+
+/** An indexed entry's position is on disk, so its identity is kept in memory. */
+function savedFileId(entry: CachedFile): string | undefined {
+  return entry.indexed ? entry.indexed.fileId : entry.position.fileId;
 }
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
@@ -1227,6 +1234,7 @@ export const make = Effect.gen(function* () {
       provider: entry.provider,
       size: entry.size,
       mtimeMs: entry.mtimeMs,
+      fileId: savedFileId(entry),
       malformedRecords: entry.malformedRecords,
       ...(entry.readerId === undefined ? {} : { readerId: entry.readerId }),
       recordCount: entry.indexed?.count ?? entry.records.length,
@@ -1634,6 +1642,9 @@ export const make = Effect.gen(function* () {
       yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
       yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.ignore);
     }
+    yield* fileSystem
+      .remove(path.join(config.stateDir, LEGACY_SCAN_INDEX_FILE_NAME))
+      .pipe(Effect.ignore);
     yield* sweepStaleAtomicWriteDirectories(config.stateDir).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -1849,6 +1860,7 @@ export const make = Effect.gen(function* () {
     filePath: string,
     size: number,
     mtimeMs: number,
+    inode: number,
     { provider, format, readerId }: TranscriptSource,
     scan: {
       readonly reads: Set<Promise<unknown>>;
@@ -1863,10 +1875,16 @@ export const make = Effect.gen(function* () {
     readonly update?: { readonly entry: CachedFile; readonly replaces: CachedFile | undefined };
   }> {
     const previous = fileCache.get(filePath);
-    // Provider and reader are part of the identity: if both providers were ever pointed at one
-    // directory, or a plugin released a new reader, the other parser's result must not be reused.
+    // A provider or plugin-reader change also invalidates the parsed records.
     const sameReader = previous?.provider === provider && previous.readerId === readerId;
-    if (previous && previous.size === size && previous.mtimeMs === mtimeMs && sameReader) {
+    const fileId = previous && savedFileId(previous);
+    if (
+      previous &&
+      sameReader &&
+      previous.size === size &&
+      previous.mtimeMs === mtimeMs &&
+      (fileId === undefined || isSameInode(fileId, inode))
+    ) {
       return {
         records: recordsForScan(previous),
         malformedRecords: previous.malformedRecords,
@@ -1877,8 +1895,7 @@ export const make = Effect.gen(function* () {
     // Decode the position and the records together only for changed files.
     const cached =
       sameReader && previous !== undefined ? (previous.indexed?.read() ?? previous) : undefined;
-    // Only a strictly grown file may resume. Same size with a new mtime, or
-    // a shrunken file, means rewritten content; re-parse it whole.
+    // Only a strictly grown file may resume. A same-size change or shrink requires a full read.
     const resumeFrom = cached !== undefined && size > cached.size ? cached.position : undefined;
 
     // Fold content blocks and share copies here, so the records of a finished read stay small
@@ -1902,14 +1919,18 @@ export const make = Effect.gen(function* () {
     };
     const parsed: (TranscriptParseResult & { readonly sessionId?: string }) | null =
       yield* Effect.promise(read);
-    // A read failure is not an empty transcript: caching it under this
-    // (size, mtime) would silently drop the file's usage until it changes.
-    if (parsed === null)
+    // Keep the last successful counts for this provider even if the reader changed.
+    // Do not update the cache on failure: the next scan must retry the read.
+    if (parsed === null) {
+      const fallback =
+        cached ??
+        (previous?.provider === provider ? (previous.indexed?.read() ?? previous) : undefined);
       return {
-        records: cached ? [...ownRecords(cached), ...cached.tailRecords] : [],
-        malformedRecords: cached?.malformedRecords ?? [],
+        records: fallback ? [...ownRecords(fallback), ...fallback.tailRecords] : [],
+        malformedRecords: fallback?.malformedRecords ?? [],
         failed: true,
       };
+    }
 
     const identity = (record: UsageRecord) =>
       encodeUsageRecordKey([
@@ -2073,7 +2094,7 @@ export const make = Effect.gen(function* () {
     const read = yield* Effect.forEach(
       files,
       (file) =>
-        readFileRecords(file.path, file.size, file.mtimeMs, source, scan).pipe(
+        readFileRecords(file.path, file.size, file.mtimeMs, file.inode, source, scan).pipe(
           Effect.map((result) => ({ path: file.path, ...result })),
         ),
       { concurrency: TRANSCRIPT_READ_CONCURRENCY },
