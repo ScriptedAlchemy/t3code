@@ -28,6 +28,14 @@ const PackageManifest = Schema.fromJsonString(
     private: Schema.optionalKey(Schema.Literal(false)),
   }),
 );
+const SourceManifest = Schema.fromJsonString(
+  Schema.Struct({
+    exports: Schema.Record(
+      Schema.String,
+      Schema.Union([Schema.String, Schema.Struct({ types: Schema.String })]),
+    ),
+  }),
+);
 const SdkDescriptor = Schema.fromJsonString(
   Schema.Struct({
     format: Schema.Literal(1),
@@ -48,6 +56,7 @@ const FederationManifest = Schema.fromJsonString(
   }),
 );
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
+const decodeSourceManifest = Schema.decodeEffect(SourceManifest);
 const decodeSdkDescriptor = Schema.decodeEffect(SdkDescriptor);
 const decodeFederationManifest = Schema.decodeEffect(FederationManifest);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -176,21 +185,38 @@ export const checkFeatureSdkArchive = Effect.fn("checkFeatureSdkArchive")(functi
     return yield* run(process.execPath, args, { cwd, env });
   });
 
-  const checkTypes = Effect.fn("checkTypes")(function* (target: "web" | "node") {
-    const consumer = path.join(temp, target + " author");
+  // Unlike an SDK build, an author's project has only the packages it names.
+  const createAuthor = Effect.fn("createAuthor")(function* (
+    label: string,
+    packages: ReadonlyArray<string>,
+  ) {
+    const consumer = path.join(temp, label + " author");
     yield* fs.makeDirectory(consumer);
     yield* fs.copyFile(path.join(fixture, "isolate.mjs"), path.join(consumer, "isolate.mjs"));
-    // Unlike an SDK build, the author's project has only the public peers.
-    for (const peer of [
+    for (const name of packages) {
+      const file = path.join(consumer, "node_modules", name);
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fs.symlink(path.join(sdk, "node_modules", name), file);
+    }
+    return consumer;
+  });
+  const typecheck = Effect.fn("typecheck")(function* (consumer: string, failure: string) {
+    const check = yield* isolated([sdk, consumer], consumer, [
+      path.join(sdk, "node_modules/typescript-legacy/bin/tsc"),
+      "-p",
+      "tsconfig.json",
+    ]);
+    if (check.exitCode !== 0)
+      return yield* new ArchiveCheckError({ message: `${failure}:\n${check.output}` });
+  });
+
+  const checkTypes = Effect.fn("checkTypes")(function* (target: "web" | "node") {
+    const consumer = yield* createAuthor(target, [
       "effect",
       "@types/node",
       "@module-federation/runtime",
       ...(target === "web" ? ["react", "@types/react"] : []),
-    ]) {
-      const file = path.join(consumer, "node_modules", peer);
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.symlink(path.join(sdk, "node_modules", peer), file);
-    }
+    ]);
     const result = yield* isolated([sdk, consumer], consumer, [
       path.join(sdk, "scripts/feature-types/index.ts"),
       "consume",
@@ -239,15 +265,45 @@ export const checkFeatureSdkArchive = Effect.fn("checkFeatureSdkArchive")(functi
         files: ["entry.ts", "@mf-types/index.d.ts"],
       }),
     );
-    const check = yield* isolated([sdk, consumer], consumer, [
-      path.join(sdk, "node_modules/typescript-legacy/bin/tsc"),
-      "-p",
-      "tsconfig.json",
-    ]);
-    if (check.exitCode !== 0)
-      return yield* new ArchiveCheckError({
-        message: `${target} declaration check failed:\n${check.output}`,
-      });
+    yield* typecheck(consumer, `${target} declaration check failed`);
+  });
+
+  // A plugin that links these packages checks their sources with only the SDK's own dependencies.
+  const checkSources = Effect.fn("checkSources")(function* () {
+    const packages = ["@t3tools/plugin-api", "@t3tools/contracts", "@t3tools/shared"];
+    const consumer = yield* createAuthor("source", [...packages, "@types/node"]);
+    const imports: string[] = [];
+    for (const name of packages) {
+      const source = yield* decodeSourceManifest(
+        yield* fs.readFileString(path.join(sdk, "node_modules", name, "package.json")),
+      );
+      for (const [entry, target] of Object.entries(source.exports))
+        if (/\.tsx?$/.test(typeof target === "string" ? target : target.types))
+          imports.push(`export type * as e${imports.length} from "${name}${entry.slice(1)}";`);
+    }
+    yield* fs.writeFileString(path.join(consumer, "entry.ts"), imports.join("\n"));
+    yield* fs.writeFileString(
+      path.join(consumer, "tsconfig.json"),
+      yield* encodeJson({
+        compilerOptions: {
+          target: "ESNext",
+          module: "ESNext",
+          moduleResolution: "Bundler",
+          lib: ["ESNext", "DOM", "DOM.Iterable"],
+          jsx: "react-jsx",
+          strict: true,
+          noUncheckedIndexedAccess: true,
+          exactOptionalPropertyTypes: true,
+          allowImportingTsExtensions: true,
+          resolveJsonModule: true,
+          noEmit: true,
+          skipLibCheck: true,
+          types: ["node"],
+        },
+        files: ["entry.ts"],
+      }),
+    );
+    yield* typecheck(consumer, "The SDK's own sources do not type-check");
   });
 
   const build = Effect.fn("build")(function* (label: string) {
@@ -310,8 +366,10 @@ export const checkFeatureSdkArchive = Effect.fn("checkFeatureSdkArchive")(functi
   yield* fs.makeDirectory(path.dirname(relocated));
   yield* fs.rename(sdk, relocated);
   sdk = relocated;
-  yield* checkTypes("node");
-  yield* checkTypes("web");
+  yield* Effect.all([checkSources(), checkTypes("node"), checkTypes("web")], {
+    concurrency: 2,
+    discard: true,
+  });
   const first = yield* build("first build");
   const moved = path.join(temp, "moved again", "renamed sdk");
   yield* fs.makeDirectory(path.dirname(moved));
