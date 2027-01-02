@@ -854,6 +854,19 @@ it("lists the view as its neighbours are listed, and opens it with its key", asy
   await world.standsAt(`${PROJECT_ID} here first`);
 });
 
+it.each(["agents", "world"])(
+  "is found in search by %s, a word of its description",
+  async (query) => {
+    const world = await openWorld(routeOf(first));
+    await using _app = world.app;
+    await rs.waitFor(() => expect(named(sidebar())).toHaveLength(1));
+    openCommandPalette({ query });
+    await expect.element(page.getByRole("option", { name: TITLE })).toBeVisible();
+    await page.getByRole("option", { name: TITLE }).click();
+    await world.standsAt(`${PROJECT_ID} here first`);
+  },
+);
+
 it("docks beside an unsent thread, and its first send fills the hand in place", async () => {
   const draftId = DraftId.make("draft-village");
   const sent = { ...threadWithHistory("sent-village", 1) };

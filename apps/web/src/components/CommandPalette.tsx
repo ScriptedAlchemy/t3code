@@ -93,6 +93,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  PuzzleIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -1849,7 +1850,7 @@ function OpenCommandPaletteDialog(props: {
         ...(pluginItems.pagePluginIds.has(panel.pluginId) && {
           description: gt`Beside this thread`,
         }),
-        icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+        icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
           panel.onOpen();
         },

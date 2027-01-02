@@ -83,6 +83,7 @@ import {
   homeListFilterEnvironments,
   useHomeProjectMenu,
 } from "../home/home-list-filter-menu";
+import { useProjectPluginActions } from "../home/useProjectPluginActions";
 import {
   buildHomeProjectScopes,
   homeProjectDisplayNamesByKey,
@@ -268,10 +269,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const projectMenu = useHomeProjectMenu({
     scopes: projectScopes,
     threads,
-    selectedEnvironmentId: options.selectedEnvironmentId,
     selectedProject: selectedProjectScope,
     onProjectChange: setSelectedProjectKey,
   });
+  const projectActions = useProjectPluginActions(
+    selectedProjectScope,
+    options.selectedEnvironmentId,
+  );
   // This map reaches LegendList's extraData, which re-renders every row whenever it changes
   // identity; the hook keeps it stable.
   const {
@@ -846,6 +850,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           {
             environments,
             projectMenu,
+            projectActions,
             selectedEnvironmentId: options.selectedEnvironmentId,
             onEnvironmentChange: setSelectedEnvironmentId,
             ...(visibleThreads.length > 0 && !selectionMode

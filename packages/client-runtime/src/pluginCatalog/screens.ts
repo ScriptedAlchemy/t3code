@@ -153,6 +153,8 @@ export function linkedPluginScreen(
 export interface PluginScreenEntry {
   readonly id: string;
   readonly title: string;
+  /** What the plugin says the screen is for. Searches match its words. */
+  readonly description?: string;
   readonly target: PluginScreenTarget & { readonly placement: PluginScreenPlacement };
   /** The screen has a live view. It opens there, so no panel stands in for it. */
   readonly view?: true;
@@ -311,6 +313,7 @@ export function pluginScreenEntries(
       entries.push({
         id: JSON.stringify([environmentId, pluginId, screenId, project, placement]),
         title: screen.title,
+        ...(screen.description !== undefined && { description: screen.description }),
         target: {
           environmentId,
           pluginId,
