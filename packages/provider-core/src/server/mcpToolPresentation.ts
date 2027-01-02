@@ -22,6 +22,27 @@ export function normalizeMcpHttpUrl(value: unknown): string | undefined {
   }
 }
 
+interface PluginTool {
+  readonly name: string;
+  readonly declaration: { readonly title: string };
+}
+let readPluginTools: () => ReadonlyArray<PluginTool> = () => [];
+
+/** The host supplies its running plugins' tools, so a call shows the plugin's title at once. */
+export function bindPluginTools(read: () => ReadonlyArray<PluginTool>): void {
+  readPluginTools = read;
+}
+
+// Some providers report a tool's dashes as underscores.
+const providerToolName = (name: string) => name.replaceAll("-", "_");
+
+function pluginToolTitle(server: string, tool: string): string | undefined {
+  if (!tool.startsWith("t3_p_") || !isT3McpServerName(server)) return undefined;
+  const name = providerToolName(tool);
+  return readPluginTools().find((entry) => providerToolName(entry.name) === name)?.declaration
+    .title;
+}
+
 export function mcpToolPresentation(input: {
   readonly toolName?: unknown;
   readonly serverName?: unknown;
@@ -43,6 +64,7 @@ export function mcpToolPresentation(input: {
   const tool = normalizeMcpText(qualified?.[2] ?? input.toolName);
   if (server && tool && resolveT3McpToolDefinition(`${server}.${tool}`)) return {};
   const title =
+    (server && tool ? pluginToolTitle(server, tool) : undefined) ??
     normalizeMcpText(input.title) ??
     (server && tool ? normalizeMcpText(tool.replace(/[_-]+/gu, " ")) : undefined);
   // T3's own tools are never a third-party integration, even ones the summary registry lacks.
