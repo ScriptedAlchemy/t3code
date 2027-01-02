@@ -549,8 +549,9 @@ export const FeatureLinkedPullRequest = Schema.Union([
 export type FeatureLinkedPullRequest = typeof FeatureLinkedPullRequest.Type;
 
 /** Bound to an admitted invocation's environment, project and thread; no caller-selected scope.
- * A read without a revision, cursor or watermark starts a snapshot: every step T3 shows is in it, with
- * its node. Text still streaming into a step can trail until T3 saves it, 10 seconds by default. */
+ * A read without a revision, cursor or watermark starts a snapshot. It holds every step that started
+ * or changed status at least 5 seconds ago. Streaming text, and steps of a thread that another plugin
+ * is reading, can trail until T3 saves them, 10 seconds by default. */
 export class FeatureEvidence extends Context.Service<
   FeatureEvidence,
   {
@@ -567,7 +568,8 @@ export class FeatureEvidence extends Context.Service<
       revision: string,
     ) => Effect.Effect<FeatureCheckoutIdentity, FeatureEvidenceError>;
     /**
-     * Canonical records owned by this thread, ordered by id; inherited fork history is excluded.
+     * Canonical records owned by this thread; inherited fork history is excluded. Ordered by id,
+     * except nodes, which come in no set order and include the steps T3 does not store.
      * Version 3 adds execution records; a provider without appThreadId belongs through its owner node.
      * This scope owns its requests; node ancestry and initiatorThreadId (who asked) grant no authority.
      * runId filters apply only to message/run/turn-item/node/subagent.
@@ -676,8 +678,8 @@ export class FeatureProjectEvidence extends Context.Service<
       query: FeatureProjectEvidenceChangesQuery,
     ) => Effect.Effect<FeatureProjectEvidenceChanges, FeatureEvidenceError>;
     /**
-     * Interruptible, coalesced wake hint after a completed read. A step that starts or changes
-     * status wakes it at once, streaming text only when T3 saves it. A hint may concern another
+     * Interruptible, coalesced wake hint after a completed read. It wakes within 5 seconds of a step
+     * that starts or changes status, and for streaming text when T3 saves it. A hint may concern another
      * project: drain readChanges again and persist its cursor before waiting; never spin on it.
      */
     readonly awaitChange: (cursor: string) => Effect.Effect<void, FeatureEvidenceError>;

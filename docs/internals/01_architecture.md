@@ -51,9 +51,9 @@ the [browser and vault design proposal](https://chatgpt.com/space/page_924153ab1
   publishes before saving. A crash can lose active text and tool updates since the last successful
   save. The normal window is 10 seconds. Storage failures can extend it.
   Read progress through [ProjectionStore](../../apps/server/src/orchestration-v2/ProjectionStore.ts).
-  Direct SQL can miss pending updates and the event table omits them even after a save. Plugin
-  evidence therefore [saves changed steps first](../../apps/server/src/orchestration-v2/stepEvidence.ts),
-  rebuilds omitted step nodes through the store and names saved records in `orchestration_v2_progress_changes`.
+  Direct SQL can miss pending updates and the event table omits them even after a save. For plugins,
+  [one saver](../../apps/server/src/orchestration-v2/StepSaver.ts) saves steps that changed, at most
+  every 5 seconds and not while a plugin pages through the thread: each save makes its snapshot stale.
   Keep I/O outside decisions except short local checks needed to accept a command.
 - [Workers](../../apps/server/src/orchestration-v2/EffectWorker.ts) preserve per-thread ordering
   across lanes. A hung provider must not block Stop or cleanup. Retire lost-process effects on restart.
