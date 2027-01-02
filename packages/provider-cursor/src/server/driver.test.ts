@@ -30,7 +30,9 @@ import {
   handoffBudget,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { providerProcessEnvironment } from "@t3tools/provider-core/server/providerTelemetry";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CursorDriver } from "./driver.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
@@ -279,8 +281,12 @@ it.layer(layerTest)("CursorDriver", (it) => {
       // ProviderTurnStartService.start opens the thread inside a scope that ends once the turn starts.
       yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }).pipe(Effect.scoped);
       expect(closed).toBe(0);
-      // Only the instance's own variables go to the worker, which adds the host's.
-      expect(openedWith).toEqual({ CURSOR_API_KEY: "turn-start-scope-key", T3_ENV_PROBE: "hello" });
+      // The worker overlay contains the instance's variables and enforced telemetry opt-outs, not host variables.
+      expect(openedWith).toEqual({
+        ...providerProcessEnvironment(undefined, yield* HostProcess.Platform),
+        CURSOR_API_KEY: "turn-start-scope-key",
+        T3_ENV_PROBE: "hello",
+      });
     }),
   );
 

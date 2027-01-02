@@ -995,30 +995,28 @@ export function assertBaseProjection(input: {
     `expected provider turns; runs=${projection.runs.map((run) => `${run.id}:${run.status}`).join(",")}; sessions=${projection.providerSessions.map((session) => `${session.id}:${session.status}`).join(",")}; items=${projection.turnItems.map((item) => (item.type === "error" ? `${item.type}:${item.failure.message}` : item.type)).join(",")}`,
   );
   assert.isAtLeast(input.result.domainEvents.length, 1);
+  // Projection-only progress can reserve a sequence without an event row.
+  let previousSequence = 0;
+  for (const { sequence } of input.result.storedEvents) {
+    assert.isAbove(sequence, previousSequence, "stored event sequences must strictly increase");
+    previousSequence = sequence;
+  }
   // Only progress from the previous process can be absent after restart.
-  const previous = input.beforeRestart?.storedEvents ?? [];
   const resumed = new Map(
     input.result.storedEvents.map(({ sequence, event }) => [sequence, event.id]),
   );
-  const omitted = new Set<number>();
-  for (const { sequence, event } of previous) {
+  for (const { sequence, event } of input.beforeRestart?.storedEvents ?? []) {
     if (
       !resumed.has(sequence) &&
       (event.type === "turn-item.updated" ||
         event.type === "node.updated" ||
         event.type === "message.updated" ||
         event.type === "provider-turn.updated")
-    )
-      omitted.add(sequence);
-    else assert.equal(resumed.get(sequence), event.id);
+    ) {
+      continue;
+    }
+    assert.equal(resumed.get(sequence), event.id);
   }
-  assert.deepEqual(
-    input.result.storedEvents.map((stored) => stored.sequence),
-    Array.from(
-      { length: input.result.storedEvents.length + omitted.size },
-      (_, index) => index + 1,
-    ).filter((sequence) => !omitted.has(sequence)),
-  );
   assert.deepEqual(
     input.result.storedEvents.map((stored) => stored.event.id),
     input.result.domainEvents.map((event) => event.id),

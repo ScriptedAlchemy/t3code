@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -26,6 +27,7 @@ import {
 import * as CursorAdapterTestkit from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
+import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import {
@@ -268,6 +270,32 @@ const runCursorRecovery = Effect.fn("runCursorRecovery")(function* (input: {
   assertAssistantTextIncludes(projection, FIRST_FINAL);
   assertAssistantTextIncludes(projection, SECOND_FINAL);
   assert.lengthOf(projection.providerThreads, 1);
+
+  yield* Effect.gen(function* () {
+    const store = yield* EventStore.EventStoreV2;
+    const persisted = yield* store.read().pipe(Stream.runCollect);
+    let previousSequence = 0;
+    for (const { sequence } of persisted) {
+      assert.isAbove(
+        sequence,
+        previousSequence,
+        "persisted event sequences must strictly increase",
+      );
+      previousSequence = sequence;
+    }
+    const next = persisted.find(
+      ({ sequence }, index) => sequence > (persisted[index - 1]?.sequence ?? 0) + 1,
+    );
+    assert.isDefined(next, "the restarted log should have a sequence reserved for progress");
+    for (const afterSequence of [next.sequence - 1, next.sequence]) {
+      const replay = yield* store.read({ afterSequence }).pipe(Stream.runCollect);
+      assert.deepEqual(
+        replay,
+        persisted.filter(({ sequence }) => sequence > afterSequence),
+        `unexpected persisted events replayed after ${afterSequence}`,
+      );
+    }
+  }).pipe(Effect.provide(EventStore.layer.pipe(Layer.provide(options.databaseLayer))));
 });
 
 describe("orchestrator replay recovery", () => {

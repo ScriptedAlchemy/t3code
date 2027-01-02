@@ -26,6 +26,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Option from "effect/Option";
 import * as Deferred from "effect/Deferred";
@@ -163,6 +164,7 @@ it.effect.each(["startup", "shutdown"] as const)(
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const sink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
       const bufferedThreads = [] as ThreadId[];
       const durableThreads = [] as ThreadId[];
@@ -171,25 +173,16 @@ it.effect.each(["startup", "shutdown"] as const)(
         const buffered = kind === "buffered";
         (buffered ? bufferedThreads : durableThreads).push(threadId);
         const messageId = MessageId.make(`message:${threadId}`);
-        const runId = yield* createRun(threadId, "queued", {
+        const runId = RunId.make(`run:${threadId}:1`);
+        const queued = makeRun(threadId, runId, now, {
+          providerInstanceId,
+          modelSelection,
+          status: "queued",
           userMessageId: messageId,
-          startedAt: null,
           queuePosition: 1,
         });
         // Held work needs its creation event as evidence that it never ran.
-        const [queued] = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
-        yield* (yield* EventStore.EventStoreV2).append({
-          events: [
-            {
-              id: EventId.make(`event:${runId}:created`),
-              type: "run.created",
-              threadId,
-              runId,
-              occurredAt: now,
-              payload: queued!,
-            },
-          ],
-        });
+        yield* sink.write({ events: [runEvent(`event:${runId}:created`, "run.created", queued)] });
         yield* createRun(threadId, "completed", { ordinal: 2 });
         yield* projections.apply({
           id: EventId.make(`message:${threadId}`),
@@ -229,8 +222,18 @@ it.effect.each(["startup", "shutdown"] as const)(
         new Set(yield* projections.getRecoveryThreadIds("runtime")),
         new Set([...bufferedThreads, ...durableThreads]),
       );
+      const seedHead = yield* sink.latestSequence();
       const summary = yield* recovery.reconcile(trigger);
       assert.equal(summary.terminalizedRuns, 1);
+      const throughSequence = yield* sink.latestSequence();
+      assert.isAbove(throughSequence, seedHead);
+      const events = yield* sink.stream({ throughSequence }).pipe(Stream.runCollect);
+      assert.isTrue(
+        events.every(
+          ({ sequence }, index) => index === 0 || sequence > events[index - 1]!.sequence,
+        ),
+      );
+      assert.equal(events.at(-1)?.sequence, throughSequence);
       for (const threadId of bufferedThreads) {
         const projection = yield* projections.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "cancelled");
