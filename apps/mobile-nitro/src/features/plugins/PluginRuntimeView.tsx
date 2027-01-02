@@ -430,7 +430,8 @@ export function PluginRuntimeView(props: {
       <WebView
         source={{ url: runtimeUrl }}
         ephemeral
-        nested={props.fitContent === true || props.headless === true}
+        // Left to inset itself, an edge-to-edge web view would end its page above the covered edge.
+        nested={props.fitContent === true || props.headless === true || props.edgeToEdge === true}
         scrollEnabled={!props.fitContent && !props.headless}
         onAttach={events.onAttach}
         onMessage={events.onMessage}
