@@ -20,6 +20,7 @@ import { purgeDeletedProjects } from "../plugins/ProjectPluginData.ts";
 import { isMissingIndexEntry } from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { compactProviderHandoffSummary } from "./providerHandoffSummary.ts";
+import * as ProgressChanges from "../persistence/progressChanges.ts";
 import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 
 const { EVENT_LOG_PRUNE_MARK, EVENT_LOG_PRUNED_THROUGH, LEGACY_THREAD_PROJECT_PRUNED_THROUGH } =
@@ -1299,6 +1300,7 @@ export const layerFromEventStore = Layer.effect(
               Effect.uninterruptible,
             );
           }
+          yield* ProgressChanges.prune(sql, throughSequence, betweenPages);
           deletedEventCount += offline
             ? yield* repairIndexesOnce(
                 pruneEventsOffline(throughSequence, head, legacyProjectPrunedThrough),

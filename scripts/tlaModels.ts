@@ -827,6 +827,174 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ['putFirst("outer","top")'],
   },
   {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        'return kind === "node" ? ["stored", "rebuilt"] : ["stored"];',
+        'return ["stored"];',
+      ],
+    ],
+    property: "everySavedStepHasItsNode",
+    steps: ["editReports", "save", "readNodes"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return names.map((name, index) => ({ name, sequence: first + index }));",
+        "return [];",
+      ],
+    ],
+    property: "everySavedStepIsNamedInTheChanges",
+    steps: ["editReports", "save", "followChanges"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "sequence: first + index",
+        "sequence: first",
+      ],
+    ],
+    property: "everySavedStepIsNamedInTheChanges",
+    steps: ["editReports", "commandReports", "save", "followChanges"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "Math.max(input.lastSave + input.gap, ",
+        "Math.max(input.lastSave, ",
+      ],
+    ],
+    property: "waitingWorkersShareOneSaveInAGap",
+    steps: [
+      "busyReports",
+      "workerWaits",
+      "saverStarts",
+      "saverCommits",
+      "busyReports",
+      "saverStarts",
+    ],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "input.unsaved.filter((step) => input.followed.includes(step.projectId))",
+        "input.unsaved.slice()",
+      ],
+    ],
+    property: "anIdleProjectIsNotSaved",
+    steps: ["idleReports", "saverStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "!save.taken.some(",
+        "!save.written.some(",
+      ],
+    ],
+    property: "aRecordTooOldToWriteAsksForNoMoreSaves",
+    steps: ["busyReports", "threadPasses", "readStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return read.now - read.savedAt >= read.gap || read.now - read.unsavedSince >= read.gap;",
+        "return false;",
+      ],
+    ],
+    property: "aReadShowsEveryStepOlderThanTheGap",
+    steps: ["busyReports", "clockTicks", "clockTicks", "readStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return read.now - read.savedAt >= read.gap || read.now - read.unsavedSince >= read.gap;",
+        "return true;",
+      ],
+    ],
+    property: "aReadSavesAThreadOnceInAGap",
+    steps: ["busyReports", "readStarts", "clockTicks", "busyReports", "readStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "if (read.boundToSnapshot || read.now < read.readUntil) return false;",
+        "if (read.now < read.readUntil) return false;",
+      ],
+    ],
+    property: "aReadKeepsItsOwnSnapshot",
+    steps: ["busyReports", "readContinues"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return reported !== status;",
+        "return true;",
+      ],
+    ],
+    property: "textAloneIsNotSaved",
+    steps: ["editReports", "textStreams"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "Math.max(input.lastSave + input.gap, ",
+        "Math.max(input.lastSave + 2 * input.gap, ",
+      ],
+    ],
+    property: "aWaitingWorkerSeesAStepWithinTheGap",
+    steps: ["busyReports", "workerWaits", "clockTicks", "clockTicks", "clockTicks"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "Math.min(...due.map((step) => step.readUntil))",
+        "input.lastSave",
+      ],
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "due.filter((step) => step.readUntil <= at)",
+        "due",
+      ],
+    ],
+    property: "aThreadIsNotSavedWhileAPluginPagesThroughIt",
+    steps: ["busyReports", "workerWaits", "readContinues", "saverStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "read.boundToSnapshot || read.now < read.readUntil",
+        "read.boundToSnapshot",
+      ],
+    ],
+    property: "aThreadIsNotSavedWhileAPluginPagesThroughIt",
+    steps: ["busyReports", "readContinues", "readStarts"],
+  },
+  {
     model: "tla/plugin-read-proof.tla.ts",
     edits: [
       [
@@ -4202,6 +4370,7 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
   "apps/desktop/src/backend/DesktopOwnServer.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/plugins/codeSearchChoice.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/pluginWake.tla.ts": { maxStoredValues: 1_500_000 },
+  "apps/server/src/orchestration-v2/stepSaver.tla.ts": { maxStoredValues: 2_000_000 },
   "apps/server/src/orchestration-v2/steerDelivery.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/twoSteers.tla.ts": { maxStoredValues: 2_000_000 },
   "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts": {

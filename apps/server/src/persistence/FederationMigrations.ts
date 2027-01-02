@@ -181,6 +181,13 @@ export const federationEntries = [
   ],
   [159, "RestoreThreadPolicySummaries", migrationProgram("federation", 159), []],
   [160, "EffectClaimId", migrationProgram("federation", 160), []],
+  [
+    161,
+    "ProgressChanges",
+    migrationProgram("federation", 161),
+    ["orchestration_v2_progress_changes"],
+    ["orchestration_v2_progress_changes_thread_idx"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

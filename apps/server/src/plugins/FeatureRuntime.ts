@@ -1018,6 +1018,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         release.evidence?.projectFolder && Option.isSome(repositories)
           ? repositories.value.workspaceAccess
           : undefined;
+      if (release.evidence && Option.isSome(evidence)) evidence.value.prepare();
       const bindEvidence = makeEvidenceBinding(
         release,
         Option.getOrUndefined(evidence),

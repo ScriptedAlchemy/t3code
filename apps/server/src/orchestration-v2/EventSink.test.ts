@@ -66,6 +66,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
+import * as ProgressBuffer from "./ProgressBuffer.ts";
 
 import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -293,8 +294,24 @@ it.effect(
       assert.equal(events.recent.head, pending!.sequence);
       yield* events.publishCommitted([committed!]);
       assert.equal(events.recent.head, committed!.sequence);
-      assert.equal(events.recent.allocationHead, revision!.sequence);
+      assert.isAtLeast(events.recent.allocationHead, revision!.sequence);
       assert.deepEqual(events.recent.all(pending!.sequence, committed!.sequence), [committed!]);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect(
+  "drops a buffered record that its thread has passed, so that nothing saves it again",
+  () =>
+    Effect.gen(function* () {
+      const { sink, sql, threadId, item } = yield* progressFixture;
+      const buffered = ProgressBuffer.view.pipe(ProgressBuffer.capture(sql, threadId));
+      yield* sink.write({ events: [turnItemUpdatedEvent("passed", item)] });
+      yield* sql`UPDATE orchestration_v2_projection_threads SET last_sequence = last_sequence + 1000
+      WHERE thread_id = ${threadId}`;
+      assert.lengthOf((yield* buffered)!, 1);
+      yield* sink.flushProviderEvents([threadId]);
+      assert.isEmpty(yield* buffered);
+      assert.isEmpty(yield* sql`SELECT 1 FROM orchestration_v2_projection_turn_items`);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 

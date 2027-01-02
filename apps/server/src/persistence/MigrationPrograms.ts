@@ -243,6 +243,7 @@ import f157 from "./FederationMigrations/157_AttachmentRemovals.ts";
 import f158 from "./FederationMigrations/158_ThreadPolicyStopExceptions.ts";
 import f159 from "./FederationMigrations/159_RestoreThreadPolicySummaries.ts";
 import f160 from "./FederationMigrations/160_EffectClaimId.ts";
+import f161 from "./FederationMigrations/161_ProgressChanges.ts";
 
 export const core = new Map([
   [1, m001],
@@ -493,4 +494,5 @@ export const federation = new Map([
   [158, f158],
   [159, f159],
   [160, f160],
+  [161, f161],
 ]);

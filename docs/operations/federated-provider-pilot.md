@@ -623,7 +623,7 @@ Before and after loading the owner, the host confirms with the server that it be
 
 ### Read canonical execution evidence
 
-Set the feature release manifest to `format: 29` and declare `evidence: { version: "3" }` to read `node`, `subagent`, `runtime-request` and `provider-thread` records from the admitted thread. Keep the kind and filters fixed when following a query cursor. Read record chunks at the returned revision, follow `nextOffset` and restart the read if it goes stale. Earlier evidence versions keep their existing reads. [Evidence API](../../packages/plugin-api/src/featureEvidence.ts)
+Set the feature release manifest to `format: 29` and declare `evidence: { version: "3" }` to read `node`, `subagent`, `runtime-request` and `provider-thread` records from the admitted thread. Keep the kind and filters fixed when following a query cursor. Read record chunks at the returned revision, follow `nextOffset` and restart the read if it goes stale. Earlier evidence versions keep their existing reads. A read that starts a snapshot includes the steps that changed at least 5 seconds ago, with their nodes. Streaming text, and steps of a thread another plugin is reading, can trail by up to 10 seconds. [Evidence API](../../packages/plugin-api/src/featureEvidence.ts)
 
 Use recorded identities and relationships to count actors. An execution node and a subagent record can describe the same actor, and provider background work can include commands and monitors. `activeOnly` uses a predicate for each record kind, including provider threads with pending background tasks. A completed root run can still have active descendants or pending background work. A provider thread belongs to its explicit app thread when present, or to its owner node's thread otherwise.
 

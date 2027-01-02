@@ -222,6 +222,7 @@ import {
   type ThreadHistoryPrefix,
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
+import * as StepNodes from "./stepNodes.ts";
 import { resumingMessageCondition } from "./resumingMessage.ts";
 import { policyFenceStops } from "../plugins/threadPolicyStopFence.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -4078,6 +4079,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<PayloadRow>`
       SELECT ${stepPayload} AS payload_json FROM (${missingStepRows(threadId, filter)})
     `.pipe(Effect.flatMap(decodeRows(decodeNodePayload, threadId)));
+
+    StepNodes.provide(sql, { rows: missingStepRows, payload: stepPayload });
 
     // Invalidation writes can change last_insert_rowid() before the prepared projection runs.
     const insertedPayload = (event: OrchestrationV2DomainEvent) =>

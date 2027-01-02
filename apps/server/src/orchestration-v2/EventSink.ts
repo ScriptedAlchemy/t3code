@@ -798,10 +798,11 @@ const layerBase: Layer.Layer<
         ...projectionStore,
         saveProgress: (events, durableFloor) =>
           Effect.suspend(() => {
-            const revision = recent.reserveSequence(durableFloor);
-            const threadIds = [...new Set(events.map(({ event }) => event.threadId))];
+            // One for each record, and the last for owners that the save invalidates without a name.
+            const floor = Math.max(recent.allocationHead, durableFloor ?? 0) + events.length;
+            const revision = recent.reserveSequence(floor);
             return projectionStore.saveProgress(events, revision).pipe(
-              Effect.andThen(eventStore.recordProgressChanges(revision, threadIds)),
+              Effect.andThen(eventStore.recordProgressChanges(revision, events)),
               Effect.tap((ids) => featureDomains?.bumpCoreRevisions(ids) ?? Effect.void),
               Effect.asVoid,
               Effect.mapError(

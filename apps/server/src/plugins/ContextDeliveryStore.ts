@@ -32,6 +32,7 @@ import {
   evidenceRevisionSequence,
   evidenceRevisionSql,
 } from "../persistence/OrchestrationEventStore.ts";
+import * as ProgressChanges from "../persistence/progressChanges.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -961,6 +962,7 @@ export const layer = Layer.effect(
               const kind = evidenceKind(source);
               const [row] = yield* sql<{
                 revision: number;
+                progress: number;
                 workspace_root: string;
                 payload_json: string;
               }>`
@@ -974,7 +976,8 @@ export const layer = Layer.effect(
                         after: evidenceRevisionSequence(source.revision),
                       }
                     : undefined,
-                )} AS revision
+                  kind === "execution",
+                )} AS revision, ${ProgressChanges.latest(sql, source.scope.threadId)} AS progress
                   ${kind === "linked-pr" ? sql`, project.workspace_root, thread.payload_json` : sql``}
                 FROM projection_projects AS project
                 JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
@@ -983,9 +986,17 @@ export const layer = Layer.effect(
                   AND project.archived_at IS NULL
                   ${"projectThread" in source ? sql`` : sql`AND thread.archived_at IS NULL`}
               `;
+              const observed = evidenceRevisionSequence(source.revision);
+              // Versions 1 and 2 see progress in the revision, but an agent that works on must not
+              // drop their context. Anything else that changed since has a later position.
+              const progressedOnly =
+                kind === "thread" &&
+                row !== undefined &&
+                row.revision < observed &&
+                row.progress >= observed;
               if (
                 !row ||
-                evidenceRevision(row.revision, kind) !== source.revision ||
+                (!progressedOnly && evidenceRevision(row.revision, kind) !== source.revision) ||
                 ("linkKey" in source && !currentLink(source, row.workspace_root, row.payload_json))
               )
                 changed.set(key, source);

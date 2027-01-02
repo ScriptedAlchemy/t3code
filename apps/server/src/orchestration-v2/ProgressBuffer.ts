@@ -11,6 +11,7 @@ import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
+import * as StepSaver from "./StepSaver.ts";
 import type { ProjectionStoreV2Error, ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import type { TurnItemPositionStoreV2Shape } from "./TurnItemPositionStore.ts";
 
@@ -69,6 +70,7 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
   );
   const pending = new Map<ThreadId, Map<string, Entry>>();
   const failures = new Map<RunId, Deferred.Deferred<never, ProgressRejected>>();
+  const steps = yield* StepSaver.make((ids) => commit(save(ids)), writing);
   const wake = yield* Queue.sliding<void>(1);
   let bytes = 0;
   let size = 0;
@@ -85,6 +87,7 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
     bytes += length - (previous?.bytes ?? 0);
     if (!previous) size++;
     rows.set(key, { stored, bytes: length, runId, key });
+    steps.report(stored, runId);
     pending.set(id, rows);
     if (size === 1 && !previous) Queue.offerUnsafe(wake, undefined);
   };
@@ -115,7 +118,6 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
     const entries = captured.filter(
       ({ stored }) => stored.sequence > (heads.get(stored.event.threadId) ?? 0),
     );
-    if (!entries.length) return;
     const failed: Array<{ entry: Entry; cause: unknown }> = [];
     const attempt = (rows: Entry[]) =>
       sql.withTransaction(
@@ -175,6 +177,7 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
           bytes -= entry.bytes;
           if (event.type === "turn-item.updated") positions.persisted(event.payload);
         }
+        steps.settle(captured, entries);
         if (ids === undefined || !size) blocked = false;
         for (const { entry, cause } of failed) {
           yield* invalidate(entry.stored.event.threadId);
@@ -234,6 +237,7 @@ export const make = Effect.fn("ProgressBuffer.make")(function* (
           Effect.ensuring(
             Effect.sync(() => {
               if (failures.get(runId) === failure) failures.delete(runId);
+              steps.forget(runId);
             }),
           ),
         );
