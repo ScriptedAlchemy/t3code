@@ -294,6 +294,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "other": ["保留中の質問リクエストを ", ["count"], " 件読み取ろうとしました"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "other": ["保留中の質問リクエストに ", ["count"], " 件回答しました"] }]],
   "157f65eb61ba8724": [["count", "plural", { "other": ["保留中の質問リクエストに ", ["count"], " 件回答しようとしました"] }]],
+  "9bb112267e787d66": [["count", "plural", { "other": ["ユーザーに", ["count"], "回質問しました"] }]],
+  "3cc3189770de564f": [["count", "plural", { "other": ["ユーザーへの質問を", ["count"], "回試みました"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "other": [["count"], "件の質問を取り下げました"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "other": [["count"], "件の質問の取り下げを試みました"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "other": ["シークレットを ", ["count"], " 件求めました"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "other": ["シークレットを ", ["count"], " 件求めようとしました"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "other": [["count"], " 件のワークツリーに引き継ぎました"] }]],
@@ -1936,6 +1940,8 @@
   "96134ae75e3f865b": [
     ["status", "select", { "completed": "保留中の質問を処理しました", "declined": "保留中の質問の処理は拒否されました", "failed": "保留中の質問を処理できませんでした", "inProgress": "保留中の質問を処理しています", "other": "保留中の質問を処理しています", "stopped": "保留中の質問の処理を中止しました" }]
   ],
+  "03d11f27385cea9d": [["status", "select", { "completed": "ユーザーに質問しました", "declined": "ユーザーへの質問を拒否しました", "failed": "ユーザーに質問できませんでした", "inProgress": "ユーザーに質問しています", "other": "ユーザーに質問しています", "stopped": "ユーザーへの質問を中止しました" }]],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "質問を取り下げました", "declined": "質問の取り下げを拒否しました", "failed": "質問を取り下げられませんでした", "inProgress": "質問を取り下げています", "other": "質問を取り下げています", "stopped": "質問の取り下げを中止しました" }]],
   "7407fd6fe6fc2f8e": [
     [
       "status",

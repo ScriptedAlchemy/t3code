@@ -295,6 +295,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "one": ["Tentou ler ", ["count"], " pergunta pendente"], "other": ["Tentou ler ", ["count"], " perguntas pendentes"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "one": ["Respondeu ", ["count"], " pergunta pendente"], "other": ["Respondeu ", ["count"], " perguntas pendentes"] }]],
   "157f65eb61ba8724": [["count", "plural", { "one": ["Tentou responder ", ["count"], " pergunta pendente"], "other": ["Tentou responder ", ["count"], " perguntas pendentes"] }]],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Perguntou ao usuário ", ["count"], " vez"], "other": ["Perguntou ao usuário ", ["count"], " vezes"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Tentou perguntar ao usuário ", ["count"], " vez"], "other": ["Tentou perguntar ao usuário ", ["count"], " vezes"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": ["Retirou ", ["count"], " pergunta"], "other": ["Retirou ", ["count"], " perguntas"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Tentou retirar ", ["count"], " pergunta"], "other": ["Tentou retirar ", ["count"], " perguntas"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "one": ["Pediu ", ["count"], " segredo"], "other": ["Pediu ", ["count"], " segredos"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "one": ["Tentou pedir ", ["count"], " segredo"], "other": ["Tentou pedir ", ["count"], " segredos"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "one": ["Transferiu para ", ["count"], " worktree"], "other": ["Transferiu para ", ["count"], " worktrees"] }]],
@@ -1903,6 +1907,14 @@
   "96134ae75e3f865b": [
     ["status", "select", { "completed": "Tratou perguntas pendentes", "declined": "Recusou-se a tratar perguntas pendentes", "failed": "Falha ao tratar perguntas pendentes", "inProgress": "Tratando perguntas pendentes", "other": "Tratando perguntas pendentes", "stopped": "Parou de tratar perguntas pendentes" }]
   ],
+  "03d11f27385cea9d": [
+    [
+      "status",
+      "select",
+      { "completed": "Fez uma pergunta ao usuário", "declined": "Recusou fazer uma pergunta ao usuário", "failed": "Falha ao fazer uma pergunta ao usuário", "inProgress": "Fazendo uma pergunta ao usuário", "other": "Fazendo uma pergunta ao usuário", "stopped": "Parou de fazer uma pergunta ao usuário" }
+    ]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Retirou uma pergunta", "declined": "Recusou retirar uma pergunta", "failed": "Falha ao retirar uma pergunta", "inProgress": "Retirando uma pergunta", "other": "Retirando uma pergunta", "stopped": "Parou de retirar uma pergunta" }]],
   "7407fd6fe6fc2f8e": [
     ["status", "select", { "completed": "Listou mensagens na fila", "declined": "Recusou-se a listar mensagens na fila", "failed": "Falha ao listar mensagens na fila", "inProgress": "Listando mensagens na fila", "other": "Listando mensagens na fila", "stopped": "Parou de listar mensagens na fila" }]
   ],

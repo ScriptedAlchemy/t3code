@@ -1,7 +1,10 @@
 import { assert, describe, it } from "effect-rstest";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2RequestResponder,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1215,4 +1218,89 @@ describe("Regressions: Run Execution", () => {
       );
     },
   );
+});
+
+describe("Spec: A question the run does not wait for", () => {
+  const story = Story.make({ name: "ask-user" });
+
+  const respondedBy = (thread: ThreadId, expected: OrchestrationV2RequestResponder | undefined) =>
+    Story.projection(thread, (p) => {
+      assert.lengthOf(p.runtimeRequests, 1);
+      assert.equal(p.runtimeRequests[0]?.status, "resolved");
+      assert.deepEqual(p.runtimeRequests[0]?.respondedBy, expected);
+    });
+
+  it.effect("the run goes on and ends, and a person's answer starts the next one", () => {
+    const thread = Thread.ref("ask-answered");
+    return story(
+      Story.runningTurn(thread, "plan the release"),
+      Story.when(Thread.ask(thread, "name", "Which name?")),
+      Story.runs(thread, ["running"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed"]),
+      Story.shell(thread, (shell) => {
+        assert.equal(shell.pendingRuntimeRequest?.kind, "user_input");
+      }),
+      Story.when(
+        Thread.respond(thread, "name", { answers: { "0": "Foreman" }, createdBy: "user" }),
+      ),
+      Story.turnStarts(thread, /Which name\?\nForeman/),
+      respondedBy(thread, { type: "person" }),
+      Story.shell(thread, (shell) => assert.isNull(shell.pendingRuntimeRequest)),
+    );
+  });
+
+  it.effect.each(["user", "agent", undefined] as const)(
+    "only a person's dismissal is reported to the agent (%s)",
+    (by) => {
+      const thread = Thread.ref("ask-dismissed");
+      return story(
+        Story.runningTurn(thread, "plan the release"),
+        Story.when(Thread.ask(thread, "name", "Which name?")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.dismissQuestion(thread, "name", by)),
+        ...(by === "user"
+          ? [
+              Story.turnStarts(thread, /dismissed question name[\s\S]*Which name\?/),
+              Story.projection(thread, (p) => {
+                assert.equal(p.messages.at(-1)?.notification?.summary, "Question dismissed");
+                assert.equal(p.messages.at(-1)?.createdBy, "agent");
+              }),
+            ]
+          : [Story.runs(thread, ["completed"])]),
+        respondedBy(
+          thread,
+          by === undefined ? undefined : { type: by === "user" ? "person" : "agent" },
+        ),
+      );
+    },
+  );
+
+  it.effect("a question dismissed after Stop starts nothing", () => {
+    const thread = Thread.ref("ask-stopped");
+    return story(
+      Story.runningTurn(thread, "plan the release"),
+      Story.when(Thread.ask(thread, "name", "Which name?")),
+      Story.when(Thread.interrupt(thread, { holdQueue: true })),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.dismissQuestion(thread, "name", "user")),
+      Story.runs(thread, ["interrupted"]),
+    );
+  });
+
+  it.effect("an agent answers another thread's question but never its own", () => {
+    const thread = Thread.ref("ask-own");
+    const answer = { answers: { "0": "Foreman" }, createdBy: "agent" } as const;
+    const other = ThreadId.make("thread:ask-other");
+    return story(
+      Story.runningTurn(thread, "plan the release"),
+      Story.when(Thread.ask(thread, "name", "Which name?")),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "name", { ...answer, answeredBy: { threadId: thread } })),
+      Story.rejected("OrchestratorDispatchError", /cannot answer a question its own thread asked/),
+      Story.when(Thread.respond(thread, "name", { ...answer, answeredBy: { threadId: other } })),
+      Story.turnStarts(thread, /Which name\?\nForeman/),
+      respondedBy(thread, { type: "agent", thread: { threadId: other } }),
+    );
+  });
 });

@@ -34,7 +34,7 @@ import {
   CommandId,
   type GuestMessageId,
   MessageId,
-  type NodeId,
+  NodeId,
   ProviderSessionId,
   type ProviderThreadId,
   RunId,
@@ -1321,6 +1321,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.edit":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
+    case "thread.user-input.ask":
     case "thread.user-input.dismiss":
     case "checkpoint.rollback":
     case "checkpoint.rollback.fail":
@@ -15224,6 +15225,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** Tells the agent that no answer is coming. Like every automatic wake, it stays away after Stop. */
+  const noticeDismissedQuestion = Effect.fn("Orchestrator.noticeDismissedQuestion")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
+    item: OrchestrationV2TurnItem | undefined,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const projection = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs"])
+      .pipe(mapDispatchError(command));
+    if (yield* refusesUnattendedPromptWake(command, projection)) return;
+    const questions =
+      item?.type === "user_input_request" ? item.questions.map(({ question }) => question) : [];
+    yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId: command.commandId,
+        threadId: command.threadId,
+        messageId: MessageId.make(`question-dismissed:${command.requestId}`),
+        text: [
+          `The user dismissed question ${command.requestId} without answering it.`,
+          ...questions,
+          "No answer is coming, and this is not an approval. Choose for yourself only what can be undone. Otherwise leave that work out and say so.",
+        ].join("\n\n"),
+        notification: {
+          source: { kind: "system" },
+          outcome: "updated",
+          summary: "Question dismissed",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      },
+      events,
+      effects,
+    );
+  });
+
   const dispatchRuntimeRequestRespond = Effect.fn("Orchestrator.dispatchRuntimeRequestRespond")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
@@ -15257,6 +15297,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: runtimeRequest.responseCapability.reason,
+        });
+      }
+      if (
+        command.createdBy === "agent" &&
+        command.decision === undefined &&
+        command.answeredBy?.threadId === command.threadId &&
+        command.answeredBy.environmentId === undefined
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "An agent cannot answer a question its own thread asked. Withdraw it if it is no longer needed.",
         });
       }
       if (
@@ -15456,6 +15509,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.decision === undefined ? {} : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
+        ...(command.createdBy === "user"
+          ? { respondedBy: { type: "person" as const } }
+          : command.createdBy === "agent"
+            ? {
+                respondedBy: {
+                  type: "agent" as const,
+                  ...(command.answeredBy === undefined ? {} : { thread: command.answeredBy }),
+                },
+              }
+            : {}),
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;
@@ -15614,7 +15677,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (runtimeRequest.responseCapability.type === "message") {
-        if (resolvedNodeStatus === "cancelled") return;
+        if (resolvedNodeStatus === "cancelled") {
+          // A provider keeps track of the questions it asked. Only `ask_user` records one without it.
+          if (command.createdBy === "user" && runtimeRequest.nativeRequestRef === null)
+            yield* noticeDismissedQuestion(command, approvalTurnItem, events, effects);
+          return;
+        }
         let dispatchMode: Extract<
           OrchestrationV2Command,
           { type: "message.dispatch" }
@@ -15798,10 +15866,111 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           requestId: command.requestId,
           decision: "cancel",
+          ...(command.createdBy === undefined ? {} : { createdBy: command.createdBy }),
+          ...(command.creationSource === undefined
+            ? {}
+            : { creationSource: command.creationSource }),
+          ...(command.answeredBy === undefined ? {} : { answeredBy: command.answeredBy }),
         },
         events,
         effects,
       );
+    },
+  );
+
+  const dispatchThreadUserInputAsk = Effect.fn("Orchestrator.dispatchThreadUserInputAsk")(
+    function* (
+      command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.user-input.ask" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runStatuses: ["preparing", "starting", "running", "waiting"],
+        })
+        .pipe(mapDispatchError(command));
+      const run = runs.findLast(isActiveRun);
+      if (
+        run === undefined ||
+        run.rootNodeId === null ||
+        (yield* stopReachedRun(command, command.threadId, run.id))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Only an agent whose turn is running can ask a question.",
+        });
+      }
+      const context = yield* projectionStore
+        .getRunningTurnContext(command.threadId)
+        .pipe(mapDispatchError(command));
+      const now = yield* DateTime.now;
+      const nodeId = NodeId.make(`node:${command.requestId}`);
+      const origin = {
+        threadId: command.threadId,
+        runId: run.id,
+        nodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+      };
+      const source = {
+        threadId: command.threadId,
+        runId: run.id,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: context.providerTurn?.id ?? null,
+        nativeItemRef: null,
+        status: "waiting" as const,
+        startedAt: now,
+        completedAt: null,
+      };
+      const emitEvent = emit(events, command);
+      yield* emitEvent({
+        ...origin,
+        type: "node.updated",
+        payload: {
+          ...source,
+          id: nodeId,
+          parentNodeId: run.rootNodeId,
+          rootNodeId: run.rootNodeId,
+          kind: "user_input_request",
+          countsForRun: false,
+          runtimeRequestId: command.requestId,
+          checkpointScopeId: null,
+        },
+      });
+      yield* emitEvent({
+        ...origin,
+        type: "turn-item.updated",
+        payload: {
+          ...source,
+          id: TurnItemId.make(`turn-item:${command.requestId}`),
+          nodeId,
+          parentItemId: null,
+          ordinal: yield* projectionStore
+            .getNextTurnItemOrdinal(command.threadId)
+            .pipe(mapDispatchError(command)),
+          title: null,
+          updatedAt: now,
+          type: "user_input_request",
+          requestId: command.requestId,
+          questions: command.questions,
+          responseMode: "message",
+        },
+      });
+      yield* emitEvent({
+        ...origin,
+        type: "runtime-request.updated",
+        payload: {
+          id: command.requestId,
+          nodeId,
+          providerTurnId: source.providerTurnId,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
     },
   );
 
@@ -22452,6 +22621,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "runtime-request.respond":
         yield* dispatchRuntimeRequestRespond(command, events, effects);
+        break;
+      case "thread.user-input.ask":
+        yield* dispatchThreadUserInputAsk(command, events);
         break;
       case "thread.user-input.dismiss":
         yield* dispatchThreadUserInputDismiss(command, events, effects);

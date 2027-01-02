@@ -1744,6 +1744,19 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+/**
+ * Who closed a request: a person signed in to T3, or an agent, with its thread when T3 knows it.
+ * The record leaves it out when T3 does not know, so a missing value never means a person.
+ */
+export const OrchestrationV2RequestResponder = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("person") }),
+  Schema.Struct({
+    type: Schema.Literal("agent"),
+    thread: Schema.optional(OrchestrationV2ThreadReference),
+  }),
+]);
+export type OrchestrationV2RequestResponder = typeof OrchestrationV2RequestResponder.Type;
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
@@ -1773,6 +1786,7 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalDecision),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
+  respondedBy: Schema.optional(OrchestrationV2RequestResponder),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
@@ -4379,6 +4393,10 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     requestId: RuntimeRequestId,
+    /** Who dismissed it, stamped by the server. Absent when T3 dismissed it itself. */
+    createdBy: Schema.optional(OrchestrationV2Actor),
+    creationSource: Schema.optional(OrchestrationV2CreationSource),
+    answeredBy: Schema.optional(OrchestrationV2ThreadReference),
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),
@@ -4473,6 +4491,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     expectedBindingRevision: PositiveInt,
     selection: ThreadPolicySelection,
+  }),
+  /** An agent's question that its run does not wait for. Internal so no client can ask as an agent. */
+  Schema.Struct({
+    type: Schema.Literal("thread.user-input.ask"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    questions: Schema.NonEmptyArray(OrchestrationV2UserInputQuestion),
   }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({

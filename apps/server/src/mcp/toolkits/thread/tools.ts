@@ -34,6 +34,7 @@ import {
   OrchestrationSearchThreadsResult,
   OrchestrationThreadSearchMatch,
 } from "@t3tools/contracts/threadSearch";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -169,9 +170,9 @@ const question = Schema.Struct({
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request.",
+    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer another thread's with `answers`; this cannot approve a permission request. withdraw: take back one you asked with `ask_user`.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["list", "read", "respond"]),
+    action: Schema.Literals(["list", "read", "respond", "withdraw"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
@@ -185,6 +186,33 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+
+const AskUserTool = Tool.make("ask_user", {
+  ...commandTool,
+  description:
+    "Ask the user without stopping: this returns at once, and the answer arrives later as a message. Use it when other work does not depend on the answer. Ask only what the task, the code or another agent cannot settle. Put the option you recommend first.",
+  parameters: Schema.Struct({
+    clientRequestId: Schema.optional(OrchestratorMcpClientRequestId).annotate({
+      description: "Retry key.",
+    }),
+    questions: Schema.NonEmptyArray(
+      Schema.Struct({
+        header: TrimmedNonEmptyString.annotate({ description: "One or two words." }),
+        question: TrimmedNonEmptyString,
+        options: Schema.Array(
+          Schema.Struct({ label: TrimmedNonEmptyString, description: TrimmedNonEmptyString }),
+        ).annotate({ description: "Empty for a free answer." }),
+        multiSelect: Schema.optional(Schema.Boolean),
+      }),
+    ).check(Schema.isMaxLength(3)),
+  }),
+  success: Schema.Struct({ requestId: RuntimeRequestId, next: Schema.String }),
+  dependencies: [...commandTool.dependencies, Digest.Digest],
+})
+  // It writes only the caller's own thread, so a read-only or plan-mode agent can still ask.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const threadConfiguration = Schema.Struct({
   threadId: ThreadId,
@@ -315,6 +343,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadOrganizeTool,
   ThreadGroupTool,
   PendingRequestTool,
+  AskUserTool,
   QueueTool,
   SubmitOutputTool,
 );

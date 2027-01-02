@@ -288,6 +288,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "other": ["대기 중인 질문 요청 ", ["count"], "개 읽기 시도함"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "other": ["대기 중인 질문 요청 ", ["count"], "개에 답변함"] }]],
   "157f65eb61ba8724": [["count", "plural", { "other": ["대기 중인 질문 요청 ", ["count"], "개 답변 시도함"] }]],
+  "9bb112267e787d66": [["count", "plural", { "other": ["사용자에게 ", ["count"], "번 질문함"] }]],
+  "3cc3189770de564f": [["count", "plural", { "other": ["사용자에게 ", ["count"], "번 질문하려고 함"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "other": ["질문 ", ["count"], "개를 철회함"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "other": ["질문 ", ["count"], "개를 철회하려고 함"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "other": ["시크릿 ", ["count"], "개를 요청함"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "other": ["시크릿 ", ["count"], "개 요청 시도함"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "other": ["워크트리 ", ["count"], "개로 넘김"] }]],
@@ -1513,6 +1517,8 @@
   "b2f4351a8bff7cff": [["status", "select", { "completed": "예약된 작업 실행 요청함", "declined": "예약된 작업 실행 거부됨", "failed": "예약된 작업 실행 실패", "inProgress": "예약된 작업 실행 중", "other": "예약된 작업 실행 중", "stopped": "예약된 작업 실행 중지됨" }]],
   "234510187025cc9d": [["status", "select", { "completed": "대기 중인 메시지 관리 완료", "declined": "대기 중인 메시지 관리 거부됨", "failed": "대기 중인 메시지 관리 실패", "inProgress": "대기 중인 메시지 관리 중", "other": "대기 중인 메시지 관리 중", "stopped": "대기 중인 메시지 관리 중지됨" }]],
   "96134ae75e3f865b": [["status", "select", { "completed": "대기 중인 질문 처리 완료", "declined": "대기 중인 질문 처리 거부됨", "failed": "대기 중인 질문 처리 실패", "inProgress": "대기 중인 질문 처리 중", "other": "대기 중인 질문 처리 중", "stopped": "대기 중인 질문 처리 중지됨" }]],
+  "03d11f27385cea9d": [["status", "select", { "completed": "사용자에게 질문함", "declined": "사용자에게 질문하기를 거부함", "failed": "사용자에게 질문하지 못함", "inProgress": "사용자에게 질문하는 중", "other": "사용자에게 질문하는 중", "stopped": "사용자에게 질문하기를 중지함" }]],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "질문을 철회함", "declined": "질문 철회를 거부함", "failed": "질문을 철회하지 못함", "inProgress": "질문을 철회하는 중", "other": "질문을 철회하는 중", "stopped": "질문 철회를 중지함" }]],
   "7407fd6fe6fc2f8e": [
     ["status", "select", { "completed": "대기 중인 메시지 목록 조회 완료", "declined": "대기 중인 메시지 목록 조회 거부됨", "failed": "대기 중인 메시지 목록 조회 실패", "inProgress": "대기 중인 메시지 목록 조회 중", "other": "대기 중인 메시지 목록 조회 중", "stopped": "대기 중인 메시지 목록 조회 중지됨" }]
   ],

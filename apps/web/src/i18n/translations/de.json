@@ -295,6 +295,10 @@
   "7efb4e8a964f7eb9": [["count", "plural", { "one": ["Versucht, ", ["count"], " offene Frage zu lesen"], "other": ["Versucht, ", ["count"], " offene Fragen zu lesen"] }]],
   "62d95a59cfbd7766": [["count", "plural", { "one": [["count"], " offene Frage beantwortet"], "other": [["count"], " offene Fragen beantwortet"] }]],
   "157f65eb61ba8724": [["count", "plural", { "one": ["Versucht, ", ["count"], " offene Frage zu beantworten"], "other": ["Versucht, ", ["count"], " offene Fragen zu beantworten"] }]],
+  "9bb112267e787d66": [["count", "plural", { "one": ["Den Nutzer ", ["count"], " Mal gefragt"], "other": ["Den Nutzer ", ["count"], " Mal gefragt"] }]],
+  "3cc3189770de564f": [["count", "plural", { "one": ["Versucht, den Nutzer ", ["count"], " Mal zu fragen"], "other": ["Versucht, den Nutzer ", ["count"], " Mal zu fragen"] }]],
+  "b0846b1e76d6db21": [["count", "plural", { "one": [["count"], " Frage zurückgezogen"], "other": [["count"], " Fragen zurückgezogen"] }]],
+  "a58b6b221660cb75": [["count", "plural", { "one": ["Versucht, ", ["count"], " Frage zurückzuziehen"], "other": ["Versucht, ", ["count"], " Fragen zurückzuziehen"] }]],
   "f3b26c9b5a357a8a": [["count", "plural", { "one": ["Nach ", ["count"], " Geheimnis gefragt"], "other": ["Nach ", ["count"], " Geheimnissen gefragt"] }]],
   "adf26ff82af9d40a": [["count", "plural", { "one": ["Versucht, nach ", ["count"], " Geheimnis zu fragen"], "other": ["Versucht, nach ", ["count"], " Geheimnissen zu fragen"] }]],
   "f228a8b0988c3d29": [["count", "plural", { "one": ["An ", ["count"], " Worktree übergeben"], "other": ["An ", ["count"], " Worktrees übergeben"] }]],
@@ -1964,6 +1968,14 @@
       { "completed": "Offene Fragen bearbeitet", "declined": "Bearbeiten offener Fragen abgelehnt", "failed": "Offene Fragen konnten nicht bearbeitet werden", "inProgress": "Offene Fragen werden bearbeitet", "other": "Offene Fragen werden bearbeitet", "stopped": "Bearbeiten offener Fragen abgebrochen" }
     ]
   ],
+  "03d11f27385cea9d": [
+    [
+      "status",
+      "select",
+      { "completed": "Dem Nutzer eine Frage gestellt", "declined": "Frage an den Nutzer abgelehnt", "failed": "Dem Nutzer konnte keine Frage gestellt werden", "inProgress": "Dem Nutzer wird eine Frage gestellt", "other": "Dem Nutzer wird eine Frage gestellt", "stopped": "Frage an den Nutzer abgebrochen" }
+    ]
+  ],
+  "b389dfdb0663be7f": [["status", "select", { "completed": "Frage zurückgezogen", "declined": "Zurückziehen einer Frage abgelehnt", "failed": "Frage konnte nicht zurückgezogen werden", "inProgress": "Frage wird zurückgezogen", "other": "Frage wird zurückgezogen", "stopped": "Zurückziehen einer Frage abgebrochen" }]],
   "7407fd6fe6fc2f8e": [
     [
       "status",

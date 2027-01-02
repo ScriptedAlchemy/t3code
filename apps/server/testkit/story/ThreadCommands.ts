@@ -10,7 +10,10 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/messageProvenance";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2LinkedSender,
+} from "@t3tools/contracts/messageProvenance";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
@@ -639,6 +642,8 @@ export const Thread = {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
       readonly feedback?: string;
+      readonly createdBy?: OrchestrationV2Actor;
+      readonly answeredBy?: { readonly threadId: ThreadId };
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -651,6 +656,39 @@ export const Thread = {
         threadId: tid,
         requestId: RuntimeRequestId.make(requestId),
         ...input,
+      }),
+  }),
+
+  /** Asks as `ask_user` does, with the question's text as its only content. */
+  ask: (threadId: ThreadId, requestId: string, question: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.user-input.ask (${requestId})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.user-input.ask",
+        commandId: ctx.nextCommandId("ask"),
+        threadId: tid,
+        requestId: RuntimeRequestId.make(requestId),
+        questions: [{ id: "0", header: "Question", question, options: [] }],
+      }),
+  }),
+
+  dismissQuestion: (
+    threadId: ThreadId,
+    requestId: string,
+    createdBy?: OrchestrationV2Actor,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.user-input.dismiss (${requestId})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.user-input.dismiss",
+        commandId: ctx.nextCommandId("dismiss"),
+        threadId: tid,
+        requestId: RuntimeRequestId.make(requestId),
+        ...(createdBy === undefined ? {} : { createdBy }),
       }),
   }),
 
