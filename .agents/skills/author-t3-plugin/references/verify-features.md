@@ -19,7 +19,7 @@ Keep [account approval](../../../../apps/server/src/plugins/providerAccounts.ts)
 
 From [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins#write-a-plugin), follow the producer's Node and pnpm pins. Keep `src/release.ts` as build-readable data with type-only imports from `t3_api`. Use [definePlugin](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/rslib.shared.ts) in `rslib.config.ts` for the remotes, build options and release file. Add the slug to [plugins.json](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins.json) and its icon to the producer's `icons/` directory. For an independently released platform companion, verify its package inventory and [publisher metadata](https://github.com/ScriptedAlchemy/t3-plugins#list-a-plugin-from-npm).
 
-`T3_API_URL` defaults to the running T3. For a reproducible check use the target version's API base above `node/` and `web/` or a pinned snapshot. Use matching types, runtime and packer. A moving nightly can change during verification. Example from the producer root after installing dependencies in that checkout.
+`T3_API_URL` defaults to the running T3, or to the latest nightly when none serves the API. For a reproducible check use the target version's API base above `node/` and `web/` or a pinned snapshot. Use matching types, runtime and packer. A moving nightly can change during verification. Example from the producer root after installing dependencies in that checkout.
 
 ```sh
 export T3_API_URL="https://scriptedalchemy.github.io/t3code/t3_api/v${T3_VERSION:?Set the host version without v}"
@@ -32,7 +32,29 @@ Substitute your slug. The output directory must be new. Set `T3_COMPANION_DIR` t
 
 Format 29 uses platform variants even for pure JavaScript. [External History](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/external-history/rslib.config.ts) points multiple variants at one files directory. [TLA-ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/plugins/tla-ts/rslib.config.ts) stages separate worker resources for each target. Inspect the release under `$build_dir/out` and remove the temporary build when done. Check the emitted `mf-manifest.json` entry, expose, remote and shares. Compare the plugin ID, release ID, host API, React and Effect versions against the target host. The [runtime export table](../../../../packages/plugin-api/src/federation.ts) distinguishes published-only modules. The app supplies `t3_api@t3:plugin-api` in memory. Keep the plugin ID stable across updates, assign unique container names, and publish changed code under a new release ID.
 
-Run focused Rstest cases and the app installation check appropriate to the change. The official `pnpm test:app` expects a full build under `out` and Chromium. A single-plugin build in a temporary folder does not prepare that suite. Use the isolated CLI recipe below for focused selection checks.
+Run focused Rstest cases, then the full app suites below. Use the isolated CLI recipe for focused selection checks.
+
+## Test with every plugin installed
+
+The app suites install every plugin from `out` into one temporary T3. Build all of them, not only yours. Machines' standing instruction broke a Foreman journey that only CI caught, because local runs had built one plugin.
+
+```sh
+rm -rf out && pnpm run build out && pnpm exec playwright install chromium --only-shell && pnpm test:app
+```
+
+Where `fleet` is installed, run it as `fleet --on linux -- sh -c '...'`. To test against an unmerged host change, set `T3_API_URL` to an API built from that branch and `T3_BIN` to a `t3` of the same version.
+
+Make fixture agents act on the current message only. T3 can put undelivered history and plugin context before it, ending in `Current message:`. A fixture that searches the whole prompt obeys an old message again. Copy `parts` from [foreman-journey-agent.ts](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/test/app/foreman-journey-agent.ts).
+
+## Release an official plugin
+
+A merge to `main` in t3-plugins [builds, tests and publishes](https://github.com/ScriptedAlchemy/t3-plugins/blob/main/.github/workflows/publish.yml) every changed plugin. A changed plugin that keeps its `releaseId` is not published. Once the workflow has finished, install from the registry into an empty home and check the release it names. Use a `t3` with the plugin API that the registry was built for:
+
+```sh
+home=$(mktemp -d)
+t3 plugins get t3/foreman --base-dir "$home"
+rm -rf -- "$home"
+```
 
 ## Build and exercise known producers
 
@@ -43,7 +65,9 @@ node apps/server/scripts/check-feature-federation.ts
 
 The [federation check](../../../../apps/server/scripts/check-feature-federation.ts) loads the local host fixtures. Look for the Thread Context state and recovery checks. To install the pinned TLA-ts build over HTTPS and verify its counterexample, run the command again with `--release-cli apps/server/dist/bin.mjs` after building the CLI. The missing-manifest case deliberately exercises failure. Check the command’s exit status.
 
-## Install a server-only companion
+## Install a local companion
+
+Install into an isolated home. A local build over a registry copy is a change of source, so T3 clears what the user allowed that plugin, such as code search and background model calls. Only the user should turn those on again, in **Settings → Plugins**. Restart the host after the install.
 
 Use the distribution root containing `federation-artifacts.json`. Substitute your own output directory and plugin ID.
 

@@ -5,9 +5,30 @@
 - If the agent already calls T3 for this result, [extend the service behind that call](native-integration.md). For example, [project code](../../../../apps/server/src/mcp/toolkits/projectCode/handlers.ts) uses the selected reader. Keep the existing tool name and arguments. Verify the extra result without installing a second MCP server, prompting the agent to switch tools, or requiring a skill mention.
 - For a distinct read, declare a [feature tool](../../../../packages/plugin-api/src/featureRelease.ts) with `access: "read"` and the existing `operationId`. Register the handler once. For a change, use `access: "command"`, matching domain, command and version, and the correct effects. Use `effects: "data"` only for changes to the plugin’s own project collections or erasure of its context sources. These run without approval. Other effects and environment commands require `effects: "host"`. Enforce the caller’s full-access requirement and policy ceiling, confirmations and retry identity.
 - Use a small set of operations an agent can distinguish. Describe the task, required inputs, defaults, ownership, important limits and what to do on incomplete results. The host [names tools](../../../../packages/shared/src/agentTools.ts) from stable plugin and local IDs. For example, `tracedecay/workspace` and `memory-search` produce `t3_p_tracedecay__workspace_memory-search`. The host limits names to 50 characters so Codex can add `mcp__t3-code__` without replacing the action with a hash. It rejects names that collide when a provider turns dashes into underscores. Discover bindings from the running host and never generate names from release or commit hashes. Check the actual advertised names and descriptions under full and deferred discovery. Search by the user’s words and by plugin name, then execute a real call.
-- For thread reads, grant `descendantRead` or `linkedEnvironments` only when the semantics survive that boundary. Check [peer reads](../../../../apps/server/src/mcp/toolkits/features/peerReads.ts). Project and environment tools require format 29 and cannot use those options or preview results, except `linkedEnvironments` on an environment tool. Use that when the answer belongs to the other machine and not to a thread: [`readPeer` then takes no `threadId`](../../../../docs/operations/federated-provider-pilot.md#read-the-plugins-copy-on-a-linked-machine). Never ask the agent for a thread ID there. Test a child with omitted IDs, a wrong project, revoked access and a disconnected peer.
+- For thread reads, grant `descendantRead` or `linkedEnvironments` only when the semantics survive that boundary. Check [peer reads](../../../../apps/server/src/mcp/toolkits/features/peerReads.ts). Project and environment tools require format 29 and cannot use those options or preview results, except `linkedEnvironments` on an environment tool, which [reads a linked machine](#read-a-linked-machine). Test a child with omitted IDs, a wrong project, revoked access and a disconnected peer.
 - To deliver context without a tool call, use [turn contributors and receipts](server-features.md). Count successful native contributions, standalone tool calls and automatic deliveries separately. A low count of manual calls does not measure a hook’s use.
 - For a new thread kind or continuation policy, use [featureThreadPolicy.ts](../../../../packages/plugin-api/src/featureThreadPolicy.ts) and test routing, recovery and cancellation. For executable wrappers see [agent commands](../../../../docs/operations/federated-provider-pilot.md#agent-commands). Absolute paths and other machines can bypass wrappers, so enforce authority in T3 itself.
+
+## Read a linked machine
+
+When the answer belongs to the other machine and not to a thread there, declare an operation with `scope: "environment"` and mark its read tool `linkedEnvironments: true`. A thread read that an agent's running turn calls then uses [`listPeers` and `readPeer({ environmentId, toolId, input })`](../../../../docs/operations/federated-provider-pilot.md#read-the-plugins-copy-on-a-linked-machine). Never ask the agent for a thread ID there.
+
+- `listPeers` gives each link's `status` and `access`, expired links included. Report those too. `readEnvironment` gives this machine's ID and label. All three are optional members, so handle their absence.
+- Read several machines at the same time. A read ends after eight seconds and the calling operation after ten.
+- The live link session is the access check, because every link access allows reads. T3 also requires the same release on both machines and a tool declared read-only and for links, and a read takes one hop. The remote handler gets no project data, history or evidence. [The reasons](../../../../docs/internals/05_remote.md#peer-links).
+
+A failed read has `reason: "unavailable"` and, when T3 knows the cause, a [`peerFailure`](../../../../packages/plugin-api/src/featureServer.ts). Keep the machine in the result and say what helps:
+
+| `peerFailure`      | Tell the agent                                                   |
+| ------------------ | ---------------------------------------------------------------- |
+| `unreachable`      | Check that the machine is on and T3 Code runs there              |
+| `expired`          | The link needs a new pairing code                                |
+| `not-enabled`      | Install or enable the plugin there                               |
+| `other-version`    | Update the plugin so that both machines run the same release     |
+| `thread-not-found` | The named thread is absent, deleted or archived there            |
+| `refused`          | The link no longer allows the read. Link the machine again       |
+| `timed-out`        | The machine took the read but did not finish it. Try again later |
+| absent             | The cause is unknown. Do not guess one                           |
 
 ## Ship a skill pack to T3 providers
 

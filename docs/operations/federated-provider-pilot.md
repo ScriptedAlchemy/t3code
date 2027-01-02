@@ -457,7 +457,7 @@ The Follow plugin adds a **Follow** panel that shows what the agent is working o
 
 Install **Follow** from **Settings → Plugins** on the host or use the [published instructions](https://scriptedalchemy.github.io/t3-plugins/).
 
-Restart the server and reload the page, or quit and reopen desktop. Open **Follow** from the right panel's add menu or the command palette. Run `t3 plugins feature disable t3/follow` and restart to remove it. Native mobile clients do not load browser UI plugins.
+Restart the server and reload the page, or quit and reopen desktop. Open **Follow** from the right panel's add menu or the command palette. Run `t3 plugins feature disable t3/follow` and restart to remove it. On a phone, open it from a thread's menu under **Workspace panels**.
 
 A `workspace.panel` contribution on web or desktop can reveal a pending approval or question with `actions.openResource({ kind: "runtime-request", environmentId, threadId, requestId })`. Pass the request's canonical owning thread. A provider-native child's request can belong to the root thread even when the execution node points to the child. [Workspace resource contract](../../packages/plugin-api/src/activity.ts)
 
@@ -740,7 +740,7 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 
 [t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) keeps only the three newest published builds of each companion. A rebuild for a new plugin API or Effect version counts as a build. A release therefore goes offline three builds after it. A host that already has it can still roll back to it, but no other host can install it. The host pins no published plugin build, so a plugin release needs no change here.
 
-Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
+Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client does not load locally installed UI code. The mobile apps run it in an isolated page from the server, for the [surfaces they host](../../packages/plugin-api/src/surfaceParity.ts).
 
 ### Package a companion with the standalone CLI
 
@@ -1037,7 +1037,7 @@ The check removes its temporary data on exit. It leaves your plugin selection un
 
 ## Preview browser extensions
 
-A format 29 feature release can declare `browser.toolbar`, `browser.menu` and `browser.panel` contributions. They appear in the preview's address row, its extensions menu and a panel region above the page, on web and desktop for both native and streamed tabs. Each one receives a controller scoped to the current tab lifetime. It exposes the observed state plus navigation and reload. The host rechecks the tab, connection, operate permission and control lease when an action runs, and shows every result itself. Native mobile clients do not load these contributions.
+A format 29 feature release can declare `browser.toolbar`, `browser.menu` and `browser.panel` contributions. They appear in the preview's address row, its extensions menu and a panel region above the page, on web and desktop for both native and streamed tabs. Each one receives a controller scoped to the current tab lifetime. It exposes the observed state plus navigation and reload. The host rechecks the tab, connection, operate permission and control lease when an action runs, and shows every result itself. Both mobile apps run these contributions in an isolated page from the server.
 
 Build the [browser toolbar fixture](../../examples/plugin-browser-action) and run it in Chromium:
 
@@ -1305,7 +1305,7 @@ For a model preference, use a `toggle` for opt-in and a `choice` for the model. 
 
 ### Share preferences with a web component
 
-For a saved field with a default, declare a `settings.page` contribution with `fields` in a [paired release](#install-a-paired-release). Match its `localId` in the web `uiPlugin`. See [the declaration](../../examples/plugin-thread-context/src/release.ts) and [the component](../../examples/plugin-thread-context/src/client-pages.tsx). Where the component is absent, including both mobile apps, T3 draws the declared fields in **Settings → Plugins**.
+For a saved field with a default, declare a `settings.page` contribution with `fields` in a [paired release](#install-a-paired-release). Match its `localId` in the web `uiPlugin`. See [the declaration](../../examples/plugin-thread-context/src/release.ts) and [the component](../../examples/plugin-thread-context/src/client-pages.tsx). Where the component is absent, T3 draws the declared fields in **Settings → Plugins**.
 
 Give each field a stable ID and declare its `scopes`. In the component, use `PluginPageProps.settings`. For example, `settings?.get("labels")` returns the effective value and its source when a target is available. T3 checks the project override, environment value and default in that order. Call `settings.set("labels", true)` or `settings.reset("labels")` for the selected scope. If either resolves to `false`, keep the previous value. Edits require `settings:write`. Saving a `secret-reference` also requires `providers:manage`.
 
