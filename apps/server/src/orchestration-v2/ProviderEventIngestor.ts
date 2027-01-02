@@ -716,20 +716,25 @@ export const layer: Layer.Layer<
               if (existing === null && offered.lineage.relationshipToParent === "subagent") {
                 const stale = () =>
                   new ThreadPolicyRefusal({ threadId: offered.id, reason: "stale-binding" });
-                const { parentThreadId } = offered.lineage;
+                const { parentThreadId, rootThreadId: offeredRootId } = offered.lineage;
                 if (parentThreadId === null) return yield* stale();
                 const parent = yield* projections.getThread(parentThreadId);
+                const rootThreadId = parent.lineage.rootThreadId;
                 // A nested native child can report through the session of an ancestor.
                 const seen = new Set([offered.id]);
                 let ancestor = parent;
+                let movedAt = -Infinity;
                 while (true) {
                   if (
                     ancestor.deletedAt !== null ||
                     ancestor.projectId !== offered.projectId ||
-                    ancestor.lineage.rootThreadId !== parent.lineage.rootThreadId ||
+                    ancestor.lineage.rootThreadId !== rootThreadId ||
                     seen.has(ancestor.id)
                   )
                     return yield* stale();
+                  if (ancestor.takenOver?.lineage.rootThreadId === offeredRootId) {
+                    movedAt = Math.max(movedAt, Date.parse(ancestor.takenOver.at));
+                  }
                   if (ancestor.id === input.threadId) break;
                   seen.add(ancestor.id);
                   if (
@@ -739,10 +744,33 @@ export const layer: Layer.Layer<
                     return yield* stale();
                   ancestor = yield* projections.getThread(ancestor.lineage.parentThreadId);
                 }
-                const child = {
-                  ...offered,
-                  lineage: { ...offered.lineage, rootThreadId: parent.lineage.rootThreadId },
-                };
+                if (offeredRootId !== rootThreadId) {
+                  // An in-flight attempt can still name the root saved by an active Captain move.
+                  if (
+                    !Number.isFinite(movedAt) ||
+                    input.runId === undefined ||
+                    input.nodeId === undefined
+                  )
+                    return yield* stale();
+                  const { attempts, providerThreads } = yield* projections.getRunProviderRecords(
+                    input.threadId,
+                    input.runId,
+                    input.nodeId,
+                  );
+                  const [attempt] = attempts;
+                  const [providerThread] = providerThreads;
+                  if (
+                    attempt?.runId !== input.runId ||
+                    attempt.rootNodeId !== input.nodeId ||
+                    attempt.providerInstanceId !== input.providerInstanceId ||
+                    attempt.startedAt === null ||
+                    DateTime.toEpochMillis(attempt.startedAt) > movedAt ||
+                    providerThread?.id !== attempt.providerThreadId ||
+                    providerThread.providerSessionId !== input.providerSessionId
+                  )
+                    return yield* stale();
+                }
+                const child = { ...offered, lineage: { ...offered.lineage, rootThreadId } };
                 const policy = { ...threadPolicyOf(parent), revision: 1 };
                 const created = yield* makeDomainEvent(input, {
                   type: "thread.created",

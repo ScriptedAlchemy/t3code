@@ -1036,7 +1036,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           nextServerTime = T1;
           currentProviders = [{ ...TEST_PROVIDER, checkedAt: T1 }];
         }),
-        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Host.dropSockets(host, { code: 1012 }),
         Story.Client.awaitPhase(host, "backoff"),
         Story.advance("5 seconds"),
         Story.Client.awaitConnected(host, { minGeneration: 2 }),
@@ -1082,7 +1082,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Story.Host.configure(host, "emulate older server ignoring knownConfigDigest", () => {
           emulateOldServer = true;
         }),
-        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Host.dropSockets(host, { code: 1012 }),
         Story.Client.awaitPhase(host, "backoff"),
         Story.advance("5 seconds"),
         Story.Client.awaitConnected(host, { minGeneration: 3 }),
@@ -1129,7 +1129,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           expect(initialConfig.settings.defaultAutoPull).toBe(autoPull);
         });
       const reconnect = (generation: number) => [
-        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Host.dropSockets(host, { code: 1012 }),
         Story.Client.awaitPhase(host, "backoff"),
         Story.advance("5 seconds"),
         Story.Client.awaitConnected(host, { minGeneration: generation }),
@@ -1196,7 +1196,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           ).toEqual(expected);
         });
       const reconnect = (generation: number) => [
-        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Host.dropSockets(host, { code: 1012 }),
         Story.Client.awaitPhase(host, "backoff"),
         Story.advance("5 seconds"),
         Story.Client.awaitConnected(host, { minGeneration: generation }),
@@ -1236,7 +1236,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       const answers: Array<string> = [];
       let hostDigest: string | undefined;
       const reconnect = [
-        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Host.dropSockets(host, { code: 1012 }),
         Story.Client.awaitPhase(host, "backoff"),
         Rpc.advanceUntilConnected(host, { maxSeconds: 60 }),
       ];

@@ -106,13 +106,14 @@ it("does not drop LAN onto the route that replaces its target under a stationary
     async () => {
       await using screen = await render(routesList([LAN, TAILNET, OTHER]));
       const handle = screen.getByRole("button", { name: "Reorder LAN, position 1" });
+      const scope = within(screen.container);
+      const node = scope.getByRole("button", { name: "Reorder LAN, position 1" });
+      // Reuse the original slot coordinates: the canceled drag can still animate both rows.
+      const { x, y } = node.getBoundingClientRect();
+      const targetY = scope
+        .getByRole("button", { name: /Reorder .*position 2/ })
+        .getBoundingClientRect().y;
       const startDrag = async () => {
-        const scope = within(screen.container);
-        const node = scope.getByRole("button", { name: "Reorder LAN, position 1" });
-        const { x, y } = node.getBoundingClientRect();
-        const targetY = scope
-          .getByRole("button", { name: /Reorder .*position 2/ })
-          .getBoundingClientRect().y;
         const pointer = (type: string, clientY: number) =>
           node.dispatchEvent(
             new PointerEvent(type, { bubbles: true, isPrimary: true, clientX: x, clientY }),
