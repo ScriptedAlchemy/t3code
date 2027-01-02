@@ -1034,6 +1034,7 @@ const main = Command.make(
         );
       });
 
+      const beforeRestart = remote.requests().length;
       yield* coldLaunch("restored");
       yield* nativeReady(
         "restored",
@@ -1042,6 +1043,16 @@ const main = Command.make(
           yield* waitText(device, "Restored native view");
           yield* waitRemoteButton("Insert note", true);
         }),
+      );
+      const sinceRestart = remote.requests().slice(beforeRestart);
+      NodeAssert.ok(
+        sinceRestart.some((request) => request.path === "/mf-manifest.json"),
+        "A relaunch must ask the origin whether the release changed.",
+      );
+      NodeAssert.deepEqual(
+        sinceRestart.filter((request) => request.path.endsWith(".bundle")),
+        [],
+        "A relaunch must run an unchanged release from the device without downloading its code.",
       );
       const afterRestart = yield* capture("cold-restored-page");
       NodeAssert.equal(afterRestart.initialURL, null);
