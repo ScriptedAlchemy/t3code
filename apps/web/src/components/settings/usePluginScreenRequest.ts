@@ -17,35 +17,12 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { createPageRequestAction } from "../plugins/pluginPageActions";
 import { loadRequestThread, type PluginRequestView } from "../plugins/PluginRequestDialog";
-import { createRuntimeRequestFocusPort } from "../plugins/workspaceFocusPort";
+import { requestDialogFocusPort } from "../plugins/workspaceFocusPort";
 import {
   readRuntimeRequestSession,
   workspaceRuntimeRequestGeneration,
 } from "../plugins/workspaceRuntimeRequests";
 import { toastManager } from "../ui/toast";
-
-/**
- * The dialog can open over a chat, and the app's focus service would look for the request in that
- * chat's conversation. The selector already names the thread and the request.
- */
-const focusPort = createRuntimeRequestFocusPort({
-  request: ({ selector }, doc = document) => {
-    if (selector === undefined) return undefined;
-    const focus = () => {
-      const request = doc.querySelector<HTMLElement>(selector);
-      if (request === null) return false;
-      request.focus({ preventScroll: true });
-      request.scrollIntoView({ block: "nearest" });
-      return true;
-    };
-    if (focus()) return undefined;
-    const rendered = new MutationObserver(() => {
-      if (focus()) rendered.disconnect();
-    });
-    rendered.observe(doc.body, { childList: true, subtree: true });
-    return () => rendered.disconnect();
-  },
-});
 
 /**
  * Opens a pending request a plugin screen names, in T3's own dialog over the screen. It is checked
@@ -156,7 +133,7 @@ export function usePluginScreenRequest(input: {
       popout: threadPopoutWindow,
       revealPopout: revealThreadPopout,
       prepareThread: () => undefined,
-      focus: focusPort,
+      focus: requestDialogFocusPort,
       isTyping: typing.isTyping,
       // Every refusal is reported once, below.
       reportUnavailable: () => undefined,

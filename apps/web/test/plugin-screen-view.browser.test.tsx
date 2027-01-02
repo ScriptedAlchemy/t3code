@@ -487,6 +487,7 @@ it("drops an answer asked for with another thread in hand, or in another stay", 
     expect(world.probe.client.availability(plugin, readNotes, threadScope).available).toBe(true),
   );
   const client = world.probe.client;
+  const withFirst = world.probe.props.travel;
   const pending = client.invoke(plugin, readNotes, "notes", { scope: threadScope });
   await rs.waitFor(() => expect(answers).toHaveLength(1));
   await world.open(second);
@@ -497,6 +498,8 @@ it("drops an answer asked for with another thread in hand, or in another stay", 
   // The same thread again, but after a visit: the project read belongs to the stay before it.
   const before = world.probe.client;
   const stay = world.probe.props.place.stay;
+  await expect(act(() => withFirst.go(other.id))).resolves.toMatchObject({ status: "refused" });
+  await world.standsAt(`${PROJECT_ID} here second`);
   const outdated = before.invoke(plugin, readSurvey, "survey", { scope: projectScope });
   await rs.waitFor(() => expect(answers).toHaveLength(2));
   await act(() => world.probe.props.travel.go(other.id));
@@ -593,15 +596,23 @@ it("answers the chat's own request in the chat, and another thread's over the vi
     }) as const;
   await world.openFromSidebar();
   await world.standsAt(`${PROJECT_ID} here first`);
+  await rs.waitFor(() => expect(world.probe.props.place.actions).toBeDefined());
+  // Beside the chat, whose own request is also on screen, the dialog's request takes focus.
+  await expect(
+    world.probe.props.place.actions!.openRuntimeRequest(requestOf(elsewhere)),
+  ).resolves.toEqual({ status: "completed" });
+  const dialog = page.getByRole("dialog", { name: elsewhere.title });
+  await expect.element(dialog.getByRole("group", { name: "Command approval" })).toBeFocused();
+  await pressKeys("{Escape}");
+  await expect.element(dialog).not.toBeAttached();
+
   const fullView = world.screen.getByRole("button", { name: "Full view" }).first();
   await fullView.click();
   await chatIs("covered");
 
-  await rs.waitFor(() => expect(world.probe.props.place.actions).toBeDefined());
   await expect(
     world.probe.props.place.actions!.openRuntimeRequest(requestOf(elsewhere)),
   ).resolves.toMatchObject({ status: "completed" });
-  const dialog = page.getByRole("dialog", { name: elsewhere.title });
   await expect.element(dialog).toBeVisible();
   // The world stays full underneath.
   await expect

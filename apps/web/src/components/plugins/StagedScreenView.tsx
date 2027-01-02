@@ -1,9 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { screenViewAdmits } from "@t3tools/client-runtime/pluginRuntime/screenView";
+import {
+  readScreenView as readView,
+  screenViewAdmits,
+} from "@t3tools/client-runtime/pluginRuntime/screenView";
+import {
+  screenViewHand,
+  screenViewPlace,
+} from "@t3tools/client-runtime/pluginRuntime/screenViewProps";
 import {
   clientOf,
-  handOf,
   placeOf,
   type ThreadConversation,
   type ViewClient,
@@ -15,13 +21,10 @@ import {
 import { ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PluginHostProvider,
-  type ScreenViewHand,
-  type ScreenViewStay,
   type ScreenViewThreadTools,
   type WorkspaceActionResult,
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredScreenView } from "@t3tools/plugin-api/ui-registry";
-import * as Brand from "effect/Brand";
 import * as Option from "effect/Option";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -46,7 +49,6 @@ import { useThreadSession, useThreadTools } from "./useThreadTools";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 
-const stayId = Brand.nominal<ScreenViewStay>();
 const inactive = { status: "refused", reason: "inactive" } as const;
 // A web view has no native list in front of it to take away.
 const ready = () => undefined;
@@ -87,9 +89,8 @@ function LiveView({
   access,
 }: StagedProps & { readonly entry: RegisteredScreenView; readonly access: object }) {
   const { environmentId, projectId } = stage.place;
-  const hand = handOf(location);
+  const { hand, movingTo } = readView({ location, stage });
   const asking = clientOf(stage, location);
-  const movingTo = location.on === "nothing" ? null : (location.trip?.to ?? null);
   const here = hand.at === "here" ? hand : null;
   const chat = hand.at === "none" ? null : hand.thread;
   const send = (event: ViewEvent) => sendToScreenView(view, viewId, event);
@@ -146,7 +147,17 @@ function LiveView({
   const tools: ScreenViewThreadTools = { ...thread.props, actions: threadActions };
   Object.defineProperties(tools, thread.signals);
 
+  // Every client and call is made for one stay and one thread, and hears or does nothing in another.
+  const bind = (asked: ViewClient | null) => ({
+    asked,
+    isCurrent: () => asked !== null && screenViewAdmits(read(), asked),
+  });
+  const [bound, setBound] = useState(() => bind(asking));
+  if (bound.asked?.stay !== asking?.stay || bound.asked?.threadId !== asking?.threadId)
+    setBound(bind(asking));
+
   const go = async (to: string): Promise<WorkspaceActionResult> => {
+    if (!bound.isCurrent()) return inactive;
     const project = admitProject(to);
     if (project.status === "refused") return project;
     const trip = nextTrip();
@@ -171,35 +182,14 @@ function LiveView({
     }
     return arrived() ? { status: "completed" } : inactive;
   };
-  const nameOf = ({ threadId, projectId }: ThreadConversation) => ({ threadId, projectId });
-  const handProps: ScreenViewHand =
-    hand.at === "here"
-      ? {
-          at: "here",
-          thread: nameOf(hand.thread),
-          tools,
-          ...(hand.resultKey !== null && {
-            result: { key: hand.resultKey, close: () => void send({ type: "closeResult" }) },
-          }),
-        }
-      : hand.at === "elsewhere"
-        ? {
-            at: "elsewhere",
-            thread: nameOf(hand.thread),
-            back: () => go(hand.thread.projectId),
-          }
-        : hand.at === "returning"
-          ? { at: "returning", thread: nameOf(hand.thread) }
-          : hand;
-
-  // Every client is made for one stay and one thread, and hears nothing asked for in another.
-  const bind = (asked: ViewClient | null) => ({
-    asked,
-    isCurrent: () => asked !== null && screenViewAdmits(read(), asked),
+  const handProps = screenViewHand(hand, {
+    tools,
+    closeResult: () => {
+      if (bound.isCurrent()) send({ type: "closeResult" });
+    },
+    go,
   });
-  const [bound, setBound] = useState(() => bind(asking));
-  if (bound.asked?.stay !== asking?.stay || bound.asked?.threadId !== asking?.threadId)
-    setBound(bind(asking));
+
   const surfaceScope = Object.freeze({
     ...scope,
     ...(here && { threadId: here.thread.threadId }),
@@ -236,11 +226,7 @@ function LiveView({
               <Suspense>
                 <entry.Component
                   environmentId={environmentId}
-                  place={{
-                    projectId,
-                    stay: stayId(String(stage.stay)),
-                    ...(actions && { actions }),
-                  }}
+                  place={screenViewPlace({ projectId, stay: stage.stay }, actions)}
                   hand={handProps}
                   travel={{ projects: projectNavigation ?? noProjects, movingTo, go }}
                   ready={ready}

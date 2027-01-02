@@ -4,17 +4,18 @@ import {
   viewOwner,
   type ViewAsker,
 } from "@t3tools/client-runtime/pluginRuntime/screenViewBridgeRules";
+import {
+  screenViewHand,
+  screenViewPlace,
+} from "@t3tools/client-runtime/pluginRuntime/screenViewProps";
 import { FeatureClientProvider } from "@t3tools/plugin-api/feature-client";
 import {
   type ActivitySnapshot,
   PluginHostProvider,
   type PluginProjectDestination,
-  type ScreenViewHand,
   type ScreenViewProps,
-  type ScreenViewStay,
   type WorkspaceActionResult,
 } from "@t3tools/plugin-api/ui";
-import * as Brand from "effect/Brand";
 import { type ComponentType, Suspense, useEffect, useState } from "react";
 
 import { unavailableFeatureClient } from "../federation/unavailableFeatureClient";
@@ -28,8 +29,6 @@ import {
 } from "./WorkspacePanelRuntime";
 
 type Bridge = Pick<PluginRuntimeClient, "post" | "request" | "onView">;
-
-const stayOf = Brand.nominal<ScreenViewStay>();
 
 /** A bridge whose every call names who asks, so the host never runs one in a later place. */
 const askingAs = (
@@ -135,22 +134,11 @@ export function ScreenViewRuntime(props: {
           asking.request("workspace.openResource", { resource }).then(actionOf),
       }
     : undefined;
-  const handProp: ScreenViewHand =
-    hand.at === "here"
-      ? {
-          at: "here",
-          thread: hand.thread,
-          tools: { ...tools, scope },
-          ...(hand.resultKey !== undefined && {
-            result: {
-              key: hand.resultKey,
-              close: () => void asking.request("screenView.closeResult", {}),
-            },
-          }),
-        }
-      : hand.at === "elsewhere"
-        ? { ...hand, back: () => go(hand.thread.projectId) }
-        : hand;
+  const handProp = screenViewHand(hand, {
+    tools: { ...tools, scope },
+    closeResult: () => void asking.request("screenView.closeResult", {}),
+    go,
+  });
   return (
     <RuntimeWorkspaceProvider host={host} bridge={asking}>
       <FeatureClientProvider client={client}>
@@ -171,11 +159,7 @@ export function ScreenViewRuntime(props: {
             <Suspense fallback={null}>
               <View
                 environmentId={environmentId}
-                place={{
-                  projectId: place.projectId,
-                  stay: stayOf(String(place.stay)),
-                  ...(actions && { actions }),
-                }}
+                place={screenViewPlace(place, actions)}
                 hand={handProp}
                 travel={{ projects: listed, movingTo: view.movingTo, go }}
                 ready={ready}

@@ -102,3 +102,27 @@ export function createRuntimeRequestFocusPort(
     if (!settled) cancelCheck = schedule(document, check);
   };
 }
+
+/**
+ * For a request in T3's own dialog. The dialog can open over a chat, and the app's focus service
+ * would look for the request in that chat's conversation. The selector already names the thread and
+ * the request.
+ */
+export const requestDialogFocusPort = createRuntimeRequestFocusPort({
+  request: ({ selector }, doc = document) => {
+    if (selector === undefined) return undefined;
+    const focus = () => {
+      const request = doc.querySelector<HTMLElement>(selector);
+      if (request === null) return false;
+      request.focus({ preventScroll: true });
+      request.scrollIntoView({ block: "nearest" });
+      return true;
+    };
+    if (focus()) return undefined;
+    const rendered = new MutationObserver(() => {
+      if (focus()) rendered.disconnect();
+    });
+    rendered.observe(doc.body, { childList: true, subtree: true });
+    return () => rendered.disconnect();
+  },
+});
