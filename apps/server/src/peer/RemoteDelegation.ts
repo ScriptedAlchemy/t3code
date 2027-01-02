@@ -116,7 +116,7 @@ export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>
   },
 );
 
-export const FollowSilenceLimit = Context.Reference<Duration.Duration>(
+const FollowSilenceLimit = Context.Reference<Duration.Duration>(
   "t3/peer/RemoteDelegation/FollowSilenceLimit",
   { defaultValue: () => Duration.minutes(5) },
 );
