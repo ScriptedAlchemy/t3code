@@ -89,6 +89,7 @@ export function PluginSettingsPage({
   readonly page: RegisteredSettingsPage;
   readonly projectId?: ProjectId | undefined;
 }) {
+  const registry = useUiComposition();
   const { targets } = useSettingsScope();
   const target = targets.length === 1 ? targets[0]! : null;
   if (projectId && target?.projectId !== projectId) return <PageUnavailable />;
@@ -99,7 +100,7 @@ export function PluginSettingsPage({
           <T>Choose one environment or project to change these settings.</T>
         </p>
       ) : null}
-      <SettingsPageBody
+      <PluginPageBoundary
         key={JSON.stringify([
           page.instanceId,
           page.id,
@@ -107,11 +108,17 @@ export function PluginSettingsPage({
           target?.projectId,
           resultKey,
         ])}
-        page={page}
-        target={target}
-        threadId={threadId}
-        resultKey={target?.projectId ? resultKey : undefined}
-      />
+        onError={(error) => registry.reportRenderFailure(page.id, error)}
+        onRecover={() => registry.retryRender(page.id)}
+        name={page.title}
+      >
+        <SettingsPageBody
+          page={page}
+          target={target}
+          threadId={threadId}
+          resultKey={target?.projectId ? resultKey : undefined}
+        />
+      </PluginPageBoundary>
     </>
   );
 }
@@ -216,23 +223,21 @@ function SettingsPageBody({
     </PluginHostProvider>
   );
   return (
-    <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
-      <Suspense>
-        {target ? (
-          <HostFeatureClientProvider
-            pluginId={page.pluginId}
-            scope={{
-              environmentId: target.environmentId,
-              projectId: target.projectId,
-              threadId: null,
-            }}
-          >
-            {content}
-          </HostFeatureClientProvider>
-        ) : (
-          content
-        )}
-      </Suspense>
-    </PluginPageBoundary>
+    <Suspense>
+      {target ? (
+        <HostFeatureClientProvider
+          pluginId={page.pluginId}
+          scope={{
+            environmentId: target.environmentId,
+            projectId: target.projectId,
+            threadId: null,
+          }}
+        >
+          {content}
+        </HostFeatureClientProvider>
+      ) : (
+        content
+      )}
+    </Suspense>
   );
 }

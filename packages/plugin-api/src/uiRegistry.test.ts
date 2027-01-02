@@ -826,7 +826,7 @@ describe("feature browser contribution registration", () => {
     expect(registered(registry).searchSources).toEqual([]);
   });
 
-  it("registers a screen's view until it fails or its release goes", () => {
+  it("keeps a screen's view registered after it fails, until its release goes", () => {
     const viewed = { ...feature, views: ["world"] as const };
     const World = () => null;
     const { uiPlugin } = featureModule();
@@ -845,11 +845,16 @@ describe("feature browser contribution registration", () => {
       Component: World,
     });
     registry.reportRenderFailure("tracedecay/workspace/world", new Error("lost context"));
-    expect(views()).toEqual([]);
+    registry.reportRenderFailure("tracedecay/workspace/agents", new Error("lost panel"));
+    expect(views()).toEqual([first]);
     expect(registry.getSnapshot().diagnostics).toMatchObject([
-      { contributionId: "tracedecay/workspace/world", stage: "render" },
+      { contributionId: "tracedecay/workspace/world", stage: "render", message: "lost context" },
+      { contributionId: "tracedecay/workspace/agents", stage: "render", message: "lost panel" },
     ]);
     expect(registered(registry).panels).toEqual(["tracedecay/workspace/agents"]);
+    registry.retryRender("tracedecay/workspace/world");
+    registry.retryRender("tracedecay/workspace/agents");
+    expect(registry.getSnapshot().diagnostics).toEqual([]);
 
     unregister();
     registry.register(viewed, module);

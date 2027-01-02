@@ -499,7 +499,13 @@ it.for(["access", "disable", "reload", "error"] as const)(
       expect(world.last().props.pageInstance).not.toBe(origin.props.pageInstance);
     } else {
       await expect
-        .element(world.screen.getByText("This extension page is unavailable."))
+        .element(
+          world.screen.getByText(
+            interruption === "error"
+              ? /stopped unexpectedly\.$/
+              : "This extension page is unavailable.",
+          ),
+        )
         .toBeVisible();
       expect(world.mounts).toEqual({ opened: 1, closed: 1 });
     }

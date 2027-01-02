@@ -171,6 +171,8 @@ export interface ComposerUiRegistry {
     reason?: UiUnavailableReason,
   ) => void;
   readonly reportRenderFailure: (contributionId: string, error: unknown) => void;
+  /** The user asked for a contribution again after its render failed. */
+  readonly retryRender: (contributionId: string) => void;
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
   readonly deniesPreviewNavigation: (url: string) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
@@ -260,6 +262,22 @@ const renderedKind = (kind: BrowserUiContributionDeclaration["kind"]) =>
   kind !== "command" &&
   kind !== "sidebar.collection";
 
+/** Whether a contribution's render failed, and nobody asked for it again. It may do nothing then. */
+export const hasStopped = (
+  { diagnostics }: Pick<ComposerUiRegistrySnapshot, "diagnostics">,
+  contributionId: string,
+): boolean =>
+  diagnostics.some(
+    (diagnostic) => diagnostic.stage === "render" && diagnostic.contributionId === contributionId,
+  );
+
+/**
+ * These fill a place of their own, where the host shows that they stopped and offers them again.
+ * For every other kind the host draws its own view instead, so a failed one is no longer listed.
+ */
+const ownsItsPlace = (kind: BrowserUiContributionDeclaration["kind"]) =>
+  kind === "navigation.page" || kind === "settings.page" || kind === "workspace.panel";
+
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const allow = Object.freeze({ decision: "allow" } as const);
 const emptyContributions = Object.freeze([]);
@@ -347,7 +365,7 @@ export function createComposerUiRegistry(
         contribution.kind === "composer.intent.prepare" ||
         contribution.kind === "composer.intent.validate" ||
         contribution.kind === "browser.navigation.deny" ||
-        failedRenders.has(entry.id)
+        (failedRenders.has(entry.id) && !ownsItsPlace(contribution.kind))
       )
         continue;
       const owner = {
@@ -542,9 +560,9 @@ export function createComposerUiRegistry(
       }
     }
     // In the selection's order, whichever remote loaded first.
-    const screenViews = [...selected.keys()]
-      .flatMap((pluginId) => registrations.get(pluginId)?.screenViews ?? [])
-      .filter(({ id }) => !failedRenders.has(id));
+    const screenViews = [...selected.keys()].flatMap(
+      (pluginId) => registrations.get(pluginId)?.screenViews ?? [],
+    );
     return Object.freeze({
       pages: Object.freeze(pages),
       settingsPages: settingsPages.length === 0 ? emptyContributions : Object.freeze(settingsPages),
@@ -729,6 +747,11 @@ export function createComposerUiRegistry(
         stage: "render",
         message: errorMessage(error),
       });
+      publish();
+    },
+    retryRender: (contributionId: string) => {
+      if (!failedRenders.delete(contributionId)) return;
+      diagnostics.delete(`render:${contributionId}`);
       publish();
     },
     prepare: (intent: ComposerIntent, admit?: (owner: ComposerReleaseOwner) => boolean) => {

@@ -451,3 +451,42 @@ it("returns to the workspace when the requested question resolves before focus r
   await expect.element(screen.getByText("Earlier question")).not.toBeAttached();
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
 });
+
+it("keeps a panel's failure inside the panel, and opens it again when asked", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("stopping-panel", 1);
+  using _environment = installFakeEnvironment([root], { featurePlugins: [advertisedPlugin] });
+  let breaks = false;
+  let kept: WorkspacePanelProps | undefined;
+  const Panel = (props: WorkspacePanelProps) => {
+    if (breaks) throw new Error("The panel is gone");
+    kept = props;
+    return <p>Panel at work</p>;
+  };
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release }],
+  });
+  registry.register(release, {
+    uiPlugin: { ...release, target: "web", contributions: [{ ...panel, Component: Panel }] },
+  });
+  using _composition = { [Symbol.dispose]: installUiComposition(registry) };
+  openWorkspace(root);
+  await using _screen = await renderAppRoot(await workspaceRouter(root));
+  await expect.element(page.getByText("Panel at work")).toBeVisible();
+  const before = kept!;
+  breaks = true;
+  await act(() =>
+    useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, root.id), "files"),
+  );
+  await act(() => openWorkspace(root));
+  await expect.element(page.getByText(`${panel.title} stopped unexpectedly.`)).toBeVisible();
+  // What the plugin kept from before does nothing while it is stopped.
+  expect(before.actions.openResource(requestResource(withRequest(root)))).toEqual({
+    status: "refused",
+    reason: "inactive",
+  });
+  breaks = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.element(page.getByText("Panel at work")).toBeVisible();
+});

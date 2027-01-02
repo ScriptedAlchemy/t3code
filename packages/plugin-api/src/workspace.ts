@@ -17,7 +17,11 @@ import type {
 } from "./activity.ts";
 import type { FeatureClient } from "./featureClient.ts";
 import { panelHostSurface, PluginHostProvider, type PluginHostControls } from "./uiHost.ts";
-import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
+import {
+  hasStopped,
+  type ComposerUiRegistry,
+  type RegisteredWorkspacePanel,
+} from "./uiRegistry.ts";
 
 export type WorkspaceSourceLocation = ActivityScope &
   (
@@ -197,11 +201,13 @@ export interface WorkspacePanelProps {
 const inactive = Object.freeze({ status: "refused", reason: "inactive" } as const);
 
 function isCurrentPanel(registry: ComposerUiRegistry, entry: RegisteredWorkspacePanel): boolean {
-  return registry
-    .getSnapshot()
-    .workspacePanels.some(
+  const snapshot = registry.getSnapshot();
+  return (
+    !hasStopped(snapshot, entry.id) &&
+    snapshot.workspacePanels.some(
       (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
-    );
+    )
+  );
 }
 
 function subscribeWhileCurrent(
@@ -349,11 +355,15 @@ export function useWorkspacePanels(registry: ComposerUiRegistry) {
     .workspacePanels;
 }
 
+/** Draws a panel whose code threw. `again` mounts it afresh. */
+type RenderStoppedPanel = (again: () => void) => ReactNode;
+
 interface PanelBoundaryProps {
   readonly registry: ComposerUiRegistry;
   readonly entry: RegisteredWorkspacePanel;
   readonly children?: ReactNode;
   readonly fallback?: ReactNode;
+  readonly renderStopped?: RenderStoppedPanel | undefined;
   readonly onError?: (error: unknown, contributionId: string) => void;
 }
 
@@ -367,9 +377,16 @@ class PanelBoundary extends Component<PanelBoundaryProps, { failed: boolean }> {
     this.props.registry.reportRenderFailure(this.props.entry.id, error);
     this.props.onError?.(error, this.props.entry.id);
   }
+  override componentWillUnmount() {
+    if (this.state.failed) this.props.registry.retryRender(this.props.entry.id);
+  }
+  readonly again = () => {
+    this.props.registry.retryRender(this.props.entry.id);
+    this.setState({ failed: false });
+  };
   override render() {
     return this.state.failed
-      ? this.props.fallback
+      ? (this.props.renderStopped?.(this.again) ?? this.props.fallback)
       : createElement(Suspense, { fallback: this.props.fallback }, this.props.children);
   }
 }
@@ -395,6 +412,8 @@ export function WorkspacePanelSurface(props: {
   readonly panelProps: WorkspacePanelProps;
   readonly controls?: PluginHostControls | undefined;
   readonly fallback?: ReactNode;
+  /** Without it, a panel whose code threw shows the fallback. */
+  readonly renderStopped?: RenderStoppedPanel | undefined;
   readonly onError?: (error: unknown, contributionId: string) => void;
 }) {
   const panels = useWorkspacePanels(props.registry);
@@ -407,6 +426,7 @@ export function WorkspacePanelSurface(props: {
       registry: props.registry,
       entry,
       fallback: props.fallback,
+      renderStopped: props.renderStopped,
       ...(props.onError ? { onError: props.onError } : {}),
     },
     createElement(WorkspacePanelInstance, {
