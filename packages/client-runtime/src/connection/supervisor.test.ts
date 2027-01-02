@@ -204,6 +204,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
           ).pipe(
             Stream.map((config) => ({ version: 1 as const, type: "snapshot" as const, config })),
           ),
+        socketOpened: Effect.void,
         ready: options?.ready?.(attempt) ?? Effect.void,
         probe: options?.probe?.(attempt) ?? Effect.void,
         inboundFrames: options?.inboundFrames ?? Effect.succeed(0),
@@ -556,6 +557,7 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
                   subscribeServerConfig: () => Stream.never,
                   ready: Effect.void,
                   probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                  socketOpened: Effect.void,
                   inboundFrames: Effect.succeed(0),
                   awaitingReply: Effect.succeed(false),
                   closed: Effect.never,

@@ -101,6 +101,7 @@ function session(
       Stream.fromEffect(initialConfig).pipe(
         Stream.map((config) => ({ version: 1 as const, type: "snapshot" as const, config })),
       ),
+    socketOpened: Effect.void,
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
