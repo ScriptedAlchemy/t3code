@@ -48,10 +48,6 @@ export type ScreenViewHand =
  * What the live view of a plugin screen receives. The host keeps one mount and passes a new place or
  * hand as new props. It never says where on screen the view is. A phone draws it to the screen's
  * bottom edge, so keep controls clear of that edge by `env(safe-area-inset-bottom)`.
- *
- * On web the mount also outlives a server that stops and comes back with the same release. Until
- * then the view is not displayed, has no projects to list, and its calls fail. Code that throws
- * ends the mount, and T3 offers the user another.
  */
 export interface ScreenViewProps {
   readonly environmentId: string;
@@ -61,6 +57,10 @@ export interface ScreenViewProps {
     readonly actions?: PluginPageProps["actions"];
   };
   readonly hand: ScreenViewHand;
+  /**
+   * While the server is away, web keeps the mount but does not display it. It then lists no
+   * projects and every call fails, until the same release is back and starts another stay.
+   */
   readonly travel: {
     readonly projects: Pick<PluginProjectNavigation, "getSnapshot" | "subscribe" | "readProject">;
     readonly movingTo: string | null;

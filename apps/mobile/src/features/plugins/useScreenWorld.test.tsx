@@ -156,8 +156,7 @@ rs.mock("./useWorkspaceSurface", () => ({
         owner: scope,
         config: { environment: { environmentId: scope.environmentId }, featurePlugins: [] },
         canRead: true,
-        canReadFiles:
-          Option.exists(
+        canReadFiles: Option.exists(
           AsyncResult.value(native.registry!.get(app.atoms!.auth)),
           ({ scopes }) => scopes!.length > 1,
         ),
