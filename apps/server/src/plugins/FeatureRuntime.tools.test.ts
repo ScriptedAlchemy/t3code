@@ -924,7 +924,15 @@ describe("feature tool dispatch", () => {
           mode: "outgoing" as const,
           projectId,
           reads: {
-            listPeers: () => Effect.succeed([{ environmentId: "other", label: "Other" }]),
+            listPeers: () =>
+              Effect.succeed([
+                {
+                  environmentId: "other",
+                  label: "Other",
+                  status: "reachable" as const,
+                  access: "read-only" as const,
+                },
+              ]),
             readPeer: () =>
               Effect.sync(() => {
                 calls++;

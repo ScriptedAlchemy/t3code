@@ -23,6 +23,12 @@ It cannot use a LAN credential whose proof binds the socket’s IPv4 address.
   machine, joined by a `claimId`. [One attempt](../../apps/server/src/peer/CaptainClaims.ts): a
   failed takeover is undone once and reported, with no retries or recovery. The thread's user can
   always release it with the captain's machine off or unlinked.
+- A plugin may read its own copy on a linked machine, in [one hop](../../apps/server/src/mcp/toolkits/features/peerReadRules.ts).
+  Every link access allows reads, so the live link session is the access check. Repeat it before
+  the answer leaves. Require the same release on both machines and a tool declared read-only and
+  for links. Without a thread, reach only environment operations, without project data, history or
+  evidence. Check the session before looking up tools, so an ended link cannot learn which plugins
+  run there. Lend no peer reads to a linked call or to a thread a link started.
 - Keep thread relay read-only. Only Full access can mint client pairing on the target.
   Enforce it there. Keep pairing human-triggered and check every delegated scope for new links.
 
