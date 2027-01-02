@@ -30,6 +30,7 @@ const WEB_ID_EXPRESSIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
   "AccessSettingsSection.tsx:ACCESS_SETTINGS_SECTION_ID": ["access-settings"],
   "AccessClientsSettings.tsx:ALL_CLIENTS_SECTION_ID": ["all-clients"],
   "KeybindingsSettings.tsx:`keybindings-${group.id}`": ["keybindings-*"],
+  "KeybindingsSettings.tsx:KEYBINDING_ISSUES_ANCHOR_ID": ["keybindings-*"],
   'ArchivedThreadsPanel.tsx:searchableSetting("archive").id': ["archive"],
   'ArchivedThreadsPanel.tsx:isLoadingArchive ? undefined : searchableSetting("archive").id': [
     "archive",

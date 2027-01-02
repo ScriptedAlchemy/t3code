@@ -3887,7 +3887,6 @@
   "ba27e7c4e7a7e907": "Nie udało się otworzyć pliku skrótów klawiszowych",
   "36c667ef3056f8c7": "Nieznany błąd podczas otwierania pliku.",
   "72a2da9567734e5e": ["Otwórz ", { "i": 1, "v": "v" }],
-  "e7f16bdbdf14c95c": "Nieprawidłowa konfiguracja skrótów klawiszowych",
   "5f1cce2a6ac695db": "Przywracanie Twoich wątków…",
   "a1c67239ce1621a9": [
     [
@@ -15060,5 +15059,21 @@
   "55be8820dd368b5b": "Ukryj ponownie",
   "6bf140af465efa9f": "Zwiń wątki robocze i monitorowane do sekcji roboczej. Wracają na górę skrzynki odbiorczej, gdy potrzebują Cię. Nudny pasek boczny nie ma sekcji roboczej.",
   "2db8b2975c00e338": "foldery drzewo projektu klasyczny panel boczny",
-  "8a659046b81efb3c": "szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość"
+  "8a659046b81efb3c": "szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość",
+  "b5fa95a459dfe3be": "Plik nie jest prawidłową listą JSON, więc używane są skróty domyślne.",
+  "1b876df1fd637e68": "Ta wersja T3 Code nie ma polecenia o tej nazwie.",
+  "579b0da24c1396aa": "To nie jest prawidłowa kombinacja klawiszy.",
+  "ebc3309f59fae7d9": "Warunek „when” jest nieprawidłowy.",
+  "2ecc9d24e7f62de7": "Ten wpis nie jest prawidłowym skrótem klawiszowym.",
+  "d76d3850d22344f5": "Skrót klawiszowy wymaga klawisza i polecenia.",
+  "3bfbac24e037f28e": ["Wpis ", ["position"]],
+  "4d76c55c33a91e34": ["Jeszcze ", ["count"]],
+  "b7a65aa632e54eb0": "Pokaż w ustawieniach",
+  "9907cee303e52631": "Nie udało się odczytać skrótów klawiszowych",
+  "5aa493a690b9b832": "Niektóre skróty klawiszowe zostały zignorowane",
+  "c2a743b8e7c80e56": "T3 Code ignoruje te wpisy w keybindings.json, dopóki nie zostaną poprawione lub usunięte.",
+  "090873a9148d7a14": "Użyj najwyżej 48 znaków.",
+  "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
+  "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
+  "563cc9b14501eed8": "Ten plik jest za duży na motyw."
 }

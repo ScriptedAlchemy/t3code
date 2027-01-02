@@ -29,6 +29,7 @@ rs.mock(import("./SettingsScopeContext"), () => ({
       environmentId: "env",
       label: "Build workstation",
       serverConfig: {
+        issues: [],
         keybindings: compileResolvedKeybindingsConfig([
           { command: "composer.sendBackground", key: "mod+alt+enter", when: "false" },
         ]),

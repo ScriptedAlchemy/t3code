@@ -11,10 +11,7 @@ import {
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts/keybindings";
-import type {
-  ServerRemoveKeybindingInput,
-  ServerUpsertKeybindingInput,
-} from "@t3tools/contracts/server";
+import type { ServerUpsertKeybindingInput } from "@t3tools/contracts/server";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   parseKeybindingShortcut,
@@ -398,7 +395,7 @@ export function buildKeybindingRows(
 }
 
 /** The rule a row stands for, as the server names it to replace or remove it. */
-export function keybindingRowTarget(row: KeybindingRow): ServerRemoveKeybindingInput {
+export function keybindingRowTarget(row: KeybindingRow) {
   return {
     command: row.command,
     key: row.key,
