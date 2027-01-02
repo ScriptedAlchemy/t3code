@@ -182,6 +182,7 @@ function setup() {
     resolvedTheme: "light",
     settings: DEFAULT_UNIFIED_SETTINGS,
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    scriptKeybindings: [],
     terminalOpen: false,
     gitCwd: null,
     pullRequestProjectId: null,

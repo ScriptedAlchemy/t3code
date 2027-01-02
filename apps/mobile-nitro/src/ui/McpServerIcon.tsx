@@ -2,9 +2,8 @@ import { useEffect, useState } from "react";
 import { Image, View } from "nitro-ui-renderer";
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
-import { isInlineSvgDataUrl } from "./dataImageUri.ts";
 import { Icon } from "./Icon.tsx";
-import { imageLoaderFor, svgImageLoaderFor } from "./RemoteImage.tsx";
+import { iconImageLoaderFor } from "./RemoteImage.tsx";
 import { useTheme } from "./theme.ts";
 
 const SIZE = 20;
@@ -12,10 +11,7 @@ const BOX = { width: 22, height: 22, alignItems: "center", justifyContent: "cent
 const IMAGE_LAYOUT = { width: SIZE, height: SIZE, overflow: "hidden" } as const;
 const IMAGE_STYLE = { cornerRadius: 4 } as const;
 
-const loaderFor = (icon: string, size: number) =>
-  isInlineSvgDataUrl(icon) || /\.svg(?:$|[?#])/i.test(icon)
-    ? svgImageLoaderFor(icon, size * 3)
-    : imageLoaderFor(icon, true);
+const loaderFor = (icon: string, size: number) => iconImageLoaderFor(icon, size * 3);
 
 /** The image of an icon URL once it has loaded: an Image never reports a load that failed. */
 export function useIconImage(icon: string | undefined, size: number): ImageLoader | null {

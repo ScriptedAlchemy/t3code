@@ -150,9 +150,10 @@ const {
     once: (event: string, listener: (value: unknown) => void) => unknown;
   }>,
   spawnedPollers: [] as Array<{
+    command: string;
     args: ReadonlyArray<string>;
     kill: ReturnType<typeof rs.fn>;
-    emitStderr: (text: string) => void;
+    emitOutput: (text: string) => void;
     emitExit: (code: number) => void;
   }>,
   thumbnailFromPathMock: rs.fn(),
@@ -225,14 +226,15 @@ rs.mock("./PortalCaptureShortcut.ts", () => ({
   },
 }));
 rs.mock("node:child_process", () => ({
-  spawn: (_command: string, args: ReadonlyArray<string>) => {
-    const stderrListeners: Array<(chunk: Buffer) => void> = [];
+  spawn: (command: string, args: ReadonlyArray<string>) => {
+    const outputListeners: Array<(chunk: Buffer) => void> = [];
     const onceListeners = new Map<string, Array<(value?: unknown) => void>>();
     const record = {
+      command,
       args,
       kill: rs.fn(() => true),
-      emitStderr: (text: string) => {
-        for (const listener of stderrListeners) listener(Buffer.from(text));
+      emitOutput: (text: string) => {
+        for (const listener of outputListeners) listener(Buffer.from(text));
       },
       emitExit: (code: number) => {
         for (const listener of onceListeners.get("exit") ?? []) listener(code);
@@ -241,19 +243,17 @@ rs.mock("node:child_process", () => ({
     spawnedPollers.push(record);
     const child = {
       stdin: { on: rs.fn(), end: rs.fn() },
-      stderr: {
+      [command === "/usr/bin/osascript" ? "stderr" : "stdout"]: {
         on: (_event: "data", listener: (chunk: Buffer) => void) => {
-          stderrListeners.push(listener);
-          return child;
+          outputListeners.push(listener);
         },
       },
       once: (event: string, listener: (value?: unknown) => void) => {
         onceListeners.set(event, [...(onceListeners.get(event) ?? []), listener]);
-        return child;
       },
       kill: record.kill,
     };
-    if (!shortcutHelperState.silent) queueMicrotask(() => record.emitStderr("ready\n"));
+    if (!shortcutHelperState.silent) queueMicrotask(() => record.emitOutput("ready\n"));
     return child;
   },
   fork: (_path: string, args: ReadonlyArray<string>, options: { env?: NodeJS.ProcessEnv }) => {
@@ -499,6 +499,8 @@ const layerTest = (
             stateDir: "/state",
             linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
             appRoot: "/repo",
+            rootDir: "/repo",
+            processArch: "arm64",
             linuxApplicationsDir: "/test-data/applications",
           } as DesktopEnvironment.DesktopEnvironment["Service"]),
         ),
@@ -1479,6 +1481,27 @@ it.effect("waits for initialization before serving early shortcut state reads", 
   }),
 );
 
+it.effect("keeps the macOS shortcut registered if the native helper exits before ready", () => {
+  accessibilityTrustedMock.mockReturnValue(true);
+  mediaAccessStatusMock.mockReturnValue("granted");
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopSnapShot.make;
+      const enabled = yield* service
+        .configure(enabledSettings())
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const native = spawnedPollers.at(-1)!;
+      assert.isTrue(native.command.endsWith("t3-mac-modifier-pair"));
+      native.emitExit(1);
+      yield* Fiber.join(enabled);
+      const fallback = spawnedPollers.at(-1)!;
+      assert.equal(fallback.command, "/usr/bin/osascript");
+      assert.deepEqual(fallback.args, ["-l", "JavaScript", "-", ...native.args]);
+      assert.isTrue((yield* service.state).shortcutRegistered);
+    }),
+  ).pipe(Effect.provide(layerTest("darwin")));
+});
+
 it.effect.each(["darwin", "win32"] as const)(
   "gives up on a %s shortcut helper that never reports ready",
   (platform) => {
@@ -1495,7 +1518,7 @@ it.effect.each(["darwin", "win32"] as const)(
           .pipe(Effect.forkScoped({ startImmediately: true }));
         const helper = (platform === "darwin" ? spawnedPollers : shortcutProcesses).at(-1)!;
 
-        rs.advanceTimersByTime(60_000);
+        yield* Effect.promise(() => rs.advanceTimersByTimeAsync(60_000));
         yield* TestClock.adjust("60 seconds");
         assert.isAbove(helper.kill.mock.calls.length, 0, "the silent helper is still running");
 

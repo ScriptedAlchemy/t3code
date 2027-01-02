@@ -103,6 +103,33 @@ it("picks an option with Alt+1 from the answer box while keeping bare digits typ
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 });
 
+it("ignores option shortcuts while the prompt stash drawer is open", async () => {
+  const onToggleOption = rs.fn(() => true);
+  const view = (drawerOpen: boolean) => (
+    <>
+      <button type="button" aria-label="Trigger" />
+      <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Answer" />
+      {drawerOpen ? <div data-composer-stash-drawer="true" /> : null}
+      {panel(onToggleOption)}
+    </>
+  );
+  await using screen = await render(view(true));
+  await expect.element(screen.getByText("Incremental")).toBeVisible();
+  const pressShortcuts = async () => {
+    within(screen.container).getByLabelText("Trigger").focus();
+    await pressKeys("1");
+    within(screen.container).getByLabelText("Answer").focus();
+    await pressKeys("{Alt>}1{/Alt}");
+  };
+
+  await pressShortcuts();
+  expect(onToggleOption).not.toHaveBeenCalled();
+
+  await screen.rerender(view(false));
+  await pressShortcuts();
+  expect(onToggleOption).toHaveBeenCalledTimes(2);
+});
+
 it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles: boolean }>([
   {
     focus: "a file editor",

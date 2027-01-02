@@ -40,6 +40,8 @@ export declare class WebView extends View {
    * promise about VoiceOver or TalkBack focus there.
    */
   touchRegionsEnabled: boolean;
+  /** Android only: lets a page's video go full screen. iOS plays it in the system's own player. */
+  allowsFullscreenVideo: boolean;
   /** Posts a JSON value to the top frame's window as a `message` event from itself. */
   postToPage(json: string): void;
   /**
