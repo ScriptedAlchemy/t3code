@@ -378,7 +378,7 @@ it.effect(
           WHEN NEW.migration_id = 155 BEGIN SELECT RAISE(ABORT, 'interrupted upgrade'); END`;
         assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
         yield* sql`DROP TRIGGER pause_federation`;
-        return yield* Effect.all({ rows: snapshot, revisions });
+        return { rows: yield* snapshot };
       }).pipe(withClient(interrupted));
       assert.deepEqual(
         resumed.rows.ledger.map(({ migration_id }) => migration_id),

@@ -328,40 +328,34 @@ describe("OrchestrationEventStore project changes", () => {
           })
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* sql.withTransaction(
-          events.recordProgressChanges(events.recent.reserveSequence(), [A]),
+          events.recordProgressChanges(events.recent.reserveSequence(0, 2), progress.slice(1)),
         );
         assert.equal(yield* Fiber.join(watch), "changed");
         const throughSequence = yield* events.latestEvidenceSequence;
         assert.isAbove(throughSequence, afterSequence);
-        const page = yield* events.readProjectChanges({
-          projectId: P,
-          afterSequence,
-          throughSequence,
-          includeExecutionInvalidations: true,
-          limit: 10,
-        });
-        assert.deepEqual(
-          page.items.map(({ sequence, threadId, eventType }) => ({
-            sequence,
-            threadId,
-            eventType,
-          })),
-          [{ sequence: throughSequence, threadId: A, eventType: "execution-evidence.invalidated" }],
-        );
+        for (const execution of [{ includeExecutionInvalidations: true }, {}] as const) {
+          const page = yield* events.readProjectChanges({
+            projectId: P,
+            afterSequence,
+            throughSequence,
+            ...execution,
+            limit: 10,
+          });
+          assert.deepEqual(
+            page.items.map(({ sequence, threadId, eventType }) => ({
+              sequence,
+              threadId,
+              eventType,
+            })),
+            [{ sequence: throughSequence, threadId: A, eventType: "message.updated" }],
+          );
+        }
         assert.equal(yield* events.latestApplicationSequence, applicationHead);
         assert.deepEqual(events.recent.all(first - 1, applicationHead), [
           ...progress,
           ...unrelated,
         ]);
         assert.equal(events.recent.shellRejectedThrough, -1);
-        assert.isEmpty(
-          (yield* events.readProjectChanges({
-            projectId: P,
-            afterSequence,
-            throughSequence,
-            limit: 10,
-          })).items,
-        );
       }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layer))),
   );
 

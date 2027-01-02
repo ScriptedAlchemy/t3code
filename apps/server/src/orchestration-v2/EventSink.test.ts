@@ -288,12 +288,12 @@ it.effect(
       assert.equal(events.recent.head, pending!.sequence);
       yield* sink.flushProviderEvents([threadId]);
       const [revision] = yield* sql<{ sequence: number }>`SELECT sequence
-      FROM orchestration_v2_execution_evidence_changes WHERE thread_id = ${threadId}`;
+      FROM orchestration_v2_progress_changes WHERE thread_id = ${threadId}`;
       assert.isAbove(revision!.sequence, committed!.sequence);
       assert.equal(events.recent.head, pending!.sequence);
       yield* events.publishCommitted([committed!]);
       assert.equal(events.recent.head, committed!.sequence);
-      assert.equal(events.recent.allocationHead, revision!.sequence);
+      assert.isAtLeast(events.recent.allocationHead, revision!.sequence);
       assert.deepEqual(events.recent.all(pending!.sequence, committed!.sequence), [committed!]);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );

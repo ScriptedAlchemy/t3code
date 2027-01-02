@@ -40,9 +40,10 @@ export class RecentEvents {
     return Math.max(this.head, this.#reservedThrough);
   }
 
-  reserveSequence(durableFloor = 0) {
+  /** Returns the last of `count` reserved sequences. */
+  reserveSequence(durableFloor = 0, count = 1) {
     // An evidence revision may advance without adding a replayable application event.
-    return (this.#reservedThrough = Math.max(this.allocationHead, durableFloor) + 1);
+    return (this.#reservedThrough = Math.max(this.allocationHead, durableFloor) + count);
   }
 
   #remove(sequence: number) {

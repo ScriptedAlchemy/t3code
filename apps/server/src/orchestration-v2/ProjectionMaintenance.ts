@@ -240,6 +240,22 @@ export const layerFromEventStore = Layer.effect(
         ),
       );
 
+    // The feed asks for a resync below the boundary, so these names are never read again.
+    const pruneProgressChanges = Effect.fnUntraced(function* (
+      throughSequence: number,
+      betweenPages: Effect.Effect<void>,
+    ) {
+      for (;;) {
+        const removed = yield* sql`DELETE FROM orchestration_v2_progress_changes
+          WHERE sequence IN (
+            SELECT sequence FROM orchestration_v2_progress_changes
+            WHERE sequence <= ${throughSequence} ORDER BY sequence LIMIT ${REFERENCE_SCAN_WINDOW}
+          ) RETURNING 1`;
+        yield* betweenPages;
+        if (removed.length < REFERENCE_SCAN_WINDOW) return;
+      }
+    });
+
     const pruneEvents = Effect.fnUntraced(function* (
       throughSequence: number,
       head: number,
@@ -1299,6 +1315,7 @@ export const layerFromEventStore = Layer.effect(
               Effect.uninterruptible,
             );
           }
+          yield* pruneProgressChanges(throughSequence, betweenPages);
           deletedEventCount += offline
             ? yield* repairIndexesOnce(
                 pruneEventsOffline(throughSequence, head, legacyProjectPrunedThrough),

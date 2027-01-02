@@ -1691,10 +1691,24 @@ it.layer(compactionReplayLayer)("ProjectionMaintenanceV2 and ProjectionReplay", 
         ON CONFLICT(command_id) DO NOTHING
       `;
 
+      const [head] = yield* sql<{ readonly sequence: number }>`
+        SELECT MAX(sequence) AS sequence FROM orchestration_events`;
+      yield* sql`INSERT INTO orchestration_v2_progress_changes ${sql.insert([
+        { sequence: 1, thread_id: threadId, event_type: "turn-item.updated", entity_id: "covered" },
+        {
+          sequence: head!.sequence + 1,
+          thread_id: threadId,
+          event_type: "turn-item.updated",
+          entity_id: "recent",
+        },
+      ])}`;
       const marked = yield* maintenance.pruneEventStore();
       yield* TestClock.adjust("1 day");
       const summary = yield* maintenance.pruneEventStore();
       assert.isAtLeast(summary.deletedEventCount, 504);
+      assert.deepEqual(yield* sql`SELECT entity_id FROM orchestration_v2_progress_changes`, [
+        { entity_id: "recent" },
+      ]);
       assert.equal(marked.deletedReceiptCount + summary.deletedReceiptCount, 1);
 
       const remaining = yield* sql<{ readonly event_id: string }>`
