@@ -545,15 +545,6 @@ it.effect.each(["edit", "send", "refused send", "stored edit"] as const)(
             ],
           });
         }
-        if (kind === "refused send") {
-          yield* sink.commitRejectedCommand({
-            commandId,
-            threadId,
-            commandType: "message.dispatch",
-            rejectedAt: now,
-            error: "The original reason.",
-          });
-        }
         const threads = yield* ThreadManagementService.ThreadManagementService;
         const claimed = yield* Deferred.make<void>();
         const request = yield* dispatchCommand(
@@ -591,6 +582,16 @@ it.effect.each(["edit", "send", "refused send", "stored edit"] as const)(
         );
         yield* Deferred.await(claimed);
         expect(copies()).toHaveLength(1);
+        // A receipt already present at intake would replay before any upload was claimed.
+        if (kind === "refused send") {
+          yield* sink.commitRejectedCommand({
+            commandId,
+            threadId,
+            commandType: "message.dispatch",
+            rejectedAt: now,
+            error: "The original reason.",
+          });
+        }
         yield* Fiber.interrupt(request);
       }).pipe(
         Effect.provide(

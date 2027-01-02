@@ -270,7 +270,7 @@ describe("ConnectionResolver", () => {
             }),
           ),
         )
-        .pipe(Effect.result);
+        .pipe(Effect.flatMap(ConnectionResolver.withTicket), Effect.result);
       expect(withToken).not.toContain("3773");
       expect(
         Result.isSuccess(prepared) ? Number(new URL(prepared.success.socketUrl).port) : undefined,
@@ -336,8 +336,12 @@ describe("ConnectionResolver", () => {
       });
       const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layerBroker));
       const entry = { ...catalogEntry(target, Option.some(profile)), discovery: true as const };
-      const first = yield* broker.prepare(entry);
-      const second = yield* broker.prepare(entry);
+      const first = yield* broker
+        .prepare(entry)
+        .pipe(Effect.flatMap(ConnectionResolver.withTicket));
+      const second = yield* broker
+        .prepare(entry)
+        .pipe(Effect.flatMap(ConnectionResolver.withTicket));
       expect(first.httpAuthorization).toEqual({ _tag: "Bearer", token: "paired-token" });
       expect(second.httpAuthorization).toEqual({ _tag: "Bearer", token: "paired-token" });
       expect(yield* Ref.get(checks)).toBe(2);
@@ -377,7 +381,10 @@ describe("ConnectionResolver", () => {
           }),
         ),
       );
-      expect((yield* usable.prepare(entry)).httpAuthorization).toEqual({
+      expect(
+        (yield* usable.prepare(entry).pipe(Effect.flatMap(ConnectionResolver.withTicket)))
+          .httpAuthorization,
+      ).toEqual({
         _tag: "LanDpop",
         accessToken: "lan-token",
       });

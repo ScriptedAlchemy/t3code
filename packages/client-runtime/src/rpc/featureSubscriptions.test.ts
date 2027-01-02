@@ -106,6 +106,7 @@ function session(
     client: { [WS_METHODS.pluginsSubscribe]: handler } as unknown as WsRpcProtocolClient,
     initialConfig: Effect.succeed(initialConfig),
     subscribeServerConfig: () => Stream.empty,
+    socketOpened: Effect.void,
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
