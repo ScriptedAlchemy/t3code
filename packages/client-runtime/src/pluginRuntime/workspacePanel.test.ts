@@ -311,6 +311,20 @@ describe("workspace panel runtime", () => {
         resource: { ...file("src/a.ts"), environmentId: "other" },
       }),
     ).toEqual({ ok: false, code: "forbidden" });
+    const thread = {
+      kind: "thread",
+      environmentId: "env",
+      threadId: "t",
+      targetThreadId: "child",
+    } as const;
+    expect(await client.request("workspace.openResource", { resource: thread })).toEqual({
+      status: "completed",
+    });
+    expect(
+      await client.request("workspace.openResource", {
+        resource: { ...thread, targetEnvironmentId: "linked" },
+      }),
+    ).toEqual({ status: "refused", reason: "unavailable" });
     current = { ...access, sourceThreadIds: ["t"] };
     expect(
       await client.request("workspace.readResource", { resource: file("src/a.ts", "child") }),
@@ -318,7 +332,8 @@ describe("workspace panel runtime", () => {
     expect(
       await client.request("workspace.openResource", { resource: file("src/a.ts", "child") }),
     ).toEqual({ status: "refused", reason: "scope-mismatch" });
-    expect(opened).toHaveLength(1);
+    expect(opened).toHaveLength(2);
+    expect(opened[1]).toEqual({ kind: "thread", environmentId: "env", threadId: "child" });
   });
 
   it("refuses every other surface's methods and another plugin's reads", async () => {

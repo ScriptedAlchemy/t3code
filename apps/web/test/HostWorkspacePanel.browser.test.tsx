@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { NodeId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Subagent,
@@ -123,16 +123,19 @@ function installWorkspace(
     );
     const resourceButtons = resources.map((resource) => (
       <button
-        key={`${resource.environmentId}:${resource.threadId}`}
+        key={JSON.stringify(resource)}
         type="button"
-        disabled={actions.canOpenResource?.(resource) === false}
+        data-available={actions.canOpenResource?.(resource)}
+        disabled={resource.kind !== "thread" && actions.canOpenResource?.(resource) === false}
         onClick={() => {
           const opened = actions.openResource(resource);
           if (opened.status === "pending") void opened.result.then(onResult);
           else onResult(opened);
         }}
       >
-        {`Open ${resource.threadId}`}
+        {resource.kind === "thread"
+          ? `Open ${resource.targetThreadId} ${resource.targetEnvironmentId ?? "locally"}`
+          : `Open ${resource.threadId}`}
       </button>
     ));
     return [sourceButton, ...resourceButtons];
@@ -317,6 +320,97 @@ it("loads unlisted sibling and deep project requests into the host chat", async 
   await rs.waitFor(() => expect(popout.activeElement).toBe(popout.querySelector(approval)));
   await expect.element(openDeep).toBeVisible();
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
+
+it("opens only recorded linked worker threads that the workspace host can reach", async () => {
+  await using _viewport = await desktopViewport();
+  const parent = threadWithHistory("worker-parent", 1);
+  const local = { ...threadWithHistory("local-worker", 1), sideChatOf: parent.id };
+  const remote = threadWithHistory("linked-worker", 1);
+  const unknown = threadWithHistory("unknown-worker", 1);
+  const offline = threadWithHistory("offline-worker", 1);
+  const linkedId = EnvironmentId.make("linked-machine");
+  const otherId = EnvironmentId.make("other-machine");
+  const offlineId = EnvironmentId.make("offline-machine");
+  const remoteAgent = (child: FakeThread, environmentId: EnvironmentId) => ({
+    ...linkedAgent(parent, child),
+    origin: "app_owned" as const,
+    childThreadId: null,
+    remoteChild: { environmentId, threadId: child.id, label: environmentId },
+  });
+  const root = {
+    ...parent,
+    subagents: [
+      linkedAgent(parent, local),
+      remoteAgent(remote, linkedId),
+      remoteAgent(offline, offlineId),
+    ],
+  };
+  const resource = (targetThreadId: ThreadId) => ({
+    kind: "thread" as const,
+    environmentId: ENVIRONMENT_ID,
+    threadId: root.id,
+    targetThreadId,
+  });
+  const result = rs.fn();
+  using _workspace = installWorkspace(
+    [
+      { ...resource(remote.id), targetEnvironmentId: linkedId },
+      { ...resource(unknown.id), targetEnvironmentId: linkedId },
+      { ...resource(remote.id), targetEnvironmentId: otherId },
+      { ...resource(offline.id), targetEnvironmentId: offlineId },
+      resource(local.id),
+    ],
+    result,
+  );
+  using _environment = installFakeEnvironment([root, local], {
+    featurePlugins: [advertisedPlugin],
+    peerLinks: true,
+  });
+  using _links = answerRpc(WS_METHODS.peerLinksNames, () =>
+    Effect.succeed({
+      links: [linkedId, otherId].map((environmentId) => ({ environmentId, label: environmentId })),
+    }),
+  );
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+
+  const button = (threadId: ThreadId, target = "locally") =>
+    screen.getByRole("button", { name: `Open ${threadId} ${target}`, exact: true });
+  const allowed = button(remote.id, linkedId);
+  await expect.element(allowed).toHaveAttribute("data-available", "true");
+  for (const denied of [
+    button(unknown.id, linkedId),
+    button(remote.id, otherId),
+    button(offline.id, offlineId),
+  ]) {
+    await expect.element(denied).toHaveAttribute("data-available", "false");
+    await denied.click();
+  }
+  expect(result.mock.calls).toEqual(
+    Array.from({ length: 3 }, () => [{ status: "refused", reason: "unavailable" }]),
+  );
+
+  const localButton = button(local.id);
+  await expect.element(localButton).toHaveAttribute("data-available", "true");
+  await localButton.click();
+  await expect.element(screen.getByText(`${local.id}: question 0`)).toBeVisible();
+  expect(result).toHaveBeenLastCalledWith({ status: "completed" });
+
+  await act(() => openWorkspace(root));
+  await allowed.click();
+  expect(result).toHaveBeenLastCalledWith({ status: "completed" });
+  const rootRef = scopeThreadRef(ENVIRONMENT_ID, root.id);
+  expect(
+    selectSelectedRightPanelSurface(useRightPanelStore.getState().byThreadKey, rootRef),
+  ).toMatchObject({
+    kind: "linked-thread",
+    viaEnvironmentId: ENVIRONMENT_ID,
+    environmentId: linkedId,
+    threadId: remote.id,
+  });
 });
 
 it("shows source a panel opens from its own worktree or a child agent's checkout", async () => {

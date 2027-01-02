@@ -204,6 +204,9 @@ export function workspaceResourceDestination(
       ? { status: "open", destination: { kind: "thread", environmentId, threadId, requestId } }
       : refused("scope-mismatch");
   }
+  if (resource.kind === "thread" && resource.targetEnvironmentId !== undefined) {
+    return refused("unavailable");
+  }
   if (!workspacePanelOwnsResource(mount, access, resource)) return refused("scope-mismatch");
   switch (resource.kind) {
     case "thread":

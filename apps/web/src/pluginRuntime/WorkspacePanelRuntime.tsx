@@ -230,6 +230,7 @@ export function useRuntimeWorkspace(input: {
   const canOpenResource = (resource: WorkspaceResource) =>
     resourceAllowed(resource) &&
     opensNatively.has(resource.kind) &&
+    (resource.kind !== "thread" || resource.targetEnvironmentId === undefined) &&
     (resource.kind !== "file" || input.canReadFiles);
   const actions: Omit<WorkspacePanelProps["actions"], "openSource"> = {
     // Answered at once, as web's panel answers: the page checks what the host checks, then the
