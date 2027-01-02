@@ -348,6 +348,9 @@ export declare class T3UIKit extends HybridObject {
    * contents; otherwise the name goes to the text input in the view, which keeps its text.
    */
   setAccessibility(view: View, label: string, button: boolean, disabled: boolean): void;
+
+  /** Hides a view that is drawn but covered, and everything in it, from VoiceOver and TalkBack. */
+  setAccessibilityHidden(view: View, hidden: boolean): void;
   /** Whether the system asks for less motion: Reduce Motion on iOS, no animations on Android. */
   reducesMotion(): boolean;
 

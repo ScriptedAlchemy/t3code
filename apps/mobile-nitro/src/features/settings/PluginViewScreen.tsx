@@ -47,7 +47,8 @@ import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { View } from "nitro-ui-renderer";
+import { Platform } from "nitro-ui-core";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
@@ -58,6 +59,8 @@ import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { rem, useTextRoles } from "../../ui/typography.ts";
 import { confirmAlert, revealFocusedInput } from "../../ui/uikit.ts";
 import {
   opensWorld,
@@ -106,6 +109,44 @@ export function PluginViewScreen() {
         </Note>
       </SettingsPage>
     </View>
+  );
+}
+
+/** A line of the page itself, level with its section titles. */
+function ScreenNote(props: { readonly children: string; readonly tone?: "danger" }) {
+  const theme = useTheme();
+  const size = useTextRoles();
+  const inset = Platform.OS === "android" ? 16 : rem(0.5);
+  return (
+    <Text
+      fontSize={size("footnote")}
+      color={props.tone === "danger" ? theme.danger : theme.secondary}
+      numberOfLines={0}
+      layout={{ paddingLeft: inset, paddingRight: inset }}
+    >
+      {props.children}
+    </Text>
+  );
+}
+
+/** What went wrong, then the way to try again, in the order apps/mobile has them. */
+function RetrySection(props: {
+  readonly title?: string;
+  readonly problem: string;
+  readonly busy?: boolean;
+  readonly onRetry: () => void;
+}) {
+  const m = useMessages();
+  return (
+    <GroupedSection separated {...(props.title === undefined ? {} : { title: props.title })}>
+      <TextBlock tone="danger" lines={[props.problem]} />
+      <ActionRow
+        icon="arrow.clockwise"
+        title={m(msg("Try again"))}
+        busy={props.busy === true}
+        onPress={props.onRetry}
+      />
+    </GroupedSection>
   );
 }
 
@@ -275,9 +316,9 @@ function ScreenBody(props: ScreenBodyProps & { readonly world?: ScreenWorld }) {
   };
   const failureNote =
     failure === null ? null : (
-      <Note key="failure" tone="danger">
+      <ScreenNote key="failure" tone="danger">
         {errorDisplayMessage(failure, m) ?? failure.message}
-      </Note>
+      </ScreenNote>
     );
   // Beside the fields it is about, so both fit above the keyboard.
   const failedSection =
@@ -477,42 +518,31 @@ function ScreenBody(props: ScreenBodyProps & { readonly world?: ScreenWorld }) {
       {...(world && { onScrolled: () => world.turn("listUsed") })}
     >
       {world?.loading ? (
-        <Note key="world-loading">{m(msg`Loading ${{ name: screen.title }}…`)}</Note>
+        <ScreenNote key="world-loading">{m(msg`Loading ${{ name: screen.title }}…`)}</ScreenNote>
       ) : world?.problem ? (
-        <GroupedSection key="world-problem" problem={world.problem}>
-          <ActionRow
-            icon="arrow.clockwise"
-            title={m(msg("Try again"))}
-            onPress={() => world.turn("retry")}
-          />
-        </GroupedSection>
+        <RetrySection
+          key="world-problem"
+          problem={world.problem}
+          onRetry={() => world.turn("retry")}
+        />
       ) : null}
       {unanswered !== null ? (
-        <GroupedSection
+        <RetrySection
           key="unanswered"
           title={unanswered.change.title}
           problem={m(unansweredChangeText)}
-        >
-          <ActionRow
-            icon="arrow.clockwise"
-            title={m(msg("Try again"))}
-            busy={running}
-            onPress={() => void run(unanswered.change)}
-          />
-        </GroupedSection>
+          busy={running}
+          onRetry={() => void run(unanswered.change)}
+        />
       ) : outcome === null ? null : outcome.status === "done" ? (
-        <Note key="outcome">{outcome.message ?? m(msg("Saved."))}</Note>
+        <ScreenNote key="outcome">{outcome.message ?? m(msg("Saved."))}</ScreenNote>
       ) : failedSection === null ? (
         failureNote
       ) : null}
-      {problem === null ? null : (
-        <GroupedSection key="problem" problem={problem}>
-          <ActionRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
-        </GroupedSection>
-      )}
+      {problem === null ? null : <RetrySection key="problem" problem={problem} onRetry={refresh} />}
       {shown === undefined ? (
         problem === null && !stopped ? (
-          <Note key="loading">{m(msg("Loading…"))}</Note>
+          <ScreenNote key="loading">{m(msg("Loading…"))}</ScreenNote>
         ) : null
       ) : (
         shown.view.sections.flatMap((section, index) => [
@@ -541,9 +571,9 @@ function ScreenBody(props: ScreenBodyProps & { readonly world?: ScreenWorld }) {
         </GroupedSection>
       ) : null}
       {shown && !canChange && pluginScreenHasCommands(shown.view) ? (
-        <Note key="read-only">
+        <ScreenNote key="read-only">
           {m(msg("This connection can't make changes with this plugin."))}
-        </Note>
+        </ScreenNote>
       ) : null}
     </SettingsPage>
   );

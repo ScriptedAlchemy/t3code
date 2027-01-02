@@ -2,6 +2,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { SCREEN_VIEW_HOLD_MS } from "@t3tools/client-runtime/pluginRuntime/screenView";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
@@ -19,7 +20,7 @@ import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 import { within } from "@testing-library/dom";
@@ -172,7 +173,8 @@ function createWorld(probe: Probe) {
         view.removeEventListener("keyup", up);
       };
     }, []);
-    const { hand, place } = props;
+    const { hand, place, travel } = props;
+    const projects = useSyncExternalStore(travel.projects.subscribe, travel.projects.getSnapshot);
     return (
       <section
         aria-label="World"
@@ -186,6 +188,9 @@ function createWorld(probe: Probe) {
         <input aria-label="Name" />
         <output data-testid="stand">
           {[place.projectId, hand.at, hand.at === "none" ? "" : hand.thread.threadId].join(" ")}
+        </output>
+        <output data-testid="projects">
+          {projects.map((project) => project.label).join(", ")}
         </output>
         {hand.at === "here" && hand.result ? <h2>{hand.result.key}</h2> : null}
       </section>
@@ -289,6 +294,15 @@ async function openWorld(
     },
   };
 }
+
+/** Replaces what the app's session may do. */
+const grant = (scopes: ReadonlyArray<AuthEnvironmentScope>) => {
+  const access = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  const session = AsyncResult.getOrThrow(appAtomRegistry.get(access));
+  appAtomRegistry
+    .ensureNode(access)
+    .setInitialValue(AsyncResult.success({ ...session, scopes: [...scopes] }));
+};
 
 /** Whether the user can write to the thread while the view is on screen. */
 const chatIs = (state: "beside" | "covered") =>
@@ -525,13 +539,6 @@ it("starts a new scene when a grant is withdrawn or the plugin reloads", async (
   await using app = world.app;
   await world.openFromSidebar();
   await world.standsAt(`${PROJECT_ID} here first`);
-  const access = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
-  const grant = (scopes: ReadonlyArray<AuthEnvironmentScope>) => {
-    const session = AsyncResult.getOrThrow(appAtomRegistry.get(access));
-    appAtomRegistry
-      .ensureNode(access)
-      .setInitialValue(AsyncResult.success({ ...session, scopes: [...scopes] }));
-  };
   // The session outlives this test's environment.
   app.defer(() => grant(AuthStandardClientScopes));
   const { client } = world.probe;
@@ -564,6 +571,21 @@ it("starts a new scene when a grant is withdrawn or the plugin reloads", async (
   await act(world.reload);
   await world.standsAt(`${PROJECT_ID} here first`);
   expect(world.probe).toMatchObject({ mounts: 3, unmounts: 2 });
+});
+
+it("keeps drawing with no projects to travel to once it may not read them", async () => {
+  const world = await openWorld(routeOf(first));
+  await using app = world.app;
+  await world.openFromSidebar();
+  const projects = world.screen.getByTestId("projects");
+  await expect.element(projects).toContainText(other.title);
+  app.defer(() => grant(AuthStandardClientScopes));
+  await act(() =>
+    grant(AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope)),
+  );
+  await expect.element(projects).toHaveText("");
+  await world.standsAt(`${PROJECT_ID} here first`);
+  expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
 });
 
 it("docks beside an unsent thread, and its first send fills the hand in place", async () => {

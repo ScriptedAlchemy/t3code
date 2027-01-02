@@ -392,6 +392,7 @@ describe("pluginRuntimeFrameInsets", () => {
   // (expanded width), whose bar is shorter and whose bottom is only the home indicator.
   const compact = { barOverlap: 103, bottomInset: 34 };
   const expanded = { barOverlap: 74, bottomInset: 20 };
+  const edge = { ...compact, edgeToEdge: true };
 
   it.each([
     ["compact", compact, 0, { paddingTop: 103, paddingBottom: 34 }],
@@ -400,6 +401,14 @@ describe("pluginRuntimeFrameInsets", () => {
     ["expanded with the keyboard up", expanded, 398, { paddingTop: 74, paddingBottom: 398 }],
     // A hardware or floating keyboard reports no height and covers nothing.
     ["expanded with a hardware keyboard", expanded, 0, { paddingTop: 74, paddingBottom: 20 }],
+    // A live view draws to the screen's edge, and still ends at a keyboard over it.
+    ["an edge-to-edge page", edge, 0, { paddingTop: 103, paddingBottom: 0 }],
+    [
+      "an edge-to-edge page with the keyboard up",
+      edge,
+      336,
+      { paddingTop: 103, paddingBottom: 336 },
+    ],
   ] as const)(
     "keeps the page clear of the bar and bottom edge at %s",
     (_, frame, keyboard, expected) => {

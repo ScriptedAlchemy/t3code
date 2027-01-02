@@ -1463,6 +1463,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     )
   }
 
+  override fun setAccessibilityHidden(view: HybridViewSpec, hidden: Boolean) {
+    val host = (view as? NativeView)?.nativeState?.view ?: return
+    host.importantForAccessibility =
+      if (hidden) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+      else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+  }
+
   private fun textInput(view: View): EditText? {
     if (view is EditText) return view
     if (view !is ViewGroup) return null
