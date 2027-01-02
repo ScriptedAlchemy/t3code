@@ -1,3 +1,4 @@
+import { pullRequestListReadFailed } from "@t3tools/client-runtime/pull-request-list";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -184,9 +185,6 @@ export function PullRequestsScreen(
   );
   const reconnecting =
     useAtomValue(appReturningAtom) && targets.length > 0 && connectedTargets.length === 0;
-  // The header names the projects that could not be read, so an empty list is not "no matches".
-  const readFailed =
-    connectedTargets.length > 0 && result.error === null && result.data.errors.length > 0;
   const { actions, select, busyKey } = usePullRequestListActions(
     connectedTargets.map((target) => target.environmentId),
     result.updateEntry,
@@ -199,6 +197,7 @@ export function PullRequestsScreen(
     () => new Set(connectedKey ? connectedKey.split("\n") : []),
     [connectedKey],
   );
+  const readFailed = pullRequestListReadFailed(result.answeredHeads, connectedEnvironmentIds);
   const coveredRepositories = useMemo(
     () =>
       pullRequestListCoveredRepositories(
@@ -394,8 +393,8 @@ export function PullRequestsScreen(
               <View key={JSON.stringify(targets)}>
                 {result.data.errors.map((error) => (
                   <PullRequestListError
-                    key={`${error.environmentId} ${error.projectTitle} ${error.message}`}
-                    message={`${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`}
+                    key={`${error.environmentId} ${error.message}`}
+                    message={`${environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`}
                   />
                 ))}
               </View>
@@ -435,11 +434,11 @@ export function PullRequestsScreen(
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
-          ) : readFailed ? null : (
+          ) : (
             <View className="px-8 py-12">
               <EmptyState
                 title={
-                  result.error
+                  result.error || readFailed
                     ? gt`Couldn't load pull requests`
                     : targets.length && connectedTargets.length === 0
                       ? gt`Environment offline`
@@ -451,11 +450,13 @@ export function PullRequestsScreen(
                 }
                 detail={
                   result.error ??
-                  (targets.length && connectedTargets.length === 0
-                    ? gt`Reconnect to load pull requests that aren't saved on this device.`
-                    : targets.length
-                      ? gt`Pull requests from the selected environments' projects appear here.`
-                      : gt`Add an environment in Settings to browse its pull requests.`)
+                  (readFailed
+                    ? gt`Try again.`
+                    : targets.length && connectedTargets.length === 0
+                      ? gt`Reconnect to load pull requests that aren't saved on this device.`
+                      : targets.length
+                        ? gt`Pull requests from the selected environments' projects appear here.`
+                        : gt`Add an environment in Settings to browse its pull requests.`)
                 }
                 variant="plain"
               />

@@ -3,6 +3,7 @@ import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
   nextPullRequestStatsRows,
+  pullRequestListReadFailed,
 } from "@t3tools/client-runtime/pull-request-list";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -21,7 +22,6 @@ import {
   nextPullRequestListInput,
   pullRequestListHead,
   pullRequestListInput,
-  pullRequestListNotices,
   pullRequestStatKey,
   readPullRequestStat,
   withAnsweredPullRequestStats,
@@ -139,18 +139,14 @@ describe("pull request list pagination and stats cache", () => {
     ]);
   });
 
-  it("shows each notice once when environments report the same project error", () => {
+  it("only reports failed repository reads from connected environments", () => {
     const error = { projectId, projectTitle: "code", message: "GitHub sign-in expired" };
-    const merged = mergeEnvironmentPullRequestPages(
-      [first, second].map((environmentId) => ({
-        environmentId,
-        pages: pullRequestListHead(null, listResult([], { errors: [error] })),
-      })),
-    );
-    expect(pullRequestListNotices(["Laptop: timed out"], merged.errors)).toEqual([
-      "Laptop: timed out",
-      "code: GitHub sign-in expired",
-    ]);
+    const answers = [
+      { environmentId: first, head: listResult([], { errors: [error] }) },
+      { environmentId: second, head: listResult([]) },
+    ];
+    expect(pullRequestListReadFailed(answers, new Set([second]))).toBe(false);
+    expect(pullRequestListReadFailed(answers, new Set([first, second]))).toBe(true);
   });
 
   it("advances via cursors first, then truncated limit up to the cap", () => {
