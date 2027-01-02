@@ -319,6 +319,8 @@ function FilesHeading(props: Rows["filesHeading"]) {
   );
 }
 
+const ARTIFACT_HEIGHT = 384;
+
 function HtmlArtifact({
   target,
   number,
@@ -339,7 +341,11 @@ function HtmlArtifact({
   const html = AsyncResult.getOrElse(result, () => null)?.html;
   const preview = approved === html;
   const source = useMemo(
-    () => (html === undefined ? null : { html: pullRequestArtifactDocument(html, preview) }),
+    // Viewport units are 0 in Nitro's Android web view, so the page needs the height in px.
+    () =>
+      html === undefined
+        ? null
+        : { html: pullRequestArtifactDocument(html, preview, `${ARTIFACT_HEIGHT}px`) },
     [html, preview],
   );
   return (
@@ -366,7 +372,7 @@ function HtmlArtifact({
             javaScriptEnabled={preview}
             ephemeral
             nested
-            layout={{ height: 384 }}
+            layout={{ height: ARTIFACT_HEIGHT }}
           />
         </>
       )}

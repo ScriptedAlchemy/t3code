@@ -62,6 +62,7 @@ rs.mock("../state/session", () => ({
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
 rs.mock("../state/entities", () => ({
+  readEnvironmentCaptainsEnabled: () => false,
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
   readProject: state.readProject,
@@ -153,6 +154,11 @@ rs.mock("./useSettings", () => ({
       confirmThreadArchive: true,
       timestampFormat: "12-hour",
     }),
+}));
+rs.mock("./useMoveToCaptain", () => ({
+  captainRefOf: rs.fn(),
+  readCaptainsFor: () => [],
+  useMoveToCaptain: () => rs.fn(),
 }));
 rs.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,

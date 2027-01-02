@@ -10,6 +10,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isNativeMaintenanceCommand } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -46,7 +47,6 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { CLI_CLIENT_NAME } from "../mcp/McpInvocationContext.ts";
-import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
@@ -988,12 +988,7 @@ const launchTitle = (title: Option.Option<string>, message: string) =>
     onSome: (title) => ({ title, generateTitle: false }),
     onNone: () => ({
       title: titleFromMessage(message),
-      generateTitle: isNativeMaintenanceCommand({
-        text: message,
-        attachments: [],
-        createdBy: "agent",
-        creationSource: "mcp",
-      }),
+      generateTitle: isNativeMaintenanceCommand({ text: message, attachments: [] }),
     }),
   });
 

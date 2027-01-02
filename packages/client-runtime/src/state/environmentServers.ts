@@ -36,7 +36,10 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { applyProviderPluginCompatibility } from "../providerPlugins.ts";
-import { hasStoredServerConfigDigest } from "../platform/serverConfigDigest.ts";
+import {
+  hasStoredServerConfigDigest,
+  keepsServerConfigDigest,
+} from "../platform/serverConfigDigest.ts";
 import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
 import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
@@ -214,7 +217,8 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       if (
         lastPersisted !== undefined &&
         hasStoredServerConfigDigest(lastPersisted) &&
-        sameCacheValue(lastPersisted, cacheable)
+        sameCacheValue(lastPersisted, cacheable) &&
+        keepsServerConfigDigest(lastPersisted, cacheable)
       ) {
         return true;
       }
@@ -224,7 +228,8 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       if (
         lastPersisted !== undefined &&
         now - lastPersistedAt < CHECK_STAMP_SAVE_INTERVAL_MS &&
-        sameCacheValue(lastPersisted, cacheable, true)
+        sameCacheValue(lastPersisted, cacheable, true) &&
+        keepsServerConfigDigest(lastPersisted, cacheable)
       ) {
         return true;
       }

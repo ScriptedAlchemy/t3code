@@ -88,6 +88,7 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock("./atom-registry", () => atomRegistry);
+rs.mock("../features/threads/threadCaptainActions", () => ({ setThreadCaptain: rs.fn() }));
 rs.mock("react", () => ({
   useCallback: <A>(callback: A) => callback,
   useEffect: () => {},

@@ -9,6 +9,7 @@ define.test({
   setupFiles: [
     "./src/testUtils/gitConfig.setup.ts",
     "./src/testUtils/managedServiceEnv.setup.ts",
+    "./src/testUtils/providerCommits.setup.ts",
     "../../packages/shared/src/testing/processProbe.ts",
   ],
   hookTimeout: 120_000,

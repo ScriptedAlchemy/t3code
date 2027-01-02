@@ -38,6 +38,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -46,10 +47,18 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { isNativeMaintenanceCommand, parseNativeGoalCommand } from "./CommandPolicy.ts";
+import * as ServerConfig from "../config.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as EventSink from "./EventSink.ts";
 import { isPendingSteer, steerFailureSignal } from "./steerDeliveryDecisions.ts";
+import {
+  markMovesTold,
+  readUntoldMoves,
+  makeReadCaptainInstructions,
+  withCaptainNote,
+  withUntoldMoves,
+} from "./captain.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -180,16 +189,19 @@ export const layer: Layer.Layer<
   ProviderTurnControlServiceV2,
   never,
   | EventSink.EventSinkV2
+  | FileSystem.FileSystem
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | SkillPacks.SkillPacks
+  | ServerConfig.ServerConfig
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const skillPacks = yield* SkillPacks.SkillPacks;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const readCaptainInstructions = yield* makeReadCaptainInstructions;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     // Plugin context is optional host composition; without it steering dispatches as before.
@@ -335,7 +347,10 @@ export const layer: Layer.Layer<
       readonly operation: "interrupt" | "restart" | "steer";
       readonly messageId?: MessageId;
     }) {
-      const context = yield* projections.getProviderControlContext(input.threadId, input);
+      const context = yield* projections.getProviderControlContext(input.threadId, {
+        ...input,
+        readCaptain: input.operation === "steer",
+      });
       const { providerThread, providerTurn } = context;
       const targetsRecordedSession = providerThread?.providerSessionId === input.providerSessionId;
       const targetsCommittedReplacement =
@@ -829,7 +844,7 @@ export const layer: Layer.Layer<
           }
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
-          const { message: storedMessage, run } = loaded.context;
+          const { isCaptain, message: storedMessage, run } = loaded.context;
           if (storedMessage === undefined || run === undefined) {
             return yield* new ProviderTurnControlError({
               threadId: input.threadId,
@@ -901,7 +916,14 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          const untoldMoves = isCaptain ? yield* readUntoldMoves(projections, input.threadId) : [];
           const providerText = formatMessageWithProvenance(text, provenance, purpose);
+          const steerText = isCaptain
+            ? withUntoldMoves(
+                withCaptainNote(providerText, storedMessage, yield* readCaptainInstructions()),
+                untoldMoves,
+              )
+            : providerText;
           const session = loaded.session.value;
           const userSteer =
             message.delegatedCompletion === undefined && message.notification === undefined;
@@ -953,9 +975,7 @@ export const layer: Layer.Layer<
               message: {
                 messageId: message.id,
                 text:
-                  pluginContext === ""
-                    ? providerText
-                    : withInlineContext(pluginContext, providerText),
+                  pluginContext === "" ? steerText : withInlineContext(pluginContext, steerText),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -980,12 +1000,27 @@ export const layer: Layer.Layer<
             run,
             storedMessage,
             promptText: message.text,
-            providerText,
+            providerText: steerText,
             authorize: authorizeSteer,
             send: sendSteer,
           });
           if (dispatch === undefined) return;
           yield* dispatch.pipe(
+            Effect.tap(() =>
+              untoldMoves.length === 0
+                ? Effect.void
+                : markMovesTold(projections, storedMessage, untoldMoves).pipe(
+                    Effect.flatMap((events) =>
+                      events.length === 0 ? Effect.void : eventSink.write({ events }),
+                    ),
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Could not record what a captain was told", {
+                        threadId: input.threadId,
+                        cause,
+                      }),
+                    ),
+                  ),
+            ),
             Effect.catch((cause) =>
               Effect.gen(function* () {
                 // A declined steer, or plugin context refused at its final check, never

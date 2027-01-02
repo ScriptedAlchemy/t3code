@@ -751,6 +751,8 @@ function firstAnswered(
           Ref.update(tried, (current) => [...current, connectionRouteId(route.target)]).pipe(
             Effect.as({} as EnvironmentConnectionLease),
           ),
+        "responsive",
+        Effect.sleep,
       );
       return yield* Ref.get(tried);
     }),

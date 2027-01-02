@@ -175,6 +175,7 @@ describe("decodePreferences", () => {
       planModeEnabled: true,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      usageLimitsShowOtherModels: true,
       readAloud: {
         provider: "local",
         environmentId: EnvironmentId.make("env-speech"),

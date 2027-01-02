@@ -1,7 +1,7 @@
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { ipcErrorMessage } from "~/lib/ipcError";
+import { electronErrorText } from "~/lib/electronError";
 import {
   desktopCliCommandStateAtom,
   getDesktopCliCommandBridge,
@@ -38,7 +38,7 @@ export function useDesktopCliCommand() {
             type: "error",
             title: m(FAILURE_TITLES[action]),
             description:
-              error instanceof Error ? ipcErrorMessage(error) : m(msg("Something went wrong.")),
+              error instanceof Error ? electronErrorText(error) : m(msg("Something went wrong.")),
           }),
         );
       })

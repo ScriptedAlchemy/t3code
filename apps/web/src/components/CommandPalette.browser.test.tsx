@@ -95,7 +95,7 @@ rs.mock("../state/entities", () => ({
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
   useServerConfigs: () =>
-    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
+    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} }, settings: {} }]]),
 }));
 
 const useGrants = create<Record<string, ReadonlyArray<AuthEnvironmentScope>>>(() => ({}));

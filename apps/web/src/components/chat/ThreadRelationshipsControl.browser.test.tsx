@@ -101,6 +101,7 @@ rs.mock(import("../../state/environments"), () => ({
   useEnvironmentConnected: ((id: EnvironmentId | null) =>
     id !== null && id === state.connectedEnvironment) as never,
   useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
+  useEnvironmentsWithInstanceBadge: () => new Set(),
 }));
 rs.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,

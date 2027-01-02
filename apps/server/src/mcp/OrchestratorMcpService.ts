@@ -149,10 +149,12 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { originalTaskId } from "../orchestration-v2/captain.ts";
 import * as ServerConfig from "../config.ts";
 import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
@@ -219,6 +221,7 @@ import {
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  taskReplayConflict,
   withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
@@ -991,7 +994,8 @@ function directChildTaskIds(
   returnedRunIds: ReadonlySet<RunId | null>,
 ): ReadonlyArray<NodeId> {
   const ids = new Set<NodeId>();
-  if (target.thread.forkedFrom?.type === "node") ids.add(target.thread.forkedFrom.nodeId);
+  const firstTaskId = originalTaskId(target.thread);
+  if (firstTaskId !== undefined) ids.add(firstTaskId);
   for (const run of target.runs) {
     if (returnedRunIds.has(run.id) && run.delegatedTaskId !== undefined) {
       ids.add(run.delegatedTaskId);
@@ -1009,8 +1013,7 @@ function directAppOwnedChildTasks(
     (task) =>
       task.origin === "app_owned" &&
       task.threadId === parent.thread.id &&
-      task.id ===
-        (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined) &&
+      task.id === originalTaskId(target.thread) &&
       task.childThreadId === target.thread.id,
   );
   const taskIds = new Set(
@@ -2401,7 +2404,6 @@ const make = Effect.gen(function* () {
     return { target, modelRole, providers };
   });
 
-  /** Background agents miss foreground-only health probes; re-probe once before refusing. */
   const assertTargetEnabledForProject = (
     parent: Pick<OrchestrationV2ThreadProjection, "thread">,
     commandId: CommandId,
@@ -2415,79 +2417,82 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(threadManagementFailure));
 
-  const resolveTargetRechecking = (
-    input: Parameters<typeof resolveTarget>[0] & { readonly cwd: string | undefined },
+  type TargetInput = Parameters<typeof resolveTarget>[0];
+
+  const driverCandidates = (
+    input: TargetInput,
+    adapters: ReadonlySet<ServerProvider["instanceId"]>,
   ) => {
-    const instanceId =
-      input.target?.providerInstanceId ??
-      (input.target?.driverKind === undefined
-        ? input.parent.thread.modelSelection.instanceId
-        : undefined);
-    const resolved = resolveTarget({
-      ...input,
-      providers: withWorkspaceModels(input.providers, input.cwd),
+    const candidates = input.providers.filter(
+      (provider) =>
+        provider.driver === input.target?.driverKind && adapters.has(provider.instanceId),
+    );
+    const inherited = candidates.find(
+      (provider) => provider.instanceId === input.parent.thread.modelSelection.instanceId,
+    );
+    return inherited === undefined
+      ? candidates
+      : [inherited, ...candidates.filter((provider) => provider !== inherited)];
+  };
+
+  const enabledForProject = (input: TargetInput, instanceId: ServerProvider["instanceId"]) =>
+    input.skipProjectEnablementFilter === true
+      ? Effect.succeed(true)
+      : threadManagement.isProviderInstanceEnabledForProject({
+          projectId: input.projectId ?? input.parent.thread.projectId,
+          instanceId,
+        });
+
+  /** Background agents miss foreground-only health probes; re-probe once before refusing. */
+  const resolveTargetRechecking = (input: TargetInput & { readonly cwd: string | undefined }) => {
+    const { cwd, target } = input;
+    const resolve = (providers: ReadonlyArray<ServerProvider>) =>
+      resolveTarget({ ...input, providers: withWorkspaceModels(providers, cwd) });
+    const recheck = Effect.fn("OrchestratorMcpService.recheckTarget")(function* (
+      error: OrchestratorMcpFailure,
+    ) {
+      const probe = (instanceId: ServerProvider["instanceId"]) => {
+        if (cwd === undefined) return providerRegistry.refreshInstance(instanceId);
+        // A project can offer options, such as its own agents, that the machine's models lack.
+        if (error.code === "invalid_request") {
+          return scanWorkspace(instanceId, cwd, { modelLookup: "recheck" });
+        }
+        return providerRegistry
+          .refreshInstance(instanceId)
+          .pipe(Effect.andThen(scanWorkspace(instanceId, cwd)));
+      };
+      if (target?.providerInstanceId !== undefined || target?.driverKind === undefined) {
+        return yield* resolve(
+          yield* probe(target?.providerInstanceId ?? input.parent.thread.modelSelection.instanceId),
+        );
+      }
+      const candidates = driverCandidates(input, yield* loadOrchestrationCapableInstanceIds());
+      // Only a health failure can require probing more than the selected account.
+      let lastFailure = error;
+      for (const candidate of candidates) {
+        if (!candidate.enabled || candidate.status === "disabled") continue;
+        if (!(yield* enabledForProject(input, candidate.instanceId))) continue;
+        if (error.code !== "provider_unavailable") {
+          if (providerConstraints(candidate, true).length > 0) continue;
+          return yield* resolve(yield* probe(candidate.instanceId));
+        }
+        const providers = yield* probe(candidate.instanceId);
+        const result = yield* Effect.result(resolve(providers));
+        if (Result.isSuccess(result)) return result.success;
+        if (result.failure.code !== "provider_unavailable") return yield* result.failure;
+        lastFailure = result.failure;
+      }
+      return yield* lastFailure;
     });
-    if (instanceId === undefined) {
-      const cwd = input.cwd;
-      if (cwd === undefined || input.target?.model === undefined) return resolved;
-      return resolved.pipe(
-        Effect.catchIf(
-          (error) => error.code === "model_unavailable",
-          (error) =>
-            Effect.gen(function* () {
-              const candidates = input.providers.filter(
-                (provider) => provider.enabled && provider.driver === input.target?.driverKind,
-              );
-              const eligible = yield* Effect.filter(candidates, (provider) =>
-                threadManagement.isProviderInstanceEnabledForProject({
-                  projectId: input.parent.thread.projectId,
-                  instanceId: provider.instanceId,
-                }),
-              );
-              if (eligible.length === 0) return yield* error;
-              yield* Effect.forEach(
-                eligible,
-                (provider) => scanWorkspace(provider.instanceId, cwd),
-                {
-                  concurrency: 4,
-                  discard: true,
-                },
-              );
-              return yield* resolveTarget({
-                ...input,
-                providers: withWorkspaceModels(yield* loadProviders, cwd),
-              });
-            }),
-        ),
-      );
-    }
-    const cwd = input.cwd;
-    return resolved.pipe(
-      // The folder can offer options, such as its own agents, that the machine's models lack.
+    return resolve(input.providers).pipe(
       Effect.catchIf(
-        (error) => error.code === "invalid_request" && input.target?.options !== undefined,
         (error) =>
-          cwd === undefined
-            ? Effect.fail(error)
-            : scanWorkspace(instanceId, cwd, { modelLookup: "recheck" }).pipe(
-                Effect.flatMap((providers) =>
-                  resolveTarget({ ...input, providers: withWorkspaceModels(providers, cwd) }),
-                ),
-              ),
+          error.code === "invalid_request" && target?.options !== undefined && cwd !== undefined,
+        recheck,
       ),
       Effect.catchIf(
         (error) => error.code === "provider_unavailable" || error.code === "model_unavailable",
-        () =>
-          (input.cwd === undefined
-            ? providerRegistry.refreshInstance(instanceId)
-            : providerRegistry
-                .refreshInstance(instanceId)
-                .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
-          ).pipe(
-            Effect.flatMap((providers) =>
-              resolveTarget({ ...input, providers: withWorkspaceModels(providers, input.cwd) }),
-            ),
-          ),
+        recheck,
       ),
     );
   };
@@ -2554,11 +2559,7 @@ const make = Effect.gen(function* () {
     let instanceId = requestedInstanceId;
 
     if (instanceId === undefined && requestedDriver !== undefined) {
-      const candidates = input.providers.filter(
-        (provider) =>
-          provider.driver === requestedDriver &&
-          orchestrationCapableInstanceIds.has(provider.instanceId),
-      );
+      const candidates = driverCandidates(input, orchestrationCapableInstanceIds);
       if (candidates.length === 0) {
         return yield* failure(
           "provider_unavailable",
@@ -3407,6 +3408,18 @@ const make = Effect.gen(function* () {
     }
     yield* requireScheduledTaskWithinLimits(task, limits);
     return task;
+  });
+
+  /** For a linked captain: the takeover the thread is under now, so it learns when it lost one. */
+  const captainClaimFor = Effect.fnUntraced(function* (
+    scope: McpInvocationScope,
+    threadId: ThreadId,
+  ) {
+    if (scope.client?.linked !== true) return {};
+    const shell = yield* threadManagement
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(() => failure("orchestration_error", "The thread could not be read.")));
+    return { captainClaimId: shell?.delegatedFrom?.claimId ?? null };
   });
 
   return OrchestratorMcpService.of({
@@ -4598,6 +4611,8 @@ const make = Effect.gen(function* () {
               "Delegated task command did not produce a task projection.",
             );
           }
+          if (result.replayed && taskEvent.event.payload.prompt !== taskPrompt(input))
+            return yield* taskReplayConflict();
           const taskId = taskEvent.event.payload.id;
           const childThreadId = taskEvent.event.payload.childThreadId;
           const childRunEvent = result.storedEvents.find(
@@ -5093,8 +5108,15 @@ const make = Effect.gen(function* () {
                     ),
                   );
               }
-              const projection = yield* loadThreadRecords(threadId, ["runs"]);
-              const run = projection.runs.at(-1);
+              // Later messages can queue other runs, or restart this one as their own.
+              const projection = yield* loadThreadRecords(
+                threadId,
+                ["runs"],
+                initialMessage === undefined
+                  ? { runIds: [] }
+                  : { runForMessageId: initialMessage.messageId },
+              );
+              const run = projection.runs[0];
               yield* threadManagement
                 .dispatch({
                   type: "thread.created.record",
@@ -5654,6 +5676,7 @@ const make = Effect.gen(function* () {
         delivery,
         ...(result.read === undefined || movedTo !== undefined ? {} : { read: result.read }),
         ...queueSendNext(delivery, run),
+        ...(yield* captainClaimFor(scope, input.threadId)),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
@@ -5777,9 +5800,21 @@ const make = Effect.gen(function* () {
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
         ...(failureCode == null ? {} : { failureCode }),
+        ...(yield* captainClaimFor(scope, input.threadId)),
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
+      // A linked captain's stop for a thread its user has taken back stops nothing.
+      if (
+        scope.captainClaimId !== undefined &&
+        (yield* captainClaimFor(scope, input.threadId)).captainClaimId !== scope.captainClaimId
+      ) {
+        return {
+          threadId: input.threadId,
+          runId: null,
+          status: "claim_released",
+        } satisfies OrchestratorMcpThreadInterruptResult;
+      }
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);

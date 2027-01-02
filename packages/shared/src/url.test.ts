@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { withSearchParams } from "./url.ts";
 
@@ -31,7 +31,7 @@ it("refuses an invalid address", () => {
 });
 
 it("does not use URL for an ordinary socket address", () => {
-  const parse = vi.spyOn(globalThis, "URL").mockImplementation(() => {
+  const parse = rs.spyOn(globalThis, "URL").mockImplementation(() => {
     throw new Error("URL is slow on a phone.");
   });
   try {

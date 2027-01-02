@@ -55,7 +55,11 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentRequests from "../mcp/AgentRequests.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import {
+  idleThreadProjection,
+  launchedMessage,
+  liveThreadShell,
+} from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -407,6 +411,10 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>, failAfterWrite = false) =>
                         model: "gpt-5.4",
                       },
                     }),
+                    messages:
+                      input.initialMessage === undefined
+                        ? []
+                        : [launchedMessage(input.threadId!, boxRun, input.initialMessage)],
                     ...(input.initialMessage?.messageId === undefined
                       ? {}
                       : {

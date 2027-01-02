@@ -716,7 +716,7 @@ export const layer: Layer.Layer<
               if (existing === null && offered.lineage.relationshipToParent === "subagent") {
                 const stale = () =>
                   new ThreadPolicyRefusal({ threadId: offered.id, reason: "stale-binding" });
-                const { parentThreadId, rootThreadId } = offered.lineage;
+                const { parentThreadId } = offered.lineage;
                 if (parentThreadId === null) return yield* stale();
                 const parent = yield* projections.getThread(parentThreadId);
                 // A nested native child can report through the session of an ancestor.
@@ -726,7 +726,7 @@ export const layer: Layer.Layer<
                   if (
                     ancestor.deletedAt !== null ||
                     ancestor.projectId !== offered.projectId ||
-                    ancestor.lineage.rootThreadId !== rootThreadId ||
+                    ancestor.lineage.rootThreadId !== parent.lineage.rootThreadId ||
                     seen.has(ancestor.id)
                   )
                     return yield* stale();
@@ -739,14 +739,18 @@ export const layer: Layer.Layer<
                     return yield* stale();
                   ancestor = yield* projections.getThread(ancestor.lineage.parentThreadId);
                 }
+                const child = {
+                  ...offered,
+                  lineage: { ...offered.lineage, rootThreadId: parent.lineage.rootThreadId },
+                };
                 const policy = { ...threadPolicyOf(parent), revision: 1 };
                 const created = yield* makeDomainEvent(input, {
                   type: "thread.created",
                   threadId: offered.id,
                   payload:
                     parent.policy === undefined && offered.policy === undefined
-                      ? offered
-                      : { ...offered, policy },
+                      ? child
+                      : { ...child, policy },
                   occurredAt: now,
                 });
                 if (isBuiltinChatPolicy(policy)) return [created];
@@ -1163,7 +1167,13 @@ export const layer: Layer.Layer<
               input.event.type === "provider_turn.updated" ||
               (input.event.type === "runtime_request.updated" &&
                 (input.event.runtimeRequest.kind === "user_input" ||
-                  input.event.cancelled !== undefined));
+                  input.event.cancelled !== undefined)) ||
+              (input.event.type === "node.updated" &&
+                input.event.node.kind === "user_input_request" &&
+                input.event.node.status === "cancelled") ||
+              (input.event.type === "turn_item.updated" &&
+                input.event.turnItem.type === "user_input_request" &&
+                input.event.turnItem.status === "cancelled");
             const mapWriteError = (cause: unknown) =>
               new ProviderEventPublishError({
                 providerSessionId: input.providerSessionId,

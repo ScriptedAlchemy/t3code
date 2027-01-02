@@ -19,6 +19,10 @@ It cannot use a LAN credential whose proof binds the socket’s IPv4 address.
 - Reserve a [linked write’s request key](01_architecture.md#agent-request-keys) before sending.
   Free it only when the write provably did not happen. If the reply was lost, require a check of
   the linked machine and a new key rather than risking duplicate work.
+- A captain's takeover of a linked thread never moves the thread. It is two records, one on each
+  machine, joined by a `claimId`. [One attempt](../../apps/server/src/peer/CaptainClaims.ts): a
+  failed takeover is undone once and reported, with no retries or recovery. The thread's user can
+  always release it with the captain's machine off or unlinked.
 - Keep thread relay read-only. Only Full access can mint client pairing on the target.
   Enforce it there. Keep pairing human-triggered and check every delegated scope for new links.
 

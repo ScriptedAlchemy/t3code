@@ -88,6 +88,7 @@ export function useWorkLocally(input: {
               branch: null,
               worktreePath: null,
               createdAt,
+              ...(thread.captain ? { captain: true } : {}),
             },
           },
           createdAt,

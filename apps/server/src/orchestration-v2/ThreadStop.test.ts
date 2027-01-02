@@ -2948,6 +2948,51 @@ const endRun = (run: OrchestrationV2Run, status: "completed" | "cancelled") =>
     });
   });
 
+it.effect("delayed Stop leaves remote work below a returned branch alone", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const parentId = ThreadId.make("thread:returned-stop-root");
+    yield* createWatchingThread(parentId, 1);
+    yield* send(parentId, "parent", "start_immediately");
+    const childId = yield* delegate(parentId, "return this child");
+    const grandchildId = yield* delegate(childId, "child keeps this branch");
+    const grandchild = (yield* orchestrator.getThreadProjection(grandchildId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.remote.request",
+      commandId: CommandId.make("delegate:returned-descendant"),
+      parentThreadId: grandchildId,
+      parentRunId: grandchild.id,
+      parentNodeId: grandchild.rootNodeId!,
+      task: "Keep working elsewhere",
+      modelSelection,
+      driver: ProviderDriverKind.make("remote"),
+      remoteChild: {
+        environmentId: EnvironmentId.make("environment:returned-stop"),
+        threadId: ThreadId.make("thread:returned-remote"),
+        label: "Linked environment",
+      },
+    });
+    const effectId = yield* stopParent(parentId);
+    const { request } = Option.getOrThrow(yield* outbox.get(effectId));
+    assert.isTrue(
+      request.type === "delegated-tasks.stop" &&
+        request.scope?.threads.some(({ threadId }) => threadId === grandchildId),
+    );
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.lineage.parentThreadId', NULL,
+        '$.lineage.relationshipToParent', NULL, '$.lineage.rootThreadId', ${childId})
+      WHERE thread_id = ${childId}
+    `;
+    const before = (yield* orchestrator.getThreadProjection(grandchildId)).subagents[0];
+    assert.equal(before?.status, "running");
+    yield* cleanUpAfterStop(effectId);
+    assert.deepEqual((yield* orchestrator.getThreadProjection(grandchildId)).subagents[0], before);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a stopped child is not woken by a grandchild that finishes before cleanup", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

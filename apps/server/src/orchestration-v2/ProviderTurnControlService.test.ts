@@ -31,11 +31,13 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
@@ -54,6 +56,21 @@ const modelSelection = {
   instanceId: providerInstanceId,
   model: "gpt-5.4",
 } satisfies ModelSelection;
+
+const layerTurnControlWithTestConfig = ProviderTurnControlService.layer.pipe(
+  Layer.provide(
+    ServerConfig.layerTest("/workspace", { prefix: "t3-provider-turn-control-" }).pipe(
+      Layer.provide(NodeServices.layer),
+    ),
+  ),
+);
+const layerTurnControl = layerTurnControlWithTestConfig.pipe(
+  Layer.provide(
+    FileSystem.layerNoop({
+      readFileString: () => Effect.die("unused captain instructions"),
+    }),
+  ),
+);
 
 function makeProjection(input: {
   readonly now: DateTime.Utc;
@@ -185,6 +202,7 @@ function layerSessions(
       open: () => Effect.die("unused open"),
       get: (providerSessionId) =>
         Effect.succeed(providerSessionId === liveSessionId ? Option.some(runtime) : Option.none()),
+      getOrReopen: () => Effect.die("unused getOrReopen"),
       isLive: (providerSessionId) => Effect.succeed(providerSessionId === liveSessionId),
       close: () => Effect.void,
       closeInstance: () => Effect.void,
@@ -285,6 +303,7 @@ it.effect(
       const layerProjection = layerProjectionStore(providerTurnId, (_threadId, target) =>
         Ref.get(projection).pipe(
           Effect.map((current) => ({
+            isCaptain: false,
             providerThread: current.providerThreads.find(
               (thread) => thread.id === target.providerThreadId,
             ),
@@ -296,7 +315,7 @@ it.effect(
         ),
       );
       const layerSessionManager = layerSessions(oldSessionId, runtime);
-      const layerControl = ProviderTurnControlService.layer.pipe(
+      const layerControl = layerTurnControl.pipe(
         Layer.provide(disabledLayer),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
@@ -365,6 +384,7 @@ it.effect.each([
   "notification",
   "delegated-completion",
   "no-mention",
+  "captain-no-mention",
   "plain-name",
   "record-only",
   "project-disabled",
@@ -373,13 +393,15 @@ it.effect.each([
 ] as const)("steer consumes pstack before native projection, enabled=%s", (mode) =>
   Effect.gen(function* () {
     const enabled = mode !== false;
+    const isCaptain = mode === "captain-no-mention";
+    const noMention = mode === "no-mention" || isCaptain;
     const authoredByUser = !["agent-authored", "local-peer", "linked-peer"].includes(String(mode));
     const shouldExpand =
       enabled &&
       authoredByUser &&
       mode !== "notification" &&
       mode !== "delegated-completion" &&
-      mode !== "no-mention" &&
+      !noMention &&
       mode !== "plain-name";
     const fixture = yield* makeFixture(
       [claudeProvider],
@@ -489,7 +511,10 @@ it.effect.each([
       rollbackThread: () => Effect.die("unused rollbackThread"),
       forkThread: () => Effect.die("unused forkThread"),
     };
-    const layers = ProviderTurnControlService.layer.pipe(
+    const controlLayer = isCaptain
+      ? layerTurnControlWithTestConfig.pipe(Layer.provide(FileSystem.layerNoop({})))
+      : layerTurnControl;
+    const layers = controlLayer.pipe(
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(
         Layer.mergeAll(
@@ -531,8 +556,9 @@ it.effect.each([
                   },
                 ],
               }),
-            getProviderControlContext: () =>
+            getProviderControlContext: (_threadId, target) =>
               Effect.succeed({
+                isCaptain: target.readCaptain === true && isCaptain,
                 providerThread,
                 providerTurn: projection.providerTurns[0],
                 attempt: undefined,
@@ -545,13 +571,12 @@ it.effect.each([
                   text:
                     mode === "plain-name"
                       ? `Discuss pstack:architect ${formatComposerContextReference(native)}`
-                      : mode === "no-mention"
+                      : noMention
                         ? `Refine ${formatComposerContextReference(native)}`
                         : `${mode === "record-only" ? "" : "Result mentions $pstack:architect then "}${formatComposerContextReference(record)} refine ${formatComposerContextReference(native)}`,
                   context: {
                     version: 1,
-                    records:
-                      mode === "no-mention" || mode === "plain-name" ? [native] : [record, native],
+                    records: noMention || mode === "plain-name" ? [native] : [record, native],
                   },
                   ...(mode === "notification"
                     ? {
@@ -610,6 +635,7 @@ it.effect.each([
     assert.equal(threadReads, asksPack || mode === "local-peer" ? 1 : 0);
     assert.lengthOf(received, 1);
     assert.include(received[0]!, "native:review");
+    if (isCaptain) assert.include(received[0]!, "you are the captain; never do work yourself");
     if (mode === "local-peer" || mode === "linked-peer") {
       assert.include(received[0]!, senderThreadId);
       assert.include(received[0]!, "agent");
@@ -634,7 +660,7 @@ it.effect.each([
       assert.notInclude(received[0]!, "target.role");
     } else {
       assert.notInclude(received[0]!, "<t3_pstack>");
-      if (mode !== "no-mention") assert.include(received[0]!, "pstack:architect");
+      if (!noMention) assert.include(received[0]!, "pstack:architect");
     }
   }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -661,13 +687,14 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
       steerTurn: (input: ProviderAdapter.ProviderAdapterSteerInput) =>
         Effect.sync(() => void steered.push(input)),
     } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
-    const layerControl = ProviderTurnControlService.layer.pipe(
+    const layerControl = layerTurnControl.pipe(
       Layer.provide(
         Layer.mergeAll(
           layerProjectionStore(
             providerTurnId,
             () =>
               Effect.succeed({
+                isCaptain: false,
                 providerThread,
                 providerTurn: projection.providerTurns[0],
                 attempt: projection.attempts[0],
@@ -795,13 +822,14 @@ it.effect.each([
         );
       },
     } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
-    const layerControl = ProviderTurnControlService.layer.pipe(
+    const layerControl = layerTurnControl.pipe(
       Layer.provide(
         Layer.mergeAll(
           layerProjectionStore(
             providerTurnId,
             () =>
               Effect.succeed({
+                isCaptain: false,
                 providerThread,
                 providerTurn: projection.providerTurns[0],
                 attempt: projection.attempts[0],
@@ -1005,13 +1033,14 @@ it.effect.each(pluginSteerCases)(
           }),
         dropped: () => Effect.void,
       };
-      const layerControl = ProviderTurnControlService.layer.pipe(
+      const layerControl = layerTurnControl.pipe(
         Layer.provide(
           Layer.mergeAll(
             layerProjectionStore(
               providerTurnId,
               () =>
                 Effect.succeed({
+                  isCaptain: false,
                   providerThread,
                   providerTurn,
                   attempt: projection.attempts[0],
@@ -1366,11 +1395,12 @@ it.effect.each([
     };
     const settled = {
       ...context,
+      isCaptain: false,
       message: undefined,
       providerTurn: { ...context.providerTurn, status: "interrupted" as const },
       attempt: { ...context.attempt, status: "interrupted" as const },
     };
-    const layerControl = ProviderTurnControlService.layer.pipe(
+    const layerControl = layerTurnControl.pipe(
       Layer.provide(disabledLayer),
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
@@ -1451,7 +1481,7 @@ it.effect.each([
               },
             }),
       };
-      const layerControl = ProviderTurnControlService.layer.pipe(
+      const layerControl = layerTurnControl.pipe(
         Layer.provide(disabledLayer),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(

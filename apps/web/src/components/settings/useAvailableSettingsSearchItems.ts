@@ -13,13 +13,13 @@ import { AuthEnvironmentMaintainScope, AuthSettingsWriteScope } from "@t3tools/c
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
-import { useClientSettings } from "~/hooks/useSettings";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
+import { useHiddenSettingsState } from "./useHiddenSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -93,7 +93,7 @@ export function useAvailableSettingsSearchItems(hasPluginSettings: boolean, mach
       (environment) => environment.serverConfig?.environment.capabilities.pluginCatalog === true,
     ) === true;
   const tools = useToolsSettingsEnvironments();
-  const showsHiddenSettings = useClientSettings(hiddenSettingsVisible);
+  const showsHiddenSettings = hiddenSettingsVisible(useHiddenSettingsState());
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();

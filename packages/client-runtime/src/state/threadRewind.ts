@@ -96,6 +96,8 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null
     ) {
       available.set(run.id, run.ordinal);
     }
+    // A provider rewind can leave checkpoints without snapshots marked as missing.
+    if (run.status === "rolled_back") continue;
     if (run.activeAttemptId === null || !captured.has(run.id)) continue;
     const attempt = attemptsById.get(run.activeAttemptId);
     const providerTurn =
@@ -168,8 +170,8 @@ function isRewindableCheckpoint(checkpoint: Pick<OrchestrationV2Checkpoint, "sta
 }
 
 /**
- * The turn count each user message rewinds to. Run ordinals keep increasing after a rewind; only
- * visible local runs define predecessors.
+ * The turn count each user message rewinds to. Run ordinals keep increasing after a rewind;
+ * a captain's hidden local runs can raise the target established by the visible timeline.
  */
 export function deriveRevertTurnCounts(input: {
   readonly items: Iterable<RewindTimelineItem>;
@@ -186,6 +188,15 @@ export function deriveRevertTurnCounts(input: {
         .filter(isRewindableCheckpoint)
         .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
     );
+  // A captain's chat omits turns started by its threads. Editing must preserve those runs.
+  const turnCountBefore = new Map<RunId, number>();
+  let before = 0;
+  for (const { runId } of [...input.checkpoints].sort(
+    (a, b) => a.checkpointTurnCount - b.checkpointTurnCount,
+  )) {
+    turnCountBefore.set(runId, before);
+    before = turnCountByRunId.get(runId) ?? before;
+  }
   const targetByRunId = new Map<RunId, number | undefined>();
   const byUserMessageId = new Map<MessageId, number>();
   const historyGaps = input.historyGaps ?? [];
@@ -222,7 +233,8 @@ export function deriveRevertTurnCounts(input: {
     if (message === undefined || runId === input.unsettledRunId) continue;
     if (message.inputIntent !== "turn_start" && message.inputIntent !== "queued_turn") continue;
     const target = targetByRunId.get(runId);
-    if (target !== undefined) byUserMessageId.set(message.id, target);
+    if (target !== undefined)
+      byUserMessageId.set(message.id, Math.max(target, turnCountBefore.get(runId) ?? 0));
   }
   return byUserMessageId;
 }

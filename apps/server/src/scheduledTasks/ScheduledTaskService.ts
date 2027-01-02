@@ -143,13 +143,12 @@ const WEBHOOK_DEDUPE_LOG_PER_MINUTE = 10;
 const WEBHOOK_FILTERED_LOG_PER_MINUTE = 10;
 const WEBHOOK_DELIVERY_LOG_BODY_LIMIT = 64 * 1024;
 const WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT = 64 * 1024;
-const loggedWebhookPrompt = (prompt: string) =>
-  prompt.slice(
-    0,
-    splitsSurrogatePair(prompt, WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT)
-      ? WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT - 1
-      : WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT,
-  );
+const loggedWebhookPrompt = (prompt: string) => {
+  if (prompt.length <= WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT) return prompt;
+  const marker = "\n\n[truncated]";
+  const end = WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT - marker.length;
+  return prompt.slice(0, splitsSurrogatePair(prompt, end) ? end - 1 : end) + marker;
+};
 const WEBHOOK_MAX_QUEUED_PER_TASK = 20;
 // Enforce the relay's per-task/minute limit here too; tunnel hostnames are public.
 const WEBHOOK_RATE_LIMIT_PER_MINUTE = 60;
@@ -1074,12 +1073,13 @@ export const layer = Layer.effect(
             if (Result.isSuccess(reread) && reread.success === null) return;
             const source =
               Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
+            const keepIntervalSlot = keepCadence || !isSameSchedule(task.schedule, source.schedule);
             yield* sql`
               UPDATE scheduled_tasks
               SET last_run_status = 'failed',
                   last_run_error = ${message},
                   thread_id = ${recoveredThread(runCommandIds)},
-                  next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
+                  next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepIntervalSlot ? source.nextRunAt : null)},
                   updated_at = ${iso(now)},
                   run_count = run_count + ${persistedWebhook ? 0 : 1}
               WHERE task_id = ${task.id} AND last_run_status = 'running' AND last_run_at = ${startedAtIso}
@@ -1651,6 +1651,7 @@ export const layer = Layer.effect(
       const startedAt = yield* localNow;
       const startedAtIso = iso(startedAt);
       let persistedWebhook = false;
+      let dispatchedTask = task;
       const run = Effect.gen(function* () {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
         const found = yield* findTaskWithOutcome(task.id);
@@ -1869,6 +1870,7 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        dispatchedTask = active;
         const request = yield* AgentRequest.Current;
         if (request?.tool === "run_scheduled_task_now" && trigger === "manual")
           yield* sql
@@ -2128,7 +2130,7 @@ export const layer = Layer.effect(
           (trigger === "scheduled" || persistedWebhook) && Cause.hasInterruptsOnly(cause)
             ? Effect.void
             : releaseStuckRun(
-                task,
+                dispatchedTask,
                 startedAtIso,
                 errorMessage(cause),
                 trigger === "scheduled",

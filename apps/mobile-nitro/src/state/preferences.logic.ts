@@ -342,6 +342,8 @@ const Preferences = Schema.Struct({
   usageLimitsShowUsed: Schema.Boolean,
   /** apps/mobile's read-aloud settings: this device's speech provider, voice and speed. */
   readAloud: ReadAloudSettings,
+  /** List untouched Antigravity quotas for Claude and GPT models too. */
+  usageLimitsShowOtherModels: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -410,6 +412,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
   readAloud: DEFAULT_READ_ALOUD_SETTINGS,
+  usageLimitsShowOtherModels: false,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -698,6 +701,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     usageLimitsShowUsed: boolOr(
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
+    ),
+    usageLimitsShowOtherModels: boolOr(
+      record.usageLimitsShowOtherModels,
+      DEFAULT_PREFERENCES.usageLimitsShowOtherModels,
     ),
     readAloud: Option.getOrElse(
       decodeReadAloud(record.readAloud),

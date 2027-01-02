@@ -68,10 +68,10 @@ import * as Stream from "effect/Stream";
 
 import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   structuralProtocolMethod,
@@ -4246,6 +4246,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           turn: ActiveOpenCodeTurn,
         ) {
           const mcpSession = yield* prepareMcp(turn.threadId);
+          const captain = McpProviderSession.isCaptainSession(
+            mcpSession ?? (yield* mcpSessions.read(turn.threadId)),
+          );
           const agent =
             getModelSelectionStringOptionValue(turn.modelSelection, "agent") ??
             (turn.runtimePolicy.interactionMode === "plan" ? "plan" : undefined);
@@ -4256,17 +4259,20 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             system: (variant: string | undefined) =>
               [
                 t3OrchestrationSystemPrompt(
-                  mcpSession !== undefined,
+                  mcpSession !== undefined && !captain,
                   mcpSession?.capabilities?.has("device") === true,
                   mcpSession?.capabilities?.has("preview") === true,
                 ),
-                mcpSession === undefined ? undefined : OPENCODE_NATIVE_CHILD_INSTRUCTIONS,
+                mcpSession !== undefined && !captain
+                  ? OPENCODE_NATIVE_CHILD_INSTRUCTIONS
+                  : undefined,
                 buildRuntimeInstructions({
                   harness: "OpenCode",
                   model: turn.modelSelection.model,
                   reasoningEffort: variant,
                   agentFeedback: mcpSession === undefined ? "off" : turn.agentFeedback,
                   runtimePolicy: turn.runtimePolicy,
+                  pullRequestLinking: !captain,
                 }),
               ]
                 .filter(Boolean)

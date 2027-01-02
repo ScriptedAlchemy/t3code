@@ -12,6 +12,7 @@ import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   EnvironmentSpeechModel,
+  EnvironmentSpeechStatus,
   SpeechCustomWords,
   SpeechPostProcessingOptions,
   SpeechTranscriptionOptions,
@@ -59,7 +60,10 @@ const mocks = rs.hoisted(() => ({
   platforms: [] as string[],
   microphoneRequests: [] as string[],
   transcribeCalls: [] as string[],
+  sentOn: [] as unknown[],
+  refreshPresentations: new Set<() => void>(),
   cleanupCalls: [] as string[],
+  cleanedOn: [] as unknown[],
   cleanupDraft: rs.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
@@ -71,23 +75,29 @@ const mocks = rs.hoisted(() => ({
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
+  onStatus: undefined as ((status: EnvironmentSpeechStatus) => void) | undefined,
 }));
 
 rs.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
-rs.mock("../state/session", () => ({
-  useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
-  usePreparedConnection: (environmentId: string | null) => {
-    if (!environmentId || !mocks.connected.has(environmentId)) return Option.none();
+rs.mock("../state/session", () => {
+  const readPreparedConnection = (environmentId: string | null) => {
+    if (!environmentId || !mocks.connected.has(environmentId)) return null;
     let prepared = mocks.prepared.get(environmentId);
     if (!prepared) {
       prepared = { environmentId, label: environmentId };
       mocks.prepared.set(environmentId, prepared);
     }
-    return Option.some(prepared);
-  },
-}));
+    return prepared;
+  };
+  return {
+    useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
+    readPreparedConnection,
+    usePreparedConnection: (environmentId: string | null) =>
+      Option.fromNullishOr(readPreparedConnection(environmentId)),
+  };
+});
 rs.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
 rs.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
@@ -97,8 +107,12 @@ rs.mock("../state/presentation", () => {
   return {
     environmentPresentations: {
       presentationAtom: (environmentId: string) =>
-        Atom.make(
-          mocks.connected.has(environmentId)
+        Atom.make((get) => {
+          const refresh = () => get.refreshSelf();
+          const { refreshPresentations } = mocks;
+          refreshPresentations.add(refresh);
+          get.addFinalizer(() => refreshPresentations.delete(refresh));
+          return mocks.connected.has(environmentId)
             ? {
                 entry: { target: { label: environmentId } },
                 connection: { phase: "connected" },
@@ -117,8 +131,8 @@ rs.mock("../state/presentation", () => {
                   connection: { phase: "offline" },
                   serverConfig: null,
                 }
-              : null,
-        ),
+              : null;
+        }),
     },
   };
 });
@@ -210,6 +224,7 @@ rs.mock("@t3tools/client-runtime/voice-input", () => ({
   ) =>
     Effect.sync(() => {
       mocks.cleanupCalls.push(prepared.environmentId);
+      mocks.cleanedOn.push(prepared);
       mocks.cleanupDraft(draft);
       mocks.cleanupOptions.push(options);
       return { text: `Cleaned ${transcript}` };
@@ -220,21 +235,21 @@ rs.mock("./appleSpeech", () => ({
 }));
 rs.mock("./browserVoiceInput", () => ({
   createAppleSpeechVoiceInputPlatform: (
-    input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
-  ) => mockPlatform("apple-speech", input),
+    input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "getPrepared">,
+  ) => mockPlatform(input),
   createBrowserVoiceInputPlatform: (input: Parameters<typeof createBrowserVoiceInputPlatform>[0]) =>
-    mockPlatform(input.prepared.environmentId, input),
+    mockPlatform(input),
 }));
 
 function mockPlatform(
-  environmentId: string,
-  input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
+  input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "getPrepared"> &
+    Partial<Pick<Parameters<typeof createBrowserVoiceInputPlatform>[0], "getPrepared">>,
 ) {
-  mocks.platforms.push(environmentId);
+  let environmentId = "apple-speech";
   mocks.onLevel = input.onLevel;
   return {
     recorder: {
-      uri: `blob:${environmentId}`,
+      uri: "blob:recording",
       prepareToRecordAsync: async () => {
         mocks.microphoneRequests.push(environmentId);
       },
@@ -243,10 +258,14 @@ function mockPlatform(
     },
     transcriber: {
       prepare: async () => {
+        if (input.getPrepared) environmentId = input.getPrepared().environmentId;
+        mocks.platforms.push(environmentId);
         mocks.recordingOptions.push(input.getTranscriptionOptions());
+        mocks.onStatus = input.getStatusListener?.();
         return {
           locale: "en",
           transcribe: async () => {
+            if (input.getPrepared) mocks.sentOn.push(input.getPrepared());
             mocks.transcribeCalls.push(
               input.cloudProvider
                 ? `${[input.cloudProvider, (input as { cloudModel?: string }).cloudModel].filter(Boolean).join(":")} via ${environmentId}`
@@ -291,7 +310,11 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.platforms = [];
   mocks.microphoneRequests = [];
   mocks.transcribeCalls = [];
+  mocks.sentOn = [];
+  mocks.refreshPresentations = new Set();
+  mocks.onStatus = undefined;
   mocks.cleanupCalls = [];
+  mocks.cleanedOn = [];
   mocks.cleanupDraft.mockClear();
   mocks.cleanupOptions = [];
   mocks.recordingOptions = [];
@@ -319,6 +342,7 @@ function Probe(props: {
   readonly attachStoredAudio?: VoiceInputPersistentDraft["attachStoredAudio"];
   readonly acceptsAudio?: boolean;
   readonly disabled?: boolean;
+  readonly disconnected?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -329,6 +353,7 @@ function Probe(props: {
     acceptsAudio: props.acceptsAudio === true,
     disabled: props.disabled,
     attachAudio: mocks.committed,
+    disconnected: props.disconnected,
     persistentDraft: props.persistent
       ? {
           readStoredText: () => mocks.storedDraft,
@@ -454,6 +479,59 @@ it.each([["revoked", null]])(
     expect(mocks.committed).not.toHaveBeenCalled();
   },
 );
+
+it("keeps recording across a reconnect and sends the take on the new connection", async () => {
+  setup({ destination: "env-a" });
+  chooseTranscriptCleanup(true);
+  await using screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.connected.delete("env-a");
+  mocks.prepared.delete("env-a");
+  mocks.prepared.delete(THREAD_ENV);
+  // The thread composer reports its environment unavailable while the connection is down.
+  await screen.rerender(<Probe disabled disconnected />);
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.connected.add("env-a");
+  await screen.rerender(<Probe />);
+  expect(mocks.voice.state.phase).toBe("recording");
+  // The old connection's status check can still answer after the new one's.
+  await rs.waitFor(() => expect(mocks.voice.status).not.toBeNull());
+  await act(() => mocks.onStatus!(mocks.voice.status!));
+  await act(() => mocks.voice.stop());
+  expect(mocks.voice.available).toBe(true);
+  expect(mocks.platforms).toEqual(["env-a"]);
+  expect(mocks.sentOn).toHaveLength(1);
+  expect(mocks.sentOn[0]).toBe(mocks.prepared.get("env-a"));
+  expect(mocks.cleanedOn).toHaveLength(1);
+  expect(mocks.cleanedOn[0]).toBe(mocks.prepared.get(THREAD_ENV));
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("Cleaned dictated", expect.anything());
+});
+
+it("keeps the recording until Retry can send it, whatever state the server returns in", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  mocks.connected.delete("env-a");
+  mocks.offline.add("env-a");
+  await act(() => [...mocks.refreshPresentations].forEach((refresh) => refresh()));
+  await screen.rerender(<Probe />);
+  await act(() => mocks.voice.stop());
+  rs.mocked(toastManager.add).mockClear();
+  // The "not connected" notice and model setup both lead to discarding the recording.
+  await act(() => mocks.voice.start());
+  expect(toastManager.add).not.toHaveBeenCalled();
+  expect(mocks.voice.state.error).toContain("Your recording is saved");
+  mocks.offline.delete("env-a");
+  mocks.connected.add("env-a");
+  mocks.prepared.delete("env-a");
+  mocks.modelState = "missing-model";
+  await act(() => [...mocks.refreshPresentations].forEach((refresh) => refresh()));
+  await screen.rerender(<Probe />);
+  await rs.waitFor(() => expect(mocks.voice.status).toMatchObject({ state: "missing-model" }));
+  await act(() => mocks.voice.start());
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+});
 
 it.each([true])(
   "transcribes on this Mac with Apple Speech, never an environment, when available is %s",
