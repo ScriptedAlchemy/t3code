@@ -116,7 +116,7 @@ export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   return {
     ...shared,
     presentation: "formSheet",
-    sheetPrefersHorizontalBars: true,
+    sheetPrefersHorizontalBars: !options.spansRail,
     sheetGrabberVisible: true,
     sheetAllowedDetents:
       Platform.OS === "android" && options.androidFit ? "fitToContents" : sheetDetents(options),
