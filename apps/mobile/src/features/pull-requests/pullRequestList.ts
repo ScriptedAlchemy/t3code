@@ -161,20 +161,17 @@ export function mergeEnvironmentPullRequestPages(
   const viewers: Record<string, string> = {};
   const localSearchHosts = new Set<string>();
   const entries: EnvironmentPullRequestListEntry[] = [];
-  const errors = [];
   for (const { environmentId, pages } of sources) {
     entries.push(...pages.entries.map((entry) => ({ ...entry, environmentId })));
     for (const [host, viewer] of Object.entries(pages.head.viewers))
       viewers[`${environmentId} ${host}`] = viewer;
     for (const provider of pages.head.providers)
       if (!provider.searchesOnHost) localSearchHosts.add(`${environmentId} ${provider.host}`);
-    errors.push(...pages.head.errors.map((error) => ({ ...error, environmentId })));
   }
   return {
     entries,
     viewers,
     localSearchHosts,
-    errors,
     continued: sources.some(({ pages }) => pages.continued),
   };
 }
