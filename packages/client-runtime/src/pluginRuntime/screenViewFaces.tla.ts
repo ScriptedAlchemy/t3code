@@ -99,7 +99,11 @@ export function accessChanges() {
 
 export function phoneReconnects() {
   if (webView === "" || stage.last >= IDS) return;
+  if (faces.page === "failed" && faces.attempt >= ATTEMPTS) return;
   update({ type: "renew" });
+  turn("reconnected");
+  webView = pageKey();
+  requireThat(faces.page !== "failed", "aReconnectLoadsAFailedWorld");
 }
 
 export function pageDraws() {
@@ -153,5 +157,7 @@ export const aListInUseStays = () => broke !== "aListInUseStays";
 /** Travel, another thread, a refused trip and a reconnect keep the web view the phone mounted. */
 export const aViewUpdateNeverChangesTheWebView = () =>
   broke !== "aViewUpdateNeverChangesTheWebView";
+/** A world that left with its connection comes back with it, and the user asks for nothing. */
+export const aReconnectLoadsAFailedWorld = () => broke !== "aReconnectLoadsAFailedWorld";
 /** A failed page never comes back by itself: trying again is another web view. */
 export const tryingAgainIsAnotherWebView = () => webView === pageKey();

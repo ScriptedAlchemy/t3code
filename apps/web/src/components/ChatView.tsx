@@ -5320,6 +5320,11 @@ export default function ChatView(props: ChatViewProps) {
           keybindings={keybindings}
           getShortcutContext={getShortcutContextStable}
           maximized={rightPanelMaximized}
+          covered={
+            rightPanelMaximized && screenView.size === "full"
+              ? { threadTitle: activeThread.title, onDock: toggleRightPanelMaximizedStable }
+              : undefined
+          }
           layoutControls={
             rightPanelOpen ? (
               <div className="mr-px flex items-center gap-1">

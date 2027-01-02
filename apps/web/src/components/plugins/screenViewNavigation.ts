@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/pluginRuntime/screenViewRules";
 import { threadHasLeft } from "@t3tools/client-runtime/pluginRuntime/screenViewWatch";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { RegisteredScreenView } from "@t3tools/plugin-api/ui-registry";
 
 import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
@@ -45,13 +46,18 @@ function screenViewById(viewId: string): RegisteredScreenView | undefined {
 }
 
 /** The screen's own title, which is the view's only name. */
-function screenViewTitle(viewId: string, environmentId: ViewPlace["environmentId"]) {
-  const pluginId = screenViewById(viewId)?.pluginId;
-  if (pluginId === undefined) return undefined;
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-  return config?.featurePlugins
+export const screenTitleIn = (
+  config: Pick<ServerConfig, "featurePlugins"> | null,
+  { id, pluginId }: Pick<RegisteredScreenView, "id" | "pluginId">,
+) =>
+  config?.featurePlugins
     ?.find((plugin) => plugin.pluginId === pluginId)
-    ?.screens?.find((screen) => `${pluginId}/${screen.localId}` === viewId)?.title;
+    ?.screens?.find((screen) => `${pluginId}/${screen.localId}` === id)?.title;
+
+function screenViewTitle(viewId: string, environmentId: ViewPlace["environmentId"]) {
+  const entry = screenViewById(viewId);
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  return entry && screenTitleIn(config, entry);
 }
 
 const tabInFront = (viewId: string, panel: ScopedThreadRef) => {

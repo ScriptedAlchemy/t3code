@@ -57,6 +57,10 @@ export interface ScreenViewProps {
     readonly actions?: PluginPageProps["actions"];
   };
   readonly hand: ScreenViewHand;
+  /**
+   * While the server is away, web keeps the mount but does not display it. It then lists no
+   * projects and every call fails, until the same release is back and starts another stay.
+   */
   readonly travel: {
     readonly projects: Pick<PluginProjectNavigation, "getSnapshot" | "subscribe" | "readProject">;
     readonly movingTo: string | null;

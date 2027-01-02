@@ -21,14 +21,18 @@ export function screenViewEntries(
   context: ScreenContext[2],
   views: ReadonlyArray<RegisteredScreenView>,
 ) {
-  return pluginScreenEntries(config, "sidebar", context).flatMap(({ title, target }) => {
-    const view = views.find(
-      (entry) =>
-        entry.id === `${target.pluginId}/${target.screenId}` &&
-        entry.releaseId === target.releaseId,
-    );
-    return view && target.projectId !== undefined ? [{ id: view.id, title, target }] : [];
-  });
+  return pluginScreenEntries(config, "sidebar", context).flatMap(
+    ({ title, description, target }) => {
+      const view = views.find(
+        (entry) =>
+          entry.id === `${target.pluginId}/${target.screenId}` &&
+          entry.releaseId === target.releaseId,
+      );
+      return view && target.projectId !== undefined
+        ? [{ id: view.id, title, ...(description !== undefined && { description }), target }]
+        : [];
+    },
+  );
 }
 
 /** What the right panel lists for the live views of its chat's project. */

@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { Pressable, ScrollView } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
@@ -7,6 +7,7 @@ import {
   findAppBarMenuItem,
   menuActionsFromAppBarItems,
 } from "../../components/ui/menuActionItems";
+import { Menu } from "../../components/ui/Menu";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -15,6 +16,8 @@ import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 export function ThreadListFilters(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projectMenu: ReadonlyArray<AppBarMenuItem>;
+  /** What the chosen project offers, such as its plugins' screens. */
+  readonly projectActions: ReadonlyArray<AppBarMenuItem>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectTitle: string | null;
   readonly hideOfflineEnvironments: boolean;
@@ -78,6 +81,34 @@ export function ThreadListFilters(props: {
         actions={menuActionsFromAppBarItems(props.projectMenu)}
         onSelect={(id) => findAppBarMenuItem(props.projectMenu, id)?.onPress()}
       />
+      {props.projectActions.length > 0 ? (
+        <Menu
+          accessible
+          accessibilityLabel={
+            props.selectedProjectTitle === null
+              ? gt`More actions`
+              : gt`Group actions for ${{ name: props.selectedProjectTitle }}`
+          }
+          accessibilityRole="button"
+          actions={menuActionsFromAppBarItems(props.projectActions)}
+          onPressAction={({ nativeEvent }) =>
+            findAppBarMenuItem(props.projectActions, nativeEvent.event)?.onPress()
+          }
+        >
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            className="size-[44px] items-center justify-center"
+          >
+            <SymbolView
+              name="ellipsis"
+              size={14}
+              tintColorClassName="accent-foreground-muted"
+              type="monochrome"
+            />
+          </View>
+        </Menu>
+      ) : null}
       {props.selectedEnvironmentId !== null || props.selectedProjectTitle !== null ? (
         <Pressable
           accessibilityRole="button"

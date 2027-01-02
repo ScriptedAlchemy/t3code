@@ -3393,6 +3393,168 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ["historyRestoresAVisit"],
   },
   {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  if (access.denied) return "withdrawn";\n',
+        "",
+      ],
+    ],
+    property: "whatItSaysIsTrue",
+    steps: ["userOpens", "hostRevokes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  if (access.session === null) return access.grants === null ? "loading" : "reconnecting";\n',
+        "",
+      ],
+    ],
+    property: "whatItSaysIsTrue",
+    steps: ["userOpens", "serverStops"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '  if (access.release !== "running") return access.release;\n',
+        "",
+      ],
+    ],
+    property: "whatItSaysIsTrue",
+    steps: ["userOpens", "pluginIsTurnedOff"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'return stopped ? "stopped" : "live";',
+        'return "live";',
+      ],
+    ],
+    property: "whatItSaysIsTrue",
+    steps: ["userOpens", "pluginCrashes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        " || (!isGone(from) && isGone(to))",
+        "",
+      ],
+    ],
+    property: "lostAccessEndsTheScene",
+    steps: ["userOpens", "pluginIsTurnedOff"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'release === "off" || release === "updated"',
+        'release === "off"',
+      ],
+    ],
+    property: "lostAccessEndsTheScene",
+    steps: ["userOpens", "serverStops", 'serverStarts("other")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'release === "off" || release === "updated"',
+        'release !== "running"',
+      ],
+    ],
+    property: "aRestartKeepsTheScene",
+    steps: ["userOpens", "serverStops", 'serverStarts("same")'],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        "event.scene === stage.scene ? { ...stage, stopped: true } : stage",
+        "{ ...stage, stopped: true }",
+      ],
+    ],
+    property: "onlyItsOwnCrashStopsAScene",
+    steps: ["userOpens", "pluginIsTurnedOff", "endedSceneReportsACrash"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '(event.type === "retry" || event.type === "renew")',
+        'event.type === "retry"',
+      ],
+    ],
+    property: "whatItSaysIsTrue",
+    steps: [
+      "userOpens",
+      "pluginCrashes",
+      "serverStops",
+      'serverStarts("same")',
+      "pluginHasStarted",
+    ],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        '(event.type === "retry" || event.type === "renew")',
+        'event.type === "renew"',
+      ],
+    ],
+    property: "tryingAgainStartsAnotherScene",
+    steps: ["userOpens", "pluginCrashes", "userTriesAgain"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewCondition.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
+        'stage.is !== "live" || stage.stopped',
+        'stage.is !== "live"',
+      ],
+    ],
+    property: "aStoppedViewHasNoClient",
+    steps: ["userOpens", "pluginCrashes"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewFaces.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewFaceRules.ts",
+        '    case "reconnected":\n      return page === "failed" ? again(faces, face) : faces;',
+        '    case "reconnected":\n      return faces;',
+      ],
+    ],
+    property: "aReconnectLoadsAFailedWorld",
+    steps: ["userOpens", "pageFails", "phoneReconnects"],
+  },
+  {
+    model: "packages/client-runtime/src/pluginRuntime/screenViewFaces.tla.ts",
+    edits: [
+      [
+        "packages/client-runtime/src/pluginRuntime/screenViewFaceRules.ts",
+        "again(faces, face) : faces",
+        'again(faces, "world") : faces',
+      ],
+    ],
+    property: "aListInUseStays",
+    steps: ["userOpens", "userUsesTheList", "pageFails", "phoneReconnects", "pageDraws"],
+  },
+  {
     model: "packages/client-runtime/src/pluginRuntime/screenViewStage.tla.ts",
     edits: [
       [
@@ -3649,7 +3811,7 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
-        '  if (stage.is !== "live") return null;',
+        '  if (stage.is !== "live" || stage.stopped) return null;',
         '  if (stage.is === "none") return null;',
       ],
     ],
@@ -3882,8 +4044,8 @@ export const guards: ReadonlyArray<Guard> = [
     edits: [
       [
         "packages/client-runtime/src/pluginRuntime/screenViewRules.ts",
-        "a.session === b.session && a.grants",
-        "a.grants",
+        "  a.session === b.session &&\n",
+        "",
       ],
     ],
     property: "onlyCurrentAnswersAreShown",

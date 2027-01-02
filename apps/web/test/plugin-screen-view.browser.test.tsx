@@ -1,3 +1,4 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { SCREEN_VIEW_HOLD_MS } from "@t3tools/client-runtime/pluginRuntime/screenView";
 import {
@@ -17,10 +18,11 @@ import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { PluginSearchRequest, ScreenViewProps } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
 import { within } from "@testing-library/dom";
@@ -29,7 +31,7 @@ import "~/index.css";
 import "~/components/ChatView";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { installUiComposition } from "~/federation/uiComposition";
+import { getUiComposition, installUiComposition } from "~/federation/uiComposition";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -42,9 +44,12 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
+  dropConnection,
   installFakeEnvironment,
   makeServerConfig,
+  type OpenSession,
   publishFakeThreads,
+  publishFeaturePlugins,
   publishServerConfig,
   removeFakeProject,
   threadWithHistory,
@@ -88,6 +93,7 @@ const plugin = {
     {
       localId: "village",
       title: TITLE,
+      description: "Walk your folders and watch agents at work in one world.",
       operationId: "survey",
       placements: ["sidebar"],
       view: true,
@@ -97,10 +103,17 @@ const plugin = {
 const PROJECT_KEY = `${ENVIRONMENT_ID}:/workspace/render`;
 const other = { id: ProjectId.make("project-other"), title: "Other project" };
 
+/** The entry in the right panel's menus, which also names the key that opens it. */
+const WITH_KEY = new RegExp(`^${TITLE}( [A-Z])?$`);
+const readAs = (element: HTMLElement) => {
+  const copy = element.cloneNode(true) as HTMLElement;
+  for (const key of copy.querySelectorAll("kbd, [data-slot=menu-shortcut]")) key.remove();
+  return copy.textContent?.trim();
+};
 /** Every control under `root` a user would read as a way into the view. */
 const named = (root: ParentNode) =>
   [...root.querySelectorAll<HTMLElement>("button, a, [role=menuitem], [role=option]")].filter(
-    (element) => element.checkVisibility() && element.textContent?.trim() === TITLE,
+    (element) => element.checkVisibility() && readAs(element) === TITLE,
   );
 const sidebar = () => document.querySelector('[data-sidebar="sidebar"]')!;
 const details = () => named(document).filter((element) => !sidebar().contains(element));
@@ -124,6 +137,28 @@ const catalog: PluginCatalog = {
   overridden: { provider: false, feature: false },
 };
 
+/** How plugin code goes wrong while it draws. */
+type Breakage = "render" | "effect loop" | "snapshot loop";
+
+function EffectLoop() {
+  const [count, setCount] = useState(0);
+  // oxlint-disable-next-line react/set-state-in-effect -- the fault this fixture stands for
+  useLayoutEffect(() => setCount(count + 1));
+  return <p>{count}</p>;
+}
+
+/** A list that is another one on every read, held in state as a plugin does to compare two. */
+function SnapshotLoop() {
+  const listed = useSyncExternalStore(
+    () => () => undefined,
+    () => [],
+  );
+  const [held, hold] = useState({ listed });
+  // oxlint-disable-next-line react/set-state-in-effect -- the fault this fixture stands for
+  useLayoutEffect(() => hold({ listed }), [listed]);
+  return <p>{held.listed.length}</p>;
+}
+
 /** What the fixture view saw of its own life, over every scene of one test. */
 function createProbe() {
   const canvases = new Set<HTMLCanvasElement>();
@@ -134,6 +169,8 @@ function createProbe() {
     frames: 0,
     held: new Set<string>(),
     blurs: 0,
+    breakWith: (_how: Breakage): void => undefined,
+    pageBreaks: false,
     props: undefined as unknown as ScreenViewProps,
     client: undefined as unknown as FeatureClient,
   };
@@ -145,6 +182,8 @@ function createWorld(probe: Probe) {
   return function World(props: ScreenViewProps) {
     probe.props = props;
     probe.client = useFeatureClient();
+    const [broken, setBroken] = useState<Breakage | null>(null);
+    probe.breakWith = setBroken;
     const canvas = useRef<HTMLCanvasElement>(null);
     useEffect(() => {
       const element = canvas.current!;
@@ -175,6 +214,7 @@ function createWorld(probe: Probe) {
     }, []);
     const { hand, place, travel } = props;
     const projects = useSyncExternalStore(travel.projects.subscribe, travel.projects.getSnapshot);
+    if (broken === "render") throw new Error("The harbor is gone");
     return (
       <section
         aria-label="World"
@@ -192,6 +232,8 @@ function createWorld(probe: Probe) {
         <output data-testid="projects">
           {projects.map((project) => project.label).join(", ")}
         </output>
+        {broken === "effect loop" ? <EffectLoop /> : null}
+        {broken === "snapshot loop" ? <SnapshotLoop /> : null}
         {hand.at === "here" && hand.result ? <h2>{hand.result.key}</h2> : null}
       </section>
     );
@@ -219,7 +261,13 @@ function installWorld(probe: Probe, release_: typeof release | Omit<typeof relea
       ...release_,
       target: "web",
       contributions: [
-        { ...overview, Component: () => <p>Overview page</p> },
+        {
+          ...overview,
+          Component: () => {
+            if (probe.pageBreaks) throw new Error("The overview is gone");
+            return <p>Overview page</p>;
+          },
+        },
         { ...source, search },
       ],
       ...("views" in release_ && { views: { village: { Component: createWorld(probe) } } }),
@@ -235,7 +283,11 @@ const pagePath = `/extensions/${viewId}?environmentId=${ENVIRONMENT_ID}&projectI
 
 async function openWorld(
   path: string,
-  options: { threads?: ReadonlyArray<FakeThread>; withoutView?: true } = {},
+  options: {
+    threads?: ReadonlyArray<FakeThread>;
+    withoutView?: true;
+    openSession?: OpenSession;
+  } = {},
 ) {
   await using stack = new AsyncDisposableStack();
   await page.viewport(1440, 900);
@@ -243,6 +295,7 @@ async function openWorld(
   stack.use(
     installFakeEnvironment(options.threads ?? [first, second], {
       extraProjects: [other],
+      ...(options.openSession && { openSession: options.openSession }),
       featurePlugins: [{ ...plugin, screens: options.withoutView ? [screen] : plugin.screens }],
     }),
   );
@@ -573,20 +626,246 @@ it("starts a new scene when a grant is withdrawn or the plugin reloads", async (
   expect(world.probe).toMatchObject({ mounts: 3, unmounts: 2 });
 });
 
-it("keeps drawing with no projects to travel to once it may not read them", async () => {
+/** The server, as a user who stops and starts it sees it. */
+function stoppableServer() {
+  let down: Deferred.Deferred<void> | null = null;
+  return {
+    openSession: ((session) =>
+      (down ? Deferred.await(down) : Effect.void).pipe(Effect.as(session))) satisfies OpenSession,
+    stop: () => {
+      down = Deferred.makeUnsafe<void>();
+      dropConnection(new ConnectionTransientError({ reason: "network", detail: "Stopped" }));
+    },
+    start: () => {
+      const opening = down!;
+      down = null;
+      Deferred.doneUnsafe(opening, Effect.void);
+    },
+  };
+}
+
+const says = (text: string) => page.getByRole("status").filter({ hasText: text });
+/** Writes to the thread, which needs T3's shell, its chat and its composer. */
+async function writeToTheThread(text: string) {
+  const composer = document.querySelector<HTMLElement>(
+    '[data-workspace-area="composer"] [contenteditable="true"]',
+  )!;
+  await typeKeys(composer, text);
+  expect(composer.textContent).toContain(text);
+}
+/** Starting, as a server lists its plugins before it has activated them. */
+const { generation: _generation, ...stopped } = plugin;
+const starting = {
+  ...stopped,
+  available: false,
+  startup: { status: "starting", phase: "activate", canRetry: false },
+} as const;
+
+it.each(["docked", "full"] as const)(
+  "brings a %s view back in its place when its server restarts",
+  async (size) => {
+    const server = stoppableServer();
+    const world = await openWorld(routeOf(first), { openSession: server.openSession });
+    await using _app = world.app;
+    await world.openFromSidebar();
+    await act(() => world.probe.props.travel.go(other.id));
+    await world.standsAt(`${other.id} elsewhere first`);
+    if (size === "full") {
+      await world.screen.getByRole("button", { name: "Full view" }).first().click();
+      await chatIs("covered");
+    }
+    const { stay } = world.probe.props.place;
+
+    await act(() => server.stop());
+    await expect.element(says("Reconnecting…")).toBeVisible();
+    await expect.element(world.screen.getByTestId("stand")).not.toBeVisible();
+    expect(document.body.textContent).not.toMatch(/Enable its plugin/);
+    if (size === "docked") await writeToTheThread("still here");
+
+    publishFeaturePlugins([starting]);
+    await act(() => server.start());
+    await expect.element(says("Still starting.")).toBeVisible();
+    // Each start of a server runs the release as another generation.
+    await act(() => publishFeaturePlugins([{ ...plugin, generation: "restarted" }]));
+    await expect.element(world.screen.getByTestId("stand")).toBeVisible();
+    await world.standsAt(`${other.id} elsewhere first`);
+    await chatIs(size === "full" ? "covered" : "beside");
+    world.oneScene();
+    expect(world.probe.props.place.stay).not.toBe(stay);
+    await rs.waitFor(() => expect(named(sidebar())).toHaveLength(1));
+    await page.getByRole("button", { name: "Add panel surface" }).click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    await rs.waitFor(() => expect(named(menu())).toHaveLength(1));
+    await pressKeys("{Escape}");
+  },
+);
+
+it.each(["render", "effect loop", "snapshot loop"] as const)(
+  "keeps a %s failure inside the view, and runs the view again when asked",
+  async (how) => {
+    const world = await openWorld(routeOf(first));
+    await using _app = world.app;
+    await world.openFromSidebar();
+    await world.standsAt(`${PROJECT_ID} here first`);
+    await act(() => world.probe.breakWith(how));
+    await expect.element(says(`${TITLE} stopped unexpectedly.`)).toBeVisible();
+    await chatIs("beside");
+    await writeToTheThread("still here");
+    expect(getUiComposition().getSnapshot().diagnostics).toMatchObject([
+      { contributionId: viewId, stage: "render" },
+    ]);
+    // Still a way in, and still what the other chat brings along.
+    expect(named(sidebar())).toHaveLength(1);
+    await world.open(second);
+    await expect.element(says(`${TITLE} stopped unexpectedly.`)).toBeVisible();
+
+    await page.getByRole("button", { name: "Try again" }).click();
+    await world.standsAt(`${PROJECT_ID} here second`);
+    expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
+    expect(getUiComposition().getSnapshot().diagnostics).toEqual([]);
+  },
+);
+
+it("runs a view that stopped again by itself once its server is back", async () => {
+  const server = stoppableServer();
+  const world = await openWorld(routeOf(first), { openSession: server.openSession });
+  await using _app = world.app;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  await act(() => world.probe.breakWith("render"));
+  await expect.element(says("stopped unexpectedly")).toBeVisible();
+  await act(() => server.stop());
+  await expect.element(says("Reconnecting…")).toBeVisible();
+  await act(() => server.start());
+  await world.standsAt(`${PROJECT_ID} here first`);
+  expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
+});
+
+it("keeps a page's failure inside the page, and opens it again when asked", async () => {
+  const world = await openWorld(pagePath.replace("village", "overview"));
+  await using _app = world.app;
+  await expect.element(page.getByText("Overview page")).toBeVisible();
+  world.probe.pageBreaks = true;
+  await world.open(first);
+  await act(() => world.router.navigate({ href: pagePath.replace("village", "overview") }));
+  await expect.element(says("Overview stopped unexpectedly.")).toBeVisible();
+  expect(sidebar()).not.toBeNull();
+  world.probe.pageBreaks = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.element(page.getByText("Overview page")).toBeVisible();
+});
+
+it("says that the plugin is off and where to turn it on, then shows it again", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  await act(() => publishFeaturePlugins([{ ...stopped, available: false }]));
+  await expect.element(says(`${TITLE} isn't running on this environment.`)).toBeVisible();
+  expect(
+    within(document.body).getByRole("link", { name: "Open Plugins" }).getAttribute("href"),
+  ).toMatch(`/settings/plugins/${release.pluginId}`);
+  await act(() => publishFeaturePlugins([plugin]));
+  await world.standsAt(`${PROJECT_ID} here first`);
+  expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
+});
+
+it("says that its access was withdrawn, and nothing that would not help", async () => {
   const world = await openWorld(routeOf(first));
   await using app = world.app;
   await world.openFromSidebar();
-  const projects = world.screen.getByTestId("projects");
-  await expect.element(projects).toContainText(other.title);
+  await expect.element(world.screen.getByTestId("projects")).toContainText(other.title);
   app.defer(() => grant(AuthStandardClientScopes));
   await act(() =>
     grant(AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope)),
   );
-  await expect.element(projects).toHaveText("");
+  await expect.element(says("This connection can't read from this plugin.")).toBeVisible();
+  expect(document.querySelector("[data-screen-view-slot]")!.textContent).not.toMatch(
+    /reconnect|enable/i,
+  );
+  await act(() => grant(AuthStandardClientScopes));
   await world.standsAt(`${PROJECT_ID} here first`);
   expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
 });
+
+it("names the thread a full view covers, and goes back beside it in one step", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  const title = document.querySelector<HTMLElement>("[data-chat-header] h2")!;
+  const { fontSize, fontWeight, fontFamily } = getComputedStyle(title);
+  const back = page.getByRole("button", { name: `Back to ${first.title}` });
+  await expect.element(back).not.toBeAttached();
+
+  await world.screen.getByRole("button", { name: "Full view" }).first().click();
+  await chatIs("covered");
+  await expect.element(back).toBeVisible();
+  const button = within(document.body).getByRole("button", { name: `Back to ${first.title}` });
+  expect(button.textContent).toBe(first.title);
+  // The chat header's own title, in a toolbar button's height.
+  expect(getComputedStyle(button)).toMatchObject({ fontSize, fontWeight, fontFamily });
+  expect(button.getBoundingClientRect().height).toBe(28);
+  await world.open(second);
+  await expect.element(page.getByRole("button", { name: `Back to ${second.title}` })).toBeVisible();
+  await page.getByRole("button", { name: `Back to ${second.title}` }).click();
+  await chatIs("beside");
+  world.oneScene();
+});
+
+it("lists the view as its neighbours are listed, and opens it with its key", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  await act(() => useRightPanelStore.getState().show(scopeThreadRef(ENVIRONMENT_ID, first.id)));
+  await expect
+    .element(
+      page.getByRole("group", { name: "Open a surface" }).getByRole("button", { name: WITH_KEY }),
+    )
+    .toBeVisible();
+  const launcher = within(document.body).getByRole("group", { name: "Open a surface" });
+  const rowOf = (name: string) =>
+    within(launcher).getByRole("button", { name: (label) => label.startsWith(name) });
+  const look = (name: string) => {
+    const row = rowOf(name);
+    const { fontSize, fontWeight, color, borderRadius } = getComputedStyle(row);
+    const leftOf = (selector: string) => row.querySelector(selector)!.getBoundingClientRect().left;
+    const { left, width, height } = row.getBoundingClientRect();
+    const icon = row.querySelector("svg")!.getBoundingClientRect().width;
+    return {
+      fontSize,
+      fontWeight,
+      color,
+      borderRadius,
+      left,
+      width,
+      height,
+      icon,
+      iconAt: leftOf("svg"),
+      textAt: leftOf("span.truncate"),
+      keyHeight: row.querySelector("kbd")!.getBoundingClientRect().height,
+    };
+  };
+  expect(look(TITLE)).toEqual(look("Files"));
+  expect(look(TITLE).height).toBe(32);
+  // V and the letters after it belong to other surfaces.
+  expect(rowOf(TITLE).querySelector("kbd")!.textContent).toBe("I");
+  await act(() => launcher.focus());
+  await pressKeys("i");
+  await world.standsAt(`${PROJECT_ID} here first`);
+});
+
+it.each(["agents", "world"])(
+  "is found in search by %s, a word of its description",
+  async (query) => {
+    const world = await openWorld(routeOf(first));
+    await using _app = world.app;
+    await rs.waitFor(() => expect(named(sidebar())).toHaveLength(1));
+    openCommandPalette({ query });
+    await expect.element(page.getByRole("option", { name: TITLE })).toBeVisible();
+    await page.getByRole("option", { name: TITLE }).click();
+    await world.standsAt(`${PROJECT_ID} here first`);
+  },
+);
 
 it("docks beside an unsent thread, and its first send fills the hand in place", async () => {
   const draftId = DraftId.make("draft-village");
@@ -602,7 +881,7 @@ it("docks beside an unsent thread, and its first send fills the hand in place", 
   await act(() => useRightPanelStore.getState().show(scopeThreadRef(ENVIRONMENT_ID, sent.id)));
   await page
     .getByRole("group", { name: "Open a surface" })
-    .getByRole("button", { name: TITLE })
+    .getByRole("button", { name: WITH_KEY })
     .click();
   await world.standsAt(`${PROJECT_ID} none`);
   await chatIs("beside");

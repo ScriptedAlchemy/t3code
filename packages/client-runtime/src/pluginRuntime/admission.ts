@@ -1,6 +1,8 @@
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 
+import type { ReleaseStatus } from "./screenViewRules.ts";
+
 type Config = Pick<ServerConfig, "environment" | "featurePlugins"> | null | undefined;
 
 /**
@@ -21,6 +23,21 @@ export function featureContributionGeneration(
     plugin.hostApiVersion === featureHostCompatibility.hostApiVersion
     ? (plugin.generation ?? null)
     : null;
+}
+
+/** What this environment says of the release a contribution came from. */
+export function featureReleaseStatus(
+  config: Config,
+  environmentId: string,
+  entry: { readonly pluginId: string; readonly releaseId: string },
+): ReleaseStatus {
+  if (config?.environment.environmentId !== environmentId) return "unknown";
+  if (featureContributionGeneration(config, environmentId, entry) !== null) return "running";
+  const plugins = config.featurePlugins?.filter((plugin) => plugin.pluginId === entry.pluginId);
+  const plugin = plugins?.length === 1 ? plugins[0] : undefined;
+  if (plugin?.available) return "updated";
+  const status = plugin?.startup?.status;
+  return status === "starting" || status === "waiting" ? "starting" : "off";
 }
 
 /** Releases whose views a runtime page may render in this environment. */

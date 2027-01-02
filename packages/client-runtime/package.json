@@ -455,6 +455,7 @@
     "./pluginRuntime/screenViewProps": "./src/pluginRuntime/screenViewProps.ts",
     "./pluginRuntime/screenViewRoute": "./src/pluginRuntime/screenViewRoute.ts",
     "./pluginRuntime/screenViewRules": "./src/pluginRuntime/screenViewRules.ts",
+    "./pluginRuntime/screenViewStatus": "./src/pluginRuntime/screenViewStatus.ts",
     "./pluginRuntime/screenViewWatch": "./src/pluginRuntime/screenViewWatch.ts",
     "./pluginRuntime/viewPlacements": "./src/pluginRuntime/viewPlacements.ts",
     "./pluginRuntime/viewPreferences": "./src/pluginRuntime/viewPreferences.ts",

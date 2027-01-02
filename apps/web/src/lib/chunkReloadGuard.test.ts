@@ -2,6 +2,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   isChunkLoadError,
+  pageServerAway,
   preloadChunk,
   reloadOnceForChunkLoadError,
   trackRequiredChunkLoad,
@@ -23,6 +24,15 @@ function createStorageStub(): Storage {
       return store.size;
     },
   };
+}
+
+const chunkError = () =>
+  Object.assign(new Error("Loading chunk 12 failed."), { name: "ChunkLoadError" });
+/** A page whose server answers the guard's probe with `probe`. */
+function stubPage(reload: () => void, probe: () => Promise<Response>) {
+  const location = { href: "http://t3.test/", reload };
+  rs.stubGlobal("window", { sessionStorage: createStorageStub(), location });
+  rs.stubGlobal("fetch", probe);
 }
 
 describe("reloadOnceForChunkLoadError", () => {
@@ -52,18 +62,65 @@ describe("isChunkLoadError", () => {
 describe("preloadChunk and trackRequiredChunkLoad", () => {
   it("only reloads when a required consumer sees the failed preload", async () => {
     const reload = rs.fn();
-    rs.stubGlobal("window", { sessionStorage: createStorageStub(), location: { reload } });
+    stubPage(reload, async () => new Response());
     try {
-      const error = Object.assign(new Error("Loading chunk 12 failed."), {
-        name: "ChunkLoadError",
-      });
+      const error = chunkError();
       const shared = Promise.reject(error);
       preloadChunk(() => shared);
       await expect(shared).rejects.toBe(error);
       expect(reload).not.toHaveBeenCalled();
       await expect(trackRequiredChunkLoad(() => shared)).rejects.toBe(error);
+      await rs.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    } finally {
+      rs.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ["refuses connections", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["is down behind its proxy", async () => new Response(null, { status: 502 })],
+  ])("waits for a server that %s, then loads the chunk without a reload", async (_, away) => {
+    rs.useFakeTimers();
+    const reload = rs.fn();
+    let answers = away;
+    stubPage(reload, () => answers());
+    try {
+      let chunks = 0;
+      const panel = trackRequiredChunkLoad(async () => {
+        chunks += 1;
+        if (answers === away) throw chunkError();
+        return "panel";
+      });
+      await rs.advanceTimersByTimeAsync(60_000);
+      expect(pageServerAway.getSnapshot()).toBe(true);
+      expect(chunks).toBe(1);
+      answers = async () => new Response();
+      await rs.advanceTimersByTimeAsync(10_000);
+      await expect(panel).resolves.toBe("panel");
+      expect(pageServerAway.getSnapshot()).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
+    }
+  });
+
+  it("reloads only once the server is back when another build replaced the chunk", async () => {
+    rs.useFakeTimers();
+    const reload = rs.fn();
+    let up = false;
+    stubPage(reload, async () => new Response(null, { status: up ? 200 : 503 }));
+    try {
+      const failed = trackRequiredChunkLoad(async () => Promise.reject(chunkError()));
+      const seen = expect(failed).rejects.toThrow("Loading chunk 12 failed.");
+      await rs.advanceTimersByTimeAsync(60_000);
+      expect(reload).not.toHaveBeenCalled();
+      up = true;
+      await rs.advanceTimersByTimeAsync(10_000);
+      await seen;
       expect(reload).toHaveBeenCalledTimes(1);
     } finally {
+      rs.useRealTimers();
       rs.unstubAllGlobals();
     }
   });

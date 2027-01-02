@@ -6,6 +6,7 @@ import type {
   ProviderApprovalOption,
 } from "@t3tools/contracts/providerPolicy";
 import {
+  APPROVAL_LABELS,
   type ApprovalTextPart,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -59,13 +60,13 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">
-        {gt`Approval needed`.toUpperCase()}
+      <Text className="font-t3-medium text-xs text-foreground-secondary">
+        {gt`Approval needed`}
       </Text>
       <Text className="font-t3-bold text-lg text-foreground">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
+          : (props.approval.appName ?? m(APPROVAL_LABELS[props.approval.requestKind]))}
       </Text>
       {pushHooks ? (
         <View className="gap-1.5">

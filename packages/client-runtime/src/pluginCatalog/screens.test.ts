@@ -35,6 +35,7 @@ import {
   pluginScreenChangeOf,
   type PluginScreenEntry,
   pluginScreenEntries,
+  currentPluginScreenTarget,
   pluginScreenForTarget,
   pluginScreenModelOptions,
   pluginRequestThread,
@@ -412,6 +413,18 @@ describe("plugin screen entries", () => {
       expect(pluginScreenForTarget(restarted, target)).toBeUndefined();
       expect(pluginScreenForTarget(restarted, fresh!.target)?.localId).toBe("notes");
     }
+    // A live view goes on when its release restarts, and nowhere else.
+    const viewed = { ...placed, screens: [{ ...notes, view: true as const }] };
+    const again = { featurePlugins: [{ ...viewed, generation: "two" }] };
+    expect(pluginScreenForTarget(again, target)?.source.generation).toBe("two");
+    expect(pluginScreenForTarget(again, { ...target, parameters: {} })).toBeUndefined();
+    const updated = { featurePlugins: [{ ...viewed, releaseId: "v2", generation: "three" }] };
+    expect(pluginScreenForTarget(updated, target)).toBeUndefined();
+    expect(currentPluginScreenTarget(updated, target)).toMatchObject({
+      projectId,
+      releaseId: "v2",
+      generation: "three",
+    });
     const { projectId: _project, ...withoutProject } = target;
     expect(pluginScreenForTarget(config, withoutProject)).toBeUndefined();
     expect(

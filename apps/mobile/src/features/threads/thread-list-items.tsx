@@ -706,7 +706,7 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
       {pluginActions.length > 0 ? (
         <Menu
           accessible
-          accessibilityLabel={`${gt`Plugins`} · ${scope.title}`}
+          accessibilityLabel={gt`Group actions for ${{ name: scope.title }}`}
           accessibilityRole="button"
           actions={menuActionsFromAppBarItems(pluginActions)}
           onPressAction={({ nativeEvent }) =>
@@ -719,8 +719,8 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
             className="size-[44px] items-center justify-center android:size-[48px]"
           >
             <SymbolView
-              name="puzzlepiece.extension"
-              size={16}
+              name="ellipsis"
+              size={14}
               tintColorClassName={mutedTint}
               type="monochrome"
             />

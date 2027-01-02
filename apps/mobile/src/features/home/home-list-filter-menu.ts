@@ -13,7 +13,6 @@ import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { MessageResolver } from "../../i18n/messages";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 import { sortHomeProjectScopes, type HomeProjectScope } from "./homeThreadList";
-import { useProjectPluginActions } from "./useProjectPluginActions";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
@@ -47,18 +46,15 @@ export function homeListFilterEnvironments(
 export function useHomeProjectMenu(props: {
   readonly scopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProject: HomeProjectScope | null;
   readonly onProjectChange: (projectKey: string | null) => void;
 }): AppBarMenuItem[] {
   const gt = useGT();
-  const { scopes, threads, selectedProject, selectedEnvironmentId, onProjectChange } = props;
-  const actions = useProjectPluginActions(selectedProject, selectedEnvironmentId);
+  const { scopes, threads, selectedProject, onProjectChange } = props;
   const projects = pickableProjectGroups(
     sortHomeProjectScopes({ scopes, threads, pendingTasks: [], projectSortOrder: "updated_at" }),
   );
   return [
-    ...actions,
     {
       id: "project:all",
       title: gt`All projects`,
@@ -79,6 +75,8 @@ export function buildHomeListFilterMenuItems(
   props: {
     readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
     readonly projectMenu: ReadonlyArray<AppBarMenuItem>;
+    /** The chosen project's own actions, where no ⋯ menu beside the filters shows them. */
+    readonly projectActions?: ReadonlyArray<AppBarMenuItem>;
     readonly selectedEnvironmentId: EnvironmentId | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onSelectThreads?: () => void;
@@ -96,6 +94,7 @@ export function buildHomeListFilterMenuItems(
           },
         ]
       : []),
+    ...(props.projectActions ?? []),
     {
       id: "environment",
       title: resolve(msg({ context: "filter menu heading" })`Environment`),

@@ -32,6 +32,7 @@ import { pluginControls } from "./PluginControls";
 import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
 import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
 import { PluginRequestDialog } from "./PluginRequestDialog";
+import { PluginStopped } from "./PluginStatus";
 import { usePluginPresentation } from "./pluginPresentation";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 import { usePluginPageRequestActions } from "./usePluginPageRequestActions";
@@ -41,8 +42,15 @@ import { WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 const noSession = Atom.make(AsyncResult.success(Option.none<RpcSession>()));
 const noThread = Atom.make(null);
 
+/** Keeps what a plugin throws inside its own place. Without a name, its owner says what stopped. */
 export class PluginPageBoundary extends Component<
-  { children: ReactNode; onError: (error: unknown) => void },
+  {
+    children: ReactNode;
+    onError: (error: unknown) => void;
+    name?: string;
+    /** The failure no longer stands: the user asked for it again, or left. */
+    onRecover?: () => void;
+  },
   { failed: boolean }
 > {
   override state = { failed: false };
@@ -52,8 +60,17 @@ export class PluginPageBoundary extends Component<
   override componentDidCatch(error: unknown) {
     this.props.onError(error);
   }
+  override componentWillUnmount() {
+    if (this.state.failed) this.props.onRecover?.();
+  }
+  readonly again = () => {
+    this.props.onRecover?.();
+    this.setState({ failed: false });
+  };
   override render() {
-    return this.state.failed ? <PageUnavailable /> : this.props.children;
+    const { children, name } = this.props;
+    if (!this.state.failed) return children;
+    return name === undefined ? null : <PluginStopped name={name} onRetry={this.again} />;
   }
 }
 
@@ -176,7 +193,8 @@ export function PluginPageSurface({
     return <PageUnavailable />;
 
   return (
-    <RegisteredPage
+    // Around the host's part of the page too, so a page that stopped keeps nothing of its own open.
+    <PluginPageBoundary
       key={pageKey(
         page,
         scope,
@@ -184,12 +202,18 @@ export function PluginPageSurface({
         retained ? "retained" : [projectId, checkout, project?.createdAt],
         presentation.revision,
       )}
-      page={page}
-      scope={Object.freeze(scope)}
-      resultKey={resultKey}
-      retained={retained}
-      pageInstance={presentation.identity}
-    />
+      onError={(error) => registry.reportRenderFailure(page.id, error)}
+      onRecover={() => registry.retryRender(page.id)}
+      name={page.title}
+    >
+      <RegisteredPage
+        page={page}
+        scope={Object.freeze(scope)}
+        resultKey={resultKey}
+        retained={retained}
+        pageInstance={presentation.identity}
+      />
+    </PluginPageBoundary>
   );
 }
 
@@ -263,7 +287,7 @@ function RegisteredPage({
     </PluginHostProvider>
   );
   return (
-    <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
+    <>
       <Suspense>
         {scope.environmentId ? (
           <HostFeatureClientProvider
@@ -283,7 +307,7 @@ function RegisteredPage({
       </Suspense>
       <WorkspaceSourceDialog host={visit} />
       {request && <PluginRequestDialog request={request} />}
-    </PluginPageBoundary>
+    </>
   );
 }
 

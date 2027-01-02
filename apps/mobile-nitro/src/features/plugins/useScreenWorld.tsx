@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   isPluginScreenRoot,
   type PluginScreen,
+  pluginScreenForTarget,
   type PluginScreenRoute,
 } from "@t3tools/client-runtime/pluginCatalog/screens";
 import { capabilityHandlers } from "@t3tools/client-runtime/pluginRuntime/capabilities";
@@ -41,7 +42,12 @@ import {
   type ScreenViewRoute,
   travelScreenView,
 } from "@t3tools/client-runtime/pluginRuntime/screenViewRoute";
-import { sameAccess } from "@t3tools/client-runtime/pluginRuntime/screenViewRules";
+import {
+  conditionPasses,
+  sameAccess,
+  viewCondition,
+} from "@t3tools/client-runtime/pluginRuntime/screenViewRules";
+import { viewConditionText } from "@t3tools/client-runtime/pluginRuntime/screenViewStatus";
 import {
   createViewAccessAtom,
   threadHasLeft,
@@ -54,6 +60,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
@@ -81,14 +88,64 @@ export type WorldRoute = PluginScreenRoute & { readonly projectId: ProjectId };
 export const opensWorld = (screen: PluginScreen, route: PluginScreenRoute): route is WorldRoute =>
   screen.view === true && isPluginScreenRoot(route) && route.projectId !== undefined;
 
+interface RoutedScreen {
+  readonly screen: PluginScreen;
+  readonly config: ServerConfig;
+}
+
+/**
+ * The screen a route opened, or what to say where there is none. One with a live view stays while
+ * its environment is away or its plugin starts, so it comes back where the user left it.
+ */
+export function useRoutedScreen(route: PluginScreenRoute): {
+  readonly shown: RoutedScreen | null;
+  readonly condition: ReturnType<typeof viewCondition>;
+  readonly text: string | null;
+} {
+  const { environmentId, pluginId, screenId } = route;
+  const m = useMessages();
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const found = pluginScreenForTarget(config, route);
+  const [kept, setKept] = useState<(RoutedScreen & { readonly route: PluginScreenRoute }) | null>(
+    null,
+  );
+  if (found && config && (kept?.config !== config || kept.route !== route))
+    setKept({ screen: found, config, route });
+  const own =
+    kept?.route.environmentId === environmentId &&
+    kept.screen.source.pluginId === pluginId &&
+    kept.screen.localId === screenId
+      ? kept
+      : null;
+  const releaseId = route.releaseId ?? own?.screen.source.releaseId ?? "";
+  const access = useAtomValue(viewAccessAtom(environmentId, { pluginId, releaseId }));
+  const condition = viewCondition(access, false);
+  if (found && config) return { shown: { screen: found, config }, condition, text: null };
+  const waits = own !== null && conditionPasses(condition) && opensWorld(own.screen, route);
+  return {
+    shown: waits ? own : null,
+    condition,
+    text:
+      own === null || condition === "live" || condition === "stopped"
+        ? null
+        : viewConditionText(
+            condition,
+            { name: own.screen.title, host: own.config.environment.label, access },
+            m,
+          ),
+  };
+}
+
 /** The world beside a plugin screen's list. The list is always the screen's own. */
 export interface ScreenWorld {
   readonly shown: "world" | "list";
   /** What the switch in the bar turns to, or null when this environment serves no world. */
   readonly offered: "world" | "list" | null;
   readonly loading: boolean;
-  /** Why the world is not there, for a notice over the list with "Try again". */
+  /** Why the world is not there, for a notice over the list. */
   readonly problem: string | null;
+  /** The user can try again. Otherwise the world comes back by itself. */
+  readonly canRetry: boolean;
   /** The user scrolled, tapped or chose the list, so it stays where they have it. */
   readonly listInUse: boolean;
   readonly turn: (event: ViewFaceEvent) => void;
@@ -167,6 +224,13 @@ export function useScreenWorld(input: {
     setReached(viewAccess);
     setView((current) => reaccessScreenView(current, reached, viewAccess));
   }
+  const condition = viewCondition(viewAccess, false);
+  const live = condition === "live";
+  const [wasLive, setWasLive] = useState(live);
+  if (wasLive !== live) {
+    setWasLive(live);
+    if (live) turn("reconnected");
+  }
   // Also while the view visits another project, where its thread is the way home.
   const { hand } = readScreenView(view);
   const chat = hand.at === "none" ? null : hand.thread;
@@ -228,15 +292,28 @@ export function useScreenWorld(input: {
     return () => clearTimeout(timer);
   }, [waiting]);
 
+  const m = useMessages();
   const failureText = usePluginRuntimeFailureText();
   const served = entry !== null || selection.status === "loading";
-  const shown = shownFace(faces);
+  const shown = live ? shownFace(faces) : "list";
+  const waitText =
+    live || condition === "loading" || condition === "stopped"
+      ? null
+      : viewConditionText(
+          condition,
+          { name: screen.title, host: config.environment.label, access: viewAccess },
+          m,
+        );
   const hideCovered = useAccessibilityHidden(shown !== "world");
   return {
     shown: mount === null ? "list" : shown,
-    offered: served && standing !== null ? offeredFace(faces) : null,
-    loading: served && standing !== null && faces.page === "loading",
-    problem: entry && faces.page === "failed" ? failureText(screen.title, failure) : null,
+    offered: live && served && standing !== null ? offeredFace(faces) : null,
+    loading:
+      condition === "loading" || (live && served && standing !== null && faces.page === "loading"),
+    problem:
+      waitText ??
+      (live && entry && faces.page === "failed" ? failureText(screen.title, failure) : null),
+    canRetry: live,
     listInUse: faces.face === "list",
     turn,
     layer:

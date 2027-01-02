@@ -111,8 +111,12 @@ export type ViewEvent =
   | { readonly type: "expire" }
   /** The view's access changed: its session, its grants or its release. */
   | { readonly type: "revoke" }
-  /** The same, where `accessEvent` lets a page outlive it. The scene stays, in another stay. */
+  /** The same, where `accessEvent` lets a scene outlive it. It stays, in another stay. */
   | { readonly type: "renew" }
+  /** The plugin's code in `scene` threw, so nothing of it is left to show. */
+  | { readonly type: "fail"; readonly scene: number }
+  /** The user asked for a stopped view again. */
+  | { readonly type: "retry" }
   | { readonly type: "close" };
 
 export const NOWHERE: ViewLocation = { on: "nothing" };
@@ -278,6 +282,8 @@ export function move(location: ViewLocation, event: ViewEvent): ViewLocation {
       return withoutTrip(location);
     case "show":
     case "expire":
+    case "fail":
+    case "retry":
       return location;
     case "close":
       return NOWHERE;
@@ -322,6 +328,8 @@ export type ViewStage =
       readonly stay: number;
       readonly place: ViewPlace;
       readonly last: number;
+      /** The plugin's code threw. The scene shows that until a new one starts in its place. */
+      readonly stopped: boolean;
     };
 
 export const EMPTY_STAGE: ViewStage = { is: "none", last: 0 };
@@ -332,6 +340,7 @@ const startScene = ({ last }: ViewStage, place: ViewPlace): ViewStage => ({
   stay: last + 1,
   place,
   last: last + 1,
+  stopped: false,
 });
 
 const endScene = ({ last }: ViewStage): ViewStage => ({ is: "none", last });
@@ -339,9 +348,16 @@ const endScene = ({ last }: ViewStage): ViewStage => ({ is: "none", last });
 const startStay = (stage: ViewStage): ViewStage =>
   stage.is === "none" ? stage : { ...stage, stay: stage.last + 1, last: stage.last + 1 };
 
-/** The stage once the access it was made with is over. */
+/**
+ * The stage once its plugin stopped, or the access it was made with is over. New access gives a
+ * stopped plugin another try by itself: losing the old one is a common reason to stop.
+ */
 const afterAccess = (stage: ViewStage, event: ViewEvent): ViewStage => {
   if (event.type === "revoke") return endScene(stage);
+  if (stage.is === "none") return stage;
+  if (event.type === "fail")
+    return event.scene === stage.scene ? { ...stage, stopped: true } : stage;
+  if (stage.stopped && (event.type === "retry" || event.type === "renew")) return endScene(stage);
   return event.type === "renew" ? startStay(stage) : stage;
 };
 
@@ -372,9 +388,9 @@ export interface ViewClient extends FeatureOwner {
   readonly stay: number;
 }
 
-/** Null unless a slot shows the view. It names the thread only while that thread is here. */
+/** Null unless a slot shows the running view. It names the thread only while that thread is here. */
 export function clientOf(stage: ViewStage, location: ViewLocation): ViewClient | null {
-  if (stage.is !== "live") return null;
+  if (stage.is !== "live" || stage.stopped) return null;
   const hand = handOf(location);
   return {
     environmentId: stage.place.environmentId,
@@ -390,30 +406,72 @@ export const admitsAnswer = (
   now: ViewClient | null,
 ): boolean => now !== null && asked.stay === now.stay && asked.threadId === now.threadId;
 
+/**
+ * What an environment says of the release a view came from. `updated` runs another release, which
+ * this client has not loaded, and `unknown` has not said yet.
+ */
+export type ReleaseStatus = "running" | "starting" | "off" | "updated" | "unknown";
+
 /** What a view's clients reach the environment with. A null part is missing or not known yet. */
 export interface ViewAccess {
   /** One connection's session, compared by identity. */
   readonly session: unknown;
-  /** The signed-in session and everything it may do. */
+  /** The signed-in session and everything it may do. A dropped connection keeps the last ones. */
   readonly grants: string | null;
-  /** The running generation of the view's release. */
+  /** The environment said this client may not read its plugins. No answer is not a refusal. */
+  readonly denied: boolean;
+  readonly release: ReleaseStatus;
+  /** The running generation of the view's release. A restarted server makes another one. */
   readonly generation: string | null;
 }
 
 export const sameAccess = (a: ViewAccess, b: ViewAccess): boolean =>
-  a.session === b.session && a.grants === b.grants && a.generation === b.generation;
+  a.session === b.session &&
+  a.grants === b.grants &&
+  a.denied === b.denied &&
+  a.release === b.release &&
+  a.generation === b.generation;
+
+const isGone = ({ release }: ViewAccess) => release === "off" || release === "updated";
 
 /**
- * What a change of access does to a view whose page can outlive a connection, or null when nothing
- * changed. Lost or replaced grants and another release end the scene. A reconnect, or a first
- * answer to what the view may do, only starts another stay.
+ * What a change of access does to a view, or null when nothing changed. Lost or replaced grants and
+ * a release that is gone end the scene. A reconnect, a restart of the same release, or a first
+ * answer to what the view may do only starts another stay.
  */
 export function accessEvent(from: ViewAccess, to: ViewAccess): ViewEvent | null {
   if (sameAccess(from, to)) return null;
   const replaced =
-    (from.grants !== null && from.grants !== to.grants) ||
-    (from.generation !== null && from.generation !== to.generation);
+    (from.grants !== null && from.grants !== to.grants) || (!isGone(from) && isGone(to));
   return { type: replaced ? "revoke" : "renew" };
+}
+
+/**
+ * What a client shows where a live view belongs. Only `live` is the plugin's own. `loading`,
+ * `reconnecting` and `starting` pass by themselves and keep a scene that has begun.
+ */
+export type ViewCondition =
+  | "live"
+  | "loading"
+  | "reconnecting"
+  | "starting"
+  | "off"
+  | "updated"
+  | "withdrawn"
+  | "stopped";
+
+/** Whether a view only has to wait. Its client keeps what it has, and says what it waits for. */
+export const conditionPasses = (condition: ViewCondition): boolean =>
+  condition === "loading" || condition === "reconnecting" || condition === "starting";
+
+/** The only place that decides which state a view is in, for web and both phones. */
+export function viewCondition(access: ViewAccess, stopped: boolean): ViewCondition {
+  // A refused client has no session either, and no reconnect brings it back.
+  if (access.denied) return "withdrawn";
+  if (access.session === null) return access.grants === null ? "loading" : "reconnecting";
+  if (access.grants === null || access.release === "unknown") return "loading";
+  if (access.release !== "running") return access.release;
+  return stopped ? "stopped" : "live";
 }
 
 /** Whether a thread is deleted or archived, which is when a view lets go of it. */
