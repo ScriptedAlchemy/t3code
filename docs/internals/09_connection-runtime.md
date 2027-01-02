@@ -21,6 +21,23 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
+- The device's offline report is a reason to check, never a verdict. The probe it starts gets the
+  time its route needs (a tailnet, VPN or relay is slower than a LAN), an attempt in flight runs on
+  through it and ends by its own limits, and a session that comes up is kept. Only a supervisor
+  with nothing live and nothing in flight waits for the report to change. The header calls the
+  device offline only while no environment is connected
+  ([`witnessedNetworkStatus`](../../packages/client-runtime/src/state/witnessedNetwork.ts)).
+- A socket that is silent while its host answers a fresh request is cut at once only on a resume,
+  where the system has likely killed it. Otherwise it may be stalled (a busy host answers a fresh
+  request before a queued probe), so its replacement connects beside it and the first to answer
+  wins.
+- Phones break every socket of a route at once while the network works: when the app returns from
+  suspension, and when a tailnet's routes change. A session that was working and whose socket
+  broke (an error, or an end with no close frame) is therefore redialled at once and beside
+  itself, and stays on screen for a few seconds meanwhile, so a short gap shows no notice and
+  clears nothing. A closed app keeps the lost session until it is opened. A host that closes its
+  sessions, and sessions that break young, still use the retry ladder. Each lost session is
+  logged once with what decided it (`Connection lost.`, span `EnvironmentSupervisor.connectionLost`).
 - On phones, reconnects stop soon after the app goes to the background and resume when it is
   opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting then
   only costs battery and data. A move to a better route still goes through. Work that goes on in

@@ -16,6 +16,7 @@ import {
   type EnvironmentConnectionSummary as WorkspaceEnvironment,
 } from "./presentation.ts";
 import type { EnvironmentShellSummary } from "./shell.ts";
+import { witnessedNetworkStatus } from "./witnessedNetwork.ts";
 
 export { isEnvironmentShellPending } from "./environmentShells.ts";
 export type { EnvironmentConnectionSummary as WorkspaceEnvironment } from "./presentation.ts";
@@ -114,21 +115,23 @@ function projectWorkspaceConnectionState(input: {
       environment.connectionState === "connecting" ||
       environment.connectionState === "reconnecting",
   );
+  const hasConnectedEnvironment = activeEnvironments.some(
+    (environment) => environment.connectionState === "connected",
+  );
+  const networkStatus = witnessedNetworkStatus(input.networkStatus, hasConnectedEnvironment);
 
   return {
     isLoadingConnections: !input.isReady,
     hasConnections: input.environments.length > 0,
-    hasReadyEnvironment:
-      input.networkStatus !== "offline" &&
-      activeEnvironments.some((environment) => environment.connectionState === "connected"),
+    hasReadyEnvironment: hasConnectedEnvironment,
     hasConnectingEnvironment: connectingEnvironments.length > 0,
     connectingEnvironments,
-    connectionState: overallConnectionState(reportedEnvironments, input.networkStatus),
+    connectionState: overallConnectionState(reportedEnvironments, networkStatus),
     connectionError: failedEnvironment?.connectionError ?? null,
     ...(failedEnvironment?.i18nConnectionError !== undefined
       ? { i18nConnectionError: failedEnvironment.i18nConnectionError }
       : {}),
-    networkStatus: input.networkStatus,
+    networkStatus,
   };
 }
 
