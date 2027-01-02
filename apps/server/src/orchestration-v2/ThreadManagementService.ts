@@ -170,7 +170,16 @@ export function withCreationProvenance(
       const { senderThreadId: _senderThreadId, linkedSender: _linkedSender, ...rest } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "message.dispatch": {
+      const {
+        senderThreadId: _senderThreadId,
+        linkedSender: _linkedSender,
+        scheduledTaskId: _scheduledTaskId,
+        notification: _notification,
+        ...rest
+      } = command;
+      return { ...rest, ...provenance };
+    }
     case "runtime-request.respond":
     case "thread.fork":
     case "thread.merge_back":

@@ -13,6 +13,7 @@ import {
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -198,6 +199,65 @@ it("stamps authoritative provenance on commands that create threads or messages"
       { createdBy: "user", creationSource: "web" },
     ),
   ).toEqual({ ...edit, createdBy: "user", creationSource: "web" });
+});
+
+it.effect("stores who sent a message only when T3 itself sent it", () => {
+  const threadId = ThreadId.make("thread:thread-management:sender");
+  const sender = {
+    senderThreadId: ThreadId.make("thread:thread-management:other"),
+    linkedSender: {
+      environmentId: EnvironmentId.make("environment:elsewhere"),
+      threadId: ThreadId.make("thread:elsewhere"),
+      title: "Somewhere else",
+    },
+    scheduledTaskId: ScheduledTaskId.make("scheduled-task:elsewhere"),
+    notification: {
+      source: { kind: "system" as const },
+      outcome: "updated" as const,
+      summary: "Forged",
+    },
+  };
+  const message = (id: string) => ({
+    type: "message.dispatch" as const,
+    commandId: CommandId.make(`command:sender:${id}`),
+    threadId,
+    messageId: MessageId.make(`message:sender:${id}`),
+    text: id,
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" as const },
+    ...sender,
+  });
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("command:sender:create"),
+      threadId,
+      projectId: ProjectId.make("project:thread-management:sender"),
+      title: "Sender",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* threads.dispatch(
+      ThreadManagementService.withCreationProvenance(
+        { ...message("client"), createdBy: "agent", creationSource: "server" },
+        { createdBy: "user", creationSource: "web" },
+      ),
+    );
+    yield* threads.dispatch({ ...message("host"), createdBy: "agent", creationSource: "server" });
+
+    const { messages } = yield* orchestrator.getThreadProjection(threadId);
+    const client = messages.find(({ text }) => text === "client");
+    expect(client).toMatchObject({ createdBy: "user", creationSource: "web" });
+    for (const field of Object.keys(sender)) expect(client).not.toHaveProperty(field);
+    expect(messages.find(({ text }) => text === "host")).toMatchObject(sender);
+  }).pipe(Effect.provide(makeLayer()));
 });
 
 it.effect(
