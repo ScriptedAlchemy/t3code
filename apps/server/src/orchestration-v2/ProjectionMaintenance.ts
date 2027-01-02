@@ -97,7 +97,6 @@ export const DELETED_THREAD_TITLE = "Deleted thread";
 // provider turns, run attempts, context transfers) stays with it. Storage cleanup removes the
 // checkpoint rows itself, once the refs they name are gone.
 export const DELETED_THREAD_CONTENT_TABLES = [
-  "orchestration_v2_turn_item_positions",
   "orchestration_v2_projection_turn_items",
   "orchestration_v2_projection_messages",
   "orchestration_v2_projection_nodes",
@@ -1239,12 +1238,11 @@ export const layerFromEventStore = Layer.effect(
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
-            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
+            ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
             ${LEGACY_RECEIPTS_THROUGH}, ${LEGACY_THREAD_PROJECT_PRUNED_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
-        const projected = read("thread-projections")?.last_sequence ?? 0;
         const mark = read(EVENT_LOG_PRUNE_MARK);
         const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
         // Fixed bounds: foreground commits during the pass wait for the next one.
@@ -1261,7 +1259,7 @@ export const layerFromEventStore = Layer.effect(
           DateTime.toEpochMillis(now) - Date.parse(mark.updated_at) >=
             Duration.toMillis(RETAINED_EVENT_HISTORY);
         if (mark !== undefined && markIsDue) {
-          const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
+          const throughSequence = Math.max(Math.min(mark.last_sequence, head), prunedThrough);
           // Freeze the legacy boundary before publishing any new prune watermark.
           const legacyProjectPrunedThrough =
             read(LEGACY_THREAD_PROJECT_PRUNED_THROUGH)?.last_sequence ??

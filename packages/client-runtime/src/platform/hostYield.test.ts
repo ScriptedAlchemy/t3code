@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
 import {
+  letFibersGoFirst,
   makeFirstFiberScheduler,
   runWhenFibersWait,
   scheduleFiberTask,
@@ -124,5 +125,41 @@ describe("yields on React Native", () => {
     run("fourth");
     await settle();
     expect(host.ran).toEqual(["first", "second", "third", "fourth"]);
+  });
+
+  // Last: fibers go first from here on.
+  it("runs fibers ahead of renders after the launch, and shares the thread once credit is spent", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const host = stubReactNativeHost();
+    let now = 3_000_000;
+    rs.spyOn(performance, "now").mockImplementation(() => now);
+    const settle = async () => {
+      for (let index = 0; index < 20; index += 1) await Promise.resolve();
+    };
+    let ran = 0;
+    const fiber = (wakes: number) => () => {
+      ran += 1;
+      now += 80;
+      if (wakes > 0) scheduleFiberTask(fiber(wakes - 1));
+    };
+    letFibersGoFirst();
+    host.render();
+
+    scheduleFiberTask(fiber(9));
+    await settle();
+    expect(ran).toBe(5);
+    await host.runTurn();
+    expect(host.ran).toEqual(["render"]);
+
+    // The host's turn for fibers never comes, as while renders keep coming.
+    now += 200;
+    rs.advanceTimersByTime(200);
+    await settle();
+    expect(ran).toBe(8);
+
+    now += 1_000;
+    rs.advanceTimersByTime(1_000);
+    await settle();
+    expect(ran).toBe(10);
   });
 });

@@ -146,6 +146,7 @@ const upstreamHistory = [
     "SubagentThreadIndex",
     "RunInstanceExecutionOrder",
     "FewerTurnItemIndexes",
+    "ProgressWrites",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -203,7 +204,8 @@ const userRows = Effect.gen(function* () {
       payload_json FROM orchestration_v2_projection_messages ORDER BY message_id`,
     runs: yield* sql`SELECT run_id, thread_id, ordinal, status, payload_json
       FROM orchestration_v2_projection_runs ORDER BY run_id`,
-    items: yield* sql`SELECT turn_item_id, ordinal FROM orchestration_v2_projection_turn_items`,
+    items:
+      yield* sql`SELECT turn_item_id, ordinal, payload_json FROM orchestration_v2_projection_turn_items`,
     links: yield* sql`SELECT * FROM peer_environment_links ORDER BY environment_id`,
     tasks:
       yield* sql`SELECT task_id, title, prompt, schedule_json, thread_id, next_run_at, run_count
@@ -513,6 +515,7 @@ describe("V2 preview upgrade", () => {
         [216, "SubagentThreadIndex"],
         [217, "RunInstanceExecutionOrder"],
         [218, "FewerTurnItemIndexes"],
+        [219, "ProgressWrites"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -526,7 +529,7 @@ describe("V2 preview upgrade", () => {
         for (const through of [
           102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149, 150, 155, 160,
           161, 162, 163, 165, 168, 169, 170, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183,
-          184, 185, 186, 187, 188, 189, 190, 191, 192, 193,
+          184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194,
         ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
@@ -593,6 +596,8 @@ describe("V2 preview upgrade", () => {
     { source: "upstream", through: 190 },
     { source: "upstream", through: 191 },
     { source: "upstream", through: 193 },
+    { source: "upstream", through: 194 },
+    { source: "fork", through: 218 },
     { source: "fork", through: 173 },
     { source: "fork", through: 184 },
     { source: "fork", through: 186 },
@@ -699,7 +704,7 @@ describe("V2 preview upgrade", () => {
   );
 
   it("refuses an upstream database newer than the last reconciled migration", () => {
-    const next = [...upstreamHistory, { id: 194, name: "NotReconciledYet" }];
+    const next = [...upstreamHistory, { id: 195, name: "NotReconciledYet" }];
     assert.isDefined(checkMigrationHistory(next).reason);
   });
 

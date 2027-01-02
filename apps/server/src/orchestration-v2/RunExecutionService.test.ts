@@ -1,6 +1,5 @@
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as ThreadViewers from "./ThreadViewers.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "effect-rstest";
@@ -58,7 +57,6 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -77,7 +75,6 @@ const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>
         Stream.runDrain,
       ),
     flushProviderEvents: () => Effect.void,
-    afterProviderCommit: (effect) => effect,
     ...implementation,
   });
 
@@ -97,6 +94,7 @@ const rootAppThread = (id: ThreadId) =>
 
 const layerTurnItemPositionsTest = Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
   allocate: () => Effect.succeed(1),
+  persisted: () => undefined,
 });
 
 it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
@@ -161,7 +159,6 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
         Layer.provide(
           DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
         ),
-        Layer.provide(ThreadViewers.layer),
         Layer.provide(NodeServices.layer),
         Layer.provide(
           Layer.mergeAll(
@@ -227,7 +224,6 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
       Layer.provide(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
-      Layer.provide(ThreadViewers.layer),
       Layer.provide(NodeServices.layer),
       Layer.provide(
         Layer.mergeAll(
@@ -372,7 +368,6 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
         Layer.provide(
           DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
         ),
-        Layer.provide(ThreadViewers.layer),
         Layer.provide(NodeServices.layer),
         Layer.provide(
           Layer.mergeAll(
@@ -552,7 +547,6 @@ it.effect("ingests new member threads of an owned child after the root turn term
       Layer.provide(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
-      Layer.provide(ThreadViewers.layer),
       Layer.provide(NodeServices.layer),
       Layer.provide(
         Layer.mergeAll(
@@ -1126,7 +1120,6 @@ it.effect(
         Layer.provide(
           DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
         ),
-        Layer.provide(ThreadViewers.layer),
         Layer.provide(NodeServices.layer),
         Layer.provide(
           Layer.mergeAll(
@@ -2275,7 +2268,6 @@ function captureRootRunTermination(input: {
       Layer.provide(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
-      Layer.provide(ThreadViewers.layer),
       Layer.provide(NodeServices.layer),
       Layer.provide(
         Layer.mergeAll(
@@ -2810,17 +2802,8 @@ function runBackgroundItemScenario(
     | ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>
     | Stream.Stream<ProviderAdapter.ProviderAdapterEvent>,
   options?: {
-    readonly onIngest?: (
-      event: ProviderAdapter.ProviderAdapterEvent,
-      write: { readonly inSharedCommit: boolean },
-    ) => Effect.Effect<void>;
-    // Consumes through the real commit coordinator, as the event sink does.
-    readonly batched?: boolean;
-    readonly onSharedCommit?: Effect.Effect<void>;
-    readonly onBatchPrediction?: (
-      event: { readonly type: string },
-      batches: boolean,
-    ) => Effect.Effect<void>;
+    readonly onIngest?: (event: ProviderAdapter.ProviderAdapterEvent) => Effect.Effect<void>;
+    readonly onReservePosition?: Effect.Effect<void>;
     readonly keepEventStreamOpen?: boolean;
     readonly hasPendingBackgroundWorkForThread?: (
       providerThread: OrchestrationV2ProviderThread,
@@ -2851,55 +2834,21 @@ function runBackgroundItemScenario(
     const previewActivity = yield* PreviewAgentActivity.PreviewAgentActivity.pipe(
       Effect.provide(PreviewAgentActivity.layer),
     );
-    let inSharedCommit = false;
-    const coordinator =
-      options?.batched === true
-        ? yield* ProviderCommitBatch.make(
-            (work) =>
-              Effect.suspend(() => {
-                inSharedCommit = true;
-                return Effect.andThen(options?.onSharedCommit ?? Effect.void, work);
-              }).pipe(
-                Effect.ensuring(
-                  Effect.sync(() => {
-                    inSharedCommit = false;
-                  }),
-                ),
-              ),
-            true,
-          )
-        : undefined;
     const layerTest = RunExecutionService.layer.pipe(
       Layer.provide(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
-      Layer.provide(ThreadViewers.layer),
       Layer.provide(NodeServices.layer),
       Layer.provide(
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
           Layer.succeed(PreviewAgentActivity.PreviewAgentActivity, previewActivity),
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
-          layerTurnItemPositionsTest,
+          Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+            allocate: () => (options?.onReservePosition ?? Effect.void).pipe(Effect.as(1)),
+            persisted: () => undefined,
+          }),
           mockEventSink({
-            ...(coordinator === undefined
-              ? {}
-              : {
-                  consumeProviderEvents: (source, process, after, canBatch, priority) =>
-                    coordinator.consume(
-                      source,
-                      process,
-                      after,
-                      (event) =>
-                        (Effect.isEffect(canBatch) ? canBatch : canBatch(event)).pipe(
-                          Effect.tap(
-                            (batches) =>
-                              options?.onBatchPrediction?.(event, batches) ?? Effect.void,
-                          ),
-                        ),
-                      priority,
-                    ),
-                }),
             write: () => Effect.succeed([]),
             writeWithEffects: (input) =>
               Effect.gen(function* () {
@@ -2919,10 +2868,10 @@ function runBackgroundItemScenario(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
-            ingestNormalized: (input) => {
-              const write = Effect.gen(function* () {
+            ingestNormalized: (input) =>
+              Effect.gen(function* () {
                 const event = input.event;
-                yield* options?.onIngest?.(event, { inSharedCommit }) ?? Effect.void;
+                yield* options?.onIngest?.(event) ?? Effect.void;
                 if (event.type === "turn_item.updated") {
                   yield* Ref.update(observed, (current) => [
                     ...current,
@@ -2946,10 +2895,7 @@ function runBackgroundItemScenario(
                     ))
                   ? [{} as OrchestrationV2StoredEvent]
                   : [];
-              });
-              // A write outside a batch waits for queued snapshots, as the event sink's does.
-              return coordinator === undefined ? write : coordinator.barrier(write);
-            },
+              }),
           }),
           ServerSettings.layerTest(),
         ),
@@ -3110,8 +3056,7 @@ it.effect.each([
       streaming: false,
     });
     const scenario = yield* runBackgroundItemScenario(key, () => Stream.fromQueue(providerEvents), {
-      batched: true,
-      onIngest: (event, write) =>
+      onIngest: (event) =>
         event.type === "message.updated" && event.message.text === "Other"
           ? Deferred.succeed(blockerStarted, undefined).pipe(
               Effect.andThen(Deferred.await(releaseBlocker)),
@@ -3123,9 +3068,7 @@ it.effect.each([
                 const streaming = "streaming" in message && message.streaming;
                 yield* Ref.update(delivered, (current) => [
                   ...current,
-                  `${event.type}:${streaming ? "streaming" : "final"}:${JSON.stringify(text)}${
-                    write.inSharedCommit ? " in commit" : ""
-                  }`,
+                  `${event.type}:${streaming ? "streaming" : "final"}:${JSON.stringify(text)}`,
                 ]);
                 if (event.type === "turn_item.updated") {
                   yield* Deferred.succeed(paragraphDelivered, undefined);
@@ -3176,19 +3119,18 @@ it.effect.each([
     yield* Queue.offer(providerEvents, rootTerminalEvent(ids, "completed"));
     yield* Fiber.join(scenario);
 
-    // Snapshots share the batch commit; the idle write commits alone, before it counts as shown.
-    // The final snapshots win over the stale append that came due behind them.
+    // The final snapshots stay ordered and win over the stale append that came due behind them.
     assert.deepEqual(yield* Ref.get(delivered), [
-      `message.updated:streaming:"First.\\n\\n" in commit`,
-      `turn_item.updated:streaming:"First.\\n\\n" in commit`,
+      'message.updated:streaming:"First.\\n\\n"',
+      'turn_item.updated:streaming:"First.\\n\\n"',
       'message.updated:streaming:"First.\\n\\nWaiting on the build"',
       'turn_item.updated:streaming:"First.\\n\\nWaiting on the build"',
-      `message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n" in commit`,
-      `turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n" in commit`,
+      'message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n"',
+      'turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n"',
       'message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
       'turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
-      `message.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
-      `turn_item.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
+      'message.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed."',
+      'turn_item.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed."',
     ]);
   }),
 );
@@ -3206,13 +3148,13 @@ it.effect.each<{
     final: `${"word ".repeat(400)}done.`,
   },
 ])(
-  "keeps held text out of the shared commit and stores the same events for $name",
+  "reserves a single position without writing held text for $name",
   ({ name, streamed, final, lateDelta }) =>
     Effect.gen(function* () {
       const key = `held-text-${name.replaceAll(" ", "-")}`;
       const ids = backgroundScenarioIds(key);
       const stored = yield* Ref.make<ReadonlyArray<string>>([]);
-      const sharedCommits = yield* Ref.make(0);
+      const reservations = yield* Ref.make(0);
       const reply = (text: string, streaming: boolean) =>
         [
           {
@@ -3258,9 +3200,8 @@ it.effect.each<{
           ...(lateDelta === undefined ? [] : reply(lateDelta, true)),
         ],
         {
-          batched: true,
-          onSharedCommit: Ref.update(sharedCommits, (count) => count + 1),
-          onIngest: (event, write) =>
+          onReservePosition: Ref.update(reservations, (count) => count + 1),
+          onIngest: (event) =>
             Effect.gen(function* () {
               const label =
                 event.type === "message.updated"
@@ -3270,18 +3211,16 @@ it.effect.each<{
                     ? `turn_item:${event.turnItem.streaming ? "streaming" : "final"}`
                     : undefined;
               if (label === undefined) return;
-              // Everything stored for a live turn still commits through the shared transaction.
-              const where = write.inSharedCommit ? "" : " outside the shared commit";
               const text =
                 event.type === "message.updated" && event.message.text !== final
                   ? " with stale text"
                   : "";
-              yield* Ref.update(stored, (current) => [...current, `${label}${where}${text}`]);
+              yield* Ref.update(stored, (current) => [...current, `${label}${text}`]);
             }),
         },
       );
       assert.deepEqual(yield* Ref.get(stored), ["message:final", "turn_item:final"]);
-      assert.isAtMost(yield* Ref.get(sharedCommits), 4);
+      assert.equal(yield* Ref.get(reservations), 1);
       assert.include(observed, "root-finalized");
     }),
 );

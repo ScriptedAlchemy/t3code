@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, rs } from "effect-rstest";
 import {
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -889,9 +890,26 @@ const promotedMessage = Effect.gen(function* () {
       }),
     ],
   });
-  const endHost = sink.write({
-    events: [
-      runEvent("active-done", "run.updated", { ...active, status: "completed", completedAt: now }),
+  const hostEnded = runEvent("active-done", "run.updated", {
+    ...active,
+    status: "completed",
+    completedAt: now,
+  });
+  const endHost = sink.write({ events: [hostEnded] });
+  // A pending capture holds the real terminal reactor while the test observes the unread steer.
+  const endHostBeforeCapture = sink.writeWithEffects({
+    events: [hostEnded],
+    effects: [
+      {
+        id: `effect:checkpoint.capture:${active.id}`,
+        commandId: CommandId.make(`command:effect:checkpoint.capture:${active.id}`),
+        threadId: thread.id,
+        request: {
+          type: "checkpoint.capture",
+          runId: active.id,
+          scopeId: CheckpointScopeId.make("scope:host"),
+        },
+      },
     ],
   });
   const endRetry = sink.write({
@@ -913,6 +931,7 @@ const promotedMessage = Effect.gen(function* () {
     retry,
     requeue,
     endHost,
+    endHostBeforeCapture,
     endRetry,
     sawUnread: Deferred.await(sawUnread),
   };
@@ -923,8 +942,9 @@ it.effect.each([
   { label: " when its question cursor changed", options: { questionCursor: "answered" } },
 ])("waitForThread holds an ended host for its unread promoted message$label", ({ options }) =>
   Effect.gen(function* () {
-    const { wait, retry, requeue, endHost, endRetry, sawUnread } = yield* promotedMessage;
-    yield* endHost;
+    const { wait, retry, requeue, endHostBeforeCapture, endRetry, sawUnread } =
+      yield* promotedMessage;
+    yield* endHostBeforeCapture;
     const waiter = yield* wait(options);
     const premature = yield* Effect.raceFirst(Fiber.join(waiter), sawUnread);
     expect(premature).toBeUndefined();

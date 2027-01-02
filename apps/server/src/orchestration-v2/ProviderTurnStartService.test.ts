@@ -1254,6 +1254,7 @@ function makeLocalCommandHarness(input: {
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
           allocate: ({ runOrdinal }) => Effect.succeed((runOrdinal ?? 0) * 100 - 1),
+          persisted: () => {},
         }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),

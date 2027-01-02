@@ -1,4 +1,5 @@
 import { describe, expect, it } from "effect-rstest";
+import { RecentEvents } from "./RecentEvents.ts";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -113,8 +114,7 @@ describe("planShellResume", () => {
     planShellResume(
       {
         holdsCursor: () => true,
-        prunedThroughSequence: Effect.succeed(0),
-        getReplayStats: () => Effect.succeed({ eventCount: head - after, rawPayloadBytes }),
+        recent: new RecentEvents(rawPayloadBytes > 8 * 1024 * 1024 ? head : after),
         shellChangesAfter: (afterSequence) => Effect.sync(() => log.changesAfter(afterSequence)),
       },
       after,

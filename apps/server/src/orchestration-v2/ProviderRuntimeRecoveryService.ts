@@ -35,6 +35,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { explicitlyRequested } from "./LimitRecoveryRequest.ts";
+import * as ProgressBuffer from "./ProgressBuffer.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1708,6 +1709,12 @@ export const make = Effect.gen(function* () {
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
+    if (trigger === "shutdown")
+      yield* ProgressBuffer.flush(sql).pipe(
+        Effect.mapError(
+          (cause) => new ProviderRuntimeRecoveryError({ operation: "read-projections", cause }),
+        ),
+      );
     if (trigger === "startup" && Option.isSome(launches)) {
       // Check the current allowance before resending a parked child on this instance.
       const now = yield* DateTime.now;
@@ -1871,7 +1878,11 @@ export const make = Effect.gen(function* () {
   });
 
   const prepareForShutdown = Effect.gen(function* () {
-    yield* eventSink.drainProviderEvents;
+    yield* ProgressBuffer.flush(sql).pipe(
+      Effect.catch((cause) =>
+        Effect.logError("Could not save progress before shutdown recovery", cause),
+      ),
+    );
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return;
     const enabledProjects = Object.entries(enabled.projectSettingsOverrides)

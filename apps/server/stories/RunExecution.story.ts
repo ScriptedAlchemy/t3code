@@ -2,6 +2,7 @@ import { assert, describe, it } from "effect-rstest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
+  OrchestrationV2DomainEvent,
   OrchestrationV2RequestResponder,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
@@ -11,6 +12,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Tracer from "effect/Tracer";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { rs } from "@rstest/core";
 import * as McpAppModelContext from "../src/mcpApps/McpAppModelContext.ts";
@@ -453,25 +456,62 @@ describe("Spec: Run Execution", () => {
         ),
       );
       const final = `${"word ".repeat(400)}done.`;
+      const isReply = (event: OrchestrationV2DomainEvent) =>
+        (event.type === "message.updated" && event.payload.id === "tiny-reply") ||
+        (event.type === "turn-item.updated" && event.payload.id === "item:tiny-reply");
+      let measuring = false;
+      const commits = new Set<string>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (time, exit) => {
+            end(time, exit);
+            const query = span.attributes.get("db.query.text");
+            if (
+              !measuring ||
+              !Exit.isSuccess(exit) ||
+              typeof query !== "string" ||
+              !/\b(?:INSERT(?: OR \w+)? INTO|UPDATE|DELETE FROM)\s+orchestration_v2_projection_(?:messages|turn_items)\b/i.test(
+                query,
+              )
+            )
+              return;
+            // A worker's atomic batch owns its transaction; on the local route count the outer transaction.
+            let transaction = span.spanId;
+            for (
+              let parent = span.parent;
+              parent._tag === "Some" && parent.value._tag === "Span";
+              parent = parent.value.parent
+            ) {
+              if (parent.value.name === "sql.transaction") transaction = parent.value.spanId;
+            }
+            commits.add(transaction);
+          };
+          return span;
+        },
+      });
       return paragraphs(
         Story.runningTurn(t1, "write a long sentence"),
+        Story.events(t1, () => {
+          measuring = true;
+        }),
         deltas,
+        Story.projection(t1, (p) => assert.isUndefined(messageText(p, "tiny-reply"))),
         Story.emit(
           Provider.assistantSnapshot(t1, { id: "tiny-reply", text: final, streaming: false }),
         ),
         Story.emit(Provider.turnCompleted(t1)),
-        // Held deltas never reach storage, so they cost no transactions.
-        Story.events(t1, (events) =>
+        Story.projection(t1, (p) => assert.equal(messageText(p, "tiny-reply"), final)),
+        Story.events(t1, (events) => {
           assert.deepEqual(
-            events.flatMap((event) =>
-              event.type === "message.updated" && event.payload.id === "tiny-reply"
-                ? [event.payload.text === final]
-                : [],
-            ),
-            [true],
-          ),
-        ),
-      );
+            events.filter(isReply).map(({ type }) => type),
+            ["message.updated", "turn-item.updated"],
+          );
+          assert.isAtLeast(commits.size, 1);
+          assert.isAtMost(commits.size, 4);
+        }),
+      ).pipe(Effect.withTracer(tracer));
     });
 
     it.effect.each([
@@ -736,41 +776,41 @@ describe("Regressions: Run Execution", () => {
   );
 
   it.effect.each([
-    { name: "below the trigger", from: 3_000, count: 60, keeps: [3_000] },
-    { name: "across the trigger", from: 64_960, count: 128, keeps: [64_960, 65_000] },
-  ])(
-    "[#58594] background compaction holds unwatched usage ticks $name",
-    ({ from, count, keeps }) => {
-      const t1 = Thread.ref(`bg-compaction-usage-${from}`);
-      const compactingStory = Story.make({
-        name: "bg-compaction-usage",
-        providers: { claude: { driver: "claudeAgent", prepareCompaction: true } },
-        defaultModel: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" },
-        settings: { backgroundCompactionEnabled: true },
-      });
-      const last = from + count - 1;
-      return compactingStory(
-        Story.runningTurn(t1, "work"),
-        Story.emit(Provider.noWait(Provider.usageTicks(t1, from, count, 100_000))),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed"]),
-        Story.events(t1, (events) => {
-          const stored = events.flatMap((event) =>
-            event.type === "provider-turn.updated" &&
-            event.payload.status === "running" &&
-            event.payload.tokenUsage
-              ? [event.payload.tokenUsage.usedTokens]
-              : [],
-          );
-          // The first snapshot and the exact crossing stay immediate; the rest coalesce.
-          assert.deepStrictEqual(stored, [...keeps, last]);
-        }),
-        Story.projection(t1, (p) => {
-          assert.equal(p.providerTurns.at(-1)?.tokenUsage?.usedTokens, last);
-        }),
-      );
-    },
-  );
+    { name: "below the trigger", from: 3_000, count: 60 },
+    { name: "across the trigger", from: 64_960, count: 128 },
+  ])("[#58594] background compaction sees live usage ticks $name", ({ from, count }) => {
+    const t1 = Thread.ref(`bg-compaction-usage-${from}`);
+    const compactingStory = Story.make({
+      name: "bg-compaction-usage",
+      providers: { claude: { driver: "claudeAgent", prepareCompaction: true } },
+      defaultModel: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" },
+      settings: { backgroundCompactionEnabled: true },
+    });
+    const last = from + count - 1;
+    return compactingStory(
+      Story.runningTurn(t1, "work"),
+      Story.emit(Provider.noWait(Provider.usageTicks(t1, from, count, 100_000))),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+      Story.events(t1, (events) => {
+        const stored = events.flatMap((event) =>
+          event.type === "provider-turn.updated" &&
+          event.payload.status === "running" &&
+          event.payload.tokenUsage
+            ? [event.payload.tokenUsage.usedTokens]
+            : [],
+        );
+        // Compaction observes every published tick, including the exact crossing.
+        assert.deepStrictEqual(
+          stored,
+          Array.from({ length: count }, (_, i) => from + i),
+        );
+      }),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns.at(-1)?.tokenUsage?.usedTokens, last);
+      }),
+    );
+  });
 
   it.effect(
     "[#37290] fails the run and ends its running command when the provider process exits",
@@ -973,8 +1013,11 @@ describe("Regressions: Run Execution", () => {
         assert.lengthOf(openTools(p), 2);
         busyReads = 1;
       }),
-      Story.failWrites(true),
-      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Reading"))),
+      Story.failWrites("completion"),
+      Story.emit(
+        Provider.commandItem(t1, { id: "build", command: "sleep 900", status: "completed" }),
+      ),
+      Story.advance("10 seconds"),
       Story.failWrites(false),
       Story.advance("30 seconds"),
       Story.runs(t1, ["failed"]),
@@ -1004,19 +1047,17 @@ describe("Regressions: Run Execution", () => {
     Effect.gen(function* () {
       const thread = Thread.ref("rolled-back-tool");
       const command = { id: "build", command: "vp build" };
-      using finish = rs.spyOn(ProjectionStore, "finishProviderBatch");
       yield* story(
         Story.runningTurn(thread, "build"),
         Story.emit(Provider.commandItem(thread, command)),
-        Story.projection(thread, () => {
-          // Fail the outer transaction after the completion has run inside its savepoint.
-          finish.mockImplementationOnce((sql) =>
-            sql`SELECT * FROM deliberately_missing_table`.pipe(Effect.asVoid),
-          );
+        Story.projection(thread, (p) => {
+          assert.equal(p.turnItems.find((item) => item.id === command.id)?.status, "running");
         }),
+        Story.failWrites("completion"),
         Story.emit(
           Provider.noWait(Provider.commandItem(thread, { ...command, status: "completed" })),
         ),
+        Story.advance("10 seconds"),
         Story.call(Provider.interruptTurn, { threadId: thread }),
         Story.succeed(Provider.interruptTurn),
         Story.advance("30 seconds"),
@@ -1033,14 +1074,57 @@ describe("Regressions: Run Execution", () => {
     return story(
       Story.runningTurn(t1, "build"),
       Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
-      Story.failWrites(true),
-      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Building"))),
+      Story.projection(t1, (p) =>
+        assert.lengthOf(
+          p.turnItems.filter((item) => item.status === "running"),
+          1,
+        ),
+      ),
+      Story.failWrites("completion"),
+      Story.emit(
+        Provider.commandItem(t1, { id: "build", command: "sleep 900", status: "completed" }),
+      ),
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
       Story.failWrites(false),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
       Story.advance("30 seconds"),
       Story.runs(t1, ["failed"]),
       Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect("a rejected tool completion fails a run even when the provider reports success", () => {
+    const t1 = Thread.ref("refused-final-tool");
+    const call = { id: "build", command: "sleep 900" };
+    const completion = Provider.commandItem(t1, { ...call, status: "completed" });
+    const terminal = Provider.turnCompleted(t1);
+    return story(
+      Story.runningTurn(t1, "build"),
+      Story.emit(Provider.commandItem(t1, call)),
+      Story.emit(Provider.commandItem(t1, { id: "server", command: "serve" })),
+      Story.projection(t1, (p) =>
+        assert.equal(p.turnItems.find((item) => item.id === call.id)?.status, "running"),
+      ),
+      Story.failWrites("completion"),
+      // Build both before emitting either. Building a terminal reads a snapshot, which
+      // would otherwise force a save before the terminal reaches the consumer.
+      Story.emit({
+        ...terminal,
+        build: Effect.fn("Story.toolAndTerminal")(function* (turn, ctx) {
+          const tool = yield* completion.build(turn, ctx);
+          const ended = yield* terminal.build(turn, ctx);
+          return { events: [...tool.events, ...ended.events] };
+        }),
+      }),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.turnItems.find((item) => item.id === call.id)?.status, "interrupted");
+        assert.equal(p.turnItems.find((item) => item.id === "server")?.status, "running");
+        assert.isTrue(p.turnItems.some((item) => item.type === "error"));
+      }),
     );
   });
 

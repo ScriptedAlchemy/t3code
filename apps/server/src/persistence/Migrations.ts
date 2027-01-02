@@ -247,6 +247,7 @@ const migrationEntries = [
   [216, "SubagentThreadIndex", migrationProgram("core", 216)],
   [217, "RunInstanceExecutionOrder", migrationProgram("core", 217)],
   [218, "FewerTurnItemIndexes", migrationProgram("core", 218)],
+  [219, "ProgressWrites", migrationProgram("core", 219)],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -453,6 +454,7 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   216,
   217,
   218,
+  219,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(

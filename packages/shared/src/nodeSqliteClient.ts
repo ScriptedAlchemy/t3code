@@ -532,6 +532,11 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
+// A reply waits for an event-loop turn, so on a slow loop one read at a time leaves readers idle.
+// On a fast loop sending several would only queue quick reads behind a slow one.
+const MAX_PIPELINED_READS = 16;
+const PIPELINE_LAG_MS = 8;
+const PIPELINE_LAG_FRESH_MS = 100;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -629,7 +634,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly readOnly: boolean;
   readonly whileWaiting: WhileWaiting;
   readonly onReply?: () => void;
-  readonly onIdle?: () => void;
+  /** Called with the change in requests the worker has yet to answer, canceled ones included. */
+  readonly onUnanswered?: (change: number) => void;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
   const readOnly = options.readOnly;
@@ -688,15 +694,16 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       announce({ type: "unavailable", message });
       const wasCurrent = current?.worker === worker;
       if (wasCurrent) current = undefined;
-      for (const [id, request] of pending) {
+      const unanswered = [...pending];
+      pending.clear();
+      if (wasCurrent) options.onUnanswered?.(-unanswered.length);
+      for (const [id, request] of unanswered) {
         request.resume(
           request.endsTransaction
             ? { id, rows: [] }
             : { id, error: { operation: "execute", message } },
         );
       }
-      pending.clear();
-      if (wasCurrent) options.onIdle?.();
     };
     worker.on("message", (reply: WorkerReply | WorkerStartup | WorkerSetting) => {
       if ("type" in reply) {
@@ -723,8 +730,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       pending.delete(reply.id);
       if ("error" in reply) transactionIntact = false;
       unrefIfIdle();
-      if (pending.size === 0 && current?.worker === worker) options.onIdle?.();
       options.onReply?.();
+      if (current?.worker === worker) options.onUnanswered?.(-1);
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
         request.resume({ ...reply, rows: request.rows });
@@ -793,6 +800,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             unrefIfIdle();
             throw error;
           }
+          options.onUnanswered?.(1);
           // Unsent, these must stay queued: the next statement would run outside the transaction, or
           // a rollback would target an older sibling's savepoint.
           pendingBegin = undefined;
@@ -814,34 +822,33 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const effect = request({ sql, params, cached: true, values: false, raw: false });
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },
-      ...(options.role === "writer" && {
-        // SqlClient.batch already owns a span for the group.
-        executeBatch: Effect.fnUntraced(function* (statements) {
-          if (yield* AtomicWrite) {
-            const batch = statements.map(([sql, params]) => ({
-              sql,
-              params,
-              cached: !hasLargeBinding(params),
-            }));
-            return yield* request({ batch, atomic: true });
+      // SqlClient.batch already owns a span for the group.
+      executeBatch: Effect.fnUntraced(function* (statements) {
+        if (yield* AtomicWrite) {
+          const batch = statements.map(([sql, params]) => ({
+            sql,
+            params,
+            cached: !hasLargeBinding(params),
+          }));
+          return yield* request({ batch, atomic: true });
+        }
+        let batch: WorkerStatement[] = [];
+        const groups = [batch];
+        let hasLarge = false;
+        for (const [sql, params] of statements) {
+          const large = hasLargeBinding(params);
+          // Avoid cloning multiple large snapshots in one synchronous postMessage. Other reads can
+          // run between two requests to a reader, so its batches stay whole.
+          if (options.role === "writer" && large && hasLarge) {
+            batch = [];
+            groups.push(batch);
           }
-          let batch: WorkerStatement[] = [];
-          const groups = [batch];
-          let hasLarge = false;
-          for (const [sql, params] of statements) {
-            const large = hasLargeBinding(params);
-            // Avoid cloning multiple large snapshots in one synchronous postMessage.
-            if (large && hasLarge) {
-              batch = [];
-              groups.push(batch);
-            }
-            batch.push({ sql, params, cached: !large });
-            hasLarge ||= large;
-          }
-          if (groups.length === 1) return yield* request({ batch });
-          const results = yield* Effect.forEach(groups, (group) => request({ batch: group }));
-          return results.flat();
-        }),
+          batch.push({ sql, params, cached: !large });
+          hasLarge ||= large;
+        }
+        if (groups.length === 1) return yield* request({ batch });
+        const results = yield* Effect.forEach(groups, (group) => request({ batch: group }));
+        return results.flat();
       }),
       executeRaw(sql, params) {
         return request({ sql, params, cached: true, values: false, raw: true });
@@ -993,7 +1000,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   });
   return {
     acquire,
-    busy: () => current !== undefined && current.pending.size > 0,
     retire: () => (current === undefined ? Promise.resolve() : abandon(current.worker)),
   };
 });
@@ -1012,14 +1018,14 @@ const makeReader = Effect.fnUntraced(function* (
   filename: string,
   pool: { unavailable: boolean },
   whileWaiting: WhileWaiting,
-  onIdle: () => void,
+  onUnanswered: (change: number) => void,
 ) {
   const reader = yield* makeWorkerConnection({
     filename,
     role: "reader",
     readOnly: true,
     whileWaiting,
-    onIdle,
+    onUnanswered,
   });
   const acquire = reader.acquire;
   const scope = yield* Effect.scope;
@@ -1384,148 +1390,213 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }
   }
   const readerPool = { unavailable: false };
-  // An abandoned reader still runs statements whose callers left, so it cannot take another read.
-  type ReaderState =
-    | { readonly name: "idle" }
-    | { readonly name: "live" }
-    | { readonly name: "abandoned"; readonly since: number };
-  const idle: ReaderState = { name: "idle" };
-  const live: ReaderState = { name: "live" };
-  // Waiting reads in arrival order. `resume` is set while one is parked; whoever wakes it clears it.
-  interface ReaderWaiter {
-    resume: (() => void) | undefined;
+  const clock = yield* Clock.Clock;
+  const now = () => Number(clock.monotonicTimeNanosUnsafe()) / 1e6;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  interface ReaderClaim {
+    /** Sent behind another read, so it may have to move to a free reader. */
+    readonly follows: boolean;
+    /** Canceling a batch partway could leave a transaction it began open on the reader. */
+    batch?: boolean;
+    move?: () => void;
   }
-  const readerWaiters = new Set<ReaderWaiter>();
-  const wake = (waiter: ReaderWaiter) => {
-    const resume = waiter.resume;
-    waiter.resume = undefined;
-    resume?.();
-  };
-  // Wakes only the longest-waiting parked read, so a change costs one check, not one per waiter.
-  const readersChanged = () => {
-    for (const waiter of readerWaiters) {
-      if (waiter.resume !== undefined) return wake(waiter);
-    }
-  };
   const readers =
     options.readerWorker && isFileDatabase
       ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
           Effect.gen(function* () {
-            const lock = yield* Semaphore.make(1);
-            const reader = yield* makeReader(options.filename, readerPool, whileWaiting, () => {
-              if (slot.state.name !== "abandoned") return;
-              slot.state = idle;
-              readersChanged();
-            });
-            const slot: typeof reader & { lock: Semaphore.Semaphore; state: ReaderState } = {
-              ...reader,
-              lock,
-              state: idle,
+            const load = {
+              exclusive: false,
+              claims: new Set<ReaderClaim>(),
+              unanswered: 0,
+              progressedAt: 0,
+              abandonedAt: undefined as number | undefined,
             };
-            return slot;
+            const reader = yield* makeReader(
+              options.filename,
+              readerPool,
+              whileWaiting,
+              (change) => {
+                load.unanswered += change;
+                if (load.claims.size > 1) {
+                  load.progressedAt = now();
+                  probeLag();
+                }
+                if (load.unanswered === 0) {
+                  load.abandonedAt = undefined;
+                  admitReaders();
+                }
+              },
+            );
+            return { ...reader, lock: yield* Semaphore.make(1), load };
           }),
         )
       : [];
   type Reader = (typeof readers)[number];
-  let retiringReaders = 0;
-  // Runs before the readers' own finalizers, so no read claims a slot whose worker already closed.
+  // Standalone statements share a reader. Transactions and reservations own one.
+  interface ReaderWaiter {
+    readonly mode: "shared" | "exclusive";
+    readonly resume: (reader: Reader, claim: ReaderClaim) => void;
+    readonly close: () => void;
+  }
+  const readerWaiters = new Set<ReaderWaiter>();
+
   let closed = false;
+  let retiringReaders = 0;
+  const readersClosed = Effect.fail(failedWith({ message: "Database reader closed" }, "execute"));
+  let graceWake: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
+  const cancelGraceWake = () => {
+    graceWake?.fiber.interruptUnsafe();
+    graceWake = undefined;
+  };
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       closed = true;
-      for (const waiter of readerWaiters) wake(waiter);
+      cancelGraceWake();
+      for (const waiter of readerWaiters) waiter.close();
+      readerWaiters.clear();
     }),
   );
-  const readersClosed = Effect.fail(failedWith({ message: "Database reader closed" }, "execute"));
-  // The grace uses monotonic time, so a wall-clock correction neither stretches nor skips it.
-  const monotonicMillis = (clock: Clock.Clock) =>
-    Number(clock.monotonicTimeNanosUnsafe() / 1000n) / 1000;
 
-  // Returns the reader a read may claim, or how long until an abandoned one may be replaced.
-  const findReader = (now: number): Reader | number | undefined => {
-    // The lowest idle reader wins, so idle readers never start a worker.
-    const idleReader = readers.find((reader) => reader.state.name === "idle");
-    if (idleReader !== undefined) return idleReader;
-    if (retiringReaders >= MAX_RETIRING_READERS) return undefined;
-    let wait: number | undefined;
-    for (const reader of readers) {
-      if (reader.state.name !== "abandoned") continue;
-      const remaining = reader.state.since + ABANDONED_READER_GRACE_MS - now;
-      if (remaining <= 0) return reader;
-      wait = Math.min(wait ?? remaining, remaining);
-    }
-    return wait;
-  };
-  const claimReader = (reader: Reader) => {
-    if (reader.state.name === "abandoned") {
-      retiringReaders++;
-      void reader.retire().then(() => {
-        retiringReaders--;
-        readersChanged();
-      });
-    }
-    reader.state = live;
-    return reader;
-  };
-  // A grace deadline wakes only its own waiter; a change wakes the first parked one.
-  const park = (waiter: ReaderWaiter, delay: number | undefined) => {
-    const parked = Effect.callback<void>((resume) => {
-      waiter.resume = () => resume(Effect.void);
-      return Effect.sync(() => {
-        waiter.resume = undefined;
-      });
+  let lagProbeStart: number | undefined;
+  let laggingUntil = 0;
+  const probeLag = () => {
+    if (closed || lagProbeStart !== undefined) return;
+    const start = now();
+    lagProbeStart = start;
+    setImmediate(() => {
+      const end = now();
+      lagProbeStart = undefined;
+      if (closed) return;
+      laggingUntil = end - start >= PIPELINE_LAG_MS ? end + PIPELINE_LAG_FRESH_MS : 0;
+      for (const { load } of readers) {
+        if (load.unanswered === 0 || load.claims.size < 2) continue;
+        // Replies that arrived during this turn are handled by now, so the first read is a slow one.
+        if (load.progressedAt < start && end - load.progressedAt >= PIPELINE_LAG_MS) {
+          for (const claim of [...load.claims].slice(1)) {
+            if (!claim.batch) claim.move?.();
+          }
+        } else {
+          probeLag();
+        }
+      }
     });
-    if (delay === undefined) return parked;
-    const deadline = Effect.andThen(
-      Effect.sleep(delay),
-      Effect.sync(() => wake(waiter)),
-    );
-    return Effect.flatMap(Effect.forkChild(deadline, { startImmediately: true }), (timer) =>
-      Effect.ensuring(parked, Fiber.interrupt(timer)),
+  };
+  const isLagging = () => {
+    const time = now();
+    return (
+      time < laggingUntil ||
+      (lagProbeStart !== undefined && time - lagProbeStart >= PIPELINE_LAG_MS)
     );
   };
-  // Every change wakes one parked read. A read that stops waiting without a reader, or claims one
-  // while another reader is claimable or awaits its grace, wakes the next, so no wake is lost.
-  // A read arriving behind waiting reads parks behind them; it never takes a reader ahead of them.
-  const waitForReader = (restore: typeof Effect.interruptible) =>
-    Effect.withFiber((fiber): Effect.Effect<Reader, SqlError.SqlError> => {
-      if (closed) return readersClosed;
-      const clock = fiber.getRef(Clock.Clock);
-      const found = readerWaiters.size === 0 ? findReader(monotonicMillis(clock)) : undefined;
-      if (typeof found === "object") return Effect.succeed(claimReader(found));
-      const waiter: ReaderWaiter = { resume: undefined };
-      readerWaiters.add(waiter);
-      const attempt = (
-        found: Reader | number | undefined,
-      ): Effect.Effect<Reader, SqlError.SqlError> => {
-        if (closed) {
-          readerWaiters.delete(waiter);
-          return readersClosed;
-        }
-        if (typeof found !== "object") {
-          return Effect.andThen(
-            restore(park(waiter, found)),
-            Effect.suspend(() => attempt(findReader(monotonicMillis(clock)))),
-          );
-        }
-        readerWaiters.delete(waiter);
-        claimReader(found);
-        if (readerWaiters.size > 0 && findReader(monotonicMillis(clock)) !== undefined) {
-          readersChanged();
-        }
-        return Effect.succeed(found);
-      };
-      return Effect.onInterrupt(attempt(found), () =>
-        Effect.sync(() => {
-          if (readerWaiters.delete(waiter)) readersChanged();
-        }),
+
+  // An even share of the reads at the head of the queue, so one reader does not take them all.
+  const pipelineDepth = () => {
+    if (!isLagging()) return 1;
+    const available = readers.filter(({ load }) => !load.exclusive).length;
+    let reads = 0;
+    for (const waiter of readerWaiters) {
+      if (waiter.mode === "exclusive" || reads === available * MAX_PIPELINED_READS) break;
+      reads++;
+    }
+    return Math.max(1, Math.ceil(reads / available));
+  };
+
+  let admitting = false;
+  const admitReaders = () => {
+    // Resumed fibers run inline and can release a reader; the loop below sees it on its next pass.
+    if (admitting || closed) return;
+    admitting = true;
+    let retryAt: number | undefined;
+    while (readerWaiters.size > 0) {
+      // The lowest idle reader wins, so unneeded ones never start a worker. A reader still running a
+      // canceled read is not idle.
+      let reader = readers.find(
+        ({ load }) => !load.exclusive && load.claims.size === 0 && load.unanswered === 0,
       );
-    });
+      if (reader === undefined && retiringReaders < MAX_RETIRING_READERS) {
+        const time = now();
+        for (const candidate of readers) {
+          if (candidate.load.abandonedAt === undefined) continue;
+          const due = candidate.load.abandonedAt + ABANDONED_READER_GRACE_MS;
+          if (time < due) {
+            retryAt = Math.min(retryAt ?? due, due);
+            continue;
+          }
+          reader = candidate;
+          // Replies from the retired generation no longer feed this reader's load counters.
+          candidate.load.unanswered = 0;
+          candidate.load.abandonedAt = undefined;
+          retiringReaders++;
+          void candidate.retire().finally(() => {
+            retiringReaders--;
+            admitReaders();
+          });
+          break;
+        }
+      }
+      if (reader === undefined) break;
+      retryAt = undefined;
+      const depth = pipelineDepth();
+      let admitted = 0;
+      for (const waiter of readerWaiters) {
+        const exclusive = waiter.mode === "exclusive";
+        if (admitted === depth || (exclusive && admitted > 0)) break;
+        admitted++;
+        readerWaiters.delete(waiter);
+        reader.load.exclusive = exclusive;
+        const claim: ReaderClaim = { follows: admitted > 1 };
+        reader.load.claims.add(claim);
+        waiter.resume(reader, claim);
+        if (exclusive) break;
+      }
+    }
+    admitting = false;
+    if (readerWaiters.size > 0) probeLag();
+    if (graceWake?.at !== retryAt) {
+      cancelGraceWake();
+      if (retryAt !== undefined) {
+        graceWake = {
+          at: retryAt,
+          fiber: runFork(
+            clock.sleep(Duration.millis(Math.max(0, retryAt - now()))).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  graceWake = undefined;
+                  admitReaders();
+                }),
+              ),
+            ),
+          ),
+        };
+      }
+    }
+  };
+  const takeReader = (mode: ReaderWaiter["mode"], moved: boolean) =>
+    Effect.callback<{ readonly reader: Reader; readonly claim: ReaderClaim }, SqlError.SqlError>(
+      (resume) => {
+        if (closed) return resume(readersClosed);
+        const waiter: ReaderWaiter = {
+          mode,
+          resume: (reader, claim) => resume(Effect.succeed({ reader, claim })),
+          close: () => resume(readersClosed),
+        };
+        // A moved read was ahead of everything still waiting.
+        const behind = moved ? [...readerWaiters] : [];
+        for (const other of behind) readerWaiters.delete(other);
+        readerWaiters.add(waiter);
+        for (const other of behind) readerWaiters.add(other);
+        admitReaders();
+        return Effect.sync(() => {
+          if (readerWaiters.delete(waiter)) admitReaders();
+        });
+      },
+    );
 
   interface Target {
     readonly name: Acquired["connection"];
     readonly lock: Semaphore.Semaphore;
     readonly connection: SqlConnection.Connection;
+    readonly claim?: ReaderClaim;
   }
   const writer = Effect.map(writerConnection, (connection): Target => ({
     name: "writer",
@@ -1536,31 +1607,32 @@ const make = Effect.fn("makeWithDatabase")(function* (
   // Callers must run route uninterruptibly and pass `claimed` a finalizer that runs `release` once.
   // Waits use the caller's `restore`, not readOnly's, which may have been captured outside a mask.
   const route = (
+    mode: ReaderWaiter["mode"],
     claimed: (release: Effect.Effect<void>) => Effect.Effect<void>,
     restore: typeof Effect.interruptible,
+    moved = false,
   ) =>
     Effect.withFiber((fiber): Effect.Effect<Target, SqlError.SqlError> => {
+      if (closed && Context.get(fiber.context, ReadOnly)) return readersClosed;
       if (readers.length === 0 || readerPool.unavailable || !Context.get(fiber.context, ReadOnly)) {
         return writer;
       }
-      const claim = Effect.tap(waitForReader(restore), (reader) =>
+      const take = Effect.tap(restore(takeReader(mode, moved)), ({ reader, claim }) =>
         claimed(
-          Effect.withFiber((releasing) => {
-            reader.state = reader.busy()
-              ? {
-                  name: "abandoned",
-                  since: monotonicMillis(releasing.getRef(Clock.Clock)),
-                }
-              : idle;
-            readersChanged();
-            return Effect.void;
+          Effect.sync(() => {
+            reader.load.claims.delete(claim);
+            reader.load.exclusive = false;
+            if (reader.load.claims.size === 0 && reader.load.unanswered > 0) {
+              reader.load.abandonedAt = now();
+            }
+            admitReaders();
           }),
         ),
       );
       return Effect.flatMap(
-        // A scheduler yield after claiming a reader must not precede its release finalizer.
-        Effect.provideService(claim, Scheduler.PreventSchedulerYield, true),
-        (reader) =>
+        // A scheduler yield after taking the reader must not precede its release finalizer.
+        Effect.provideService(take, Scheduler.PreventSchedulerYield, true),
+        ({ reader, claim }) =>
           Effect.flatMap(
             Effect.provideService(reader.acquire, ReadOnly, restore),
             (readerConnection) =>
@@ -1570,6 +1642,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
                     name: "reader",
                     lock: reader.lock,
                     connection: readerConnection,
+                    claim,
                   }),
           ),
       );
@@ -1585,20 +1658,62 @@ const make = Effect.fn("makeWithDatabase")(function* (
   });
 
   const borrower: SqlConnection.Borrower = (use) =>
-    Effect.uninterruptibleMask((restore) => {
+    Effect.withFiber((fiber) => {
+      // Started before routing, so lock wait includes waiting for reader admission.
+      const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
+      return borrowFrom(use, start, false);
+    });
+  const borrowFrom = <A, E, R>(
+    use: (connection: SqlConnection.Connection) => Effect.Effect<A, E, R>,
+    start: bigint,
+    moved: boolean,
+  ): Effect.Effect<A, E | SqlError.SqlError, R> => {
+    const borrow = Effect.uninterruptibleMask((restore) => {
       let release: Effect.Effect<void> = Effect.void;
       const claimed = (next: Effect.Effect<void>) =>
         Effect.sync(() => {
           release = next;
         });
-      // Started before routing, so lock wait includes waiting for reader admission.
-      return Effect.withFiber((fiber) => {
-        const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
-        return Effect.flatMap(route(claimed, restore), (target) =>
-          restore(borrowTarget(target, use, start)),
+      return Effect.flatMap(route("shared", claimed, restore, moved), (target) => {
+        const { claim } = target;
+        const used = Effect.asSome(
+          borrowTarget(
+            target,
+            (connection) => {
+              const { executeBatch } = connection;
+              if (!claim?.follows || executeBatch === undefined) return use(connection);
+              return use({
+                ...connection,
+                executeBatch: (statements) => {
+                  claim.batch = true;
+                  return executeBatch(statements);
+                },
+              });
+            },
+            start,
+          ),
+        );
+        return restore(
+          claim?.follows
+            ? Effect.raceFirst(
+                used,
+                Effect.callback<Option.Option<A>>((resume) => {
+                  claim.move = () => resume(Effect.succeedNone);
+                }),
+              )
+            : used,
         );
       }).pipe(Effect.ensuring(Effect.suspend(() => release)));
     });
+    // Only single standalone reads move, and repeating one is harmless.
+    return Effect.flatMap(
+      borrow,
+      Option.match({
+        onNone: () => borrowFrom(use, start, true),
+        onSome: Effect.succeed,
+      }),
+    );
+  };
   const borrowTarget = <A, E, R>(
     target: Target,
     use: (connection: SqlConnection.Connection) => Effect.Effect<A, E, R>,
@@ -1618,15 +1733,14 @@ const make = Effect.fn("makeWithDatabase")(function* (
         }
         return use(target.connection);
       });
-      const useOwnedConnection =
-        target.name === "writer"
-          ? Effect.onExit(useConnection, () =>
-              Effect.sync(() => {
-                if (activeWriter === owner) activeWriter = undefined;
-              }),
-            )
-          : useConnection;
-      return target.lock.withPermits(1)(useOwnedConnection);
+      if (target.name === "reader") return useConnection;
+      return target.lock.withPermits(1)(
+        Effect.onExit(useConnection, () =>
+          Effect.sync(() => {
+            if (activeWriter === owner) activeWriter = undefined;
+          }),
+        ),
+      );
     });
   const claimedUntilScopeCloses = (release: Effect.Effect<void>) =>
     Effect.withFiber((fiber) =>
@@ -1638,7 +1752,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
       const pending = fiber.getRef(TransactionAcquire);
       const restore = pending?.restore ?? maskRestore;
-      return Effect.flatMap(route(claimedUntilScopeCloses, restore), (target) => {
+      return Effect.flatMap(route("exclusive", claimedUntilScopeCloses, restore), (target) => {
         const scope = Context.getUnsafe(fiber.context, Scope.Scope);
         const clock = fiber.getRef(Clock.Clock);
         const ownerAtWaitStart = target.name === "writer" ? activeWriter : undefined;
