@@ -20,9 +20,8 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
-import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
-import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
@@ -132,7 +131,6 @@ const THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION = {
   data: false,
   size: true,
 } as const;
-const THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION = LinearTransition.duration(180);
 const THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION = LinearTransition.duration(180);
 const THREAD_SETTINGS_OPTION_ENTER_TRANSITION = FadeIn.duration(140);
 const THREAD_SETTINGS_OPTION_EXIT_TRANSITION = FadeOut.duration(100);
@@ -1187,8 +1185,8 @@ function ThreadSettingsMainContent(props: {
   const options = (
     <ThreadSettingsOptionsItem animationsReady={animationsReady} showModel={showModel} />
   );
-  // Rows recycle without an entering fade: keyed fades remounted every row scrolled into view and
-  // showed it half transparent. The list's item layout animation still moves rows on filter changes.
+  // Recycled rows change position during both scrolling and search. Keep layout animations
+  // on the options card so the list can reposition cells directly.
   const renderCatalogItem = (itemProps: LegendListRenderItemProps<ThreadSettingsCatalogItem>) => {
     const item = itemProps.item;
     if (item.kind === "header") {
@@ -1273,7 +1271,7 @@ function ThreadSettingsMainContent(props: {
         <View className="flex-1">
           {
             // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
-            <AnimatedLegendList
+            <LegendList
               alwaysBounceVertical
               automaticallyAdjustsScrollIndicatorInsets
               key={searching ? "search" : session.rail}
@@ -1286,7 +1284,6 @@ function ThreadSettingsMainContent(props: {
               getItemType={(item) =>
                 item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
               }
-              itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
               keyExtractor={(item) => item.key}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"
