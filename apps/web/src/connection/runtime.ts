@@ -15,6 +15,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { isGuestPage } from "../guestPage";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { isPluginRuntimePage } from "../pluginRuntime/runtimePage";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
@@ -86,11 +87,15 @@ const layerConnection = BackgroundActivityReporter.layer.pipe(
  * with whatever cookie this browser holds, plus every environment saved in it, so on the guest
  * page the runtime fails to build and every atom on it keeps its empty value.
  */
+// The plugin runtime page has no session either and asks its host over the bridge. A connection
+// of its own is only refused, again on every retry and every load of the page.
 const layerForPage = Layer.unwrap(
   Effect.suspend((): Effect.Effect<typeof layerConnection> =>
     isGuestPage()
       ? Effect.die(new Error("The guest page has no environment connection."))
-      : Effect.succeed(layerConnection),
+      : isPluginRuntimePage()
+        ? Effect.die(new Error("The plugin runtime page has no environment connection."))
+        : Effect.succeed(layerConnection),
   ),
 );
 

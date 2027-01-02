@@ -28,8 +28,17 @@ export interface PullRequestFeatureContext {
   readonly scope: {
     readonly environmentId: string;
     readonly projectId: string;
-    readonly threadId: string;
+    /**
+     * The thread the review is linked to, or null when it is linked to none. Hosts that predate
+     * unlinked reviews always name a thread here.
+     */
+    readonly threadId: string | null;
   };
+  /**
+   * The reads this view may call. A review linked to a thread lists every installed plugin's thread
+   * and project reads. A review linked to none lists only the project reads of the plugin that
+   * contributed the view.
+   */
   readonly operations: ReadonlyArray<{
     readonly pluginId: string;
     readonly releaseId: string;
@@ -54,7 +63,10 @@ export type PullRequestRevisionFile =
 export interface PullRequestCodeViewProps {
   /** The exact left-side revision, only when the host knows the displayed comparison base. */
   readonly baseOid?: string | null | undefined;
-  /** Available only for a review linked to a thread owned by this environment and project. */
+  /**
+   * The review's project, its linked thread when it has one, and the plugin reads open to this
+   * view. Older hosts give it only for a review linked to a thread, and omit it on phones.
+   */
   readonly featureContext?: PullRequestFeatureContext | undefined;
   /** Query the project index, using the linked checkout when available. */
   readonly queryProjectCode?: PullRequestRead | undefined;
@@ -62,6 +74,14 @@ export interface PullRequestCodeViewProps {
   readonly readRevisionFile: (path: string) => Promise<PullRequestRevisionFile>;
   readonly environmentId: string;
   readonly url: string;
+  /** The pull request's title. Older hosts omit it, so a view must work without it. */
+  readonly title?: string | undefined;
+  /**
+   * The pull request's description: the author's markdown as the forge returns it, empty when they
+   * wrote none. Older hosts omit it, and a phone omits one too long to send to the page, so a view
+   * must work without it.
+   */
+  readonly description?: string | undefined;
   readonly headOid: string | null;
   readonly commitOid: string | null;
   /** Files visible in the loaded diff, after applying the reviewer's filters. */

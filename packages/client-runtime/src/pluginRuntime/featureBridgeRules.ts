@@ -15,7 +15,12 @@ interface CallerFeature {
 /** What the host knows about a mounted page when it authorizes a feature call. */
 export type FeatureCallerMount =
   | {
-      readonly surface: "navigation.page" | "settings.page" | "workspace.panel" | "screen.view";
+      readonly surface:
+        | "navigation.page"
+        | "settings.page"
+        | "workspace.panel"
+        | "screen.view"
+        | "pull-request.code-view";
       readonly contributionId: string;
       readonly feature?: CallerFeature | undefined;
     }
@@ -47,7 +52,8 @@ function boundTo(mount: FeatureCallerMount, identity: Release): boolean | null {
     (mount.surface === "navigation.page" ||
       mount.surface === "settings.page" ||
       mount.surface === "workspace.panel" ||
-      mount.surface === "screen.view") &&
+      mount.surface === "screen.view" ||
+      mount.surface === "pull-request.code-view") &&
     "contributionId" in mount
   )
     return ownedBy(mount.contributionId, identity.pluginId);
@@ -92,6 +98,8 @@ export function mayCallFeature(
       )
     );
   const bound = boundTo(mount, identity);
+  // A code view is one plugin's page over a review: it reads, as it commands, only as that plugin.
+  if (mount.surface === "pull-request.code-view" && kind === "read") return bound === true;
   // A workspace panel or a screen view, like a page, reads only as its own plugin.
   const readsAsOwnPlugin =
     mount.surface === "navigation.page" ||

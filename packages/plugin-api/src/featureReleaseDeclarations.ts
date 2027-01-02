@@ -3,6 +3,11 @@ import { PluginCommandConfirmation } from "@t3tools/contracts/pluginScreens";
 import * as Schema from "effect/Schema";
 
 import { FeatureStateMigrationDeclaration } from "./featureState.ts";
+import {
+  FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS,
+  FEATURE_TASK_MAX_TIMEOUT_MS,
+  featureTaskMaxTimeoutMs,
+} from "./featureTaskLimits.ts";
 
 export const FeatureDomainIdentifier = Schema.String.check(
   Schema.isNonEmpty(),
@@ -41,9 +46,19 @@ export const FeatureTaskDeclaration = Schema.Struct({
   sources: Schema.optionalKey(Schema.Literal("domain-revisions")),
   recovery: Schema.Literals(["replay-safe", "process-bound"]),
   maxAttempts: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })),
-  timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30_000 })),
+  /**
+   * How long one attempt may run: up to 30 seconds, or up to 10 minutes for a `generation` task in
+   * the `maintenance` lane. A host from before the longer limit refuses the whole release.
+   */
+  timeoutMs: Schema.Int.check(
+    Schema.isBetween({ minimum: 1, maximum: FEATURE_GENERATION_TASK_MAX_TIMEOUT_MS }),
+  ),
   retryDelayMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 30_000 })),
-});
+}).check(
+  Schema.makeFilter((task) => task.timeoutMs <= featureTaskMaxTimeoutMs(task), {
+    message: `Only a generation task in the maintenance lane may run longer than ${FEATURE_TASK_MAX_TIMEOUT_MS} ms.`,
+  }),
+);
 
 export const FeatureDomainDeclaration = Schema.Struct({
   localId: FeatureDomainIdentifier,

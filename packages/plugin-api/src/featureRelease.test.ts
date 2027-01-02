@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@rstest/core";
 
 import { defineFeatureOperation } from "./feature.ts";
+import { featureGenerationMaxTimeoutMs } from "./featureTaskLimits.ts";
 import {
   decodeFeaturePluginSelection,
   decodeInstalledFeatureSelection,
@@ -157,6 +158,53 @@ describe("format 29 feature declarations", () => {
     expect(() =>
       decode({ ...candidate, finalizations: [{ ...declaration, serializationKey: "" }] }),
     ).toThrow();
+  });
+
+  it("lets only a model-calling maintenance task run longer than 30 seconds", () => {
+    const task = {
+      localId: "write",
+      version: 1,
+      lane: "maintenance",
+      resourceClass: "generation",
+      recovery: "replay-safe",
+      maxAttempts: 2,
+      timeoutMs: 600_000,
+      retryDelayMs: 0,
+    };
+    const withTask = (change: object, base: object = task) => ({
+      ...release,
+      format: 29,
+      domains: [
+        {
+          localId: "maps",
+          stateVersion: 1,
+          commands: [{ localId: "queue", version: "1" }],
+          events: [],
+          tasks: [{ ...base, ...change }],
+        },
+      ],
+    });
+    const declared = (change: object = {}) =>
+      decode(withTask(change)).plugins[0]?.release.domains?.[0]?.tasks[0]?.timeoutMs;
+    expect(declared()).toBe(600_000);
+    expect(declared({ timeoutMs: 30_001 })).toBe(30_001);
+    // A five-minute task may wait 290 seconds for its one model request.
+    expect(declared({ timeoutMs: 300_000 })).toBe(300_000);
+    expect(featureGenerationMaxTimeoutMs({ ...task, timeoutMs: 300_000 })).toBe(300_000);
+    expect(() => declared({ timeoutMs: 600_001 })).toThrow();
+    // A turn task holds its thread's turns, and other kinds of task wait on nothing slow.
+    expect(() => declared({ lane: "turn", timeoutMs: 30_001 })).toThrow();
+    for (const resourceClass of ["general", "cpu", "network"])
+      expect(() => declared({ resourceClass, timeoutMs: 30_001 })).toThrow();
+    const { resourceClass: _class, ...unclassed } = task;
+    expect(() => decode(withTask({ timeoutMs: 30_001 }, unclassed))).toThrow();
+    expect(decode(withTask({ timeoutMs: 30_000 }, unclassed)).plugins).toHaveLength(1);
+    // Every task may still declare 30 seconds.
+    expect(declared({ lane: "turn", timeoutMs: 30_000 })).toBe(30_000);
+    expect(declared({ resourceClass: "network", timeoutMs: 30_000 })).toBe(30_000);
+    expect(featureGenerationMaxTimeoutMs({ ...task, timeoutMs: 90_000 })).toBe(90_000);
+    expect(featureGenerationMaxTimeoutMs({ ...task, timeoutMs: 5_000 })).toBe(30_000);
+    expect(featureGenerationMaxTimeoutMs({ ...task, lane: "turn" })).toBe(30_000);
   });
 
   it("reserves history access for the declared reader and requires both implementations", () => {

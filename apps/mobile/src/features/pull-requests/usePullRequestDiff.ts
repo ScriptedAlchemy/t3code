@@ -28,6 +28,8 @@ export type PullRequestParams = {
   readonly navigationUrl?: string;
   readonly navigationId?: number;
   readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
+  /** The thread the reader opened this pull request from, which a plugin's view may write in. */
+  readonly linkedThreadId?: string;
 };
 
 export type PullRequestDiffParams = PullRequestParams & { readonly commit?: string };
@@ -43,6 +45,7 @@ export function pullRequestParams(params: PullRequestParams): PullRequestParams 
     ...(params.navigationUrl === undefined ? {} : { navigationUrl: params.navigationUrl }),
     ...(params.navigationId === undefined ? {} : { navigationId: params.navigationId }),
     ...(params.initialSummary === undefined ? {} : { initialSummary: params.initialSummary }),
+    ...(params.linkedThreadId === undefined ? {} : { linkedThreadId: params.linkedThreadId }),
   };
 }
 

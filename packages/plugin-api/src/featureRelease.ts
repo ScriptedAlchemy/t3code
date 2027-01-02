@@ -44,6 +44,7 @@ import {
   validateFeatureUiContributions,
 } from "./featureReleaseUi.ts";
 import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
+import { FEATURE_TASK_MAX_TIMEOUT_MS } from "./featureTaskLimits.ts";
 import {
   UiContributionDeclaration,
   BROWSER_UI_CONTRIBUTION_KINDS,
@@ -737,6 +738,13 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       ids.add(finalization.localId);
     }
   }
+  if (
+    release.format < 29 &&
+    release.domains?.some((domain) =>
+      domain.tasks.some((task) => task.timeoutMs > FEATURE_TASK_MAX_TIMEOUT_MS),
+    )
+  )
+    throw new Error("A task timeout above 30 seconds requires manifest format 29 or later.");
   if (
     release.format < 29 &&
     release.operations.some((operation) => operation.scope === "environment")

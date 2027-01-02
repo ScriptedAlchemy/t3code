@@ -279,6 +279,32 @@ export async function readPluginRuntimeSelection(
   };
 }
 
+const sharedSelections = new Map<
+  string,
+  { readonly key: unknown; readonly read: Promise<PluginRuntimeSelection> }
+>();
+
+/**
+ * One read of a server's selection for every view that shows it. A thread screen mounts several
+ * such views, and each used to read the selection itself on every config change. `key` is what the
+ * caller reads again for; the same key on the same server answers from the read already made.
+ */
+export function readSharedPluginRuntimeSelection(
+  httpBaseUrl: string,
+  key: unknown,
+): Promise<PluginRuntimeSelection> {
+  const held = sharedSelections.get(httpBaseUrl);
+  if (held !== undefined && held.key === key) return held.read;
+  // Never aborted: a view that leaves must not end the read the others wait for.
+  const read = readPluginRuntimeSelection(httpBaseUrl, new AbortController().signal);
+  sharedSelections.set(httpBaseUrl, { key, read });
+  // A failed read is not kept, so the next view to ask reads again.
+  read.catch(() => {
+    if (sharedSelections.get(httpBaseUrl)?.read === read) sharedSelections.delete(httpBaseUrl);
+  });
+  return read;
+}
+
 /**
  * The runtime page a native page opens on a client without React Native remotes: the same-named
  * `navigation.page`, else `settings.page`, that the native release must pair it with. Null when the

@@ -109,6 +109,35 @@ describe("Nitro plugin runtime web view events", () => {
     expect(t.states).toEqual([{ status: "failed", reason }]);
   });
 
+  it("records a failure while the environment is away as a page still to load, so it loads again on reconnect", () => {
+    const states: PluginRuntimeHostState[] = [];
+    const events = pluginRuntimeWebViewEvents({ setState: (state) => states.push(state) });
+    const host = createPluginRuntimeHost({
+      mount,
+      theme: "dark",
+      locale: "en",
+      handlers: () => ({}),
+      send: (message) => events.deliver(pluginRuntimeDelivery(message)),
+      onState: events.record,
+    });
+    events.setHost(host);
+    events.onAttach(
+      () => {},
+      () => {},
+    );
+    events.onMessage(JSON.stringify({ _tag: "ready" }));
+    events.onMessage(JSON.stringify({ _tag: "mounted" }));
+    events.setConnected(false);
+    events.onTerminate();
+    expect(states.at(-1)).toEqual({ status: "loading" });
+    // Back online, the same failure is the plugin's and shows as one.
+    events.setConnected(true);
+    events.onMessage(JSON.stringify({ _tag: "ready" }));
+    events.onLoadError(500);
+    expect(states.at(-1)).toEqual({ status: "failed", reason: "load-failed" });
+    host.dispose();
+  });
+
   it("fails the page as crashed when its renderer ends", () => {
     const t = setup();
     t.events.onTerminate();

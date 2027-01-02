@@ -614,13 +614,14 @@ export function ThreadBackgroundWorkScreen() {
         environmentId,
         projectId,
         fromLinkedList: true,
+        linkedThreadId: threadRef.threadId,
         host: link.host,
         repository: link.repository,
         number: link.number,
         title: link.snapshot?.title ?? `#${link.number}`,
       });
     },
-    [environmentId, navigation, projectId],
+    [environmentId, navigation, projectId, threadRef.threadId],
   );
 
   return (

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { FilePreviewQuoteRange } from "@t3tools/client-runtime/pluginRuntime/filePreviewQuote";
 import {
   createPluginRuntimeHost,
+  runtimePageAddress,
   type PluginRuntimeCommandResult,
   type PluginRuntimeFailure,
   type PluginRuntimeHandlers,
@@ -18,6 +19,7 @@ import {
   type HostViewData,
   type PluginRuntimeArrangement,
   type PluginRuntimeMount,
+  type PullRequestCodeViewData,
   type SettingsPageMount,
   type PluginRowSizes,
   type PluginRowsLayout,
@@ -90,6 +92,8 @@ export function PluginRuntimeView(props: {
   readonly fitContent?: boolean;
   /** Current rows of a mounted host view; sent to the page whenever they change. */
   readonly viewData?: HostViewData;
+  /** A code view's review data and grants as they are now; sent to the page whenever they change. */
+  readonly codeView?: PullRequestCodeViewData;
   readonly onArrangement?: (arrangement: PluginRuntimeArrangement | null) => void;
   /** Where a thread-details page places the built-in view, once it mounts and on each change. */
   readonly onOriginal?: (placement: OriginalPlacement) => void;
@@ -162,7 +166,23 @@ export function PluginRuntimeView(props: {
   const connection = Option.getOrNull(
     useAtomValue(environmentSession.preparedConnectionValueAtom(props.environmentId)),
   );
-  const runtimeUrl = connection === null ? null : pluginRuntimeUrl(connection.httpBaseUrl);
+  const connectedUrl = connection === null ? null : pluginRuntimeUrl(connection.httpBaseUrl);
+  const [lastUrl, setLastUrl] = useState(connectedUrl);
+  if (connectedUrl !== null && connectedUrl !== lastUrl) setLastUrl(connectedUrl);
+  const [state, setState] = useState<PluginRuntimeHostState>({ status: "loading" });
+  // A mounted page the reader looks at stays through a lost connection; its calls end, it does not.
+  // A screen's live view leaves instead: its screen shows its list while the environment is away.
+  const runtimeUrl = runtimePageAddress({
+    connected: connectedUrl,
+    last: lastUrl,
+    status: state.status,
+    standalone: !(
+      props.fitContent ||
+      props.headless ||
+      props.touchRegions !== undefined ||
+      props.screenView !== undefined
+    ),
+  });
   const handlers = useRef(props.handlers);
   // Answers reach the latest review data, not the data at mount.
   useLayoutEffect(() => {
@@ -174,9 +194,15 @@ export function PluginRuntimeView(props: {
   const searchResults = useEffectEvent((results: SearchResults, query: string) =>
     props.onSearchResults?.(results, query),
   );
-  const [state, setState] = useState<PluginRuntimeHostState>({ status: "loading" });
   const [events] = useState(() => pluginRuntimeWebViewEvents({ setState }));
+  const isConnected = connectedUrl !== null;
+  // A failure is read against the connection as it is when it happens.
+  useLayoutEffect(() => {
+    events.setConnected(isConnected);
+  }, [events, isConnected]);
   const [height, setHeight] = useState(0);
+  // Counts the pages loaded because the one shown could not be sent newer data.
+  const [pageLoad, setPageLoad] = useState(0);
   const arrange = useEffectEvent((arrangement: PluginRuntimeArrangement | null) =>
     props.onArrangement?.(arrangement),
   );
@@ -210,7 +236,7 @@ export function PluginRuntimeView(props: {
       locale,
       handlers: () => handlers.current,
       send: (message) => events.deliver(pluginRuntimeDelivery(message)),
-      onState: setState,
+      onState: events.record,
       onArrangement: (arrangement) => arrange(arrangement),
       onOriginal: (placement) => original(placement),
       onCollection: (result) => collect(result),
@@ -224,6 +250,7 @@ export function PluginRuntimeView(props: {
       onDraftsRewindResult: (result) => draftsRewindResult(result),
       onSearchResults: (results, query) => searchResults(results, query),
       onScreenViewReady: () => screenViewReady(),
+      onStale: () => setPageLoad((load) => load + 1),
     }),
   );
   // One bridge per mounted page; leaving ends its pending host work.
@@ -295,6 +322,11 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (viewJson !== null) host.current?.update(JSON.parse(viewJson));
   }, [viewJson]);
+  const codeViewJson = props.codeView === undefined ? null : JSON.stringify(props.codeView);
+  // The page holds its own copy of the review's files and grants, which the client loads more of.
+  useEffect(() => {
+    if (codeViewJson !== null) host.current?.codeView(JSON.parse(codeViewJson));
+  }, [codeViewJson]);
   // The page keeps a placeholder as tall as the native rows it stands in for.
   useEffect(() => {
     if (props.originalHeight !== undefined) host.current?.originalHeight(props.originalHeight);
@@ -403,6 +435,8 @@ export function PluginRuntimeView(props: {
       style={props.headless ? { opacity: 0 } : undefined}
     >
       <WebView
+        // A new key is a new web view, which loads the page again.
+        key={pageLoad}
         source={{ url: runtimeUrl }}
         ephemeral
         nested={props.fitContent === true || props.headless === true}

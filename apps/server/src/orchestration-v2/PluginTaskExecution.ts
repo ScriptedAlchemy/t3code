@@ -1,4 +1,8 @@
-import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureTaskContext,
+  featureTaskMaxTimeoutMs,
+  type FeatureTaskClaim,
+} from "@t3tools/plugin-api/feature-domain";
 import { FeatureEvidence, FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import {
@@ -295,6 +299,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                         workspaceAccess: registered.domain.workspaceAccess,
                       }),
                       claim,
+                      task: request.policy,
                       ...(sourcesChanged && { sourcesChanged }),
                       isCurrent: () => !closed && registered.isCurrent(),
                       admitted: active.pipe(
@@ -512,7 +517,10 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               return "settled" as const;
             }).pipe(
               Effect.scoped,
-              Effect.timeout(request.policy.timeoutMs),
+              // The declared time, held to the limit every release is checked against.
+              Effect.timeout(
+                Math.min(request.policy.timeoutMs, featureTaskMaxTimeoutMs(request.policy)),
+              ),
               Effect.catchTags({
                 TimeoutError: (error) =>
                   generationRefused

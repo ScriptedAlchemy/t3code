@@ -88,6 +88,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
     readonly fromLinkedList?: true;
+    /** The thread the reader opened this pull request from, which a plugin's view may write in. */
+    readonly linkedThreadId?: ThreadId;
     readonly host?: string;
     readonly repository: string;
     readonly number: number;
