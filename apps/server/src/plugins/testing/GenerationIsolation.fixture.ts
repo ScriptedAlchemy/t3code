@@ -242,6 +242,7 @@ export const layerTransport = ({
   replaced = () => false,
   lifecycle,
   provider,
+  otherProviders = () => [],
   route,
   routes,
   kind = "openaiCompatible",
@@ -265,6 +266,7 @@ export const layerTransport = ({
   readonly replaced?: () => boolean;
   readonly lifecycle?: Pick<ProviderInstance["orchestrationAdapter"], "retired" | "superseded">;
   readonly provider?: ProviderInstance;
+  readonly otherProviders?: (instance: ProviderInstance) => ReadonlyArray<ProviderInstance>;
   readonly route?: { readonly endpoint: string; readonly credential: string };
   readonly routes?: ProviderInstance["textGeneration"]["featureGenerationRoutes"];
   readonly kind?: "openaiCompatible" | "anthropic";
@@ -328,6 +330,8 @@ export const layerTransport = ({
     },
   };
   const current = () => (replaced() ? replacement : instance);
+  const others = otherProviders(instance);
+  const roster = () => [...others, current()];
   const live = Effect.sync(current);
   return GenerationPort.layer.pipe(
     Layer.provideMerge(
@@ -348,9 +352,16 @@ export const layerTransport = ({
         secretStore,
         ProviderInstallationGate.layer,
         Layer.mock(Registry.ProviderInstanceRegistry)({
-          currentInstances: () => [current()],
-          listInstances: Effect.map(live, (instance) => [instance]),
-          getInstance: (id) => (id === PROVIDER_ID ? live : Effect.undefined),
+          currentInstances: roster,
+          listInstances: Effect.sync(roster),
+          getInstance: (id) =>
+            live.pipe(
+              Effect.map((selected) =>
+                selected.instanceId === id
+                  ? selected
+                  : others.find(({ instanceId }) => instanceId === id),
+              ),
+            ),
         }),
         httpClient ??
           Layer.succeed(
@@ -378,6 +389,7 @@ export const layerTransport = ({
       ServerSettings.layerTest({
         ...settings,
         providerInstances: {
+          ...settings.providerInstances,
           [PROVIDER_ID]: { driver, enabled: true, ...settings.providerInstances?.[PROVIDER_ID] },
         },
         textGenerators: {
