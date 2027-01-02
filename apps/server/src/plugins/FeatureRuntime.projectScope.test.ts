@@ -393,6 +393,7 @@ const access = {
     readThreadContext: "thread history",
     readDomainSnapshot: "plugin state",
     readDelegationLinks: "thread history",
+    readEnvironment: "invocation",
     listPeers: "invocation",
     readPeer: "invocation",
     generationModels: "invocation",

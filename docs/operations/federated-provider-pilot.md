@@ -1196,9 +1196,54 @@ The host uses the same libc check when it selects a companion build. It refuses 
 
 ## Environment operations and host-drawn screens
 
-An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope, and can read the environment's own part of the declared `projectStorage` collections. It has no evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, and linked environments and delegated reads cannot, so return only what any of this environment's clients may see. An operation only reads. Make changes with a command.
+An operation declared with `scope: "environment"` runs without a project or a thread, for data that belongs to the whole machine, such as conversations found outside T3. Call it with `{ type: "environment", environmentId }`. The handler gets `FeatureServiceInvocation` with that scope, and can read the environment's own part of the declared `projectStorage` collections. It has no evidence, worker or checkout. Each scope reaches only operations that declare it. The caller needs `orchestration:read`. An agent tool for the operation takes no project or thread. Every local agent can call it, so return only what any of this environment's clients may see. Delegated reads cannot. Linked environments can only when [its tool says so](#read-the-plugins-copy-on-a-linked-machine). An operation only reads. Make changes with a command.
 
 One release has a further read. An environment operation of a release that declares `historySearch` gets `FeatureHistory`, which answers like the client's own history request, with the same opt-in, ownership and digest checks. It works only until the operation ends, and its source labels carry no paths.
+
+### Read the plugin's copy on a linked machine
+
+A thread read that an agent's running turn calls gets `listPeers` and `readPeer` on [`FeatureInvocation`](../../packages/plugin-api/src/featureServer.ts) while this machine has linked environments. To read something that belongs to the other machine and not to a thread there, declare an environment operation and mark its tool `linkedEnvironments: true`. An older T3 refuses a release that does.
+
+```ts
+operations: [
+  { localId: "survey", version: "1", scope: "thread", access: "read" },
+  { localId: "load", version: "1", scope: "environment", access: "read" },
+],
+tools: [
+  { localId: "survey", operationId: "survey", access: "read", title, description },
+  { localId: "load", operationId: "load", access: "read", title, description, linkedEnvironments: true },
+],
+hostResources: "1",
+```
+
+The `survey` handler names the machine and the tool. Omit `threadId` for an environment tool. A thread tool still requires a thread on that machine.
+
+```ts
+const { listPeers, readPeer, readEnvironment } = yield * FeatureInvocation;
+if (!listPeers || !readPeer) return { here: yield * measureHere };
+const peers = yield * listPeers(); // { environmentId, label, status, access }
+const reading = readPeer({ environmentId: peers[0].environmentId, toolId: "load", input: {} }).pipe(
+  Effect.catchTags({
+    FeatureDomainReadError: ({ peerFailure }) =>
+      Effect.succeed({ unknown: peerFailure ?? "unavailable" }),
+  }),
+);
+```
+
+- Both machines must run the same release. The handler there gets no project data, history, evidence or peer reads, so a read takes one hop. [Who may read](../internals/05_remote.md#peer-links) does not depend on the plugin.
+- `peerFailure` is `unreachable`, `expired`, `not-enabled`, `other-version`, `thread-not-found`, `refused` or `timed-out`. Handle its absence too: the cause may be unknown. `reason` stays `unavailable`.
+- `listPeers` includes expired links, and waits up to three seconds for machines that do not answer.
+- A peer read ends after eight seconds, before the calling operation's own ten. Read several machines at the same time.
+- `readEnvironment` gives this machine's ID and current label.
+
+`hostResources: "1"` lets operations of any scope read the machine's load from the source `t3_environment_read` uses:
+
+```ts
+const resources = yield * FeatureHostResources;
+const load = resources && yield * resources; // cpuCount, availableMemoryBytes, pressure.cpu, ...
+```
+
+It is undefined without the declaration. It carries no agents, threads or mount paths.
 
 ### Open a screen from Settings and host menus
 
