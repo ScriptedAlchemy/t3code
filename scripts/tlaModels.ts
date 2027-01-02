@@ -19,6 +19,18 @@ export interface Guard {
 
 export const guards: ReadonlyArray<Guard> = [
   {
+    model: "apps/server/src/textGeneration/featureProviderCatalog.tla.ts",
+    edits: [
+      [
+        "apps/server/src/textGeneration/FeatureProviderCatalog.ts",
+        "return offers.filter((offer) => live.has(offer.instance) && isCurrent(offer));",
+        "return offers.every((offer) => live.has(offer.instance) && isCurrent(offer)) ? offers : [];",
+      ],
+    ],
+    property: "selectedOfferSurvivesUnrelatedChanges",
+    steps: ["pickerReads", 'unrelatedProviderChanges("replacement")', "taskReads"],
+  },
+  {
     model: "packages/client-runtime/src/state/threadRewind.tla.ts",
     edits: [
       [

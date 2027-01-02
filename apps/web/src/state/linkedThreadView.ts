@@ -4,6 +4,7 @@ import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
   connectLinkedEnvironment,
   type LinkedThreadOpen,
+  type LinkedThreadTarget,
   resolveLinkedThreadOpen,
 } from "@t3tools/client-runtime/linked-thread";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -77,28 +78,33 @@ export function useLinkedThreadOpener(
   if (thread === undefined) return null;
   return {
     mode,
-    open: (intent) => {
-      if (mode === "linked") {
-        openLinkedThreadRead({
-          panelRef,
-          target: {
-            viaEnvironmentId,
-            environmentId: thread.environmentId,
-            threadId: thread.threadId,
-            label: ownLabel ?? thread.label,
-            title,
-          },
-          intent,
-          navigate,
-        });
-        return;
-      }
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.threadId)),
-      });
-    },
+    open: (intent) =>
+      openLinkedThread({
+        panelRef,
+        target: { ...thread, viaEnvironmentId, label: ownLabel ?? thread.label, title },
+        mode,
+        intent,
+        navigate,
+      }),
   };
+}
+
+export function openLinkedThread(input: {
+  readonly panelRef: ScopedThreadRef;
+  readonly target: LinkedThreadTarget;
+  readonly mode: Exclude<LinkedThreadOpen, "unavailable">;
+  readonly intent: SideThreadOpenIntent;
+  readonly navigate: ReturnType<typeof useNavigate>;
+}) {
+  if (input.mode === "linked") {
+    openLinkedThreadRead(input);
+    return;
+  }
+  const { environmentId, threadId } = input.target;
+  void input.navigate({
+    to: "/$environmentId/$threadId",
+    params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+  });
 }
 
 /**

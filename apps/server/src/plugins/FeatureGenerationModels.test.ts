@@ -70,7 +70,7 @@ describe("readGenerationModels", () => {
         projectId,
         {
           models: (_, retainCheck) => {
-            retainCheck?.(() => current);
+            retainCheck?.(() => (current ? [selection] : []));
             return Effect.succeed([selection]);
           },
         },

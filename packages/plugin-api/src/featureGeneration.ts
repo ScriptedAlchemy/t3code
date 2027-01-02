@@ -37,6 +37,10 @@ export class FeatureGenerationError extends Schema.TaggedError<
     "invalid-input",
     "unsupported",
     "unavailable",
+    /** The selected instance is reachable, but no longer advertises this model. */
+    "model-not-listed",
+    /** The listed choice no longer matches the saved provider revision. */
+    "provider-changed",
     "stale",
     "deadline",
     "provider",
@@ -86,9 +90,8 @@ export const FeatureProviderSelection = Schema.Struct({
 export type FeatureProviderSelection = typeof FeatureProviderSelection.Type;
 
 /** One invocation in an empty directory without T3 tools or thread history.
- * Provider-native settings, isolation, billing and limits apply. No switch to
- * an HTTP generator or promise of a provider-enforced token budget. An unlisted
- * model fails as `unsupported`. A listed choice with an absent or outdated revision fails as `stale`. */
+ * Native settings, billing and limits apply. T3 never substitutes an HTTP generator.
+ * See FeatureGenerationError for refusals before dispatch. */
 export type FeatureProviderRequest<Output> = Pick<
   FeatureGenerationRequest<Output>,
   "prompt" | "output" | "purpose" | "timeoutMs"
