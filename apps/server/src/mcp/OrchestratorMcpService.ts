@@ -242,6 +242,7 @@ import {
   type ModelRolesUpdateInput,
   type ModelRolesUpdateResult,
 } from "./modelRoles.ts";
+import { openQuestionsText } from "../peer/remoteQuestion.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -3110,6 +3111,8 @@ const make = Effect.gen(function* () {
     ) {
       yield* acknowledgeTask(scope, task.id, source);
     }
+    // A parent that reads the result here may never get the completion message that says this too.
+    const next = openQuestionsText([task]).trimEnd();
     return {
       taskId: task.id,
       childThreadId: null,
@@ -3141,6 +3144,7 @@ const make = Effect.gen(function* () {
       hasPendingQuestion: false,
       pendingApproval: null,
       waitTimedOut,
+      ...(next === "" ? {} : { next }),
     } satisfies OrchestratorMcpDelegateTaskResult;
   });
 

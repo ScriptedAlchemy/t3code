@@ -595,6 +595,7 @@ export const Thread = {
     index: number,
     remoteResultRunId: RunId,
     result: string,
+    openQuestionRequestIds?: ReadonlyArray<RuntimeRequestId>,
   ): CommandBuilder =>
     delegatedTaskCommand("completeRemote", parentThreadId, index, (ctx, projection, taskId) =>
       Effect.succeed({
@@ -605,6 +606,7 @@ export const Thread = {
         status: "completed" as const,
         result,
         remoteResultRunId,
+        ...(openQuestionRequestIds === undefined ? {} : { openQuestionRequestIds }),
         stoppedThere: "ran-out" as const,
       }),
     ),

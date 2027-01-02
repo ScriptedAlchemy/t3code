@@ -1,6 +1,12 @@
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
-import { CommandId, RuntimeRequestId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  RuntimeRequestId,
+  type RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2Command,
@@ -28,6 +34,7 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { requestIdentity, requestKeyReused } from "../../requestIdentity.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -391,70 +398,109 @@ const handlers = (
       }),
     ),
   ),
-  t3_pending_request: McpToolAccess.either(
-    (input) => input.action === "list" || input.action === "read",
-    McpToolAccess.reads((input) =>
-      Effect.gen(function* () {
-        if (input.action === "list") {
-          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"], {
-            runtimeRequestStatuses: ["pending"],
-          });
-          return {
-            requestIds: projection.runtimeRequests
-              .filter((request) => request.kind === "user_input" && request.status === "pending")
-              .map((request) => request.id),
-          };
-        }
-        const requestId = yield* required(input.requestId, "requestId");
-        const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
-        return { requestId, questions: item.questions };
-      }),
-    ),
-    writesThread((input) =>
-      Effect.gen(function* () {
-        const requestId = yield* required(input.requestId, "requestId");
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const answeredBy = McpInvocationContext.callerThread(scope);
-        const { threads, projection, item } = yield* readQuestion({
-          threadId: input.threadId,
-          requestId,
-        });
-        if (input.action === "withdraw") {
-          if (scope.thread?.threadId !== projection.thread.id)
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "An agent can withdraw only a question its own thread asked.",
+  t3_pending_request: McpToolAccess.afterForwarding(
+    McpToolAccess.either(
+      (input) => input.action === "list" || input.action === "read",
+      McpToolAccess.reads((input) =>
+        Effect.gen(function* () {
+          if (input.action === "list") {
+            const { projection } = yield* readThread(input.threadId, ["runtimeRequests"], {
+              runtimeRequestStatuses: ["pending"],
             });
-          const result = yield* threads
+            return {
+              requestIds: projection.runtimeRequests
+                .filter((request) => request.kind === "user_input" && request.status === "pending")
+                .map((request) => request.id),
+            };
+          }
+          const requestId = yield* required(input.requestId, "requestId");
+          const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
+          return { requestId, questions: item.questions };
+        }),
+      ),
+      writesThread((input) =>
+        Effect.gen(function* () {
+          const requestId = yield* required(input.requestId, "requestId");
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const answeredBy = McpInvocationContext.callerThread(scope);
+          const { threads, projection, item } = yield* readQuestion({
+            threadId: input.threadId,
+            requestId,
+          });
+          if (input.action === "withdraw") {
+            if (scope.thread?.threadId !== projection.thread.id)
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "An agent can withdraw only a question its own thread asked.",
+              });
+            const result = yield* threads
+              .dispatch({
+                type: "thread.user-input.dismiss",
+                threadId: projection.thread.id,
+                commandId: yield* newCommandId(),
+                requestId,
+                createdBy: "agent",
+                creationSource: "mcp",
+                answeredBy: { threadId: projection.thread.id },
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            return { sequence: result.sequence };
+          }
+          const answers = yield* required(input.answers, "answers");
+          const questionIds = new Set(item.questions.map((question) => question.id));
+          const { sequence, storedEvents } = yield* threads
             .dispatch({
-              type: "thread.user-input.dismiss",
+              type: "runtime-request.respond",
               threadId: projection.thread.id,
               commandId: yield* newCommandId(),
               requestId,
+              answers: normalizeAnswerKeys(answers, questionIds),
               createdBy: "agent",
               creationSource: "mcp",
-              answeredBy: { threadId: projection.thread.id },
+              ...(answeredBy === undefined ? {} : { answeredBy }),
             })
             .pipe(Effect.mapError(dispatchFailure));
-          return { sequence: result.sequence };
-        }
-        const answers = yield* required(input.answers, "answers");
-        const questionIds = new Set(item.questions.map((question) => question.id));
-        const result = yield* threads
-          .dispatch({
-            type: "runtime-request.respond",
-            threadId: projection.thread.id,
-            commandId: yield* newCommandId(),
-            requestId,
-            answers: normalizeAnswerKeys(answers, questionIds),
-            createdBy: "agent",
-            creationSource: "mcp",
-            ...(answeredBy === undefined ? {} : { answeredBy }),
-          })
-          .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
-      }),
+          if (scope.client?.linked !== true) return { sequence };
+          const events = storedEvents.map(({ event }) => event);
+          const run = events.find((event) => event.type === "run.created")?.payload;
+          const message = events
+            .filter((event) => event.type === "message.updated")
+            .find(({ payload }) => payload.id === run?.userMessageId)?.payload;
+          if (run === undefined || message === undefined) return { sequence };
+          return {
+            sequence,
+            started: { runId: run.id, status: run.status, message: message.text },
+          };
+        }),
+      ),
     ),
+    // The answer started its run on the other machine. Only this side can record it as a task.
+    ({ threadId, requestId }, environmentId, answered) =>
+      Effect.gen(function* () {
+        if (
+          !("started" in answered) ||
+          answered.started === undefined ||
+          threadId === undefined ||
+          requestId === undefined
+        )
+          return answered;
+        const { runId, status, message } = answered.started;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const remote = yield* RemoteDelegation.RemoteDelegation;
+        const { taskId } = yield* remote.followUp(
+          scope,
+          environmentId,
+          { message, answeredRequestId: requestId },
+          {
+            threadId,
+            messageId: MessageId.make(`async-answer:${requestId}`),
+            runId,
+            status,
+            delivery: status === "queued" ? "queued" : "started",
+          },
+        );
+        return { sequence: answered.sequence, ...(taskId === undefined ? {} : { taskId }) };
+      }),
   ),
   ask_user: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
