@@ -259,7 +259,10 @@ describe("citation comment Enter shortcuts", () => {
     expect(onSave).toHaveBeenCalledExactlyOnceWith("draft");
 
     await press({ metaKey: true });
-    expect(onSaveAndSend).toHaveBeenCalledExactlyOnceWith("draft");
+    expect(onSaveAndSend).toHaveBeenCalledExactlyOnceWith(
+      "draft",
+      expect.objectContaining({ isTrusted: false }),
+    );
   });
 });
 
