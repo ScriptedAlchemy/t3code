@@ -101,9 +101,10 @@ export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   const shared = {
     ...header,
     ...(options.title === undefined ? undefined : { title: options.title }),
-    ...(options.duoMinimize
-      ? { unstable_headerMinimizationBehavior: options.duoMinimize }
-      : undefined),
+    // A short Duo (landscape or folded) minimizes bars on scroll, which moves the top safe area on
+    // every scroll step. In a sheet the content reflows from that and the scroll moves again, which
+    // can keep UIKit laying out until the app is killed. The bar stays put unless the route asks.
+    unstable_headerMinimizationBehavior: options.duoMinimize ?? "never",
     headerBackVisible: false,
     gestureEnabled: true,
   } satisfies AppScreenOptions;

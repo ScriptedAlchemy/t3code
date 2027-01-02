@@ -19,7 +19,8 @@ export function useSheetStackOptions(): AppScreenOptions {
   const theme = useUniwindTheme();
   const background = theme["--color-sheet-solid"];
   return {
-    ...pageRoute({ itemStyle: "standard" }),
+    // As for sheet routes: a minimizing bar inside a sheet can lock a short Duo up.
+    ...pageRoute({ itemStyle: "standard", duoMinimize: "never" }),
     animation: Platform.OS === "android" ? "default" : "slide_from_right",
     contentStyle: { backgroundColor: background },
     gestureEnabled: true,
