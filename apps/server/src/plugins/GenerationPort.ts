@@ -508,15 +508,28 @@ const make = Effect.gen(function* () {
         provider: {
           models: Effect.gen(function* () {
             yield* assertCurrent();
-            const checks: Array<() => boolean> = [];
-            const retainCheck = (check: () => boolean) => checks.push(check);
-            const choices = yield* providers.models(projectId, retainCheck);
+            const choices = yield* providers.models(projectId);
             yield* assertCurrent();
-            const latest = yield* providers.models(projectId, retainCheck);
-            if (!Equal.equals(choices, latest)) return yield* stale();
+            let currentOffers = () => latest;
+            const latest = yield* providers.models(projectId, (current) => {
+              currentOffers = current;
+            });
             yield* assertCurrent();
-            return { value: latest, current: () => checks.every((check) => check()) };
-          }).pipe(lookup),
+            // An adapter without a synchronous snapshot may have changed across the claim check.
+            const revisions = new Set(choices.map(({ revision }) => revision));
+            return {
+              value: () => {
+                const current = currentOffers().filter(({ revision }) => revisions.has(revision));
+                return choices.length && !current.length
+                  ? Effect.fail(stale())
+                  : Effect.succeed(current);
+              },
+              current: () => true,
+            };
+          }).pipe(
+            lookup,
+            Effect.flatMap((current) => current()),
+          ),
           generate: Effect.fn("FeatureGeneration.provider.generate")(function* <Output>(
             request: FeatureProviderRequest<Output>,
           ) {
