@@ -24,6 +24,7 @@ import {
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   PluginHostProvider,
+  type PluginProjectDestination,
   type ScreenViewThreadTools,
   type WorkspaceActionResult,
 } from "@t3tools/plugin-api/ui";
@@ -269,8 +270,10 @@ function LiveView({
   );
 }
 
+// One list for every read: React renders again for each new snapshot, without end.
+const noDestinations: ReadonlyArray<PluginProjectDestination> = [];
 const noProjects = {
-  getSnapshot: () => [],
+  getSnapshot: () => noDestinations,
   subscribe: () => () => undefined,
 };
 
