@@ -10,6 +10,7 @@ import {
   pluginSearchAdmitted,
   pluginSearchProject,
   pluginSearchHits,
+  pluginSearchHitScreen,
   pluginSearchFor,
   pluginSearchMount,
   type PluginSearchScope,
@@ -27,6 +28,7 @@ import { useProject } from "../../state/entities";
 import { useDebouncedValue } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
+import { openPluginScreen } from "../settings/openPluginScreen";
 import { PluginRuntimeView } from "./PluginRuntimeView";
 import { PLUGIN_RUNTIME_ROUTES } from "./runtimeRoutes";
 import { searchResultOpening } from "./searchResultOpening";
@@ -107,23 +109,29 @@ export function PluginSearchScreen({ route }: StaticScreenProps<PluginSearchScop
           >
             {found.hits.length > 0 ? (
               <ListSection separated>
-                {found.hits.map((hit) => (
-                  <NavigationRow
-                    key={hit.key}
-                    title={hit.title}
-                    subtitle={hit.page.title}
-                    onPress={() =>
-                      // In the sheet's place over a sheet; pushed after Android's card, so Back
-                      // returns to the results.
-                      navigation.dispatch(
-                        StackActions[searchResultOpening(Platform.OS)](
-                          PLUGIN_RUNTIME_ROUTES["navigation.page"],
-                          navigationPageRouteParams(hit.target),
-                        ),
-                      )
-                    }
-                  />
-                ))}
+                {found.hits.map((hit) => {
+                  const screen = pluginSearchHitScreen(config, hit);
+                  return (
+                    <NavigationRow
+                      key={hit.key}
+                      title={hit.title}
+                      subtitle={screen?.title ?? hit.page.title}
+                      onPress={() => {
+                        // In the sheet's place over a sheet; pushed after Android's card, so Back
+                        // returns to the results.
+                        const opening = searchResultOpening(Platform.OS);
+                        if (screen) openPluginScreen(screen.target, true, opening);
+                        else
+                          navigation.dispatch(
+                            StackActions[opening](
+                              PLUGIN_RUNTIME_ROUTES["navigation.page"],
+                              navigationPageRouteParams(hit.target),
+                            ),
+                          );
+                      }}
+                    />
+                  );
+                })}
               </ListSection>
             ) : !mount ? (
               <EmptyState

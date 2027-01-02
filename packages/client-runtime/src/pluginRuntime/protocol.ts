@@ -963,6 +963,7 @@ export const PLUGIN_RUNTIME_HOSTED_KINDS = [
   "browser.menu",
   "browser.panel",
   "workspace.panel",
+  "screen.view",
 ] as const satisfies ReadonlyArray<PluginSurfaceKind>;
 export type PluginRuntimeHostedKind = (typeof PLUGIN_RUNTIME_HOSTED_KINDS)[number];
 

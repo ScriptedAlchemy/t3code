@@ -189,6 +189,14 @@ const PLUGIN_RUNTIME_SCREENS: {
       options={{ title: m(msg("Workspace panels")) }}
     />
   ),
+  PluginView: (name, m) => (
+    <DetailStack.Screen
+      key={name}
+      name={name}
+      component={PluginViewScreen}
+      options={{ title: m(msg("Plugin")) }}
+    />
+  ),
   PluginSearch: (name, m) => (
     <DetailStack.Screen
       key={name}
@@ -227,11 +235,6 @@ export function detailScreens(m: MessageResolver) {
         name="PluginWorkspaceRevision"
         component={WorkspaceRevisionScreen}
         options={{ title: m(msg("Revision")) }}
-      />
-      <DetailStack.Screen
-        name="PluginView"
-        component={PluginViewScreen}
-        options={{ title: m(msg("Plugin")) }}
       />
       <DetailStack.Screen
         name="NewChatBranch"

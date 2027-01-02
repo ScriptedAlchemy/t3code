@@ -84,14 +84,12 @@ const MOUNT_PLACEMENTS = (PluginRuntimeMount.members as ReadonlyArray<MountMembe
 );
 /**
  * Placements of a mount the runtime accepts but no client hosts yet: the batched rows page, until
- * both apps' lists render it on device, and a screen's live view, until both apps' plugin screens
- * open it. Nothing may list them as hosted meanwhile.
+ * both apps' lists render it on device. Nothing may list them as hosted meanwhile.
  */
 const PENDING_PLACEMENTS: ReadonlySet<string> = new Set([
   "view:timeline.message",
   "view:timeline.actions",
   "view:sidebar.thread",
-  "screen.view",
 ]);
 const placementOf = (kind: string) => {
   const [head, view] = kind.split(":");
@@ -117,7 +115,9 @@ const threadDetails = (kind: string) => probe({ kind, surface: "thread.details" 
  * One schema-valid declaration per hosted kind. Typed over the hosted kinds, so a kind the runtime
  * claims fails type checking until the runtime is shown to list it.
  */
-const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, unknown> } = {
+const CONTRIBUTION_PROBES: {
+  readonly [K in Exclude<PluginRuntimeHostedKind, "screen.view">]: Record<string, unknown>;
+} = {
   "pull-request.code-view": probe({ kind: "pull-request.code-view", label: "Probe" }),
   "view.contribution:thread.linked-items": linkedItems("view.contribution"),
   "view.decorator:thread.linked-items": linkedItems("view.decorator"),
@@ -165,11 +165,14 @@ const RUNTIME_PROBES: { readonly [K in PluginRuntimeHostedKind]: Record<string, 
   "workspace.panel": probe({ kind: "workspace.panel", title: "Probe" }),
 };
 
-const listed = (contribution: Record<string, unknown>, enabled = true) =>
-  pluginRuntimeContributions({
-    format: 1,
-    plugins: [{ enabled, release: { ...prLens, contributions: [contribution] } }],
-  });
+/** A release with one surface of a kind. A live view is no contribution: the release names it. */
+const releaseOf = (kind: PluginRuntimeHostedKind): Record<string, unknown> =>
+  kind === "screen.view"
+    ? { ...prLens, contributions: [], views: ["probe"] }
+    : { ...prLens, contributions: [CONTRIBUTION_PROBES[kind]] };
+
+const listed = (release: Record<string, unknown>, enabled = true) =>
+  pluginRuntimeContributions({ format: 1, plugins: [{ enabled, release }] });
 
 describe("plugin runtime placement gate", () => {
   it("mounts every hosted kind and hosts every mount", () => {
@@ -191,20 +194,20 @@ describe("plugin runtime placement gate", () => {
   });
 
   it("has a probe for exactly the hosted kinds", () => {
-    expect(Object.keys(RUNTIME_PROBES).sort()).toEqual([...PLUGIN_RUNTIME_HOSTED_KINDS].sort());
+    expect([...Object.keys(CONTRIBUTION_PROBES), "screen.view"].sort()).toEqual(
+      [...PLUGIN_RUNTIME_HOSTED_KINDS].sort(),
+    );
   });
 
   it.each([...PLUGIN_RUNTIME_HOSTED_KINDS])("lists an enabled %s for its placement", (kind) => {
-    const contribution = RUNTIME_PROBES[kind];
-    expect(() =>
-      assertPluginSurfaceParity({ ...prLens, contributions: [contribution] }),
-    ).not.toThrow();
-    const entries = listed(contribution);
+    const release = releaseOf(kind);
+    expect(() => assertPluginSurfaceParity(release)).not.toThrow();
+    const entries = listed(release);
     expect(entries.map((entry) => [entry.id, pluginRuntimeKind(entry)])).toEqual([
       ["t3/pr-lens/probe", kind],
     ]);
     expect(entries.every((entry) => isPluginRuntimeKind(entry, kind))).toBe(true);
-    expect(listed(contribution, false)).toEqual([]);
+    expect(listed(release, false)).toEqual([]);
   });
 
   it("keeps a listed view the parity table does not host off every mobile placement", () => {
@@ -216,7 +219,7 @@ describe("plugin runtime placement gate", () => {
     expect(unhosted.length).toBeGreaterThan(0);
     for (const kind of unhosted) {
       const [viewKind, surface] = kind.split(":");
-      const entries = listed(probe({ kind: viewKind, surface }));
+      const entries = listed({ ...prLens, contributions: [probe({ kind: viewKind, surface })] });
       expect(entries.map(pluginRuntimeKind)).toEqual([kind]);
       expect(
         entries.filter((entry) => isPluginRuntimeKind(entry, ...PLUGIN_RUNTIME_HOSTED_KINDS)),

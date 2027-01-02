@@ -16,6 +16,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
 import type { MenuItem } from "../../ui/NavigationBar.tsx";
+import { openPluginScreen } from "../settings/openPluginScreen.ts";
 import { PLUGIN_ICON } from "../settings/PluginIcon.tsx";
 
 type ProjectMenuScope = HomeProjectScope | EnvironmentId | "all" | null;
@@ -62,9 +63,9 @@ function projectMenuEntriesAtom(scope: ProjectMenuScope) {
 export function useProjectPluginActions(scope: ProjectMenuScope): ReadonlyArray<MenuItem> {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const entries = useAtomValue(useMemo(() => projectMenuEntriesAtom(scope), [scope]));
-  return entries.map(({ target, ...item }) => ({
+  return entries.map(({ target, view, ...item }) => ({
     ...item,
     icon: PLUGIN_ICON,
-    onPress: () => navigation.push("PluginView", target),
+    onPress: () => openPluginScreen(navigation, target, view),
   }));
 }

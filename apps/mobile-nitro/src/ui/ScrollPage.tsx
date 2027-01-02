@@ -5,6 +5,7 @@ import {
   isValidElement,
   type ReactNode,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import {
@@ -12,6 +13,7 @@ import {
   List,
   type ListRenderers,
   type RefreshControl,
+  type ScrollEvent,
   ScrollView,
   ScrollViewContent,
   View,
@@ -19,6 +21,9 @@ import {
 
 import { KeyboardInset } from "./KeyboardInset.tsx";
 import { useSafeArea } from "./safeArea.ts";
+
+/** Points a page may settle by, as when its bar lays out, before it counts as scrolled. */
+const SCROLL_SLOP = 8;
 
 type Blocks = { block: { readonly node: ReactNode; readonly gap: number; readonly inset: number } };
 
@@ -78,6 +83,8 @@ export function ScrollPage(props: {
   readonly lazy?: boolean;
   /** Scrolls a `lazy` page to the child with this key, once for each new object. */
   readonly scrollTo?: { readonly key: string } | null;
+  /** A `lazy` page left its top: the user scrolled it, or a field's keyboard did. */
+  readonly onScrolled?: () => void;
 }) {
   const safeInsets = useSafeArea("left", "right");
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
@@ -98,6 +105,13 @@ export function ScrollPage(props: {
     const timer = setTimeout(() => setReached(scrollTo), 400);
     return () => clearTimeout(timer);
   }, [scrollTo, reached]);
+  // UIKit rests a page under a bar at a negative offset, which is the smallest one it reports.
+  const top = useRef(Number.POSITIVE_INFINITY);
+  const { onScrolled } = props;
+  const onScroll = ({ contentOffset }: ScrollEvent) => {
+    top.current = Math.min(top.current, contentOffset.y);
+    if (contentOffset.y > top.current + SCROLL_SLOP) onScrolled?.();
+  };
   const gap = props.gap ?? 0;
   const inset = props.paddingHorizontal ?? 0;
 
@@ -151,6 +165,7 @@ export function ScrollPage(props: {
           bottom: props.paddingBottom ?? 0,
         }}
         layout={{ flex: 1 }}
+        {...(onScrolled && { onScroll })}
         {...(scrollTo === null || scrollTo === reached
           ? {}
           : // Children.toArray prefixes the keys it is given.

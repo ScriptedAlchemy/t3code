@@ -177,9 +177,8 @@ export const PLUGIN_SURFACE_HOSTS: { readonly [K in PluginSurfaceKind]: HostRow 
   "screen.placement:sidebar": everywhere("host-drawn"),
   "screen.placement:thread-actions": everywhere("host-drawn"),
   "screen.placement:composer-actions": everywhere("host-drawn"),
-  // A screen's live view. The mobile runtime page can mount one, but neither mobile client opens it
-  // yet: each still draws the screen itself.
-  "screen.view": webOnly,
+  // A screen's live view. Phones show the screen's own list until it has drawn.
+  "screen.view": embedded,
   "settings.model-role": everywhere("host-drawn"),
   provider: everywhere("host-drawn"),
   "provider.preparation": everywhere("host-drawn"),

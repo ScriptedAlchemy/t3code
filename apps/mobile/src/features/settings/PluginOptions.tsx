@@ -50,6 +50,7 @@ import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { openPluginScreen } from "./openPluginScreen";
 import { pushSettingsPage } from "./settings-navigation";
 import { SettingsSectionViews } from "./components/SettingsSectionViews";
 
@@ -141,13 +142,11 @@ export function PluginOptions(props: {
                 valuePosition="below"
                 // It opens once a project is chosen above.
                 disabled={screen.scope === "project" && projectId === null}
-                onPress={() =>
-                  pushSettingsPage(
-                    navigation,
-                    "SettingsPluginScreen",
-                    pluginSettingsTarget(screen, environmentId, projectId),
-                  )
-                }
+                onPress={() => {
+                  const target = pluginSettingsTarget(screen, environmentId, projectId);
+                  if (screen.view) openPluginScreen(target, screen.view);
+                  else pushSettingsPage(navigation, "SettingsPluginScreen", target);
+                }}
               />
             ))}
           </SettingsSection>

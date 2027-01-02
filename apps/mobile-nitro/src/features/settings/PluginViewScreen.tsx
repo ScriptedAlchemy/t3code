@@ -10,6 +10,7 @@ import { pluginScreenQuery } from "@t3tools/client-runtime/pluginCatalog/screenR
 import {
   externalHistoryNeedsUpdate,
   linkedPluginScreen,
+  pluginRequestThread,
   pluginScreenForTarget,
   pluginScreenAccessKey,
   type PluginScreenAnswer,
@@ -36,7 +37,8 @@ import type {
   PluginScreenParameters,
   PluginScreenView,
 } from "@t3tools/contracts/pluginScreens";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -49,17 +51,27 @@ import { View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
-import type { SettingsRoutes } from "../../routes.ts";
+import type { DetailRoutes, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { pluginScreenChange, pluginScreenView } from "../../state/pluginScreens.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { confirmAlert, revealFocusedInput } from "../../ui/uikit.ts";
+import {
+  opensWorld,
+  type ScreenWorld,
+  useScreenWorld,
+  type WorldRoute,
+} from "../plugins/useScreenWorld.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { PluginPresentedRow } from "./PluginPresentedRow.tsx";
 import { SelectRow } from "./PluginSelectRow.tsx";
 import { PluginVisual } from "./PluginVisual.tsx";
+
+const threadShell = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
 
 const NOT_READING = Atom.make(AsyncResult.initial<PluginScreenView, never>());
 
@@ -69,15 +81,16 @@ export function PluginViewScreen() {
   const params = useRoute().params as SettingsRoutes["PluginView"];
   const config = useAtomValue(serverEnvironment.configValueAtom(params.environmentId));
   const screen = pluginScreenForTarget(config, params);
-  if (screen)
-    return (
-      <ScreenBody
-        key={pluginScreenAccessKey(screen)}
-        params={params}
-        screen={screen}
-        providers={config?.providers ?? []}
-      />
+  if (screen && config) {
+    // An open screen can be asked for again from another environment's thread.
+    const key = JSON.stringify([params.environmentId, pluginScreenAccessKey(screen)]);
+    const body = { params, screen, providers: config.providers };
+    return opensWorld(screen, params) ? (
+      <WorldScreenBody key={key} {...body} route={params} config={config} />
+    ) : (
+      <ScreenBody key={key} {...body} />
     );
+  }
   // Saved history links open here directly, also on a server that can't show the search.
   const isHistory = params.pluginId === EXTERNAL_HISTORY_PLUGIN_ID;
   return (
@@ -96,15 +109,28 @@ export function PluginViewScreen() {
   );
 }
 
-function ScreenBody(props: {
+interface ScreenBodyProps {
   readonly params: SettingsRoutes["PluginView"];
   readonly screen: PluginScreen;
   readonly providers: ReadonlyArray<ServerProvider>;
-}) {
-  const { params, screen } = props;
+}
+
+/** The screen's list over its live view. */
+function WorldScreenBody({
+  route,
+  config,
+  ...props
+}: ScreenBodyProps & { readonly route: WorldRoute; readonly config: ServerConfig }) {
+  const world = useScreenWorld({ route, screen: props.screen, config });
+  return <ScreenBody {...props} world={world} />;
+}
+
+function ScreenBody(props: ScreenBodyProps & { readonly world?: ScreenWorld }) {
+  const { params, screen, world } = props;
   const m = useMessages();
   const locale = useLocale();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const navigation =
+    useNavigation<StackNavigationProp<Pick<DetailRoutes, "PluginView" | "Thread">>>();
   const [parameters, setParameters] = useState<PluginScreenParameters>(params.parameters ?? {});
   const [inputs, setInputs] = useState<PluginScreenParameters>({});
   const [stopped, setStopped] = useState(false);
@@ -113,7 +139,14 @@ function ScreenBody(props: {
     ? NOT_READING
     : pluginScreenView({
         environmentId: params.environmentId,
-        input: pluginScreenQuery(screen, params.projectId ?? null, parameters, locale, true),
+        // The live view stands in for the isolated visual.
+        input: pluginScreenQuery(
+          screen,
+          params.projectId ?? null,
+          parameters,
+          locale,
+          world ? undefined : true,
+        ),
       });
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
@@ -160,6 +193,7 @@ function ScreenBody(props: {
   const [ranIn, setRanIn] = useState<number | null>(null);
   const run = async (change: PluginScreenChange, section: number | null = null) => {
     if (change.recordKey !== currentRecord.current) return;
+    world?.turn("listUsed");
     setRunning(true);
     const settled = await runAtomCommand(
       appAtomRegistry,
@@ -214,6 +248,7 @@ function ScreenBody(props: {
   const [prefersList, setPrefersList] = useState(false);
   // Only the list can show a problem or a change to try again.
   const visual =
+    world === undefined &&
     connection !== null &&
     screen.source.webInventory !== undefined &&
     problem === null &&
@@ -228,13 +263,16 @@ function ScreenBody(props: {
       return scheduleVisualRefresh(refresh);
   }, [visible, result, refresh]);
   const submit = (view: PluginScreenView, fixed: PluginScreenParameters | undefined) => {
+    world?.turn("listUsed");
     const next = submittedScreenParameters(view, inputs, fixed);
     if (JSON.stringify(next) !== JSON.stringify(parameters)) setParameters(next);
     else if (!stopped) refresh();
     setStopped(false);
   };
-  const change = (id: string, value: string | boolean) =>
+  const change = (id: string, value: string | boolean) => {
+    world?.turn("listUsed");
     setInputs((current) => ({ ...current, [id]: value }));
+  };
   const failureNote =
     failure === null ? null : (
       <Note key="failure" tone="danger">
@@ -270,7 +308,18 @@ function ScreenBody(props: {
           />
         );
       case "link": {
-        const open = () => navigation.push("PluginView", linkedPluginScreen(params, screen, entry));
+        const open = () => {
+          world?.turn("listUsed");
+          const asking = pluginRequestThread(
+            params,
+            entry,
+            (threadId) => threadShell(params.environmentId, threadId)?.projectId ?? null,
+          );
+          if (asking === null)
+            return navigation.push("PluginView", linkedPluginScreen(params, screen, entry));
+          const title = threadShell(asking.environmentId, asking.threadId)?.title ?? "";
+          navigation.push("Thread", { ...asking, title, subtitle: "" });
+        };
         return entry.presentation ? (
           <PluginPresentedRow
             key={index}
@@ -384,31 +433,126 @@ function ScreenBody(props: {
       }
     }
   };
+  // A failed world gives way to a list the user may have left scrolled, so the notice must be seen.
+  const unseen = world !== undefined && world.problem !== null && !world.listInUse;
+  const [reveal, setReveal] = useState<{ readonly key: string } | null>(null);
+  if (unseen !== (reveal !== null)) setReveal(unseen ? { key: "world-problem" } : null);
+  const listAction = {
+    id: "list",
+    title: m(msg({ context: "menu section, pull requests or issues" })`List`),
+    systemImage: "list.bullet",
+  };
+  const actions =
+    world?.offered != null
+      ? {
+          items: [
+            world.offered === "list"
+              ? listAction
+              : {
+                  id: "world",
+                  title: m(msg({ context: "the 3D view of a plugin" })`World`),
+                  systemImage: "globe",
+                },
+          ],
+          onSelect: (id: string) => world.turn(id === "list" ? "chooseList" : "chooseWorld"),
+        }
+      : visual !== undefined
+        ? {
+            items: [
+              prefersList
+                ? {
+                    id: "view",
+                    title: m(msg({ context: "menu section, display options" })`View`),
+                    systemImage: "globe",
+                  }
+                : listAction,
+            ],
+            onSelect: (id: string) => setPrefersList(id === "list"),
+          }
+        : undefined;
+  const list = (
+    <SettingsPage
+      lazy
+      scrollTo={reveal}
+      {...(world && { onScrolled: () => world.turn("listUsed") })}
+    >
+      {world?.loading ? (
+        <Note key="world-loading">{m(msg`Loading ${{ name: screen.title }}…`)}</Note>
+      ) : world?.problem ? (
+        <GroupedSection key="world-problem" problem={world.problem}>
+          <ActionRow
+            icon="arrow.clockwise"
+            title={m(msg("Try again"))}
+            onPress={() => world.turn("retry")}
+          />
+        </GroupedSection>
+      ) : null}
+      {unanswered !== null ? (
+        <GroupedSection
+          key="unanswered"
+          title={unanswered.change.title}
+          problem={m(unansweredChangeText)}
+        >
+          <ActionRow
+            icon="arrow.clockwise"
+            title={m(msg("Try again"))}
+            busy={running}
+            onPress={() => void run(unanswered.change)}
+          />
+        </GroupedSection>
+      ) : outcome === null ? null : outcome.status === "done" ? (
+        <Note key="outcome">{outcome.message ?? m(msg("Saved."))}</Note>
+      ) : failedSection === null ? (
+        failureNote
+      ) : null}
+      {problem === null ? null : (
+        <GroupedSection key="problem" problem={problem}>
+          <ActionRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
+        </GroupedSection>
+      )}
+      {shown === undefined ? (
+        problem === null && !stopped ? (
+          <Note key="loading">{m(msg("Loading…"))}</Note>
+        ) : null
+      ) : (
+        shown.view.sections.flatMap((section, index) => [
+          index === failedSection ? failureNote : null,
+          <GroupedSection
+            // oxlint-disable-next-line react/no-array-index-key -- A new answer replaces every section; none moves.
+            key={`${shown.answer}:${index}`}
+            separated
+            {...(section.title === undefined ? {} : { title: section.title })}
+            {...(section.footer === undefined ? {} : { footer: section.footer })}
+          >
+            {section.items.map((entry, position) => item(shown.view, entry, position, index))}
+          </GroupedSection>,
+        ])
+      )}
+      {reading ? (
+        <GroupedSection key="reading">
+          <ActionRow
+            icon={reading.action === "stop" ? "stop.fill" : "play.fill"}
+            title={reading.action === "stop" ? m(msg("Stop")) : m(msg("Resume"))}
+            onPress={() => {
+              if (reading.action === "resume") setParameters(reading.from);
+              setStopped(reading.action === "stop");
+            }}
+          />
+        </GroupedSection>
+      ) : null}
+      {shown && !canChange && pluginScreenHasCommands(shown.view) ? (
+        <Note key="read-only">
+          {m(msg("This connection can't make changes with this plugin."))}
+        </Note>
+      ) : null}
+    </SettingsPage>
+  );
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
         itemStyle="standard"
         title={{ text: shown?.view.title ?? screen.title }}
-        {...(visual === undefined
-          ? {}
-          : {
-              actions: {
-                items: [
-                  prefersList
-                    ? {
-                        id: "view",
-                        title: m(msg({ context: "menu section, display options" })`View`),
-                        systemImage: "globe",
-                      }
-                    : {
-                        id: "list",
-                        title: m(msg({ context: "menu section, pull requests or issues" })`List`),
-                        systemImage: "list.bullet",
-                      },
-                ],
-                onSelect: (id) => setPrefersList(id === "list"),
-              },
-            })}
+        {...(actions && { actions })}
       />
       {visual !== undefined && connection !== null && !prefersList ? (
         <PluginVisual
@@ -418,67 +562,20 @@ function ScreenBody(props: {
           visual={visual}
           onFailed={() => setPrefersList(true)}
         />
+      ) : world ? (
+        <View layout={{ flex: 1 }}>
+          {world.layer}
+          {/* Kept laid out under a shown world, so the list comes back where the user left it. */}
+          <View
+            layout={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+            style={{ opacity: world.shown === "list" ? 1 : 0 }}
+            isUserInteractionEnabled={world.shown === "list"}
+          >
+            {list}
+          </View>
+        </View>
       ) : (
-        <SettingsPage lazy>
-          {unanswered !== null ? (
-            <GroupedSection
-              key="unanswered"
-              title={unanswered.change.title}
-              problem={m(unansweredChangeText)}
-            >
-              <ActionRow
-                icon="arrow.clockwise"
-                title={m(msg("Try again"))}
-                busy={running}
-                onPress={() => void run(unanswered.change)}
-              />
-            </GroupedSection>
-          ) : outcome === null ? null : outcome.status === "done" ? (
-            <Note key="outcome">{outcome.message ?? m(msg("Saved."))}</Note>
-          ) : failedSection === null ? (
-            failureNote
-          ) : null}
-          {problem === null ? null : (
-            <GroupedSection key="problem" problem={problem}>
-              <ActionRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
-            </GroupedSection>
-          )}
-          {shown === undefined ? (
-            problem === null && !stopped ? (
-              <Note key="loading">{m(msg("Loading…"))}</Note>
-            ) : null
-          ) : (
-            shown.view.sections.flatMap((section, index) => [
-              index === failedSection ? failureNote : null,
-              <GroupedSection
-                // oxlint-disable-next-line react/no-array-index-key -- A new answer replaces every section; none moves.
-                key={`${shown.answer}:${index}`}
-                separated
-                {...(section.title === undefined ? {} : { title: section.title })}
-                {...(section.footer === undefined ? {} : { footer: section.footer })}
-              >
-                {section.items.map((entry, position) => item(shown.view, entry, position, index))}
-              </GroupedSection>,
-            ])
-          )}
-          {reading ? (
-            <GroupedSection key="reading">
-              <ActionRow
-                icon={reading.action === "stop" ? "stop.fill" : "play.fill"}
-                title={reading.action === "stop" ? m(msg("Stop")) : m(msg("Resume"))}
-                onPress={() => {
-                  if (reading.action === "resume") setParameters(reading.from);
-                  setStopped(reading.action === "stop");
-                }}
-              />
-            </GroupedSection>
-          ) : null}
-          {shown && !canChange && pluginScreenHasCommands(shown.view) ? (
-            <Note key="read-only">
-              {m(msg("This connection can't make changes with this plugin."))}
-            </Note>
-          ) : null}
-        </SettingsPage>
+        list
       )}
     </View>
   );

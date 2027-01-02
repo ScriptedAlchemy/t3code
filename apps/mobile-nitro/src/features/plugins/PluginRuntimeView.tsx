@@ -3,6 +3,7 @@ import type { FilePreviewQuoteRange } from "@t3tools/client-runtime/pluginRuntim
 import {
   createPluginRuntimeHost,
   type PluginRuntimeCommandResult,
+  type PluginRuntimeFailure,
   type PluginRuntimeHandlers,
   type PluginRuntimeHost,
   type PluginRuntimeHostState,
@@ -22,6 +23,7 @@ import {
   type PluginRowsLayout,
   type SidebarCollectionRuntimeInput,
   type SidebarCollectionRuntimeResult,
+  type ScreenViewState,
   type SearchResults,
   type WorkspacePanelMount,
   type ComposerContextAnswer,
@@ -31,6 +33,7 @@ import {
   type DraftsRewindResult,
   type DraftsTick,
 } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import { screenViewUpdateKey } from "@t3tools/client-runtime/pluginRuntime/screenViewHost";
 import type { ViewPreferenceSnapshot } from "@t3tools/client-runtime/pluginRuntime/viewPreferences";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -46,6 +49,26 @@ import { useAppearance, useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
 import { TextButton } from "../forge/ForgeUI.tsx";
 import { pluginRuntimeWebViewEvents } from "./runtimeWebViewEvents.ts";
+
+/** Why a page shows nothing, and what the user can do about it. */
+export function usePluginRuntimeFailureText() {
+  const m = useMessages();
+  return (name: string, reason: PluginRuntimeFailure): string => {
+    switch (reason) {
+      case "offline":
+        return m(msg`Connect to this environment to open ${{ name }}.`);
+      case "unavailable":
+        return m(msg`${{ name }} isn't running on this environment.`);
+      case "incompatible":
+        return m(
+          msg`${{ name }} needs a newer version of T3 Code on this environment to open on this device.`,
+        );
+      case "load-failed":
+      case "crashed":
+        return m(msg`${{ name }} couldn't load. Check that the plugin is running and try again.`);
+    }
+  };
+}
 
 /**
  * A plugin's browser contribution, rendered by the server's plugin runtime page. The page holds no
@@ -88,7 +111,13 @@ export function PluginRuntimeView(props: {
   /** Hands over how to send a drafts mount its steps and questions once mounted; null after. */
   readonly onDraftsChannel?: (channel: DraftsChannel | null) => void;
   /** The page could not load or run, or this environment has no runtime page. */
-  readonly onFailed?: () => void;
+  readonly onFailed?: (reason: PluginRuntimeFailure) => void;
+  /** The page loads: at first, and again after its process ended. */
+  readonly onLoading?: () => void;
+  /** Where a screen's live view stands now; a mounted page is told whenever it changes. */
+  readonly screenView?: ScreenViewState;
+  /** The plugin drew its live view, once for each page load. */
+  readonly onScreenViewReady?: () => void;
   /** Mounts a fresh page under a new key; a full page that failed offers it. */
   readonly onRetry?: () => void;
   /** A file preview's quoted lines, already checked against the text the mount carries. */
@@ -126,6 +155,7 @@ export function PluginRuntimeView(props: {
   readonly activity?: WorkspacePanelMount["activity"];
 }) {
   const m = useMessages();
+  const failureText = usePluginRuntimeFailureText();
   const locale = useLocale();
   const theme = useTheme();
   const appearance = useAppearance();
@@ -165,7 +195,9 @@ export function PluginRuntimeView(props: {
   const contextResult = useEffectEvent((result: ComposerContextAnswer) =>
     props.onContextResult?.(result),
   );
-  const failed = useEffectEvent(() => props.onFailed?.());
+  const failed = useEffectEvent((reason: PluginRuntimeFailure) => props.onFailed?.(reason));
+  const loading = useEffectEvent(() => props.onLoading?.());
+  const screenViewReady = useEffectEvent(() => props.onScreenViewReady?.());
   const quote = useEffectEvent((range: FilePreviewQuoteRange) => props.onQuote?.(range));
   const collect = useEffectEvent((result: SidebarCollectionRuntimeResult | null) =>
     props.onCollection?.(result),
@@ -191,6 +223,7 @@ export function PluginRuntimeView(props: {
       onDraftsResult: (result) => draftsResult(result),
       onDraftsRewindResult: (result) => draftsRewindResult(result),
       onSearchResults: (results, query) => searchResults(results, query),
+      onScreenViewReady: () => screenViewReady(),
     }),
   );
   // One bridge per mounted page; leaving ends its pending host work.
@@ -236,6 +269,15 @@ export function PluginRuntimeView(props: {
   useEffect(() => {
     if (composerJson !== null) host.current?.updateComposer(JSON.parse(composerJson));
   }, [composerJson]);
+  const screenViewKey = props.screenView ? screenViewUpdateKey(props.screenView) : null;
+  const moveScreenView = useEffectEvent(() => {
+    if (props.screenView) host.current?.updateScreenView(props.screenView);
+  });
+  // A mounted live view hears of its new place, thread and grants, and is never mounted again for
+  // them. Before its thread's activity, which the host takes only for the thread it stands with.
+  useEffect(() => {
+    if (screenViewKey !== null) moveScreenView();
+  }, [screenViewKey]);
   // The panel shows the project's work as it changes; the page keeps its own state.
   useEffect(() => {
     if (props.activity !== undefined) host.current?.activity(props.activity);
@@ -294,14 +336,20 @@ export function PluginRuntimeView(props: {
     arrange(null);
     collect(null);
   }, [state.status]);
-  const unreachable = runtimeUrl === null || state.status === "failed";
+  const unreachable: PluginRuntimeFailure | null =
+    runtimeUrl === null ? "offline" : state.status === "failed" ? state.reason : null;
   // A page that leaves with its connection or fails takes its pending host work with it, and the
   // command runner learns it will never answer.
   useEffect(() => {
-    if (!unreachable) return;
+    if (unreachable === null) return;
     host.current?.detach();
-    failed();
+    failed(unreachable);
   }, [unreachable]);
+
+  // A live view whose page starts again has drawn nothing yet, so its screen shows the list.
+  useEffect(() => {
+    if (state.status === "loading") loading();
+  }, [state.status]);
 
   // A strip that cannot load leaves the native view as it is, like a failed view on the web.
   const overlay = props.touchRegions !== undefined;
@@ -331,17 +379,7 @@ export function PluginRuntimeView(props: {
     return (
       <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
         <Text fontSize={15} color={theme.secondary} textAlign="center">
-          {runtimeUrl === null
-            ? m(msg`Connect to this environment to open ${{ name: props.label }}.`)
-            : state.status === "failed" && state.reason === "unavailable"
-              ? m(msg`${{ name: props.label }} isn't running on this environment.`)
-              : state.status === "failed" && state.reason === "incompatible"
-                ? m(
-                    msg`${{ name: props.label }} needs a newer version of T3 Code on this environment to open on this device.`,
-                  )
-                : m(
-                    msg`${{ name: props.label }} couldn't load. Check that the plugin is running and try again.`,
-                  )}
+          {failureText(props.label, unreachable ?? "load-failed")}
         </Text>
         {runtimeUrl !== null && props.onRetry ? (
           <TextButton
