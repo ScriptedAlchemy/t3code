@@ -45,6 +45,7 @@ import {
   makeServerConfig,
   publishFakeThreads,
   publishServerConfig,
+  removeFakeProject,
   threadWithHistory,
   withRequest,
   type FakeThread,
@@ -534,18 +535,32 @@ it("starts a new scene when a grant is withdrawn or the plugin reloads", async (
   // The session outlives this test's environment.
   app.defer(() => grant(AuthStandardClientScopes));
   const { client } = world.probe;
+  const reply = Promise.withResolvers<string>();
+  using _reads = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) =>
+    Effect.promise(() => reply.promise).pipe(
+      Effect.map((value) => ({ requestId: input.requestId, value })),
+      Effect.uninterruptible,
+    ),
+  );
+  const projectScope = {
+    type: "project",
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+  } as const;
+  await rs.waitFor(() =>
+    expect(client.availability(plugin, readSurvey, projectScope).available).toBe(true),
+  );
+  const { stay } = world.probe.props.place;
+  const pending = client.invoke(plugin, readSurvey, "survey", { scope: projectScope });
   await act(() =>
     grant(AuthStandardClientScopes.filter((scope) => scope !== AuthFilesystemReadScope)),
   );
   await world.standsAt(`${PROJECT_ID} here first`);
   expect(world.probe).toMatchObject({ mounts: 2, unmounts: 1 });
-  expect(
-    client.availability(plugin, readSurvey, {
-      type: "project",
-      environmentId: ENVIRONMENT_ID,
-      projectId: PROJECT_ID,
-    }).available,
-  ).toBe(false);
+  reply.resolve("late");
+  await expect(pending).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  expect(world.probe.props.place.stay).not.toBe(stay);
+  expect(client.availability(plugin, readSurvey, projectScope).available).toBe(false);
   await act(world.reload);
   await world.standsAt(`${PROJECT_ID} here first`);
   expect(world.probe).toMatchObject({ mounts: 3, unmounts: 2 });
@@ -632,6 +647,65 @@ it("answers the chat's own request in the chat, and another thread's over the vi
   world.oneScene();
 });
 
+it("does nothing for an action or a close kept from an earlier thread", async () => {
+  const own = withRequest(first);
+  const world = await openWorld(routeOf(second), { threads: [own, second] });
+  await using _app = world.app;
+  using _membership = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+    ({ threadIds }: { threadIds: ThreadId[] }) =>
+      Effect.succeed(
+        Object.fromEntries(threadIds.map((id) => [id, { title: id, projectId: PROJECT_ID }])),
+      ),
+  );
+  const openResult = async () => {
+    openCommandPalette({ query: "quay" });
+    await page.getByRole("option", { name: /Build the quay/ }).click();
+    await expect.element(world.screen.getByRole("heading", { name: "decision:7" })).toBeVisible();
+  };
+  await openResult();
+  await world.standsAt(`${PROJECT_ID} here second`);
+  await rs.waitFor(() => expect(world.probe.props.place.actions?.openSource).toBeDefined());
+  const kept = world.probe.props.place.actions!;
+  const { hand } = world.probe.props;
+  if (hand.at !== "here") throw new Error("The result lost its thread");
+
+  await world.open(own);
+  await world.standsAt(`${PROJECT_ID} here first`);
+  await openResult();
+  await act(() => hand.result!.close());
+  await expect.element(world.screen.getByRole("heading", { name: "decision:7" })).toBeVisible();
+
+  const refused = { status: "refused", reason: "inactive" };
+  const target = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: own.id };
+  const request = {
+    kind: "runtime-request",
+    ...target,
+    requestId: own.runtimeRequests!.at(-1)!.id,
+  } as const;
+  const digest = "a".repeat(64);
+  const source = {
+    kind: "workspace",
+    ...target,
+    path: "src/quay.ts",
+    checkoutDigest: digest,
+    sha256: digest,
+  } as const;
+  await expect(kept.openRuntimeRequest(request)).resolves.toEqual(refused);
+  await expect(kept.openSource!(source)).resolves.toEqual(refused);
+  // The same request opens for the thread that has it in hand now.
+  await expect(world.probe.props.place.actions!.openRuntimeRequest(request)).resolves.toMatchObject(
+    { status: "completed" },
+  );
+  const now = world.probe.props.hand;
+  if (now.at !== "here") throw new Error("The result lost its thread");
+  await act(() => now.result!.close());
+  await expect
+    .element(world.screen.getByRole("heading", { name: "decision:7" }))
+    .not.toBeAttached();
+  world.oneScene();
+});
+
 it("keeps a full view of a deleted thread as its project's page, and closes with its tab", async () => {
   const world = await openWorld(routeOf(first));
   await using _app = world.app;
@@ -670,6 +744,22 @@ it("keeps a full view of a deleted thread as its project's page, and closes with
     ),
   );
   await expect.element(world.screen.getByTestId("stand")).not.toBeVisible();
+});
+
+it("goes home from a project that is no longer listed, and lets go of an archived thread", async () => {
+  const world = await openWorld(routeOf(first));
+  await using _app = world.app;
+  await world.openFromSidebar();
+  await world.standsAt(`${PROJECT_ID} here first`);
+  await world.screen.getByRole("button", { name: "Full view" }).first().click();
+  await chatIs("covered");
+  await act(() => world.probe.props.travel.go(other.id));
+  await world.standsAt(`${other.id} elsewhere first`);
+  await act(() => removeFakeProject(other.id));
+  await world.standsAt(`${PROJECT_ID} here first`);
+  await act(() => publishFakeThreads([{ ...first, archived: true }, second]));
+  await world.standsAt(`${PROJECT_ID} none`);
+  world.oneScene();
 });
 
 it("gives a thread pop-out its own scene and leaves the main window's alone", async () => {

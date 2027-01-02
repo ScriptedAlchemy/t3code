@@ -9,8 +9,21 @@ import {
   screenViewAdmits,
 } from "./screenView.ts";
 import { offeredFace, OPENING_FACES, shownFace, turnFace } from "./screenViewFaceRules.ts";
-import { relistScreenView, routeScreenView, travelScreenView } from "./screenViewRoute.ts";
-import type { Conversation, ThreadConversation, ViewEvent, ViewSize } from "./screenViewRules.ts";
+import {
+  reaccessScreenView,
+  relistScreenView,
+  routeScreenView,
+  travelScreenView,
+} from "./screenViewRoute.ts";
+import {
+  type Conversation,
+  type ThreadConversation,
+  threadIsGone,
+  type ViewAccess,
+  type ViewEvent,
+  type ViewSize,
+} from "./screenViewRules.ts";
+import { underAccess, watchProjectList } from "./screenViewWatch.ts";
 
 const here = EnvironmentId.make("here");
 const P = { environmentId: here, projectId: ProjectId.make("p") };
@@ -241,6 +254,7 @@ const rows: ReadonlyArray<Row> = [
     "full far/p none",
     "new",
   ],
+  ["keeps the scene over a new connection", docked, [{ type: "renew" }], "docked p here:a", "same"],
   ["starts again once access changes", docked, [{ type: "revoke" }], "docked p here:a", "new"],
   [
     "ends out of sight once access changes",
@@ -318,6 +332,64 @@ describe("a plugin screen's live view", () => {
     expect(admits({ type: "projectReplaced", place: P })).toBe(false);
     expect(admits({ type: "projectReplaced", place: Q })).toBe(true);
     expect(admits({ type: "revoke" })).toBe(false);
+    expect(admits({ type: "renew" })).toBe(false);
+    // Nor once the view comes back to the same place after it closed out of sight.
+    expect(admits({ type: "close" }, { type: "renew" }, open(P, a), show)).toBe(false);
+  });
+
+  it("lets go of a thread that is deleted or archived, and of no other", () => {
+    const thread = { deletedAt: null, archivedAt: null };
+    expect(threadIsGone(false, thread)).toBe(false);
+    expect(threadIsGone(false, null)).toBe(false);
+    expect(threadIsGone(true, null)).toBe(true);
+    expect(threadIsGone(false, { ...thread, archivedAt: "now" })).toBe(true);
+    expect(threadIsGone(false, { ...thread, deletedAt: "now" })).toBe(true);
+  });
+
+  it("hears of every listed project: where it stands, its way home and where a trip leads", () => {
+    const listed = (id: string, root = `/${id}`, archivedAt: string | null = null) => ({
+      environmentId: here,
+      id: ProjectId.make(id),
+      title: id,
+      workspaceRoot: root,
+      createdAt: "2027-01-01T00:00:00.000Z",
+      archivedAt,
+    });
+    const all = [listed("p"), listed("q"), listed("r")];
+    const relisted = (from: ReadonlyArray<ViewEvent>, projects: typeof all) => {
+      let current = all;
+      let view = after(from);
+      let changed = () => {};
+      const stop = watchProjectList({
+        environmentId: here,
+        readProjects: () => current,
+        subscribe: (listener) => {
+          changed = listener;
+          return () => {};
+        },
+        send: (event) => (view = advanceScreenView(view, event)),
+      });
+      current = projects;
+      changed();
+      stop();
+      return view;
+    };
+    const stay = (view: ScreenView) => readScreenView(view).client?.stay;
+    expect(seen(relisted(visiting, [all[0]!, all[2]!]))).toBe("docked p here:a");
+    expect(seen(relisted(visiting, [all[1]!, all[2]!]))).toBe("closed");
+    expect(seen(relisted(docked, [listed("p", "/p", "now"), all[1]!]))).toBe("closed");
+    const leaving = [...docked, travel(Q)[0]!];
+    expect(seen(relisted(leaving, [all[0]!, all[2]!]))).toBe("docked p here:a");
+    expect(seen(relisted(leaving, [all[0]!, listed("q", "/other"), all[2]!]))).toBe(
+      "docked p here:a",
+    );
+    expect(seen(relisted(leaving, [all[0]!, all[1]!]))).toBe("docked p here:a moving:q");
+    const moved = relisted(docked, [listed("p", "/other"), all[1]!, all[2]!]);
+    expect([seen(moved), scene(moved)]).toEqual(["docked p here:a", scene(after(docked))]);
+    expect(stay(moved)).not.toBe(stay(after(docked)));
+    expect(stay(relisted(docked, [all[0]!, listed("q", "/other"), all[2]!]))).toBe(
+      stay(after(docked)),
+    );
   });
 
   it("gives the plugin thread access only while the thread is here", () => {
@@ -352,6 +424,52 @@ describe("a phone's route to a screen view", () => {
     const away = routeScreenView(opened, { ...FAR, threadId: far.threadId });
     expect(seen(away)).toBe("full far/p here:far");
     expect(scene(away)).not.toBe(1);
+  });
+
+  it("ends its stay with any change of access, and its page unless it only reconnected", () => {
+    const access: ViewAccess = { session: {}, grants: "read", generation: "1" };
+    const stay = (view: ScreenView) => readScreenView(view).client?.stay;
+    const changes: ReadonlyArray<readonly [ViewAccess, ViewAccess, "same" | "new"]> = [
+      [access, { ...access, session: {} }, "same"],
+      [access, { ...access, session: null }, "same"],
+      [{ ...access, grants: null }, access, "same"],
+      [access, { ...access, grants: "less" }, "new"],
+      [access, { ...access, grants: null }, "new"],
+      [access, { ...access, generation: "2" }, "new"],
+      [access, { ...access, session: {}, grants: "less" }, "new"],
+    ];
+    for (const [before, now, page] of changes) {
+      const next = reaccessScreenView(opened, before, now);
+      expect(seen(next)).toBe("full p here:a");
+      expect(stay(next)).not.toBe(stay(opened));
+      expect(scene(next) === scene(opened)).toBe(page === "same");
+    }
+    expect(reaccessScreenView(opened, access, { ...access })).toBe(opened);
+  });
+
+  it("neither runs nor answers a call once the access it was made with is over", async () => {
+    let current = true;
+    const ran: string[] = [];
+    const pending: Array<() => void> = [];
+    const { "screenView.go": go } = underAccess(
+      {
+        "screenView.go": ({ projectId }) => {
+          ran.push(projectId);
+          return new Promise((resolve) => pending.push(() => resolve(projectId)));
+        },
+      },
+      () => current,
+    );
+    const { signal } = new AbortController();
+    const answered = go!({ projectId: "p" }, signal);
+    pending[0]!();
+    expect(await answered).toBe("p");
+    const late = go!({ projectId: "q" }, signal);
+    current = false;
+    pending[1]!();
+    expect(await late).toEqual({ ok: false, code: "cancelled" });
+    expect(await go!({ projectId: "r" }, signal)).toEqual({ ok: false, code: "cancelled" });
+    expect(ran).toEqual(["p", "q"]);
   });
 
   it("follows the projects it may visit", () => {

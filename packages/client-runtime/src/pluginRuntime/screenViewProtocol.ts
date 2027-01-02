@@ -56,8 +56,8 @@ export const ScreenViewState = Schema.Struct({
 export type ScreenViewState = typeof ScreenViewState.Type;
 
 /**
- * The live view of one plugin screen, mounted once. A changed place, thread, trip or grant reaches
- * the page as a `view` message, never as another mount.
+ * The live view of one plugin screen, mounted once. A changed place, thread, trip or connection
+ * reaches the page as a `view` message, never as another mount.
  */
 export const ScreenViewMount = Schema.Struct({
   surface: Schema.Literal("screen.view"),

@@ -49,9 +49,13 @@
   "devDependencies": {
     "@pierre/icons": "catalog:",
     "@rstest/core": "catalog:",
+    "@t3tools/plugin-api": "workspace:*",
     "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "effect-rstest": "catalog:",
     "esbuild": "0.28.2",
-    "oxfmt": "catalog:"
+    "jsdom": "^30.0.1",
+    "oxfmt": "catalog:",
+    "react-dom": "catalog:"
   }
 }
