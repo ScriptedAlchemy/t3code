@@ -2,7 +2,10 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 const mocks = rs.hoisted(() => ({ showBootError: rs.fn().mockName("showBootError") }));
 
-rs.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
+rs.mock("./lib/bootError", () => ({
+  showBootError: mocks.showBootError,
+  showBootReconnecting: () => {},
+}));
 
 rs.mock("./main", () => {
   throw Object.assign(new Error("Loading chunk app-main failed."), { name: "ChunkLoadError" });
@@ -32,11 +35,18 @@ async function bootWithFailingMainChunk(storage: Storage) {
   const reload = rs.fn().mockName("location.reload");
   rs.stubGlobal(
     "window",
-    Object.assign(new EventTarget(), { sessionStorage: storage, location: { reload } }),
+    Object.assign(new EventTarget(), {
+      sessionStorage: storage,
+      location: { href: "http://t3.test/", reload },
+    }),
   );
+  rs.stubGlobal("fetch", async () => new Response());
   try {
     const { boot } = await import("./bootstrap");
     await boot;
+    // A reload first hears from the server.
+    if (mocks.showBootError.mock.calls.length === 0)
+      await rs.waitFor(() => expect(reload).toHaveBeenCalled());
     return { reload, showBootError: mocks.showBootError };
   } finally {
     rs.unstubAllGlobals();

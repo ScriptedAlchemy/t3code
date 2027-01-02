@@ -1,5 +1,5 @@
-import { showBootError } from "./lib/bootError";
-import { reloadOnChunkLoadError } from "./lib/chunkReloadGuard";
+import { showBootError, showBootReconnecting } from "./lib/bootError";
+import { pageServerAway, reloadOnChunkLoadError } from "./lib/chunkReloadGuard";
 
 // Safari has no Symbol.dispose, so a lowered `using` finds no disposer there and throws.
 for (const name of ["dispose", "asyncDispose"] as const) {
@@ -74,5 +74,6 @@ export const boot = preparePlugins()
   .then(() => import(/* webpackChunkName: "app-main" */ "./main"))
   .then(({ startup }) => startup)
   .catch((error: unknown) => {
+    pageServerAway.subscribe(showBootReconnecting);
     if (!reloadOnChunkLoadError(error)) showBootError(error);
   });
