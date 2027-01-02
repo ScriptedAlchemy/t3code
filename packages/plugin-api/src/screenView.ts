@@ -46,7 +46,8 @@ export type ScreenViewHand =
 
 /**
  * What the live view of a plugin screen receives. The host keeps one mount and passes a new place or
- * hand as new props. It never says where on screen the view is.
+ * hand as new props. It never says where on screen the view is. A phone draws it to the screen's
+ * bottom edge, so keep controls clear of that edge by `env(safe-area-inset-bottom)`.
  */
 export interface ScreenViewProps {
   readonly environmentId: string;

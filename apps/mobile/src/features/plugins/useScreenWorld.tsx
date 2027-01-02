@@ -225,6 +225,7 @@ export function useScreenWorld(input: {
             environmentId={environmentId}
             mount={mount}
             label={screen.title}
+            edgeToEdge
             screenView={state}
             activity={activity.snapshot}
             onLoading={() => turn("loading")}
