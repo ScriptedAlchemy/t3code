@@ -93,15 +93,18 @@ it("opens a row's pending request over the screen, and follows its link where it
   await expect.element(app.getByText(shown.title).first()).toBeVisible();
   const open = () =>
     act(() =>
-      openPluginScreen({
-        environmentId: ENVIRONMENT_ID,
-        projectId: PROJECT_ID,
-        pluginId: plugin.pluginId,
-        releaseId: plugin.releaseId,
-        generation: "active",
-        screenId: "squad",
-        placement: "sidebar",
-      }),
+      openPluginScreen(
+        {
+          environmentId: ENVIRONMENT_ID,
+          projectId: PROJECT_ID,
+          pluginId: plugin.pluginId,
+          releaseId: plugin.releaseId,
+          generation: "active",
+          screenId: "squad",
+          placement: "sidebar",
+        },
+        app.router,
+      ),
     );
   await open();
   const alfie = page.getByRole("button", { name: "Alfie is waiting" });

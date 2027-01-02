@@ -138,18 +138,19 @@ export function usePluginScreenRequest(input: {
       // Every refusal is reported once, below.
       reportUnavailable: () => undefined,
     });
-    try {
-      await loadRequestThread();
-      if (loading.signal.aborted) return;
-      const result = await openRequest({ kind: "runtime-request", environmentId, ...request });
-      if (result.status === "completed") return;
-      (opened as PluginRequestView | null)?.close();
-      if (result.status === "failed" || result.reason !== "inactive") unavailable();
-    } catch {
-      if (!loading.signal.aborted) unavailable();
-    } finally {
-      typing.stop();
-    }
+    const openLoaded = async () => {
+      try {
+        await loadRequestThread();
+        if (loading.signal.aborted) return;
+        const result = await openRequest({ kind: "runtime-request", environmentId, ...request });
+        if (result.status === "completed") return;
+        (opened as PluginRequestView | null)?.close();
+        if (result.status === "failed" || result.reason !== "inactive") unavailable();
+      } catch {
+        if (!loading.signal.aborted) unavailable();
+      }
+    };
+    return openLoaded().finally(typing.stop);
   };
   return { open: running && canRead ? open : null, shown };
 }
