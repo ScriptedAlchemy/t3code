@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The fixture signs a challenge on the actual TCP listener the desktop verifies, and spawns a real process that holds the ownership lock.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeSqlite from "node:sqlite";
@@ -184,34 +185,43 @@ describe("DesktopHomeOwner.authenticateHomeOwner", () => {
 // A process holding the ownership lock with the command line the SSH launch script starts.
 const spawnSshLaunchedOwner = (userdata: string) =>
   Effect.acquireRelease(
-    Effect.promise(async () => {
+    Effect.sync(() => {
       const child = NodeChildProcess.spawn(
         process.execPath,
         [
+          "--input-type=module",
           "-e",
-          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(`${userdata}/server-owner.sqlite`)}); db.exec("BEGIN EXCLUSIVE"); console.log("held"); setInterval(() => {}, 1000);`,
+          `
+            import { DatabaseSync } from "node:sqlite";
+            const db = new DatabaseSync(${JSON.stringify(`${userdata}/server-owner.sqlite`)});
+            db.exec("BEGIN EXCLUSIVE");
+            process.once("disconnect", () => process.exit());
+            process.send("held");
+          `,
           "serve",
           "--host",
           "127.0.0.1",
           "--port",
           "3999",
         ],
-        { stdio: ["ignore", "pipe", "inherit"] },
+        { stdio: ["ignore", "ignore", "inherit", "ipc"] },
       );
-      await new Promise((resolve) => child.stdout.once("data", resolve));
-      return child;
+      const exited = NodeEvents.EventEmitter.once(child, "exit");
+      const ready = Promise.race([
+        NodeEvents.EventEmitter.once(child, "message"),
+        exited.then(([code, signal]) => {
+          throw new Error(`SSH owner exited before taking the lock (${signal ?? code})`);
+        }),
+      ]);
+      return { child, ready, exited };
     }),
     // Windows cannot remove the SQLite lock file until its owner has exited.
-    (child) =>
-      Effect.promise(
-        () =>
-          new Promise<void>((resolve) => {
-            if (child.exitCode !== null || child.signalCode !== null) return resolve();
-            child.once("exit", () => resolve());
-            child.kill("SIGKILL");
-          }),
-      ),
-  );
+    ({ child, exited }) =>
+      Effect.promise(async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await exited;
+      }),
+  ).pipe(Effect.flatMap(({ child, ready }) => Effect.promise(() => ready).pipe(Effect.as(child))));
 
 describe("DesktopHomeOwner.signedToken", () => {
   const environmentId = "bde15824-93d9-4339-a70a-599fcbe36b27";

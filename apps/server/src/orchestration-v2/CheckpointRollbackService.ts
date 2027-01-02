@@ -117,6 +117,7 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly restoreFiles?: boolean;
     /** The rewind command: names the request when repositories are reported as left unrestored. */
     readonly requestId?: CommandId;
+    readonly requestedAt?: DateTime.Utc;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
 }
 
@@ -188,6 +189,7 @@ export const layer: Layer.Layer<
       readonly scopeId: CheckpointScopeId;
       readonly restoreFiles?: boolean;
       readonly requestId?: CommandId;
+      readonly requestedAt?: DateTime.Utc;
     }) {
       const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
       if (context.thread.deletedAt !== null) return;
@@ -603,7 +605,12 @@ export const layer: Layer.Layer<
       }
       const restored = restoreFiles
         ? yield* Effect.exit(
-            checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...ownTargets] }),
+            checkpoints.restore({
+              targets: restoreTargets,
+              scopes: [scope, ...ownTargets],
+              ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+              ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
+            }),
           )
         : Exit.void;
       // The provider already forgot the discarded turns: record that, or a retry rewinds kept

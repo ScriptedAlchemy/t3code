@@ -2010,6 +2010,7 @@ export function applyToProjection(
       return {
         ...base,
         thread:
+          event.cleanup !== true &&
           payload.appThreadId === base.thread.id &&
           canActivateProviderThread(
             payload,
@@ -4617,6 +4618,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               );
               const payload = parseEncodedPayload(payloadJson);
               const threadRows =
+                event.cleanup === true ||
                 event.payload.appThreadId === null ||
                 isQueuedProviderThreadPlaceholder(event.payload)
                   ? []
@@ -4741,7 +4743,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                     ? event.payload.id
                     : thread.activeProviderThreadId,
-                  updatedAt: event.cleanup === true ? thread.updatedAt : event.payload.updatedAt,
+                  updatedAt: event.payload.updatedAt,
                 };
                 if (thread.id !== event.threadId) {
                   // A foreign execution-only update must not rewrite the v2 thread timestamp.
