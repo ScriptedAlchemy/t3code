@@ -48,6 +48,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import { requestIdentity, requestKeyReused } from "../mcp/requestIdentity.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
+import * as ToolFailures from "../mcp/ToolFailures.ts";
 import { type ProjectListRow, ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   delegationDenied,
@@ -1536,13 +1537,11 @@ const make = Effect.gen(function* () {
                     stopThere(followScope(caller, remote), remote, `unrecorded-followup:${taskId}`),
                   ).pipe(Effect.ignoreCause({ log: true })),
                 ),
-                Effect.mapError(
-                  () =>
-                    new OrchestratorMcpFailure({
-                      code: "orchestration_error",
-                      message:
-                        "The message was sent, but its delegated follow-up could not be recorded. Check the linked thread before sending anything else.",
-                    }),
+                Effect.mapError(() =>
+                  ToolFailures.orchestrationFailure(
+                    "follow_up",
+                    "The message was sent, but its delegated follow-up could not be recorded. Check the linked thread before sending anything else.",
+                  ),
                 ),
               );
             yield* followOne(parent.thread.id, taskId).pipe(Effect.forkIn(followers));
