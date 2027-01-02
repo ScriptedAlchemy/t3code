@@ -51,6 +51,19 @@ export function useButtonLabel(label: string, disabled: boolean): (view: View | 
   );
 }
 
+/** A ref that hides a view and everything in it from VoiceOver and TalkBack while `hidden`. */
+export function useAccessibilityHidden(hidden: boolean): (view: View | null) => void {
+  return useCallback(
+    (view) => {
+      if (view === null) return;
+      native ??= new T3UIKit();
+      // Absent from a client built before it, which can still run this JavaScript.
+      native.setAccessibilityHidden?.(view, hidden);
+    },
+    [hidden],
+  );
+}
+
 export function isListScrolling(): boolean {
   native ??= new T3UIKit();
   return native.isListScrolling();

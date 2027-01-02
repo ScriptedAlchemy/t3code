@@ -783,10 +783,12 @@ export function pluginRuntimeFrameInsets(input: {
   readonly barOverlap: number;
   readonly bottomInset: number;
   readonly keyboardHeight: number;
+  /** The page draws to the screen's bottom edge, and learns from its web view what covers it. */
+  readonly edgeToEdge?: boolean;
 }): { readonly paddingTop: number; readonly paddingBottom: number } {
   return {
     paddingTop: input.barOverlap,
-    paddingBottom: Math.max(input.bottomInset, input.keyboardHeight),
+    paddingBottom: Math.max(input.edgeToEdge ? 0 : input.bottomInset, input.keyboardHeight),
   };
 }
 

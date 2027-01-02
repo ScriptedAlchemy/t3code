@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { FilePreviewQuoteRange } from "@t3tools/client-runtime/pluginRuntime/filePreviewQuote";
 import {
   createPluginRuntimeHost,
+  pluginRuntimeFrameInsets,
   runtimePageAddress,
   type PluginRuntimeCommandResult,
   type PluginRuntimeFailure,
@@ -40,13 +41,15 @@ import type { ViewPreferenceSnapshot } from "@t3tools/client-runtime/pluginRunti
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
-import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useAppearance, useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
 import { TextButton } from "../forge/ForgeUI.tsx";
@@ -134,8 +137,10 @@ export function PluginRuntimeView(props: {
   readonly settingsValues?: SettingsPageMount["values"];
   /** Runs the page out of sight, for a surface that only answers the host. */
   readonly headless?: boolean;
-  /** Fills a box the host already placed clear of the home indicator and keyboard. */
+  /** Fills a box the host already placed clear of the bar, home indicator and keyboard. */
   readonly boxed?: boolean;
+  /** Draws the page to the screen's bottom edge, as the app's own full-screen lists do. */
+  readonly edgeToEdge?: boolean;
   /**
    * Lays the page over the host's own views, filling the parent, and takes touches only in these
    * host-placed regions (flat x, y, width, height groups in points). Elsewhere touches reach the
@@ -188,8 +193,22 @@ export function PluginRuntimeView(props: {
   useLayoutEffect(() => {
     handlers.current = props.handlers;
   });
-  // iOS web views inset themselves by the safe area and keyboard; Android's leave it to the host.
-  const bottomInset = useUnadjustedBottomInset();
+  const overlay = props.touchRegions !== undefined;
+  const fullPage = !props.fitContent && !props.headless && !props.boxed && !overlay;
+  // The page declares `viewport-fit=cover`, so its web view never insets it. Only a full page reads
+  // the top edge, which moves with every frame of a minimizing bar. Android's bar is above the page.
+  const { top } = useSafeArea(...(fullPage && Platform.OS === "ios" ? (["top"] as const) : []));
+  const bottomInset = useBottomInset();
+  const frame = fullPage
+    ? pluginRuntimeFrameInsets({
+        barOverlap: top,
+        bottomInset,
+        // An iOS web view scrolls its page clear of the keyboard itself.
+        keyboardHeight: 0,
+        // Android's web view does not tell its page what covers the edge.
+        edgeToEdge: props.edgeToEdge === true && Platform.OS === "ios",
+      })
+    : undefined;
   const host = useRef<PluginRuntimeHost | null>(null);
   const searchResults = useEffectEvent((results: SearchResults, query: string) =>
     props.onSearchResults?.(results, query),
@@ -385,7 +404,6 @@ export function PluginRuntimeView(props: {
   }, [state.status]);
 
   // A strip that cannot load leaves the native view as it is, like a failed view on the web.
-  const overlay = props.touchRegions !== undefined;
   if (
     (props.fitContent || props.headless || overlay) &&
     (runtimeUrl === null || state.status === "failed")
@@ -409,7 +427,15 @@ export function PluginRuntimeView(props: {
     );
   if (runtimeUrl === null || state.status === "failed")
     return (
-      <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
+      <View
+        layout={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 24,
+          ...frame,
+        }}
+      >
         <Text fontSize={15} color={theme.secondary} textAlign="center">
           {failureText(props.label, unreachable ?? "load-failed")}
         </Text>
@@ -429,7 +455,7 @@ export function PluginRuntimeView(props: {
           ? { position: "absolute", width: 1, height: 1 }
           : props.fitContent
             ? { height }
-            : { flex: 1, paddingBottom: props.boxed ? 0 : bottomInset }
+            : { flex: 1, ...frame }
       }
       style={props.headless ? { opacity: 0 } : undefined}
     >
@@ -440,7 +466,8 @@ export function PluginRuntimeView(props: {
         // the page's assets and the plugins' files again. The shared store has no session to give
         // the page: phones sign in with a bearer, so the server never sets its session cookie here.
         source={{ url: runtimeUrl }}
-        nested={props.fitContent === true || props.headless === true}
+        // Left to inset itself, an edge-to-edge web view would end its page above the covered edge.
+        nested={props.fitContent === true || props.headless === true || props.edgeToEdge === true}
         scrollEnabled={!props.fitContent && !props.headless}
         onAttach={events.onAttach}
         onMessage={events.onMessage}

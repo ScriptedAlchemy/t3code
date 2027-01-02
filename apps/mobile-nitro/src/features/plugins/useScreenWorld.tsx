@@ -52,7 +52,6 @@ import { type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
-import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
@@ -63,8 +62,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
 } from "../../state/threads.ts";
-import { useBottomInset } from "../../ui/bottomInsets.ts";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useAccessibilityHidden } from "../../ui/uikit.ts";
 import { PluginRuntimeView, usePluginRuntimeFailureText } from "./PluginRuntimeView.tsx";
 import { invokeFeature, readFeatureBridgeContext } from "./useFeatureBridge.ts";
 import { usePluginRuntimeSelection } from "./usePluginRuntimeContributions.ts";
@@ -230,13 +228,10 @@ export function useScreenWorld(input: {
     return () => clearTimeout(timer);
   }, [waiting]);
 
-  // Between the bars, as apps/mobile places it: a web view under the list does not start below the
-  // bar by its own inset. Android lays a screen out below its bar.
-  const { top } = useSafeArea(...(Platform.OS === "ios" ? (["top"] as const) : []));
-  const bottom = useBottomInset();
   const failureText = usePluginRuntimeFailureText();
   const served = entry !== null || selection.status === "loading";
   const shown = shownFace(faces);
+  const hideCovered = useAccessibilityHidden(shown !== "world");
   return {
     shown: mount === null ? "list" : shown,
     offered: served && standing !== null ? offeredFace(faces) : null,
@@ -247,7 +242,8 @@ export function useScreenWorld(input: {
     layer:
       mount && state && faces.page !== "failed" ? (
         <View
-          layout={{ position: "absolute", top, right: 0, bottom, left: 0 }}
+          ref={hideCovered}
+          layout={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
           // Only a laid out, unhidden web view draws, and `ready` waits for it to have drawn.
           isUserInteractionEnabled={shown === "world"}
         >
@@ -256,7 +252,7 @@ export function useScreenWorld(input: {
             environmentId={environmentId}
             mount={mount}
             label={screen.title}
-            boxed
+            edgeToEdge
             screenView={state}
             activity={activity.snapshot}
             onLoading={() => turn("loading")}

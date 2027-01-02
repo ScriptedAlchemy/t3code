@@ -525,6 +525,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func setAccessibilityHidden(view: any HybridViewSpec, hidden: Bool) throws {
+    MainActor.assumeIsolated {
+      (view.view as UIView).accessibilityElementsHidden = hidden
+    }
+  }
+
   func bottomBarLine() throws -> Double? {
     MainActor.assumeIsolated {
       guard let root = ComposeTab.rootView() else { return nil }

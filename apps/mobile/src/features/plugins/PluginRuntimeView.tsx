@@ -143,6 +143,8 @@ export function PluginRuntimeView(props: {
   readonly headless?: boolean;
   /** Fills a box the host already placed clear of the bar, home indicator and keyboard. */
   readonly boxed?: boolean;
+  /** Draws the page to the screen's bottom edge, as the app's own full-screen lists do. */
+  readonly edgeToEdge?: boolean;
   /**
    * Lays the page over the host's own views, filling the parent, and takes touches only in these
    * host-placed regions (flat x, y, width, height groups in points). Elsewhere touches reach the
@@ -200,6 +202,8 @@ export function PluginRuntimeView(props: {
         barOverlap,
         bottomInset: Platform.OS === "ios" ? iosBottomInset : insets.bottom,
         keyboardHeight,
+        // Android's web view does not tell its page what covers the edge.
+        edgeToEdge: props.edgeToEdge === true && Platform.OS === "ios",
       });
   const webView = useRef<WebView>(null);
   const handlers = useRef(props.handlers);
