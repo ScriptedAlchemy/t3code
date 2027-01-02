@@ -2,7 +2,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { PluginScreen } from "@t3tools/client-runtime/pluginCatalog/screens";
 import type { ProjectNavigationProject } from "@t3tools/client-runtime/pluginRuntime/projectNavigation";
-import type { PluginRuntimeInbound } from "@t3tools/client-runtime/pluginRuntime/protocol";
+import type { PluginRuntimeHandlers } from "@t3tools/client-runtime/pluginRuntime/host";
+import type {
+  PluginRuntimeInbound,
+  PluginRuntimeMount,
+} from "@t3tools/client-runtime/pluginRuntime/protocol";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -15,7 +19,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { act, type ReactNode, useLayoutEffect, useState } from "react";
+import { act, type ReactNode, type Ref, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, rs } from "@rstest/core";
 
@@ -41,7 +45,21 @@ const app = rs.hoisted(() => ({
 
 rs.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 rs.mock("nitro-ui-renderer", () => ({
-  View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  View: (props: {
+    readonly children?: ReactNode;
+    readonly ref?: Ref<HTMLDivElement>;
+    readonly layout?: Partial<Record<"top" | "bottom" | "paddingTop" | "paddingBottom", number>>;
+  }) => (
+    <div
+      ref={props.ref}
+      style={{
+        paddingTop: (props.layout?.top ?? 0) + (props.layout?.paddingTop ?? 0),
+        paddingBottom: (props.layout?.bottom ?? 0) + (props.layout?.paddingBottom ?? 0),
+      }}
+    >
+      {props.children}
+    </div>
+  ),
   Text: () => null,
 }));
 rs.mock("../../ui/WebView.tsx", () => ({
@@ -55,13 +73,23 @@ rs.mock("../../ui/WebView.tsx", () => ({
 }));
 rs.mock("../../ui/ActivityIndicator.tsx", () => ({ ActivityIndicator: () => null }));
 rs.mock("../../ui/bottomInsets.ts", () => ({
-  useBottomInset: () => 0,
-  useUnadjustedBottomInset: () => 0,
+  useBottomInset: () => 34,
 }));
-rs.mock("../../ui/safeArea.ts", () => ({ useSafeArea: () => ({ top: 0 }) }));
+rs.mock("../../ui/safeArea.ts", () => ({
+  useSafeArea: (...edges: ReadonlyArray<string>) => ({ top: edges.includes("top") ? 116 : 0 }),
+}));
+rs.mock("app-t3uikit", () => ({
+  T3UIKit: class {
+    setAccessibilityHidden(view: HTMLElement, hidden: boolean) {
+      view.toggleAttribute("data-unread", hidden);
+    }
+  },
+}));
+rs.mock("../../platform/native.ts", () => ({}));
 rs.mock("../../ui/theme.ts", () => ({ useAppearance: () => "dark", useTheme: () => ({}) }));
 rs.mock("../forge/ForgeUI.tsx", () => ({ TextButton: () => null }));
 rs.mock("../../i18n/messages.ts", () => ({
+  m: (message: string) => message,
   useLocale: () => "en",
   useMessages: () => (message: string) => message,
 }));
@@ -158,7 +186,8 @@ rs.mock("./useWorkspaceSurface.ts", () => ({
   }),
 }));
 
-import { useScreenWorld, type WorldRoute } from "./useScreenWorld.tsx";
+import { PluginRuntimeView } from "./PluginRuntimeView.tsx";
+import { type ScreenWorld, useScreenWorld, type WorldRoute } from "./useScreenWorld.tsx";
 
 const environmentId = EnvironmentId.make("env");
 const source = {
@@ -260,14 +289,29 @@ const load = async () => {
   await post({ _tag: "mounted" });
 };
 
+/** The room left around the web view by every layer it is in. */
+const room = (container: HTMLElement) => {
+  const left = { top: 0, bottom: 0 };
+  for (let at = container.querySelector("i")!.parentElement!; at !== container;) {
+    left.top += Number.parseFloat(at.style.paddingTop);
+    left.bottom += Number.parseFloat(at.style.paddingBottom);
+    at = at.parentElement!;
+  }
+  return left;
+};
+
 async function open() {
   rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const registry = AtomRegistry.make();
   const atoms = appAtoms();
   Object.assign(app, { web: null, pages: 0, injected: [], registry, atoms, ran: [], opened: [] });
-  const Screen = (props: { readonly route: WorldRoute }) =>
-    useScreenWorld({ route: props.route, screen, config }).layer;
-  const root = createRoot(document.createElement("div"));
+  let world: ScreenWorld;
+  const Screen = (props: { readonly route: WorldRoute }) => {
+    world = useScreenWorld({ route: props.route, screen, config });
+    return world.layer;
+  };
+  const container = document.createElement("div");
+  const root = createRoot(container);
   onTestFinished(() => {
     act(() => root.unmount());
     rs.unstubAllGlobals();
@@ -285,6 +329,9 @@ async function open() {
   return {
     show,
     atoms,
+    registry,
+    container,
+    turn: (event: Parameters<ScreenWorld["turn"]>[0]) => act(async () => world.turn(event)),
     set: <A,>(atom: Atom.Writable<A>, value: A) => act(async () => registry.set(atom, value)),
   };
 }
@@ -343,4 +390,35 @@ it("runs no action its page kept from an earlier thread", async () => {
   expect((await ask("workspace.openResource", { resource }, withA))()).toEqual(CANCELLED);
   expect((await ask("screenView.closeResult", {}, withA))()).toEqual(CANCELLED);
   expect(app.opened).toEqual(["a"]);
+});
+
+it("starts below the bar, draws to the screen's bottom edge, and is read out only while shown", async () => {
+  const phone = await open();
+  const unread = () => phone.container.querySelector("[data-unread] i") !== null;
+  expect(room(phone.container)).toEqual({ top: 116, bottom: 0 });
+  expect(unread()).toBe(true);
+  await post({ _tag: "screenViewReady" });
+  expect(unread()).toBe(false);
+  await phone.turn("chooseList");
+  expect(unread()).toBe(true);
+});
+
+it("leaves room for the bar and home indicator once around a plugin's full page", async () => {
+  const phone = await open();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  onTestFinished(() => act(() => root.unmount()));
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={phone.registry}>
+        <PluginRuntimeView
+          environmentId={environmentId}
+          mount={{ surface: "workspace.panel" } as PluginRuntimeMount}
+          handlers={{} as PluginRuntimeHandlers}
+          label="Panel"
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  expect(room(container)).toEqual({ top: 116, bottom: 34 });
 });
