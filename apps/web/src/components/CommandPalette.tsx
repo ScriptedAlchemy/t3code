@@ -1846,7 +1846,9 @@ function OpenCommandPaletteDialog(props: {
         searchTerms: [panel.title, "workspace", "panel"],
         title: panel.title,
         icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-        run: async () => panel.onOpen(),
+        run: async () => {
+          panel.onOpen();
+        },
       });
     }
     const hasSubagents =

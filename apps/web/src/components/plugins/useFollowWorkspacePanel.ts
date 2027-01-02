@@ -45,10 +45,11 @@ export function useWorkspacePanelActions(thread: ScopedThreadRef | undefined) {
   return thread
     ? panels.map((panel) => ({
         id: panel.id,
+        pluginId: panel.pluginId,
+        releaseId: panel.releaseId,
         title: panel.title,
-        onOpen: () => {
-          openRegisteredWorkspacePanel(thread, registry, panel);
-        },
+        /** False when the panel is gone or this thread has no right panel of its own. */
+        onOpen: () => openRegisteredWorkspacePanel(thread, registry, panel) !== null,
       }))
     : [];
 }

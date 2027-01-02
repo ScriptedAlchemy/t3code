@@ -286,7 +286,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             ) : null,
           projectPlugins:
             visible.projectPlugins && props.isServerThread && !props.draftId && project ? (
-              <ThreadProjectPluginRows project={project} />
+              <ThreadProjectPluginRows project={project} threadId={props.threadId} />
             ) : null,
           branch:
             show.branch || show.pullRequests ? (
