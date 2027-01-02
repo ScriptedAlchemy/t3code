@@ -815,6 +815,78 @@ export const guards: ReadonlyArray<Guard> = [
     steps: ['putFirst("outer","top")'],
   },
   {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        'return kind === "node" ? ["stored", "rebuilt"] : ["stored"];',
+        'return ["stored"];',
+      ],
+    ],
+    property: "everyStepHasItsNode",
+    steps: ["editReports", "startRead", "readNodes"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return names.map((name, index) => ({ name, sequence: first + index }));",
+        "return [];",
+      ],
+    ],
+    property: "everyStepIsNamedInTheChanges",
+    steps: ["editReports", "startRead"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return !read.boundToSnapshot;",
+        "return false;",
+      ],
+    ],
+    property: "aReadSeesEveryStepT3Shows",
+    steps: ["editReports", "startRead"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "sequence: first + index",
+        "sequence: first",
+      ],
+    ],
+    property: "everyStepIsNamedInTheChanges",
+    steps: ["editReports", "commandReports", "startRead"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return !read.boundToSnapshot;",
+        "return true;",
+      ],
+    ],
+    property: "aReadKeepsItsOwnSnapshot",
+    steps: ["startRead", "editReports", "readNodes"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return reported !== status;",
+        "return true;",
+      ],
+    ],
+    property: "textAloneWaitsForTheWindow",
+    steps: ["editReports", "windowEnds", "textStreams", "startRead"],
+  },
+  {
     model: "tla/plugin-read-proof.tla.ts",
     edits: [
       [
@@ -4190,6 +4262,7 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
   "apps/desktop/src/backend/DesktopOwnServer.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/plugins/codeSearchChoice.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/pluginWake.tla.ts": { maxStoredValues: 1_500_000 },
+  "apps/server/src/orchestration-v2/stepEvidence.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/steerDelivery.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/twoSteers.tla.ts": { maxStoredValues: 2_000_000 },
   "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts": {
