@@ -835,8 +835,8 @@ export const guards: ReadonlyArray<Guard> = [
         'return ["stored"];',
       ],
     ],
-    property: "everyStepHasItsNode",
-    steps: ["editReports", "startRead", "readNodes"],
+    property: "everySavedStepHasItsNode",
+    steps: ["editReports", "save", "readNodes"],
   },
   {
     model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
@@ -847,20 +847,8 @@ export const guards: ReadonlyArray<Guard> = [
         "return [];",
       ],
     ],
-    property: "everyStepIsNamedInTheChanges",
-    steps: ["editReports", "startRead"],
-  },
-  {
-    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
-    edits: [
-      [
-        "apps/server/src/orchestration-v2/stepEvidence.ts",
-        "return !read.boundToSnapshot;",
-        "return false;",
-      ],
-    ],
-    property: "aReadSeesEveryStepT3Shows",
-    steps: ["editReports", "startRead"],
+    property: "everySavedStepIsNamedInTheChanges",
+    steps: ["editReports", "save", "followChanges"],
   },
   {
     model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
@@ -871,20 +859,87 @@ export const guards: ReadonlyArray<Guard> = [
         "sequence: first",
       ],
     ],
-    property: "everyStepIsNamedInTheChanges",
-    steps: ["editReports", "commandReports", "startRead"],
+    property: "everySavedStepIsNamedInTheChanges",
+    steps: ["editReports", "commandReports", "save", "followChanges"],
   },
   {
-    model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
     edits: [
       [
         "apps/server/src/orchestration-v2/stepEvidence.ts",
-        "return !read.boundToSnapshot;",
+        "Math.max(input.lastSave + input.gap, ",
+        "Math.max(input.lastSave, ",
+      ],
+    ],
+    property: "waitingWorkersShareOneSaveInAGap",
+    steps: [
+      "busyReports",
+      "workerWaits",
+      "saverStarts",
+      "saverCommits",
+      "busyReports",
+      "saverStarts",
+    ],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "input.unsaved.filter((step) => input.followed.includes(step.projectId))",
+        "input.unsaved.slice()",
+      ],
+    ],
+    property: "anIdleProjectIsNotSaved",
+    steps: ["idleReports", "saverStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "!save.taken.some(",
+        "!save.written.some(",
+      ],
+    ],
+    property: "aRecordTooOldToWriteAsksForNoMoreSaves",
+    steps: ["busyReports", "threadPasses", "readStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return read.now - read.savedAt >= read.gap || read.now - read.unsavedSince >= read.gap;",
+        "return false;",
+      ],
+    ],
+    property: "aReadShowsEveryStepOlderThanTheGap",
+    steps: ["busyReports", "clockTicks", "clockTicks", "readStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "return read.now - read.savedAt >= read.gap || read.now - read.unsavedSince >= read.gap;",
         "return true;",
       ],
     ],
+    property: "aReadSavesAThreadOnceInAGap",
+    steps: ["busyReports", "readStarts", "clockTicks", "busyReports", "readStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "if (read.boundToSnapshot || read.now < read.readUntil) return false;",
+        "if (read.now < read.readUntil) return false;",
+      ],
+    ],
     property: "aReadKeepsItsOwnSnapshot",
-    steps: ["startRead", "editReports", "readNodes"],
+    steps: ["busyReports", "readContinues"],
   },
   {
     model: "apps/server/src/orchestration-v2/stepEvidence.tla.ts",
@@ -895,8 +950,49 @@ export const guards: ReadonlyArray<Guard> = [
         "return true;",
       ],
     ],
-    property: "textAloneWaitsForTheWindow",
-    steps: ["editReports", "windowEnds", "textStreams", "startRead"],
+    property: "textAloneIsNotSaved",
+    steps: ["editReports", "textStreams"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "Math.max(input.lastSave + input.gap, ",
+        "Math.max(input.lastSave + 2 * input.gap, ",
+      ],
+    ],
+    property: "aWaitingWorkerSeesAStepWithinTheGap",
+    steps: ["busyReports", "workerWaits", "clockTicks", "clockTicks", "clockTicks"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "Math.min(...due.map((step) => step.readUntil))",
+        "input.lastSave",
+      ],
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "due.filter((step) => step.readUntil <= at)",
+        "due",
+      ],
+    ],
+    property: "aThreadIsNotSavedWhileAPluginPagesThroughIt",
+    steps: ["busyReports", "workerWaits", "readContinues", "saverStarts"],
+  },
+  {
+    model: "apps/server/src/orchestration-v2/stepSaver.tla.ts",
+    edits: [
+      [
+        "apps/server/src/orchestration-v2/stepEvidence.ts",
+        "read.boundToSnapshot || read.now < read.readUntil",
+        "read.boundToSnapshot",
+      ],
+    ],
+    property: "aThreadIsNotSavedWhileAPluginPagesThroughIt",
+    steps: ["busyReports", "readContinues", "readStarts"],
   },
   {
     model: "tla/plugin-read-proof.tla.ts",
@@ -4274,7 +4370,7 @@ export const limits: Readonly<Record<string, Partial<CheckLimits>>> = {
   "apps/desktop/src/backend/DesktopOwnServer.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/plugins/codeSearchChoice.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/pluginWake.tla.ts": { maxStoredValues: 1_500_000 },
-  "apps/server/src/orchestration-v2/stepEvidence.tla.ts": { maxStoredValues: 1_000_000 },
+  "apps/server/src/orchestration-v2/stepSaver.tla.ts": { maxStoredValues: 2_000_000 },
   "apps/server/src/orchestration-v2/steerDelivery.tla.ts": { maxStoredValues: 1_000_000 },
   "apps/server/src/orchestration-v2/twoSteers.tla.ts": { maxStoredValues: 2_000_000 },
   "packages/client-runtime/src/pluginRuntime/screenViewBridge.tla.ts": {
