@@ -4904,12 +4904,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     remoteResultRunId: Schema.optional(RunId),
     openQuestionRequestIds: OrchestrationV2Subagent.fields.openQuestionRequestIds,
     /**
-     * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either
-     * sets `remoteChild.stoppedThere` on a task this report completes. On a task already
-     * cancelled or stopped here only `stopped` does, since a run that ended by itself leaves
-     * the stop owed for whatever follows it.
+     * Only `stopped` acknowledges an owed stop. `ran-out` reports the worker's own end.
+     * `unreachable` fails an open task and owes a stop only for an app-launched worker.
      */
-    stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped"])),
+    stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped", "unreachable"])),
     /** The stop generation this report acknowledges; absent for the original unnumbered stop. */
     stopCount: Schema.optional(NonNegativeInt),
     /** How a cancel sent its stop, kept as `remoteChild.cancelStop` while that stop is owed. */

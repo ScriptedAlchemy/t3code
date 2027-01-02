@@ -34,6 +34,7 @@ import { type ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -113,6 +114,11 @@ export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>
         ),
       ),
   },
+);
+
+export const FollowSilenceLimit = Context.Reference<Duration.Duration>(
+  "t3/peer/RemoteDelegation/FollowSilenceLimit",
+  { defaultValue: () => Duration.minutes(5) },
 );
 
 /** A task is recorded just after its launch, so a claim this new may still get its record. */
@@ -237,6 +243,7 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
+  const followSilenceNanos = Duration.toNanosUnsafe(yield* FollowSilenceLimit);
   const claimRecoveryRetry = yield* ClaimRecoveryRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -784,7 +791,7 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
     status: "completed" | "failed" | "cancelled" | "interrupted",
     result: string,
-    stoppedThere: "ran-out" | "stopped" | undefined,
+    stoppedThere: "ran-out" | "stopped" | "unreachable" | undefined,
     stopCount?: number,
     answer?: {
       readonly runId: RunId;
@@ -1288,8 +1295,8 @@ const make = Effect.gen(function* () {
   /**
    * Waits for the task's run there to end, completes the task here, and stops it there if it
    * ended here first. A revoked, expired or forgotten link, or a thread or run gone there,
-   * fails the task with nothing left to stop; repeated defects here fail it too. Anything else
-   * (the other machine asleep, a dropped route) is retried with back-off, and so is completing.
+   * fails the task with nothing left to stop. A machine that stays silent fails the task
+   * but still owes a stop for a worker we launched. Other errors are retried with backoff.
    */
   const follow = (
     parentThreadId: ThreadId,
@@ -1298,10 +1305,20 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<void> =>
     Effect.suspend(() => {
       let defects = 0;
+      const silence = { deadline: undefined as bigint | undefined };
+      const retry = followRetry.pipe(
+        Schedule.modifyDelay(({ duration }) =>
+          Effect.map(Clock.monotonicTimeNanos, (now) =>
+            silence.deadline !== undefined && now < silence.deadline
+              ? Duration.min(duration, Duration.nanos(silence.deadline - now))
+              : duration,
+          ),
+        ),
+      );
       const noDefect = Effect.sync(() => {
         defects = 0;
       });
-      return followOnce(parentThreadId, taskId, questions).pipe(
+      return followOnce(parentThreadId, taskId, questions, silence).pipe(
         Effect.tap(noDefect),
         // `false` means it is still running there: follow again straight away.
         Effect.repeat({ while: (done) => !done }),
@@ -1322,7 +1339,7 @@ const make = Effect.gen(function* () {
           }),
         ),
         failOnDefect,
-        Effect.retry({ schedule: followRetry, while: () => defects < FOLLOW_MAX_DEFECTS }),
+        Effect.retry({ schedule: retry, while: () => defects < FOLLOW_MAX_DEFECTS }),
         Effect.catch(
           Effect.fn("RemoteDelegation.followGaveUp")(
             function* () {
@@ -1357,6 +1374,7 @@ const make = Effect.gen(function* () {
     parentThreadId: ThreadId,
     taskId: NodeId,
     questions: Set<RuntimeRequestId>,
+    silence: { deadline: bigint | undefined },
   ) {
     const sequence = yield* threads.getThreadEventSequence(parentThreadId);
     const { thread, task } = yield* readTask(parentThreadId, taskId);
@@ -1372,6 +1390,7 @@ const make = Effect.gen(function* () {
     // machine or before a restart: it still has to be stopped there. So
     // does one its parent here was stopped after, for what followed there.
     if (task.result !== null) {
+      silence.deadline = undefined;
       if (
         remote.stoppedThere === false ||
         ((task.status === "cancelled" || task.status === "interrupted") &&
@@ -1441,7 +1460,34 @@ const make = Effect.gen(function* () {
         },
         canonicalJsonDigest([...questions].toSorted()),
       )
-      .pipe(Effect.raceFirst(endedHere));
+      .pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            silence.deadline = undefined;
+          }),
+        ),
+        Effect.raceFirst(endedHere),
+        Effect.catch(
+          Effect.fnUntraced(function* (error) {
+            if (!PeerMcpClient.isPeerTransportFailure(error) || error.loss.kind !== "unreachable") {
+              silence.deadline = undefined;
+              return yield* error;
+            }
+            const now = yield* Clock.monotonicTimeNanos;
+            silence.deadline ??= now + followSilenceNanos;
+            if (now < silence.deadline) return yield* error;
+            const subject = remote.claimId === undefined ? "Its worker" : "The thread";
+            yield* complete(
+              parentThreadId,
+              taskId,
+              "failed",
+              `${error.loss.label} stopped answering. ${subject} may still be running there.`,
+              "unreachable",
+            );
+            return { endedHere: true } as const;
+          }),
+        ),
+      );
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
     // The user took the thread back there, so nothing it did since is the captain's to hear.
