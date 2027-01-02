@@ -125,7 +125,7 @@ const entry: RegisteredWorkspacePanel = {
   Component: FollowLike,
 };
 // A registry's snapshot keeps its identity until a registration changes.
-const registrations = { workspacePanels: [entry] };
+const registrations = { diagnostics: [], workspacePanels: [entry] };
 const registry = {
   getSnapshot: () => registrations,
   subscribe: () => () => {},
@@ -283,7 +283,7 @@ describe("workspace panel in the runtime page", () => {
       id: "t3/frames/pane",
       Component: FramePanel,
     };
-    const frameRegistrations = { workspacePanels: [framePanel] };
+    const frameRegistrations = { diagnostics: [], workspacePanels: [framePanel] };
     const frameRegistry = {
       getSnapshot: () => frameRegistrations,
       subscribe: () => () => {},
@@ -390,7 +390,7 @@ describe("workspace panel in the runtime page", () => {
       id: "t3/capture/pane",
       Component: CapturePanel,
     };
-    const captureRegistrations = { workspacePanels: [capturePanel] };
+    const captureRegistrations = { diagnostics: [], workspacePanels: [capturePanel] };
     const captureRegistry = {
       getSnapshot: () => captureRegistrations,
       subscribe: () => () => {},

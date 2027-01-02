@@ -73,7 +73,7 @@ const entry: RegisteredWorkspacePanel = {
   followActiveThread: true,
   Component: Viewer,
 };
-const registrations = { workspacePanels: [entry] };
+const registrations = { diagnostics: [], workspacePanels: [entry] };
 const registry = {
   getSnapshot: () => registrations,
   subscribe: () => () => {},
@@ -257,7 +257,7 @@ describe("workspace panel resources in the runtime page", () => {
       id: "t3/frames/pane",
       Component: TwoViewers,
     };
-    const panelRegistrations = { workspacePanels: [panel] };
+    const panelRegistrations = { diagnostics: [], workspacePanels: [panel] };
     const panelRegistry = {
       getSnapshot: () => panelRegistrations,
       subscribe: () => () => {},
