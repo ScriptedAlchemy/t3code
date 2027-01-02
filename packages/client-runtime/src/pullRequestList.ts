@@ -201,6 +201,16 @@ export interface PullRequestListAnsweredHead {
   readonly head: Pick<PullRequestListResult, "errors" | "providers" | "viewers">;
 }
 
+export function pullRequestListReadFailed(
+  answeredHeads: readonly PullRequestListAnsweredHead[],
+  connectedEnvironmentIds: ReadonlySet<string>,
+) {
+  return answeredHeads.some(
+    ({ environmentId, head }) =>
+      connectedEnvironmentIds.has(environmentId) && head.errors.length > 0,
+  );
+}
+
 /**
  * Canonical repository keys (`host/path`, lowercased) mapped to the lowercased viewer logins that
  * listed them without error on a connected environment, so an offline environment's cached rows do
@@ -330,9 +340,7 @@ export function filterPullRequestList<
       const author = resolvePullRequestAuthorFilter(filters.author, viewer);
       if (normalize(entry.author?.login ?? "") !== normalize(author)) return false;
     }
-    if (filters.review && entry.reviewDecision && entry.reviewDecision !== filters.review)
-      return false;
-    if (filters.review === "none" && entry.reviewDecision) return false;
+    if (filters.review && (entry.reviewDecision ?? "none") !== filters.review) return false;
     if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
     if (hasLabelFilter) {
       const labels = new Set(entry.labels.map((label) => normalize(label.name)));

@@ -341,9 +341,9 @@ it("keeps ordering unlocked through the final environment response and resets af
   expect(latestSearch!.isSettled).toBe(false);
   expect(latestOrder!.keys.slice(0, latestOrder!.shown)).toEqual(["env-a:a-weak"]);
 
-  // Env B answers 80ms later (inside the 250ms settle window, flipping isLoading -> false):
+  // Env B answers a second later (inside the 2s settle window, flipping isLoading -> false):
   // final render stays unlocked so Env B takes slot 0.
-  act(() => rs.advanceTimersByTime(80));
+  act(() => rs.advanceTimersByTime(1_000));
   act(() => {
     registry.set(
       atomB,
@@ -365,7 +365,7 @@ it("keeps ordering unlocked through the final environment response and resets af
   act(() => rs.advanceTimersByTime(0));
   expect(latestSearch!.isSettled).toBe(true);
 
-  // Clearing and retyping the exact same query starts unlocked again and locks after the 250ms settle window.
+  // Clearing and retyping the exact same query starts unlocked again and locks after the 2s settle window.
   act(() => {
     registry.set(atomB, AsyncResult.initial(true));
   });
@@ -373,6 +373,6 @@ it("keeps ordering unlocked through the final environment response and resets af
   render("redis");
   act(() => rs.advanceTimersByTime(180));
   expect(latestSearch!.isSettled).toBe(false);
-  act(() => rs.advanceTimersByTime(250));
+  act(() => rs.advanceTimersByTime(2_000));
   expect(latestSearch!.isSettled).toBe(true);
 });

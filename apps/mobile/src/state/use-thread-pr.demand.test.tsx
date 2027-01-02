@@ -41,6 +41,7 @@ rs.mock("react-native", () => ({
     },
   },
 }));
+rs.mock("../lib/launchSettled", () => ({ whenLaunchFresh: () => Promise.resolve() }));
 rs.mock("../connection/runtime", () => {
   const { Atom } = effectReactivity;
   const Layer = effectLayer;

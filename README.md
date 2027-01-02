@@ -24,31 +24,13 @@ This repository is the **ScriptedAlchemy fork** of [T3 Code](https://github.com/
 
 T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
-
-## What you get
-
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+Use your existing agent subscription or API key. T3 Code is free and open source.
 
 ## Install
 
 ### Desktop app
 
-Install the desktop app for your platform from the fork's [GitHub Releases](https://github.com/ScriptedAlchemy/t3code/releases). Keep its update track on **Nightly**, which is the track this fork currently publishes.
-
-On Debian or Ubuntu, download the fork's `.deb` from that release, then:
-
-```bash
-sudo apt install ./T3-Code-*.deb
-```
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
+Install the desktop app for your platform from the fork's [GitHub Releases](https://github.com/ScriptedAlchemy/t3code/releases). Keep its update track on **Nightly**, which is the track this fork currently publishes. See the [installation guide](./docs/user/install.md#desktop-app) for Linux packages and WSL.
 
 ### Command line
 
@@ -68,43 +50,17 @@ The installer defaults to this fork's Nightly channel. `t3 update` moves to a ne
 
 This fork does not publish the `t3` npm package. `npx t3@latest` and `npx t3@nightly` run upstream builds.
 
-### Phone
-
-The store apps are upstream builds (see below). They connect to a fork server when their protocol version is compatible, but they do not show this fork's client screens; for those, build the mobile app from this repository. Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
-
 ### Sign in to an agent
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+On the machine with your code, choose **Set up** on the Welcome page or open [Settings → Providers](./docs/user/install.md#providers). Sign in to one agent, open a folder and start a [new thread](./docs/user/thread-sidebar.md).
 
 ### Upstream distributions
 
-The [hosted web app](https://app.t3.codes), [iOS app](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824), [Android app](https://play.google.com/store/apps/details?id=com.t3tools.t3code), and the package-manager commands below distribute upstream T3 Code. They do not include this fork's client changes. Use the fork's desktop app or bundled web app for its UI; its native mobile changes require a mobile build from this repository.
-
-| Platform   | Command                                                          |
-| ---------- | ---------------------------------------------------------------- |
-| macOS      | `brew install --cask t3-code`                                    |
-| Windows    | `winget install T3Tools.T3Code` or `scoop install extras/t3code` |
-| Arch Linux | `yay -S t3code-bin`                                              |
-| Nix        | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`     |
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+The [hosted web app](https://app.t3.codes), [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824), [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code), and [community packages](./docs/user/install.md#upstream-package-managers) are upstream releases. They can connect to a compatible fork server, but do not include its client changes. For fork UI, use the fork's desktop or bundled web app, or build the native apps from this repository. See [remote access](./docs/user/remote-access.md) to connect.
 
 ## Documentation
 
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
+[All user guides](./docs/user/README.md#documentation-index) · [Permissions](./docs/user/permission-modes.md) · [Source control](./docs/user/source-control.md) · [Outside agents](./docs/user/outside-agents.md) · [FAQ](./docs/user/faq.md) · [Contributor docs](./docs/README.md#working-on-t3-code)
 
 ## Contributing
 

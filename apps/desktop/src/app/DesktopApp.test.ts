@@ -103,6 +103,7 @@ interface StubbedDesktop {
     never,
     DesktopAppSettings.DesktopAppSettings
   >;
+  readonly signalsTakenOver?: Deferred.Deferred<void>;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -156,6 +157,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
           register: () => Effect.void,
           relaunch: () => Effect.void,
+          takeOverSignals: stub.signalsTakenOver
+            ? Deferred.succeed(stub.signalsTakenOver, undefined).pipe(Effect.asVoid)
+            : Effect.void,
         }),
         Effect.provideService(DesktopClerk.DesktopClerk, {
           configure: () => Effect.void,
@@ -304,6 +308,7 @@ it.effect.each([false])(
       const historyStarted = yield* Deferred.make<void>();
       const releaseHistory = yield* Deferred.make<void>();
       const tokenRequested = yield* Deferred.make<void>();
+      const signalsTakenOver = yield* Deferred.make<void>();
       const events: string[] = [];
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: true,
@@ -315,6 +320,7 @@ it.effect.each([false])(
           }),
         windowStarted,
         tokenRequested,
+        signalsTakenOver,
         initializeSnapShot: Deferred.await(releaseSnapShot),
         registerLinuxUrlHandler: Deferred.succeed(registrationStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseRegistration)),
@@ -343,8 +349,11 @@ it.effect.each([false])(
       yield* Deferred.await(registrationStarted);
       // Window creation must not wait on capture shortcut registration.
       yield* Deferred.await(windowStarted);
+      // Signal takeover waits until startup finishes so a blocked boot can still be interrupted.
+      assert.isFalse(yield* Deferred.isDone(signalsTakenOver));
       yield* Deferred.succeed(releaseSnapShot, undefined);
       yield* Deferred.await(tokenRequested);
+      yield* Deferred.await(signalsTakenOver);
       // The backend spawns before menus, and its token is minted without waiting for the renderer.
       assert.deepEqual(
         events.filter((event) => event !== "token"),
@@ -479,4 +488,54 @@ it.effect.each(["Turn off and open", "Quit"])(
       assert.notInclude(events, "backend");
       assert.equal(events.includes("window"), choice === "Turn off and open");
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect("waits for a starting background service that records itself after 11 seconds", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-service-" });
+    const stateDir = path.join(baseDir, "userdata");
+    yield* fs.makeDirectory(stateDir);
+    const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
+    yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
+    lock.exec("BEGIN EXCLUSIVE;");
+
+    let runtimeState = "";
+    const events: string[] = [];
+    const ready = yield* Deferred.make<void>();
+    const app = yield* runStubbedDesktop({
+      localEnvironmentEnabled: true,
+      connectToHomeOwner: Effect.gen(function* () {
+        yield* Effect.sync(() => events.push("asked"));
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setLocalEnvironmentEnabled(false);
+        return false;
+      }).pipe(Effect.orDie),
+      environment: { platform: "win32", isPackaged: false, path, baseDir, stateDir },
+      fileSystem: Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        readFileString: () => Effect.sync(() => runtimeState),
+      }),
+      record: (event) =>
+        Effect.suspend(() => {
+          events.push(event);
+          return event === "ready" ? Deferred.succeed(ready, undefined) : Effect.void;
+        }),
+      windowStarted: yield* Deferred.make<void>(),
+      registerLinuxUrlHandler: Effect.void,
+    });
+    yield* Deferred.await(ready);
+    yield* TestClock.adjust("11 seconds");
+    assert.notInclude(events, "asked");
+    runtimeState = JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true });
+    yield* TestClock.adjust("1 minute");
+    yield* (yield* DesktopShutdown.DesktopShutdown).request;
+    yield* Fiber.join(app);
+
+    assert.include(events, "asked");
+    assert.include(events, "window");
+    assert.notInclude(events, "backend");
+    assert.notInclude(events, "quit");
+  }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

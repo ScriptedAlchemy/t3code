@@ -1,66 +1,30 @@
 # Install T3 Code
 
-T3 Code runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install T3 Code on the machine where your agents will run first.
-
-These instructions install the **ScriptedAlchemy fork**. Its
-[GitHub Releases](https://github.com/ScriptedAlchemy/t3code/releases) currently
-publish Nightly desktop apps and standalone CLI archives with the bundled web app.
-Use these builds for the fork's features. The upstream hosted web app, npm package,
-community packages, and mobile store apps have their own release paths.
-
-## Requirements
-
-You need at least one installed, authenticated coding agent (provider) before starting a thread. You can launch T3 Code first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**.
+Install the **ScriptedAlchemy fork** on the computer with your code: [download its Nightly desktop app](https://github.com/ScriptedAlchemy/t3code/releases) or install the CLI below. Upstream store apps, `app.t3.codes`, and third-party packages are separate distributions. For local use, choose **Skip for now** at T3 Connect sign-in. On the Welcome page choose **Set up** for one [provider](#providers), install it if needed and sign in. Choose **Start**, open a folder and select [New thread](./thread-sidebar.md#start-a-thread).
 
 ## Command line
 
 Install the `t3` command to `~/.local/bin`:
 
 ```bash
+# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/ScriptedAlchemy/t3code/main/scripts/install.sh | sh
 ```
 
 ```powershell
+# Windows (PowerShell)
 irm https://raw.githubusercontent.com/ScriptedAlchemy/t3code/main/scripts/install.ps1 | iex
 ```
 
-This installs the `t3` command to `~/.local/bin`. If that folder is not on your
-`PATH` yet, the installer says so and, for zsh, bash on Linux, and fish, prints
-a command to add it. On Windows, `t3` works in the same PowerShell window right
-away; add the folder to your `PATH` for new windows. If a `t3` that the
-installer or the desktop app did not create is already there, it leaves that
-one alone and stops. On macOS and Linux, if the desktop app already set up a
-newer `t3`, the script keeps it unless you set `T3CODE_CHANNEL` or
-`T3CODE_VERSION`. This fork defaults to Nightly. Set `T3CODE_VERSION` to pin a release.
+The installer defaults to Nightly. Set `T3CODE_VERSION=<ver>` to pin a fork release, or set `T3CODE_CHANNEL` to choose another track if it is published. On macOS and Linux, if the desktop app already set up a newer `t3`, the script keeps it unless you set one of these. A `t3` installed by another tool is left alone. This fork does not publish `t3` to npm: `npx t3@latest` and `npx t3@nightly` run upstream.
 
-| Task                          | Command                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `t3` (or `t3 ./my-project`)                                             |
-| Start server without browser  | `t3 serve`                                                              |
-| Set up remote access          | `t3 up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `t3 service install` ([Background service](./background-service.md))    |
-| Update                        | `t3 update`                                                             |
-| Reclaim database space        | `t3 doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `t3 uninstall`                                                          |
-
-Run `t3 help` or `t3 --help` for the full reference. To start in a new working
-directory, use an explicit path such as `t3 ./my-project`. A bare directory name
-is accepted only if it already exists.
-
-If `t3` or `t3 start` reports an already running server, run the `t3 pair`
-command it names and open the pairing URL to connect to that server. Stop it
-before starting a replacement, or use a different `--base-dir` for an
-independent server.
-
-This fork does not publish the `t3` npm package. Running `npx t3@latest` or
-`npx t3@nightly` starts upstream T3 Code. Use the standalone installer above
-or build from this repository to run the fork.
+Run `t3` to open the web app, `t3 serve` for a headless server or [`t3 up`](./remote-access.md) for remote access. If a server already owns this data directory, use `t3 pair` to connect. See the [CLI reference](./cli.md).
 
 ### Intel Macs
 
-There is no standalone `t3` binary for Intel Macs—use the desktop app, or build a server from source with `pnpm` ([development runbook](https://github.com/ScriptedAlchemy/t3code/blob/main/docs/operations/00_development.md#first-checkout)):
+Use the [fork desktop app](https://github.com/ScriptedAlchemy/t3code/releases). There is no standalone `t3` binary for Intel Macs. To run a server from source, [set up Node and pnpm](../operations/00_development.md#first-checkout), then run:
 
-```bash
+```sh
 git clone https://github.com/ScriptedAlchemy/t3code
 cd t3code && pnpm i && pnpm run build:desktop
 node apps/server/dist/bin.mjs
@@ -68,20 +32,10 @@ node apps/server/dist/bin.mjs
 
 ## Desktop app
 
-Download your platform's build from the fork's
-[GitHub Releases](https://github.com/ScriptedAlchemy/t3code/releases). Keep
-**Settings → About → Update track** on **Nightly**, the track this fork currently
-publishes.
+Download your platform’s build from the fork’s [GitHub releases](https://github.com/ScriptedAlchemy/t3code/releases). Keep **Settings → About → Update track** on **Nightly**, the track this fork publishes.
 
-On Debian or Ubuntu, download the fork's `.deb` from that release and run:
-
-```bash
-sudo apt install ./T3-Code-*.deb
-```
-
-The `.deb` updates itself like the other desktop builds. It asks for your
-password to install each update. If your desktop has no password prompt, the
-update fails. Download the new fork `.deb` and install it the same way.
+- **Ubuntu and Debian**: Download the fork’s `.deb` and run `sudo apt install ./T3-Code-*.deb`. The desktop updater needs a password prompt; otherwise download and install the newer `.deb` the same way.
+- **Linux AppImage**: Make the downloaded file executable and run it directly. Use the package for your architecture (`x86_64`/`amd64` or `arm64`). Extracted copies cannot update themselves.
 
 ### Upstream package managers
 
@@ -99,60 +53,13 @@ additions. They remain useful if you intend to install upstream:
 
 If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
 
-### Linux
-
-AppImage and `.deb` downloads are available for x86_64 and ARM64. Check your
-architecture with `uname -m`: for `x86_64`, choose a file ending in
-`x86_64.AppImage` or `amd64.deb`; for `aarch64`, choose `arm64.AppImage` or
-`arm64.deb`.
-
-To launch an AppImage, open a terminal in its download folder. Replace
-`T3-Code.AppImage` below with the exact filename you downloaded:
-
-```bash
-chmod +x ./T3-Code.AppImage
-./T3-Code.AppImage
-```
-
-Run the original AppImage to receive updates. Extracted copies cannot update themselves.
-
-The AUR packages support x86_64 and ARM64.
-Update AUR installs with your AUR helper, such as `yay -Syu`, instead of the
-in-app updater.
-
-### Nix (nixpkgs)
-
-Upstream T3 Code is maintained in [nixpkgs](https://github.com/NixOS/nixpkgs/tree/nixos-unstable/pkgs/by-name/t3/t3code).
-The command above installs from `nixos-unstable` and requires Nix 2.30 or later with
-`nix-command` and `flakes` enabled. Launch the desktop app with `t3code-desktop`;
-the package also includes the `t3` command.
-
-On NixOS, you can instead add the package to your system configuration, using
-a nixpkgs revision that includes `t3code`:
-
-```nix
-environment.systemPackages = [ pkgs.t3code ];
-```
-
-Apply the change with `sudo nixos-rebuild switch`. For Home Manager, add
-`pkgs.t3code` to `home.packages` and run `home-manager switch`.
-
-Update a profile installation with `nix profile upgrade t3code`. For NixOS or
-Home Manager, update your configuration's nixpkgs input or channel and rebuild.
-Nix manages both the desktop app and the bundled
-`t3` command; use Nix to update them instead of the in-app updater or `t3 update`.
+Update Arch packages with `yay -Syu`. On NixOS or Home Manager, add `pkgs.t3code` to `environment.systemPackages` or `home.packages`. Use Nix to update the app and bundled `t3`, not the in-app updater.
 
 ### The `t3` command
 
-The desktop app includes the `t3` command-line tool. A new install sets it up
-on first launch; after an update, or any time, choose **Install** next to
-**t3 command** in **Settings → About**. On macOS and Linux it adds a `t3` link
-in `~/.local/bin` (or `~/bin`); on Windows it adds the app's command folder to
-your `PATH`. Open a new terminal afterwards. If the folder is not on your
-`PATH`, **Add to PATH** on the Welcome page or in **Settings → About** adds one
-line to your shell's startup file. **Remove** takes it off, and the app does not
-add it again. If you already have another `t3`, it stays as it is.
-An existing npm installation runs upstream T3 Code.
+The desktop app bundles `t3` and sets it up on first launch (manage anytime under **Settings → About → t3 command**). Use **Add to PATH** if needed, then open a new terminal. An existing npm installation stays in place and runs upstream.
+
+- **Open a folder in the running desktop app**: Run `t3 app` (or `t3 app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
 
 ### Windows Subsystem for Linux
 
@@ -160,42 +67,15 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-The upstream mobile app is available from the
-[App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or
-[Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code).
-The phone connects to a server on another machine. Follow
-[remote access](./remote-access.md) to link it through T3 Connect or a pairing URL.
+The [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) and [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code) apps are upstream builds. They can connect to a compatible fork server via [remote access](./remote-access.md), but they do not include the fork’s client UI. Neither does `app.t3.codes`. Use the fork desktop or bundled web app, or build the native client from this repository.
 
-These store apps and the upstream hosted web app at [app.t3.codes](https://app.t3.codes)
-do not contain this fork's client screens. They can connect when their protocol
-version is compatible, but server features alone do not add fork UI to them.
-Use the fork's desktop or server-hosted web app for the fork UI. To use the native
-mobile additions, build the mobile app from this repository; this fork's release
-workflow does not publish mobile store builds or mobile over-the-air updates.
-Fork mobile builds disable over-the-air updates by default and keep their bundled
-client. To publish and receive updates from your own Expo project, set
-`T3CODE_MOBILE_EAS_PROJECT_ID` and `T3CODE_MOBILE_EAS_OWNER` to that project's
-values, then set `T3CODE_MOBILE_UPDATES_ENABLED=1` when building. The same project
-ID configures both EAS and the update feed. Setting the enabled flag without
-changing the project deliberately opts into the existing upstream Expo feed.
-`T3CODE_MOBILE_UPDATES_ENABLED=0` always disables it.
+This fork does not publish store builds or over-the-air updates. Fork builds keep their bundled client by default. To publish and receive OTA updates from your own Expo project, set `T3CODE_MOBILE_EAS_PROJECT_ID` and `T3CODE_MOBILE_EAS_OWNER` to that project and build with `T3CODE_MOBILE_UPDATES_ENABLED=1`. Enabling updates without changing the project opts into the upstream Expo feed.
 
-Store links and QR codes are also available in **Settings → About → Mobile app**
-on web and desktop. They link to the upstream store apps. Upstream test builds are optional:
-
-- **iPhone and iPad:** TestFlight is invite-only.
-- **Android:** download an APK from the
-  [Android beta releases](https://github.com/pingdotgg/t3code/releases?q=android-beta-).
-
-If the app crashes during launch, open Settings → Diagnostics on the next launch
-that succeeds. It lists startup crashes from the last 7 days with the error and
-component stack that store crash reports leave out. Copy the report and paste it
-into a GitHub issue. Error messages can quote values from the app, so read it over
-before sharing.
+If mobile crashes on startup, open **Settings → Diagnostics** on the next successful launch. Review the crash details before sharing them.
 
 ## Providers
 
-Open **Settings → Providers**, select the environment, and enable the providers you use. Installation and sign-in always happen on the **environment's machine**. The mobile app lists each account once for all your environments: tap one, then an environment, to turn it on, sign in, or change its settings and environment variables. **Add provider** adds another account or provider to the environments you choose. If Codex, Claude or Antigravity is missing on an environment, you can install it there as you sign in. The same page updates a provider that is behind, or shows the command to run when T3 Code can't update that installation.
+In **Settings → Providers**, select the machine running your agents. Choose **Add provider** for another account. If the service can't find a working CLI, set **Command** to its absolute path on that machine. For plugin-provided connections, see [Claude](./providers-claude.md#connections-from-plugins) or [Codex](./providers-codex.md#connections-from-plugins).
 
 | Provider           | Install and authenticate                                                                                                                | Guide                                     |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
@@ -211,36 +91,12 @@ Open **Settings → Providers**, select the environment, and enable the provider
 | **GitHub Copilot** | Install the [Copilot CLI](./providers-copilot.md) (`npm install -g @github/copilot`), then sign in from the Welcome page or Settings.   | [GitHub Copilot](./providers-copilot.md)  |
 | **ACP Registry**   | Add other agents in **Settings → Providers → Add provider → More agents**.                                                              | [ACP](./providers-acp.md)                 |
 
-- **Command**: If a CLI isn't on the server's `PATH` (common with version managers), set **Command** in the provider's settings.
-- **Updates**: Select an outdated provider and click **Update** (supports Homebrew, mise `latest`, npm/pnpm/Yarn/Bun/Volta/Vite+, or the CLI's own updater; update Nix, Chocolatey, or pinned mise installs manually).
-- **Multiple instances**: Add extra provider instances for separate accounts, API keys, or custom endpoints (mark secret env vars as sensitive). For plugin-provided routes, see connections from plugins for [Claude](./providers-claude.md#connections-from-plugins) or [Codex](./providers-codex.md#connections-from-plugins).
-
 ### Provider check timeouts
 
-If a working CLI times out during T3 Code's readiness check, increase its probe deadline (in milliseconds) in the server's environment (or systemd override / `service.env`) and restart:
+If a working CLI times out, set `T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` on the server or in [`service.env`](./background-service.md#configure-the-service-environment) and restart. Replace `CODEX` with `CLAUDE`, `CURSOR` (Grok Build), `ANTIGRAVITY`, `KIRO`, `FX`, `PI`, `MUSE`, `OPENCODE`, `COPILOT` or `ACP_REGISTRY`.
 
-```bash
-T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serve
-```
+## Import projects and conversations
 
-| Provider       | Environment variable                   |
-| -------------- | -------------------------------------- |
-| Codex          | `T3CODE_CODEX_PROBE_TIMEOUT_MS`        |
-| Claude         | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
-| Grok Build     | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
-| Antigravity    | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
-| Kiro           | `T3CODE_KIRO_PROBE_TIMEOUT_MS`         |
-| fx             | `T3CODE_FX_PROBE_TIMEOUT_MS`           |
-| Pi             | `T3CODE_PI_PROBE_TIMEOUT_MS`           |
-| Muse Code      | `T3CODE_MUSE_PROBE_TIMEOUT_MS`         |
-| OpenCode       | `T3CODE_OPENCODE_PROBE_TIMEOUT_MS`     |
-| GitHub Copilot | `T3CODE_COPILOT_PROBE_TIMEOUT_MS`      |
-| ACP Registry   | `T3CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
+Open **Settings → Projects → Import projects and their threads** on the right environment, or **Settings → About → Welcome page → Open**. Choose **Review all** for Claude Code, Codex and Pi sessions active in the last 30 days. Enable Pi under **Add more agents** first. For your home, Downloads or temp directory, add the folder as a project first.
 
-## Next steps
-
-- [User guide index](./README.md): overview of how T3 Code works.
-- [Working with threads](./thread-sidebar.md): start tasks and organize parallel work.
-- [Permission modes](./permission-modes.md): control when agents ask before acting.
-- [Remote access](./remote-access.md): connect from another device.
-- [Updating T3 Code](./updating.md): keep apps, servers, and providers up to date.
+Repeat for more than 100 conversations or 4 GiB per project. Import skips duplicates and inactive sessions older than 30 days. It also skips sessions over 4 GiB, 100,000 records or 32 MiB of retained history. Imported threads keep the first prompt and recent messages (200 total), omitting attachments and tool activity. For an old T3 database, see [V1 recovery](./updating.md#recover-v1-threads).

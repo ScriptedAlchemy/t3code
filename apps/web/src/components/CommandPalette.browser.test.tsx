@@ -95,7 +95,7 @@ rs.mock("../state/entities", () => ({
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
   useServerConfigs: () =>
-    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
+    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} }, settings: {} }]]),
 }));
 
 const useGrants = create<Record<string, ReadonlyArray<AuthEnvironmentScope>>>(() => ({}));
@@ -410,4 +410,52 @@ describe("CommandPalette open intents", () => {
     expect(entities.handleNewThread).not.toHaveBeenCalled();
     await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe(opens));
   });
+
+  it.each([
+    ["MacIntel", "Meta"],
+    ["Linux x86_64", "Control"],
+  ])(
+    "%s copy prefers selected search text over the highlighted thread",
+    async (platform, modifier) => {
+      using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+      // Its linked PR must not replace the thread the user picked.
+      setupThreadWithLinkedPullRequest();
+      const others = makeSearchableThreads(2);
+      const picked = { ...entities.threads[0]!, title: "alpha linked" };
+      entities.threads = [...others, picked];
+      entities.activeThread = others[0];
+      using write = rs.spyOn(navigator.clipboard, "write").mockResolvedValue();
+      await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+      openCommandPalette({ query: "alpha" });
+      const linked = page.getByRole("option", { name: /alpha linked/ });
+      await linked.hover();
+      await expect.element(linked).toHaveAttribute("data-active");
+      await expect.element(page.getByText("Copy thread", { exact: true })).toBeVisible();
+      const input = within(document.body).getByRole("combobox") as HTMLInputElement;
+
+      input.setSelectionRange(1, 1);
+      await pressKeys("{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}");
+      await expect.element(page.getByText("Copy thread", { exact: true })).not.toBeAttached();
+      const copy = new KeyboardEvent("keydown", {
+        key: "c",
+        metaKey: modifier === "Meta",
+        ctrlKey: modifier === "Control",
+        bubbles: true,
+        cancelable: true,
+      });
+      expect(input.dispatchEvent(copy)).toBe(true);
+      expect(window.getSelection()?.toString()).toBe("lph");
+      expect(write).not.toHaveBeenCalled();
+      expect(useCommandPaletteStore.getState().open).toBe(true);
+
+      await pressKeys("{ArrowRight}");
+      await expect.element(page.getByText("Copy thread", { exact: true })).toBeVisible();
+      await pressKeys(`{${modifier}>}c{/${modifier}}`);
+      await rs.waitFor(() => expect(write).toHaveBeenCalledOnce());
+      const copied = await write.mock.calls[0]![0][0]!.getType("text/plain");
+      expect(await copied.text()).toContain(`/local/${picked.id}`);
+      expect(useCommandPaletteStore.getState().open).toBe(false);
+    },
+  );
 });

@@ -138,6 +138,7 @@ const makeSpeechSynthesisStreams = (
       start: () => Effect.succeed("stream-token"),
       read: () => Effect.undefined,
       timings: () => Effect.succeed({ words: [], done: true }),
+      cancel: () => Effect.void,
       ...overrides,
     }),
   );

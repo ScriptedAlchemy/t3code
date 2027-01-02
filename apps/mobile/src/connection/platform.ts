@@ -5,7 +5,10 @@ import {
   Wakeups,
   makeLanDiscoveryVerifier,
 } from "@t3tools/client-runtime/connection";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import {
+  managedRelayCredentialWakeups,
+  managedRelaySessionAtom,
+} from "@t3tools/client-runtime/relay";
 import { LanDiscoveryService } from "@t3tools/contracts/lanDiscovery";
 import * as Schema from "effect/Schema";
 import { lanDiscovery } from "../../modules/t3-lan-discovery/src";
@@ -69,9 +72,7 @@ const layerWakeups = Wakeups.layer({
           (subscription) => Effect.sync(() => subscription.remove()),
         ).pipe(Effect.asVoid),
       ),
-      managedRelayAccountChanges(appAtomRegistry).pipe(
-        Stream.map(() => "credentials-changed" as const),
-      ),
+      managedRelayCredentialWakeups(appAtomRegistry),
       networkPathChanges,
     ],
     { concurrency: "unbounded" },
@@ -108,6 +109,7 @@ const layerCapabilities = Layer.effectContext(
                 new ConnectionTransientError({
                   reason: "network",
                   detail: error.message,
+                  hop: "relay",
                 }),
             ),
           );

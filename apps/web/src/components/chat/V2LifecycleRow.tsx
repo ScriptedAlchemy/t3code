@@ -37,8 +37,10 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2Notification,
@@ -71,6 +73,7 @@ import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
@@ -106,6 +109,7 @@ export function V2LifecycleRow(props: {
   const { item } = props;
   const gt = useGT();
   const m = useMessages();
+  const canOpenThreads = use(SideThreadsOpenContext);
   if (item.type === "run_interrupt_result") {
     const reason = runStopReasonLabel(item.message, m);
     return (
@@ -163,8 +167,13 @@ export function V2LifecycleRow(props: {
       <TimelineSystemDivider
         label={item.source.type === "run" ? gt`Forked from conversation` : gt`Conversation fork`}
         icon={GitForkIcon}
-        actionLabel={item.source.type === "run" ? gt`Open source conversation` : gt`Open fork`}
-        onAction={() => props.onOpenThread(relatedThreadId)}
+        {...(canOpenThreads
+          ? {
+              actionLabel:
+                item.source.type === "run" ? gt`Open source conversation` : gt`Open fork`,
+              onAction: () => props.onOpenThread(relatedThreadId),
+            }
+          : {})}
       />
     );
   }
@@ -184,16 +193,18 @@ export function V2LifecycleRow(props: {
           >
             {item.title ?? gt`Created thread`}
           </span>
-          <Button
-            size="xs"
-            variant="outline"
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </Button>
+          {canOpenThreads ? (
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={
+                item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
+              }
+              onClick={() => props.onOpenThread(item.targetThreadId)}
+            >
+              <T>Open chat</T>
+            </Button>
+          ) : null}
         </div>
       );
     }
@@ -211,14 +222,16 @@ export function V2LifecycleRow(props: {
           )
         }
         trailing={
-          <InlineButton
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </InlineButton>
+          canOpenThreads ? (
+            <InlineButton
+              aria-label={
+                item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
+              }
+              onClick={() => props.onOpenThread(item.targetThreadId)}
+            >
+              <T>Open chat</T>
+            </InlineButton>
+          ) : null
         }
       />
     );
@@ -278,7 +291,7 @@ function SubagentAvatar({
   displayName,
   iconUrl,
   accentColor,
-  showBadge,
+  badgeText,
   anyInstanceBadge,
   status,
   plain,
@@ -287,11 +300,12 @@ function SubagentAvatar({
   displayName?: string | undefined;
   iconUrl?: string | undefined;
   accentColor?: string | undefined;
-  showBadge: boolean;
+  badgeText: string | undefined;
   anyInstanceBadge: boolean;
   status?: OrchestrationV2TurnItem["status"] | undefined;
   plain?: boolean | undefined;
 }) {
+  const showBadge = badgeText !== undefined;
   return (
     <span
       aria-hidden
@@ -311,6 +325,7 @@ function SubagentAvatar({
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
           showBadge={showBadge}
+          badgeText={badgeText}
           badgePlacement={plain ? "inline" : "corner"}
           size="compact"
           className="z-auto"
@@ -370,10 +385,12 @@ export function EnvironmentSubagentAvatar({
     (providers) =>
       entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.accentColor,
   );
-  const showBadge = useAtomValue(providersAtom, (providers) => {
+  const badgeText = useAtomValue(providersAtom, (providers) => {
     const all = entries(providers);
     const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
-    return entry !== undefined && shouldShowInstanceBadge(entry, all);
+    return entry && shouldShowInstanceBadge(entry, all)
+      ? resolveProviderInstanceInitials(entry, all)
+      : undefined;
   });
   const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>
     hasInstanceBadge(entries(providers)),
@@ -390,7 +407,7 @@ export function EnvironmentSubagentAvatar({
       displayName={displayName}
       iconUrl={iconUrl}
       accentColor={accentColor}
-      showBadge={showBadge}
+      badgeText={badgeText}
       anyInstanceBadge={anyInstanceBadge}
     />
   );
@@ -435,11 +452,27 @@ export function SubagentNotificationLink(props: {
   const agent = useAtomValue(
     environmentThreadDetails.threadOutlineAtom(props.parentRef),
     (thread) =>
+      // A resumed provider subagent has one record per run; the latest one started before this notice is meant.
+      // The next run can start before a finish is announced, so a run that ended after the notice is not meant.
+      (props.taskIds === undefined
+        ? selectLatestSubagentsByChildThread(
+            thread?.projection.subagents.filter(
+              (agent) =>
+                agent.origin === "provider_native" &&
+                agent.childThreadId === props.childThreadId &&
+                !subagentResumedSince(agent, props.createdAt) &&
+                (NOTIFICATION_OUTCOME_STATUS[props.outcome] === null ||
+                  agent.completedAt === null ||
+                  DateTime.toEpochMillis(agent.completedAt) <= Date.parse(props.createdAt)),
+            ) ?? [],
+          ).get(props.childThreadId)
+        : undefined) ??
       thread?.projection.subagents.find((agent) =>
         props.taskIds === undefined
           ? agent.childThreadId === props.childThreadId
           : props.taskIds.includes(agent.id),
-      ) ?? null,
+      ) ??
+      null,
   );
   if (agent === null) return props.fallback;
   const resumed =
@@ -567,8 +600,9 @@ function SubagentTimelineLink(props: {
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx)?.subagentRequests;
-  const request = !props.event && threadId ? requests?.get(threadId) : undefined;
+  const timeline = use(TimelineRowCtx);
+  const hideActivity = timeline?.stale && !props.event && isOrchestrationV2WorkActive(liveStatus);
+  const request = !props.event && threadId ? timeline?.subagentRequests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
   const result = (agent?.result ?? props.result)?.trim();
@@ -585,6 +619,7 @@ function SubagentTimelineLink(props: {
   const tooltip = (
     <SubagentTimelineTooltip
       {...props}
+      hideActivity={hideActivity}
       threadId={threadId}
       remote={remote}
       elapsed={
@@ -666,7 +701,7 @@ function SubagentTimelineLink(props: {
 
   const row = {
     "data-v2-item-type": "subagent",
-    "aria-description": statusLabel,
+    "aria-description": hideActivity ? undefined : statusLabel,
     icon: (
       <EnvironmentSubagentAvatar
         environmentId={props.parentRef.environmentId}
@@ -714,7 +749,7 @@ function SubagentTimelineLink(props: {
         ) : null}
       </span>
     ),
-    trailing: (
+    trailing: hideActivity ? null : (
       <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
         {props.event ? (
           <>
@@ -761,6 +796,7 @@ function SubagentTimelineLink(props: {
 
 function SubagentTimelineTooltip(
   props: Parameters<typeof SubagentTimelineLink>[0] & {
+    hideActivity: boolean;
     model: string | null;
     modelSelection: OrchestrationV2Subagent["modelSelection"];
     elapsed: ReactNode;
@@ -791,6 +827,7 @@ function SubagentTimelineTooltip(
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
+      hideActivity={props.hideActivity}
       model={props.model}
       providerInstanceId={providerInstanceId}
       origin={props.origin}
@@ -942,6 +979,7 @@ function HandoffEndpoint(props: {
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
             showBadge={showBadge}
+            badgeText={entry?.initials}
             size="compact"
             indicatorBackground="var(--background)"
           />

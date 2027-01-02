@@ -1,8 +1,12 @@
+import * as NodeV8 from "node:v8";
+import * as NodeVM from "node:vm";
+
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { PullRequestOperationError, type PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "effect-rstest";
+import * as Effect from "effect/Effect";
 
 import { SshConnectionProfile } from "../src/connection/catalog.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -897,6 +901,36 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       },
     );
 
+    it.effect(
+      "keeps the last settled description read until the refresh answers, even across GC",
+      () =>
+        Story.make({
+          name: "pr-description-read-version",
+          hosts: [ORIGIN_HOST],
+        })(
+          ...connectOrigin({ refreshStream: "silent", gateDetailOnRead: 2 }),
+          PullRequests.openClient(),
+          PullRequests.mount(
+            ORIGIN_HOST,
+            [{ kind: "detail", as: "detail", input: ACTION_REFERENCE }],
+            { load: "getResultSuspend" },
+          ),
+          PullRequests.expectDetailReadVersion(ORIGIN_HOST, ACTION_REFERENCE, 1),
+          PullRequests.refreshAtom("detail"),
+          PullRequests.awaitHostGate(ORIGIN_HOST, "detail"),
+          Story.do("collect between renders", () => {
+            NodeV8.setFlagsFromString("--expose-gc");
+            const collect = NodeVM.runInNewContext("gc") as NodeJS.GCFunction;
+            // WeakRef targets stay alive until the end of the current job.
+            return Effect.promise(() => collect({ type: "major", execution: "async" }));
+          }),
+          PullRequests.expectDetailReadVersion(ORIGIN_HOST, ACTION_REFERENCE, 1),
+          PullRequests.releaseHostGate(ORIGIN_HOST, "detail"),
+          PullRequests.awaitAtom("detail", "resultSuspend"),
+          PullRequests.expectDetailReadVersion(ORIGIN_HOST, ACTION_REFERENCE, 2),
+        ),
+    );
+
     it.effect("keeps action reply state when a pre-mutation detail refresh settles late", () =>
       Story.make({
         name: "pr-stale-pre-mutation-refresh-guard",
@@ -1573,8 +1607,13 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
             PullRequests.awaitAtom(
               "list",
               (value) =>
-                (value as { readonly entries?: ReadonlyArray<{ readonly state?: string }> })
-                  .entries?.[0]?.state === expected,
+                (
+                  value as {
+                    readonly entries?: ReadonlyArray<{
+                      readonly state?: string;
+                    }>;
+                  }
+                ).entries?.[0]?.state === expected,
               { client: "reader" },
             ),
           ]),

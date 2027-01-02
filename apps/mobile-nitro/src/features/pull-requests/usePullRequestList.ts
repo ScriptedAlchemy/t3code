@@ -133,7 +133,7 @@ async function loadNextPages(
         ) {
           registry.set(pagesAtom, next);
         }
-        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
+        throw new Error(mNow(msg("Couldn't load pull requests.")));
       }
       registry.set(pagesAtom, next);
       if (input.cursors && Object.keys(next.nextCursors).length > 0 && sameAsSent) {

@@ -144,7 +144,11 @@ describe("HtmlRenderDocument", () => {
 
   it("closes the selection toolbar of an inline preview on Escape", async () => {
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><span>Revenue</span><script>
-      addEventListener("keydown", ({ key }) => parent.postMessage({ pressed: key }, "*"));
+      // A selection report is still waiting for its frame when the key arrives.
+      addEventListener("keydown", ({ key }) => {
+        document.dispatchEvent(new Event("selectionchange"));
+        requestAnimationFrame(() => parent.postMessage({ pressed: key }, "*"));
+      }, true);
     </script></body></html>`);
     const pressed = rs.fn();
     const listener = new AbortController();
@@ -201,7 +205,7 @@ describe("HtmlRenderDocument", () => {
     await expect.element(cite).not.toBeAttached();
   });
 
-  it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
+  it("focuses the fullscreen document and closes only on an unhandled plain Escape", async () => {
     const reported = rs.fn();
     const listener = new AbortController();
     using _listener = { [Symbol.dispose]: () => listener.abort() };
@@ -216,6 +220,9 @@ describe("HtmlRenderDocument", () => {
         event.preventDefault();
         document.body.dataset.escaped = "true";
         parent.postMessage("Preview handled Escape", "*");
+      });
+      document.addEventListener("keyup", ({ key }) => {
+        if (key === "Control") parent.postMessage("Preview released Control", "*");
       });
     </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
@@ -236,8 +243,20 @@ describe("HtmlRenderDocument", () => {
     await rs.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
     expect(onClose).not.toHaveBeenCalled();
 
+    await pressKeys("{Control>}{Escape}{/Control}");
+    await rs.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview released Control"));
+    expect(onClose).not.toHaveBeenCalled();
+
     await pressKeys("{Escape}");
     await rs.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+
+    const zoomIn = page.getByRole("button", { name: "Zoom in" });
+    await zoomIn.click();
+    await expect.element(zoomIn).toBeFocused();
+    await pressKeys("{Control>}{Escape}{/Control}");
+    expect(onClose).toHaveBeenCalledOnce();
+    await pressKeys("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {

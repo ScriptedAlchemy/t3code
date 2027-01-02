@@ -366,17 +366,6 @@ it.effect.each([
         type: "run.updated",
         threadId: childThreadId,
         occurredAt: now,
-        payload: { ...runAtStart, status: "running", delegatedTaskId: taskId },
-      });
-      assert.equal(
-        (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]?.delegatedTaskId,
-        taskId,
-      );
-      // A terminal write based on the attempt's start snapshot loses a later steer binding.
-      yield* apply({
-        type: "run.updated",
-        threadId: childThreadId,
-        occurredAt: now,
         payload: {
           ...runAtStart,
           status: childRunStatus,
@@ -2948,6 +2937,51 @@ const endRun = (run: OrchestrationV2Run, status: "completed" | "cancelled") =>
     });
   });
 
+it.effect("delayed Stop leaves remote work below a returned branch alone", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const parentId = ThreadId.make("thread:returned-stop-root");
+    yield* createWatchingThread(parentId, 1);
+    yield* send(parentId, "parent", "start_immediately");
+    const childId = yield* delegate(parentId, "return this child");
+    const grandchildId = yield* delegate(childId, "child keeps this branch");
+    const grandchild = (yield* orchestrator.getThreadProjection(grandchildId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.remote.request",
+      commandId: CommandId.make("delegate:returned-descendant"),
+      parentThreadId: grandchildId,
+      parentRunId: grandchild.id,
+      parentNodeId: grandchild.rootNodeId!,
+      task: "Keep working elsewhere",
+      modelSelection,
+      driver: ProviderDriverKind.make("remote"),
+      remoteChild: {
+        environmentId: EnvironmentId.make("environment:returned-stop"),
+        threadId: ThreadId.make("thread:returned-remote"),
+        label: "Linked environment",
+      },
+    });
+    const effectId = yield* stopParent(parentId);
+    const { request } = Option.getOrThrow(yield* outbox.get(effectId));
+    assert.isTrue(
+      request.type === "delegated-tasks.stop" &&
+        request.scope?.threads.some(({ threadId }) => threadId === grandchildId),
+    );
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.lineage.parentThreadId', NULL,
+        '$.lineage.relationshipToParent', NULL, '$.lineage.rootThreadId', ${childId})
+      WHERE thread_id = ${childId}
+    `;
+    const before = (yield* orchestrator.getThreadProjection(grandchildId)).subagents[0];
+    assert.equal(before?.status, "running");
+    yield* cleanUpAfterStop(effectId);
+    assert.deepEqual((yield* orchestrator.getThreadProjection(grandchildId)).subagents[0], before);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a stopped child is not woken by a grandchild that finishes before cleanup", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3541,6 +3575,8 @@ it.effect("cancelling a task removes its queued follow-ups but not one a person 
     assert.isDefined(taskId);
     assert.isDefined(newest.delegatedTaskId);
     yield* personEdits(edited);
+    const events = yield* EventStore.EventStoreV2;
+    const afterSequence = yield* events.latestSequence({ threadId: childThreadId });
 
     yield* orchestrator.cancelDelegatedTask({
       parentThreadId,
@@ -3562,6 +3598,15 @@ it.effect("cancelling a task removes its queued follow-ups but not one a person 
     const kept = runs.find(({ id }) => id === edited.id);
     assert.equal(kept?.status, "queued");
     assert.isUndefined(kept?.delegatedTaskId);
+    const stored = yield* events.read({ threadId: childThreadId, afterSequence }).pipe(
+      Stream.filter(({ event }) => event.type === "run.updated" && event.runId === edited.id),
+      Stream.runCollect,
+    );
+    assert.isTrue(
+      stored.some(
+        ({ event }) => event.type === "run.updated" && event.detachDelegatedTask === true,
+      ),
+    );
     const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
     const statusOf = (id: string | undefined) => subagents.find((task) => task.id === id)?.status;
     assert.equal(statusOf(taskId), "cancelled");

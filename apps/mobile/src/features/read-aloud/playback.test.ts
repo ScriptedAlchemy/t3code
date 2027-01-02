@@ -58,6 +58,7 @@ rs.mock("../../state/session", () => ({
 }));
 rs.mock("@t3tools/client-runtime/voice-input", () => ({
   startSpeechSynthesis: rs.fn(() => ({ kind: "audio" })),
+  stopSpeechSynthesis: rs.fn(() => ({ kind: "stop" })),
   getSpeechSynthesisTimings: rs.fn(() => ({ kind: "timings" })),
   getSpeechSynthesisModels: rs.fn((_prepared: unknown, provider: string) => ({
     kind: "catalog",

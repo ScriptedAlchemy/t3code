@@ -2,6 +2,7 @@ import * as NodeUtil from "node:util";
 
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { formatHostForUrl } from "@t3tools/shared/hostClassification";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -91,7 +92,8 @@ const runServerCommand = Effect.fnUntraced(
           ServeError: (error) => {
             const { address, code, errno, hostname, port } = error.cause as NodeJS.ErrnoException &
               Partial<Record<"address" | "hostname" | "port", string | number>>;
-            const at = [address ?? hostname, port].filter((part) => part !== undefined).join(":");
+            const host = address ?? hostname;
+            const at = port === undefined ? host : `${formatHostForUrl(String(host))}:${port}`;
             const reason = errno
               ? ` on ${at}: ${NodeUtil.getSystemErrorMessage(errno)} (${code})`
               : "";
@@ -101,6 +103,22 @@ const runServerCommand = Effect.fnUntraced(
             });
           },
         }),
+      );
+    }
+    if (platform === "win32") {
+      // Only the desktop parent owns the write end of this otherwise unused pipe.
+      const shutdown = () => {
+        process.emit("SIGTERM");
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          process.stdin.once("data", shutdown);
+        }),
+        () =>
+          Effect.sync(() => {
+            process.stdin.off("data", shutdown);
+            process.stdin.pause();
+          }),
       );
     }
     return yield* stopOnLauncherLoss(run).pipe(

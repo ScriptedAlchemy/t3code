@@ -238,7 +238,8 @@ layer("157_RemoveGroupConversations", (it) => {
       yield* runMigrations({ toMigrationInclusive: 156 });
       yield* runFederationMigrations;
 
-      // The current projection writer needs migration 187's column only while seeding the fixture.
+      // The current stores need these later columns to seed and read an otherwise historic schema.
+      yield* sql`ALTER TABLE orchestration_v2_projection_threads ADD COLUMN last_sequence INTEGER NOT NULL DEFAULT 0`;
       yield* sql`ALTER TABLE orchestration_v2_projection_messages ADD COLUMN cjk_bigrams TEXT`;
 
       yield* Effect.gen(function* () {

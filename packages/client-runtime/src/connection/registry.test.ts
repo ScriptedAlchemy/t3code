@@ -369,6 +369,15 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         next.set(token.environmentId, token);
         return next;
       }),
+    markTunnelFailed: (environmentId, tunnelUrl) =>
+      Ref.update(storedRemoteTokens, (current) => {
+        const token = current.get(environmentId);
+        if (token?.endpoint.httpBaseUrl !== tunnelUrl) return current;
+        return new Map(current).set(
+          environmentId,
+          new TokenStore.RemoteDpopAccessToken({ ...token, tunnelFailed: true }),
+        );
+      }),
     remove: (environmentId) =>
       Ref.update(storedRemoteTokens, (current) => {
         const next = new Map(current);
@@ -444,8 +453,12 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     connect: (entry, reportProgress) =>
       reportProgress({ stage: "preparing" }).pipe(
         Effect.andThen(
-          ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
-            connectRoute(entry, route),
+          ConnectionDriver.connectOverRoutes(
+            entry,
+            checkRoute,
+            (route) => connectRoute(entry, route),
+            "responsive",
+            Effect.sleep,
           ),
         ),
       ),

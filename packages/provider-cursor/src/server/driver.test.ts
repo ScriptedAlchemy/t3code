@@ -30,7 +30,9 @@ import {
   handoffBudget,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { providerProcessEnvironment } from "@t3tools/provider-core/server/providerTelemetry";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CursorDriver } from "./driver.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
@@ -235,24 +237,32 @@ it.layer(layerTest)("CursorDriver", (it) => {
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("cursor-turn-start-scope");
       let closed = 0;
+      let openedWith: Record<string, string> = {};
       const instance = yield* CursorDriver.create({
         instanceId,
         displayName: "Grok Build",
         enabled: true,
-        environment: [{ name: "CURSOR_API_KEY", value: "turn-start-scope-key", sensitive: true }],
+        environment: [
+          { name: "CURSOR_API_KEY", value: "turn-start-scope-key", sensitive: true },
+          { name: "T3_ENV_PROBE", value: "hello", sensitive: false },
+        ],
         config: CursorDriver.defaultConfig(),
       }).pipe(
         Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
           assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
+          open: (request) => {
+            openedWith = ProviderAdapter.runtimePolicyEnvironment({
+              environment: request.env ?? {},
+            });
+            return Effect.succeed({
               agentId: "turn-start-scope-agent",
               listMessages: Effect.succeed([]),
               send: () => Effect.die("This test only opens a session"),
               close: Effect.sync(() => {
                 closed += 1;
               }),
-            }),
+            });
+          },
         }),
       );
       const threadId = ThreadId.make("cursor-turn-start-scope-thread");
@@ -271,6 +281,12 @@ it.layer(layerTest)("CursorDriver", (it) => {
       // ProviderTurnStartService.start opens the thread inside a scope that ends once the turn starts.
       yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }).pipe(Effect.scoped);
       expect(closed).toBe(0);
+      // The worker overlay contains the instance's variables and enforced telemetry opt-outs, not host variables.
+      expect(openedWith).toEqual({
+        ...providerProcessEnvironment(undefined, yield* HostProcess.Platform),
+        CURSOR_API_KEY: "turn-start-scope-key",
+        T3_ENV_PROBE: "hello",
+      });
     }),
   );
 

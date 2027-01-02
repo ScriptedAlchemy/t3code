@@ -23,6 +23,7 @@ final class HybridWebView: HybridWebViewSpec {
   var mediaPlaybackRequiresUserAction = true
   var touchRegions: [Double] = [] { didSet { view.touchRegions = touchRegions } }
   var touchRegionsEnabled = false { didSet { view.touchRegionsEnabled = touchRegionsEnabled } }
+  var allowsFullscreenVideo = false
 
   private var loadedSource: WebViewSource?
 

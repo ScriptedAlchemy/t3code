@@ -64,6 +64,15 @@ export const browserCommands = {
   async sendCdp({ provider }: Context, method: CdpMethod, params?: CdpParams) {
     await (await cdpSession(provider.page)).send(method, params);
   },
+  async captureLaidOutText({ provider }: Context) {
+    const session = await cdpSession(provider.page);
+    const { documents, strings } = await session.send("DOMSnapshot.captureSnapshot", {
+      computedStyles: [],
+    });
+    return documents
+      .flatMap(({ layout }) => layout.text.map((index) => strings[index] ?? ""))
+      .join("");
+  },
   async screenshot({ provider, testPath }: Context, { path }: { path: string }) {
     await provider.page.screenshot({ path: NodePath.resolve(NodePath.dirname(testPath), path) });
   },

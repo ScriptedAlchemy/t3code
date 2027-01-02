@@ -79,11 +79,12 @@ export class PeerForwarding extends Context.Service<
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadSendInput,
     ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
-    /** `t3_thread_interrupt` there. */
+    /** `t3_thread_interrupt` there, only while the thread is under `captainClaimId` if given. */
     readonly interruptThread: (
       scope: Scope,
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadInterruptInput,
+      captainClaimId?: string,
     ) => Effect.Effect<OrchestratorMcpThreadInterruptResult, OrchestratorMcpFailure>;
     /** `t3_thread_wait` there, bounded like a local wait. */
     readonly waitForThread: (
@@ -190,7 +191,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
-    questionCursor?: string,
+    headers?: { readonly questionCursor?: string; readonly captainClaimId?: string },
     admit?: (pairingId: string) => Effect.Effect<boolean>,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
@@ -249,7 +250,7 @@ const make = Effect.gen(function* () {
       environmentId,
       tool: toolName,
       ...(write && { write }),
-      questionCursor,
+      ...headers,
       arguments: args,
       ...(admit && { admit }),
       limits,
@@ -272,6 +273,7 @@ const make = Effect.gen(function* () {
     scope,
     environmentId,
     input,
+    captainClaimId,
   ) =>
     forward<OrchestratorMcpThreadInterruptResult>(
       scope,
@@ -280,6 +282,7 @@ const make = Effect.gen(function* () {
       OrchestratorMcpThreadInterruptResult,
       environmentId,
       input,
+      captainClaimId === undefined ? undefined : { captainClaimId },
     );
 
   const waitForThread: PeerForwarding["Service"]["waitForThread"] = (
@@ -301,7 +304,7 @@ const make = Effect.gen(function* () {
           Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
         ),
       },
-      questionCursor,
+      questionCursor === undefined ? undefined : { questionCursor },
     );
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
@@ -345,12 +348,23 @@ const make = Effect.gen(function* () {
       OrchestratorMcpFailure
     > = tool.name === "t3_thread_wait"
       ? (validateThreadWaitTimeoutMs((params as OrchestratorMcpThreadWaitInput).timeoutMs).pipe(
-          Effect.flatMap((timeoutMs) =>
-            waitForThread(scope, environmentId, {
-              ...(params as OrchestratorMcpThreadWaitInput),
-              timeoutMs,
-            }),
-          ),
+          Effect.flatMap((timeoutMs) => {
+            const wait = (timeoutMs: number) =>
+              waitForThread(scope, environmentId, {
+                ...(params as OrchestratorMcpThreadWaitInput),
+                timeoutMs,
+              });
+            if (scope.thread === undefined) return wait(timeoutMs);
+            // The peer cannot see a steer sent here, so end its wait by asking where things stand.
+            const steered = threads.awaitUserSteer(scope.thread.threadId);
+            return wait(timeoutMs).pipe(
+              Effect.asSome,
+              Effect.raceFirst(Effect.as(steered, Option.none<OrchestratorMcpThreadWaitResult>())),
+              Effect.flatMap(Option.match({ onNone: () => wait(1), onSome: Effect.succeed })),
+            );
+          }),
+          // For this server's own followers, which wait without an agent.
+          Effect.map(({ captainClaimId: _, ...answer }) => answer),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
       : newest === undefined
         ? forwardTool(params)

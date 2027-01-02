@@ -203,7 +203,7 @@ function scratchLayer(
   filename: string,
   sinkFailures: Array<string>,
   publication?: {
-    readonly onEnqueue: Effect.Effect<void>;
+    readonly onAttempt: Effect.Effect<void>;
     readonly onNotify: Effect.Effect<void>;
     readonly onPublish: Effect.Effect<void>;
   },
@@ -230,29 +230,18 @@ function scratchLayer(
           Effect.map(EventSink.EventSinkV2, (sink) => ({
             ...sink,
             commitFeatureCommand: (input) =>
-              sink
-                .commitFeatureCommand(input)
-                .pipe(
-                  Effect.tapError((error) =>
-                    Effect.sync(() => sinkFailures.push(NodeUtil.inspect(error, { depth: 8 }))),
-                  ),
+              (publication?.onAttempt ?? Effect.void).pipe(
+                Effect.andThen(sink.commitFeatureCommand(input)),
+                Effect.tapError((error) =>
+                  Effect.sync(() => sinkFailures.push(NodeUtil.inspect(error, { depth: 8 }))),
                 ),
+              ),
           })),
         ).pipe(
           Layer.provide(
             EventSink.layerFromStoresWithDomains.pipe(
               Layer.updateService(EffectOutbox.EffectOutboxV2, (outbox) => ({
                 ...outbox,
-                enqueue: (effects) =>
-                  outbox
-                    .enqueue(effects)
-                    .pipe(
-                      Effect.andThen(
-                        effects.some((effect) => effect.commandId === request.commandId)
-                          ? (publication?.onEnqueue ?? Effect.void)
-                          : Effect.void,
-                      ),
-                    ),
                 notifyAvailable: (lanes, count) =>
                   (publication?.onNotify ?? Effect.void).pipe(
                     Effect.andThen(outbox.notifyAvailable(lanes, count)),
@@ -293,7 +282,6 @@ const durableRows = Effect.gen(function* () {
     outbox: yield* sql`SELECT * FROM orchestration_v2_effect_outbox ORDER BY effect_id`,
     events: yield* sql`SELECT * FROM orchestration_events ORDER BY sequence`,
     items: yield* sql`SELECT * FROM orchestration_v2_projection_turn_items ORDER BY turn_item_id`,
-    positions: yield* sql`SELECT * FROM orchestration_v2_turn_item_positions ORDER BY turn_item_id`,
   };
 });
 
@@ -307,11 +295,11 @@ describe("domain command projection rollback", () => {
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "domain-generation-" });
         const held = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
-        const enqueued = yield* Deferred.make<void>();
+        const attempted = yield* Deferred.make<void>();
         let notifications = 0;
         let publications = 0;
         const stores = scratchLayer(path.join(root, "state.sqlite"), [], {
-          onEnqueue: Deferred.succeed(enqueued, undefined).pipe(Effect.asVoid),
+          onAttempt: Deferred.succeed(attempted, undefined).pipe(Effect.asVoid),
           onNotify: Effect.gen(function* () {
             notifications++;
             yield* Deferred.succeed(held, undefined);
@@ -360,7 +348,7 @@ describe("domain command projection rollback", () => {
               Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY),
               Effect.forkScoped,
             );
-            yield* Deferred.await(enqueued);
+            yield* Deferred.await(attempted);
             yield* Effect.yieldNow;
             current = false;
             yield* Deferred.succeed(release, undefined);

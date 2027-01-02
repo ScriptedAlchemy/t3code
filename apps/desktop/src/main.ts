@@ -6,7 +6,6 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Version output must flush before Electron exits, without acquiring the runtime.
@@ -210,13 +209,12 @@ const layerDesktopTray = DesktopTray.layer.pipe(
   Layer.provideMerge(layerDesktopFoundation),
 );
 
+const layerWindowsPathRegistry = Layer.succeed(
+  WindowsPathRegistry,
+  makeWindowsPathReader(() => import("koffi")),
+);
 const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
-  Layer.provide(
-    Layer.succeed(
-      WindowsPathRegistry,
-      makeWindowsPathReader(() => import("koffi")),
-    ),
-  ),
+  Layer.provide(layerWindowsPathRegistry),
 );
 
 const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
@@ -228,8 +226,12 @@ const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
   ),
 );
 
+const desktopMain = DesktopLifecycle.makeRunMain();
+const layerDesktopLifecycle = DesktopLifecycle.layer(desktopMain.takeOverSignals);
+
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
-  Layer.provideMerge(DesktopLifecycle.layer),
+  // The same layer as the application's, so both share one quit state.
+  Layer.provide(layerDesktopLifecycle),
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
   Layer.provideMerge(layerDesktopWslEnvironment),
@@ -250,12 +252,14 @@ const layerDesktopLocalEnvironmentAuth = DesktopLocalEnvironmentAuth.layer.pipe(
 );
 
 const layerDesktopApplication = Layer.mergeAll(
+  layerDesktopLifecycle,
   layerDesktopAppActivation,
   DesktopWebLinks.layer,
   DesktopThreadNotifications.layer,
   DesktopApplicationMenu.layer,
   DesktopLinuxUrlHandler.layer,
   DesktopCliCommand.layer.pipe(
+    Layer.provide(layerWindowsPathRegistry),
     Layer.provide(
       Layer.succeed(
         DesktopCliCommand.WindowsUserPathStore,
@@ -301,12 +305,9 @@ const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
 // Pre-ready setup and Clerk must not yield before Clerk registers its scheme.
 const layerDesktopRuntime = layerDesktopClerk.pipe(
   Layer.flatMap((clerkContext) =>
-    layerDesktopApplicationRuntime.pipe(
-      Layer.provideMerge(Layer.succeedContext(clerkContext)),
-      Layer.provide(DesktopPreReadyPlatform.layerWaylandOutputWatch),
-    ),
+    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(clerkContext))),
   ),
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );
 
-DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), NodeRuntime.runMain);
+DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), desktopMain.runMain);

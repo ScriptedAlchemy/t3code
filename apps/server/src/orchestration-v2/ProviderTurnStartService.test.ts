@@ -1254,6 +1254,7 @@ function makeLocalCommandHarness(input: {
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
           allocate: ({ runOrdinal }) => Effect.succeed((runOrdinal ?? 0) * 100 - 1),
+          persisted: () => {},
         }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),
@@ -1297,6 +1298,22 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getNodeErrorItems: () => Effect.succeed([]),
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
+          getProviderWakeUpIds: (id, messageIds) =>
+            Effect.sync(() => {
+              const messages = id === parentThreadId ? parentRecords.messages : projection.messages;
+              const requested = new Set(messageIds);
+              return new Set(
+                messages
+                  .filter(
+                    (message) =>
+                      message.threadId === id &&
+                      requested.has(message.id) &&
+                      message.creationSource === "provider" &&
+                      message.createdBy === "agent",
+                  )
+                  .map((message) => message.id),
+              );
+            }),
           getThreadRecords,
           getTurnStartContext,
           getTurnItem: () => Effect.succeed(null),

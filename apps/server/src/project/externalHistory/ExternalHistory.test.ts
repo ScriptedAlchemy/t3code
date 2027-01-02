@@ -177,7 +177,9 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
             }),
             Layer.succeed(HostProcess.HomeDirectory, home),
             Layer.succeed(HostProcess.Environment, { HOME: home }),
-            ServerConfig.layerTest("/operational-project", { prefix: "t3-external-config-" }),
+            ServerConfig.layerTest("/operational-project", { prefix: "t3-external-config-" }).pipe(
+              Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
+            ),
             Layer.mock(ServerSettings.ServerSettingsService)({
               getSettings: Effect.sync(() => ({
                 ...DEFAULT_SERVER_SETTINGS,
@@ -195,7 +197,8 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
                 return Effect.as(state.discovering, state.instances);
               }),
             }),
-          ).pipe(Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, countingFs))),
+            Layer.succeed(FileSystem.FileSystem, countingFs),
+          ),
         ),
       ),
     ),

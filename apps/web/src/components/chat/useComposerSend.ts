@@ -10,6 +10,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
+  parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
@@ -132,7 +133,7 @@ import {
   startComposerTurn,
   threadEnvironment,
 } from "../../state/threads";
-import { readProject, readThreadShell } from "../../state/entities";
+import { readEnvironmentCaptainsEnabled, readProject, readThreadShell } from "../../state/entities";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated, useEnvironmentSettings } from "../../hooks/useSettings";
@@ -322,6 +323,8 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  /** What `/captain` does here; undefined where it is unavailable. Resolves false if refused. */
+  readonly onBecomeCaptain: (() => Promise<boolean>) | undefined;
   readonly onForkLatest: ForkLatest | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
@@ -426,6 +429,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    onBecomeCaptain,
     onForkLatest,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -496,6 +500,7 @@ export function useComposerSend(input: ComposerSendInput) {
     setThreadError,
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+  const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
   const composerSendGenerationRef = useRef(0);
   useSavedSends(routeThreadRef, environmentId);
   const environmentUnavailableSendToastSlotRef = useRef(0);
@@ -592,6 +597,24 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       await onForkLatest(clearCommand);
       return;
+    }
+
+    const captainCommand =
+      onBecomeCaptain && !detachedOverride && !directAnnotation
+        ? parseCaptainCommand(promptAtSend)
+        : null;
+    if (captainCommand && onBecomeCaptain) {
+      if (sendInFlightRef.current) return;
+      sendInFlightRef.current = true;
+      const became = await onBecomeCaptain().finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (!became || promptRef.current !== promptAtSend) return;
+      // The role is set, so only the words after the command are left to send, now or on a retry.
+      promptAtSend = captainCommand.prompt;
+      setComposerDraftPrompt(composerDraftTarget, promptAtSend);
+      if (!writeToEditor(promptAtSend)) return;
+      if (promptAtSend === "" && !draftHasNonPromptContent(composerDraftTarget)) return;
     }
 
     // Read before any wait; the composer on screen may belong to another thread after it.
@@ -976,8 +999,8 @@ export function useComposerSend(input: ComposerSendInput) {
         if (promptRef.current === promptAtSend) {
           setComposerDraftPrompt(composerDraftTarget, "");
           promptRef.current = "";
+          composerRef.current?.resetCursorState();
         }
-        composerRef.current?.resetCursorState();
       }
       return;
     }
@@ -2081,6 +2104,11 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
+      // Read live: a `/captain` in this same send set it after the last render.
+      const startsAsCaptain =
+        draftId !== null &&
+        useComposerDraftStore.getState().getDraftSession(draftId)?.captain === true &&
+        readEnvironmentCaptainsEnabled(environmentId);
       const bootstrap =
         isLocalDraftThread || prepareWorktree
           ? {
@@ -2096,6 +2124,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
+                      ...(startsAsCaptain ? { captain: true } : {}),
                     },
                   }
                 : {
@@ -2228,8 +2257,10 @@ export function useComposerSend(input: ComposerSendInput) {
           releaseDraftAttachments(composerAttachmentsSnapshot);
         }
         acknowledgeActiveThreadWoke();
-        // A draft still on screen finalizes once its thread route takes over.
         if (sentDraftThreadRef) {
+          // An earlier send of this draft can report itself not sent while this one prepares.
+          toastManager.close(notSentToastId);
+          // A draft still on screen finalizes once its thread route takes over.
           if (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey) {
             finalizePromotedDraftThreadByRef(sentDraftThreadRef);
           } else {
@@ -2458,7 +2489,6 @@ export function useComposerSend(input: ComposerSendInput) {
   };
 
   const onSendLatest = useStableCallback(onSend);
-  const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
   // Auto balance can move a draft to another machine, and so to another key, while it stays open.
   const isStillOpen = () => currentRouteThreadKeyRef.current !== null;
   const reportDraftChangedBeforeSend = () => {

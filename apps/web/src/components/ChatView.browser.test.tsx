@@ -21,6 +21,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DESKTOP_RELAUNCH_EVENT } from "@t3tools/contracts/desktopBootstrap";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  DesktopSnapShot,
+  DesktopSnapShotEvent,
+  DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -57,6 +62,7 @@ import {
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -72,6 +78,11 @@ import { commands, page } from "@rstest/browser";
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  updateClientSettings,
+} from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import {
   clearComposerDraftsEnvironment,
@@ -90,7 +101,6 @@ import { draftSendState } from "~/components/chat/chatViewSend";
 import { askAboutDelivery } from "~/components/chat/savedSends";
 import { draftHistory } from "~/composerDraftHistory";
 import { isSentMessage } from "~/composerDraftVersions";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { buildMessageContext } from "~/lib/composerContextRecords";
 import {
   forgetVoiceRecording,
@@ -1308,7 +1318,9 @@ const storedSends = () =>
   draftHistory()
     .readDraftVersions(localStorage, isSentMessage)
     .flatMap(({ content }) => {
-      const { sent } = content as { readonly sent?: Pick<SavedSend, "deliveries"> };
+      const { sent } = content as {
+        readonly sent?: Pick<SavedSend, "deliveries">;
+      };
       return sent ? [sent.deliveries[0]] : [];
     });
 
@@ -1959,7 +1971,12 @@ it.each([{ page: "offline" }, { page: "without an answer" }])(
       await rejectPendingCommand("The page is gone.");
       if (state !== "offline") return;
       offline = true;
-      dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Offline" }));
+      dropConnection(
+        new ConnectionTransientError({
+          reason: "transport",
+          detail: "Offline",
+        }),
+      );
     });
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
     await rs.waitFor(
@@ -2537,8 +2554,18 @@ it.each([{ used: false }, { used: true }])(
     const tab = await openDraftTab(draft.threadRef);
     const { messageId } = sentMessages()[0]!;
     arrived = [messageId];
-    const item = { ...draft.thread.items[0]!, id: TurnItemId.make("late"), ordinal: 99, messageId };
-    await act(() => publishFakeThread({ ...draft.thread, items: [...draft.thread.items, item] }));
+    const item = {
+      ...draft.thread.items[0]!,
+      id: TurnItemId.make("late"),
+      ordinal: 99,
+      messageId,
+    };
+    await act(() =>
+      publishFakeThread({
+        ...draft.thread,
+        items: [...draft.thread.items, item],
+      }),
+    );
     await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
     if (used) {
       expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
@@ -3237,6 +3264,58 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
 });
 
+it("picks the highlighted suggestion by keyboard and pointer, and forgets the highlight when the search changes", async () => {
+  const thread = threadWithHistory("file-suggestions", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const answerQuery = Promise.withResolvers<void>();
+  using _search = answerRpc(WS_METHODS.projectsSearchEntries, ({ query }: { query: string }) =>
+    Effect.promise(async () => {
+      if (query) await answerQuery.promise;
+      const paths = query ? ["c.ts", "d.ts"] : ["a.ts", "b.ts", "c.ts", "d.ts"];
+      return { entries: paths.map((path) => ({ path, kind: "file" })), truncated: false };
+    }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await editor.click();
+  // Enter inserts the row the editor names, so it must be the one shown as selected.
+  const expectHighlighted = (file: string) =>
+    rs.waitFor(() => {
+      const named = within(document.body)
+        .getByRole("textbox", { name: `Message ${thread.title}` })
+        .getAttribute("aria-activedescendant");
+      const selected = document.querySelectorAll(
+        '[data-composer-command-drawer] [role="option"][aria-selected="true"]',
+      );
+      expect([...selected].map((row) => [row.id, row.textContent])).toEqual([[named, file]]);
+    });
+
+  await insertText("@");
+  await expectHighlighted("a.ts");
+  await pressKeys("{ArrowUp}{ArrowUp}{ArrowDown}{ArrowUp}");
+  await expectHighlighted("c.ts");
+  await pressKeys("{Enter}");
+  await rs.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) "));
+
+  await insertText("@");
+  await expectHighlighted("a.ts");
+  await page.getByRole("option", { name: "c.ts" }).hover();
+  await expectHighlighted("c.ts");
+  // The old results stay up until the new search answers.
+  await insertText("t");
+  await expectHighlighted("a.ts");
+  await pressKeys("{Backspace}");
+  await expectHighlighted("a.ts");
+  await insertText("t");
+  answerQuery.resolve();
+  await expectHighlighted("c.ts");
+  await page.getByRole("option", { name: "d.ts" }).click();
+  await rs.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) [d.ts](d.ts) "),
+  );
+});
+
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -3521,7 +3600,11 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   }
 
   await expect
-    .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
+    .element(
+      page.getByRole("button", {
+        name: "Preview /tmp/Fight Night Round 3 (USA).7z",
+      }),
+    )
     .toBeVisible();
   await pressKeys("{Enter}");
   await rs.waitFor(() =>
@@ -3605,7 +3688,11 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   }
   await expect.element(page.getByText(/exceeds the .* attachment limit\./)).toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
+    .element(
+      page.getByRole("button", {
+        name: "Preview /tmp/Fight Night Round 3 (USA).7z",
+      }),
+    )
     .not.toBeAttached();
 });
 
@@ -4514,9 +4601,53 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     );
   });
   await expect
-    .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
+    .element(
+      page.getByRole("textbox", {
+        name: `Message ${sideChat.title} fork`,
+        exact: true,
+      }),
+    )
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+it("a quote a fork inherited from a side chat opens on the reply in the fork", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-quoted", 1);
+  const history = threadWithHistory("side-quoted", 2);
+  const quote = serializeAssistantCitation({
+    version: 1,
+    environmentId: ENVIRONMENT_ID,
+    threadId: history.id,
+    messageId: MessageId.make("side-quoted-assistant-0"),
+    text: "Answer 0",
+    start: 0,
+    end: 8,
+    prefix: "",
+    suffix: " for side-quoted.",
+  });
+  const sideChat = {
+    ...history,
+    sideChatOf: parent.id,
+    items: history.items.map((item) =>
+      item.id === "side-quoted-user-1" && item.type === "user_message"
+        ? { ...item, text: `${quote} Explain this part` }
+        : item,
+    ),
+  };
+  const fork = { ...threadWithHistory("fork-quoted", 0), items: sideChat.items };
+  using _environment = installFakeEnvironment([parent, sideChat, fork]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${fork.id}`);
+
+  await page.getByRole("link", { name: "Go to quoted response: Answer 0" }).click();
+
+  await rs.waitFor(() => expect(app.router.state.location.hash).toContain("assistant-citation="));
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${fork.id}`);
+  await rs.waitFor(() =>
+    expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+      "Answer 0 for side-quoted.",
+    ),
+  );
 });
 
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
@@ -4868,6 +4999,40 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeAttached();
 });
 
+it("offers Cite after a touch long press and follows selection handle changes", async () => {
+  await page.viewport(1100, 780);
+  const thread = threadWithHistory("touch-selection", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const answer = page.getByText("Answer 0 for touch-selection.");
+  await expect.element(answer).toBeVisible();
+  const reply = within(document.body).getByText("Answer 0 for touch-selection.");
+  const selection = window.getSelection()!;
+  const touch = { pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true };
+  reply.dispatchEvent(new PointerEvent("pointerdown", touch));
+  selection.setBaseAndExtent(reply.firstChild!, 0, reply.firstChild!, 6);
+  const menu = new PointerEvent("contextmenu", touch);
+  reply.dispatchEvent(menu);
+  reply.dispatchEvent(new PointerEvent("pointercancel", touch));
+  // Android Chrome shows its Copy bar only when the page leaves this event alone.
+  expect(menu.defaultPrevented).toBe(false);
+  const cite = page.getByRole("button", { name: "Cite selection in composer" });
+  await expect.element(cite).toBeVisible();
+
+  // Chromium moves the selection handles without delivering mouseup.
+  const changed = new Promise<void>((resolve) => {
+    document.addEventListener("selectionchange", () => resolve(), { once: true });
+  });
+  selection.extend(reply.firstChild!, 12);
+  await changed;
+  // Android Chrome sends another contextmenu when the handle is let go.
+  reply.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(cite).toBeVisible();
+  await cite.click();
+  await expect.element(page.getByLabel("Comment on selected text")).toBeFocused();
+  await expect.element(page.getByText("Answer 0 for", { exact: true })).toBeVisible();
+});
+
 it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("cite-preview", 1);
@@ -4982,4 +5147,202 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByTestId("composer-editor")).toHaveText("Revenue");
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+});
+
+it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-draft", 1);
+  const sideChat = { ...threadWithHistory("side-draft", 0), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const pane = page.getByTestId("side-thread-pane");
+  await pane.getByTestId("composer-editor").click();
+  await insertText("unfinished notes");
+  await rs.waitFor(() => expect(readComposerDraftPrompt(sideChatRef)).toBe("unfinished notes"));
+  await page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }).click();
+  await expect.element(pane).not.toBeAttached();
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  await pressKeys("{ControlOrMeta>}{Shift>}t{/Shift}{/ControlOrMeta}");
+  // regression: #69750
+  await expect.element(pane.getByTestId("composer-editor")).toContainText("unfinished notes");
+
+  await pane.getByTestId("composer-editor").click();
+  await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await rs.waitFor(() => expect(readComposerDraftPrompt(sideChatRef)).toBe(""));
+  await page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }).click();
+  await rs.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
+  );
+});
+
+it("attaches a desktop SnapShot to the chat in use, beside or over the main one", async () => {
+  await page.viewport(1400, 900);
+  using _settings = {
+    [Symbol.dispose]: __resetClientSettingsPersistenceForTests,
+  };
+  const parent = threadWithHistory("parent-snapshot", 1);
+  const sideChat = {
+    ...threadWithHistory("side-snapshot", 0),
+    sideChatOf: parent.id,
+  };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], {
+    acceptCommands: true,
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+
+  let pending: DesktopSnapShot[] = [];
+  let reading: Promise<void> | undefined;
+  let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+  const acknowledgeSnapShot = rs.fn(async (_id: string) => {
+    pending = [];
+  });
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+    onMenuAction: () => () => {},
+    onWindowFullscreenStateChange: () => () => {},
+    onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+      receive = listener;
+      return () => {};
+    },
+    listPendingSnapShots: async () => pending,
+    readSnapShot: async () => {
+      await reading;
+      return pending[0];
+    },
+    acknowledgeSnapShot,
+    dismissSnapShotAnimation: async () => undefined,
+  });
+  await act(() =>
+    updateClientSettings({
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    }),
+  );
+  await rs.waitFor(() => expect(receive).toBeDefined());
+  const startSnapShot = async (name: string, id: string) => {
+    await act(async () => receive?.({ type: "requested", id }));
+    pending = [
+      {
+        id: id as DesktopSnapShotId,
+        name,
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+        mimeType: "image/png",
+        sizeBytes: 68,
+        source: {
+          kind: "snap-shot",
+          capturedAt: "2026-09-01T00:00:00.000Z",
+          appName: "Editor",
+          windowTitle: name,
+        },
+      },
+    ];
+    await act(async () => receive?.({ type: "ready", id }));
+  };
+  const takeSnapShot = async (name: string, id: string) => {
+    await startSnapShot(name, id);
+    await rs.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(id));
+  };
+  const imageNames = (threadRef: typeof parentRef) =>
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(threadRef)
+      ?.images.map(({ name }) => name) ?? [];
+
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  const mainEditor = page.getByTestId("composer-editor").first();
+
+  // Closing the tab of an unused side chat deletes it, unless a SnapShot is on its way there.
+  const read = Promise.withResolvers<void>();
+  reading = read.promise;
+  await sideEditor.click();
+  await startSnapShot("closed.png", "12345678-1234-1234-1234-123456789ad0");
+  await page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }).click();
+  await expect.element(sideEditor).not.toBeAttached();
+  read.resolve();
+  await rs.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledOnce());
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+
+  await sideEditor.click();
+  await takeSnapShot("side.png", "12345678-1234-1234-1234-123456789ad1");
+  await expect.element(sideEditor).toBeFocused();
+
+  await mainEditor.click();
+  await takeSnapShot("main.png", "12345678-1234-1234-1234-123456789ad2");
+  await expect.element(mainEditor).toBeFocused();
+
+  await page.getByRole("button", { name: "Maximize panel" }).click();
+  await takeSnapShot("maximized.png", "12345678-1234-1234-1234-123456789ad3");
+  await expect.element(sideEditor).toBeFocused();
+
+  expect(imageNames(sideChatRef)).toEqual(["closed.png", "side.png", "maximized.png"]);
+  expect(imageNames(parentRef)).toEqual(["main.png"]);
+});
+
+// regression: #71217 one slow answer kept a reachable machine disabled while the move card was open
+it("the move card offers a machine that answers again once its picker is opened", async () => {
+  const history = threadWithHistory("move-card", 1);
+  const answer = history.items.at(-1)!;
+  const thread = {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        id: TurnItemId.make("move-request"),
+        threadId: answer.threadId,
+        runId: answer.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed" as const,
+        title: null,
+        startedAt: answer.startedAt,
+        completedAt: answer.completedAt,
+        updatedAt: answer.updatedAt,
+        type: "handoff_request" as const,
+        environmentId: EnvironmentId.make("linked-environment"),
+        handoffStatus: "pending" as const,
+      },
+    ],
+  };
+  let reason: string | null = "Not answering right now.";
+  using _environment = installFakeEnvironment([thread], { peerLinks: true });
+  using _links = answerRpc(WS_METHODS.peerLinksList, () => Effect.succeed({ links: [] }));
+  using _options = answerRpc(WS_METHODS.threadHandoffOptions, () =>
+    Effect.sync(() => ({
+      options: [
+        {
+          environmentId: EnvironmentId.make("linked-environment"),
+          label: "Desktop",
+          projectId: null,
+          reason,
+        },
+      ],
+      scratch: true,
+    })),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const picker = page.getByRole("combobox", { name: "Machine to continue on" });
+  await expect.element(picker).toContainText("Choose a machine");
+  const move = page.getByRole("button", { name: "Move", exact: true, includeHidden: true });
+  await expect.element(move).toBeDisabled();
+
+  reason = null;
+  await picker.click();
+  await expect.element(move).toBeEnabled();
 });

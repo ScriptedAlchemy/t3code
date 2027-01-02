@@ -128,7 +128,7 @@ export const workspaceFrames = createWorkspaceFramesBinding({
   registry: appAtomRegistry,
   previewAccess: (environmentId) => previewStreamAccessAtom(EnvironmentId.make(environmentId)),
   deviceAccess: (environmentId, viewer) =>
-    deviceHubAccessAtom(EnvironmentId.make(environmentId))(viewer),
+    deviceHubAccessAtom([EnvironmentId.make(environmentId), viewer]),
   fetch: expoFetch as never,
   session: (environmentId) =>
     environmentSession.sessionStateAtom(EnvironmentId.make(environmentId)),

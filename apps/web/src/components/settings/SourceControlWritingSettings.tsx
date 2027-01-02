@@ -340,10 +340,7 @@ export function SourceControlWritingSettingsSection() {
             {...setting("review-guide-model")}
             description={
               <>
-                <T>
-                  Must be a coding agent: it reads the pull request over many steps. Off uses the
-                  writer model, or Codex or Claude if that model is a text generator.
-                </T>
+                {gt`Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex, Claude or Grok Build if that model is a text generator.`}
                 {reviewGuideSelectionIssue && !mixedReviewGuideModel ? (
                   <span className="mt-1 block text-warning">{reviewGuideSelectionIssue}</span>
                 ) : null}
@@ -596,6 +593,7 @@ export function SourceControlWritingSettingsSection() {
                           mixedWriterModel ? null : activeSelection,
                           instanceId,
                           model,
+                          writerEntries,
                         ),
                       });
                     }}

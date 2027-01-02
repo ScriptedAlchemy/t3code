@@ -16,6 +16,7 @@ import {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   OrchestrationV2ProviderTurn,
+  type OrchestrationV2AppThread,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -24,6 +25,7 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isBuiltinChatPolicy,
+  sameThreadPolicy,
   threadPolicyOf,
   ThreadPolicyRefusal,
 } from "@t3tools/contracts/threadPolicy";
@@ -694,16 +696,89 @@ export const layer: Layer.Layer<
       return events;
     });
 
+    type NativeChildGuardError = ProjectionStore.ProjectionStoreV2Error | ThreadPolicyRefusal;
+    type NativeChildGuard = Effect.Effect<void, NativeChildGuardError>;
+
+    const readNativeChildSource = Effect.fn("ProviderEventIngestor.readNativeChildSource")(
+      function* (input: ProviderEventIngestInput, offered: OrchestrationV2AppThread) {
+        const stale = () =>
+          new ThreadPolicyRefusal({ threadId: offered.id, reason: "stale-binding" });
+        const { parentThreadId, rootThreadId: offeredRootId } = offered.lineage;
+        if (parentThreadId === null) return yield* stale();
+        const parent = yield* projections.getThread(parentThreadId);
+        const rootThreadId = parent.lineage.rootThreadId;
+        // A nested native child can report through the session of an ancestor.
+        const path = new Set([offered.id]);
+        let ancestor = parent;
+        let move: { threadId: ThreadId; at: number } | undefined;
+        while (true) {
+          if (
+            ancestor.deletedAt !== null ||
+            ancestor.projectId !== offered.projectId ||
+            ancestor.lineage.rootThreadId !== rootThreadId ||
+            path.has(ancestor.id)
+          )
+            return yield* stale();
+          if (
+            offeredRootId !== rootThreadId &&
+            ancestor.takenOver?.lineage.rootThreadId === offeredRootId
+          ) {
+            const at = Date.parse(ancestor.takenOver.at);
+            if (Number.isFinite(at) && (move === undefined || at > move.at))
+              move = { threadId: ancestor.id, at };
+          }
+          path.add(ancestor.id);
+          if (ancestor.id === input.threadId) break;
+          if (
+            ancestor.lineage.relationshipToParent !== "subagent" ||
+            ancestor.lineage.parentThreadId === null
+          )
+            return yield* stale();
+          ancestor = yield* projections.getThread(ancestor.lineage.parentThreadId);
+        }
+        if (offeredRootId === rootThreadId) return { parent, path: [...path], move: undefined };
+
+        // An in-flight attempt can still name the root saved by an active Captain move.
+        if (move === undefined || input.runId === undefined || input.nodeId === undefined)
+          return yield* stale();
+        const { runs, attempts, providerThreads } = yield* projections.getRunProviderRecords(
+          input.threadId,
+          input.runId,
+          input.nodeId,
+        );
+        const [run] = runs;
+        const [attempt] = attempts;
+        const [providerThread] = providerThreads;
+        if (
+          (run?.status !== "running" && run?.status !== "waiting") ||
+          run.completedAt !== null ||
+          attempt?.id !== run.activeAttemptId ||
+          attempt.runId !== run.id ||
+          attempt.status !== "running" ||
+          attempt.completedAt !== null ||
+          attempt.rootNodeId !== input.nodeId ||
+          attempt.providerInstanceId !== input.providerInstanceId ||
+          attempt.startedAt === null ||
+          DateTime.toEpochMillis(attempt.startedAt) > move.at ||
+          providerThread?.id !== attempt.providerThreadId ||
+          providerThread.providerSessionId !== input.providerSessionId
+        )
+          return yield* stale();
+        return { parent, path: [...path], move: { ...move, attemptId: attempt.id } };
+      },
+    );
+
     const normalize: (
       input: ProviderEventIngestInput,
       compareAtCommit?: boolean,
+      setNativeChildGuard?: (guard: NativeChildGuard) => void,
     ) => ReturnType<ProviderEventIngestorV2Shape["normalize"]> =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
-        function* (input, compareAtCommit = false) {
+        function* (input, compareAtCommit = false, setNativeChildGuard) {
           switch (input.event.type) {
             case "app_thread.created": {
-              const offered = input.event.appThread;
+              const { takenOver: _takenOver, ...offered } = input.event.appThread;
               const existing = yield* projections.findThread(offered.id);
               if (
                 existing !== null &&
@@ -714,39 +789,39 @@ export const layer: Layer.Layer<
                 return [];
               const now = yield* DateTime.now;
               if (existing === null && offered.lineage.relationshipToParent === "subagent") {
-                const stale = () =>
-                  new ThreadPolicyRefusal({ threadId: offered.id, reason: "stale-binding" });
-                const { parentThreadId, rootThreadId } = offered.lineage;
-                if (parentThreadId === null) return yield* stale();
-                const parent = yield* projections.getThread(parentThreadId);
-                // A nested native child can report through the session of an ancestor.
-                const seen = new Set([offered.id]);
-                let ancestor = parent;
-                while (true) {
-                  if (
-                    ancestor.deletedAt !== null ||
-                    ancestor.projectId !== offered.projectId ||
-                    ancestor.lineage.rootThreadId !== rootThreadId ||
-                    seen.has(ancestor.id)
-                  )
-                    return yield* stale();
-                  if (ancestor.id === input.threadId) break;
-                  seen.add(ancestor.id);
-                  if (
-                    ancestor.lineage.relationshipToParent !== "subagent" ||
-                    ancestor.lineage.parentThreadId === null
-                  )
-                    return yield* stale();
-                  ancestor = yield* projections.getThread(ancestor.lineage.parentThreadId);
-                }
-                const policy = { ...threadPolicyOf(parent), revision: 1 };
+                const { parent, path, move } = yield* readNativeChildSource(input, offered);
+                const { rootThreadId } = parent.lineage;
+                const parentPolicy = threadPolicyOf(parent);
+                setNativeChildGuard?.(
+                  Effect.gen(function* () {
+                    const current = yield* readNativeChildSource(input, offered);
+                    const currentPolicy = threadPolicyOf(current.parent);
+                    if (
+                      current.parent.lineage.rootThreadId !== rootThreadId ||
+                      path.length !== current.path.length ||
+                      path.some((id, index) => id !== current.path[index]) ||
+                      move?.threadId !== current.move?.threadId ||
+                      move?.at !== current.move?.at ||
+                      move?.attemptId !== current.move?.attemptId ||
+                      !sameThreadPolicy(parentPolicy, currentPolicy) ||
+                      parentPolicy.configVersion !== currentPolicy.configVersion ||
+                      (yield* projections.findThread(offered.id)) !== null
+                    )
+                      return yield* new ThreadPolicyRefusal({
+                        threadId: offered.id,
+                        reason: "stale-binding",
+                      });
+                  }),
+                );
+                const child = { ...offered, lineage: { ...offered.lineage, rootThreadId } };
+                const policy = { ...parentPolicy, revision: 1 };
                 const created = yield* makeDomainEvent(input, {
                   type: "thread.created",
                   threadId: offered.id,
                   payload:
                     parent.policy === undefined && offered.policy === undefined
-                      ? offered
-                      : { ...offered, policy },
+                      ? child
+                      : { ...child, policy },
                   occurredAt: now,
                 });
                 if (isBuiltinChatPolicy(policy)) return [created];
@@ -1150,11 +1225,16 @@ export const layer: Layer.Layer<
           function* (input) {
             const compareAtCommit =
               input.event.type === "node.updated" &&
-              input.event.node.kind === "tool_call" &&
+              (input.event.node.kind === "tool_call" ||
+                input.event.node.kind === "reasoning" ||
+                input.event.node.kind === "assistant_message") &&
               input.commandId === undefined &&
               input.writeIfRunCurrent === undefined &&
               input.writeIfProviderThreadOwner === undefined;
-            const events = yield* normalize(input, compareAtCommit);
+            const nativeChild: { guard?: NativeChildGuard; failure?: NativeChildGuardError } = {};
+            const events = yield* normalize(input, compareAtCommit, (guard) => {
+              nativeChild.guard = guard;
+            });
             if (events.length === 0) {
               return [];
             }
@@ -1163,13 +1243,30 @@ export const layer: Layer.Layer<
               input.event.type === "provider_turn.updated" ||
               (input.event.type === "runtime_request.updated" &&
                 (input.event.runtimeRequest.kind === "user_input" ||
-                  input.event.cancelled !== undefined));
+                  input.event.cancelled !== undefined)) ||
+              (input.event.type === "node.updated" &&
+                input.event.node.kind === "user_input_request" &&
+                input.event.node.status === "cancelled") ||
+              (input.event.type === "turn_item.updated" &&
+                input.event.turnItem.type === "user_input_request" &&
+                input.event.turnItem.status === "cancelled");
             const mapWriteError = (cause: unknown) =>
               new ProviderEventPublishError({
                 providerSessionId: input.providerSessionId,
                 eventCount: events.length,
                 cause,
               });
+            if (
+              nativeChild.guard !== undefined &&
+              (input.writeIfRunCurrent !== undefined ||
+                input.writeIfProviderThreadOwner !== undefined)
+            )
+              return yield* mapWriteError(
+                new ThreadPolicyRefusal({
+                  threadId: events[0]!.threadId,
+                  reason: "stale-binding",
+                }),
+              );
             if (input.writeIfProviderThreadOwner !== undefined) {
               const ownerResult = yield* eventSink
                 .writeIfProviderThreadOwner({
@@ -1183,7 +1280,7 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
-              return yield* eventSink
+              const stored = yield* eventSink
                 .write({
                   ...(input.event.type === "steer.updated" &&
                   update?.type === "turn-item.updated" &&
@@ -1209,6 +1306,20 @@ export const layer: Layer.Layer<
                       Effect.orDie,
                     ),
                   }),
+                  ...(nativeChild.guard !== undefined && {
+                    onlyIf: nativeChild.guard.pipe(
+                      Effect.match({
+                        onFailure: (cause) => {
+                          nativeChild.failure = cause;
+                          return false;
+                        },
+                        onSuccess: () => {
+                          delete nativeChild.failure;
+                          return true;
+                        },
+                      }),
+                    ),
+                  }),
                   ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -1222,6 +1333,9 @@ export const layer: Layer.Layer<
                   events,
                 })
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+              if (nativeChild.failure !== undefined)
+                return yield* mapWriteError(nativeChild.failure);
+              return stored;
             }
             const result = yield* eventSink
               .writeIfRunCurrent({

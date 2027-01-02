@@ -9,9 +9,11 @@ import {
 } from "react";
 import { Platform } from "nitro-ui-core";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
+import { msg } from "gt-i18n";
 
+import { useMessages } from "../i18n/messages.ts";
 import { Icon } from "./Icon.tsx";
-import { Pressable } from "./Pressable.tsx";
+import { AccessibilityTitle, Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
 import { rem, useTextRoles } from "./typography.ts";
 import { useButtonLabel } from "./uikit.ts";
@@ -283,6 +285,8 @@ function SidebarRow(
 ) {
   const theme = useTheme();
   const size = useTextRoles();
+  const m = useMessages();
+  const label = [props.title, props.subtitle, props.detail].filter(Boolean).join(", ");
   const disabled = props.disabled === true;
   const tint = disabled ? theme.tertiary : props.tint;
   const selectedStyle =
@@ -335,6 +339,9 @@ function SidebarRow(
         </Text>
       )}
       {props.accessory}
+      {props.selected === true ? (
+        <AccessibilityTitle title={m(msg`${{ title: label }} (selected)`)} />
+      ) : null}
     </>
   );
   return props.onPress === undefined || disabled ? (

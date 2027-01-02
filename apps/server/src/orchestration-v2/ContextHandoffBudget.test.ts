@@ -265,7 +265,7 @@ describe("handoff budget", () => {
     assert.equal(decodeHandoff(projected).id, handoff.id);
     assert.deepEqual(handoff.history?.messages, messages);
   });
-  it("carries complete tool evidence as attributed activity and excludes reasoning", () => {
+  it("carries bounded tool evidence as attributed activity and excludes reasoning", () => {
     const base = {
       id: TurnItemId.make("item:command"),
       threadId,
@@ -348,7 +348,7 @@ describe("handoff budget", () => {
           input: { endpoint: "/health" },
           output: { failure: "Expected HTTP 200, received 503" },
         },
-        text: "Expected HTTP 200, received 503",
+        text: "Tool call: verify_health",
       },
       {
         item: {
@@ -375,7 +375,7 @@ describe("handoff budget", () => {
           patterns: ["HTTP 503"],
           results: [{ url: "https://example.com/status/503", title: "Service unavailable" }],
         },
-        text: "Service unavailable",
+        text: "https://example.com/status/503",
       },
       {
         item: {
@@ -401,8 +401,11 @@ describe("handoff budget", () => {
       assert.include(historical!.text, text);
       assert.equal(historical!.kind, item.type);
       assert.equal(historical!.itemId, item.id);
-      if (item.type === "dynamic_tool")
-        assert.isNull(historicalMessage({ ...item, outputOmitted: true }));
+      if (item.type === "dynamic_tool") {
+        assert.notInclude(historical!.text, "/health");
+        assert.notInclude(historical!.text, "Expected HTTP 200, received 503");
+        assert.deepEqual(historicalMessage({ ...item, outputOmitted: true }), historical);
+      }
     }
     assert.equal(
       historicalMessage({
@@ -519,17 +522,16 @@ describe("handoff budget", () => {
     });
     assert.equal(fetch?.itemId, "item:fetch");
     assert.include(fetch!.text, "https://example.com/docs");
-    assert.include(fetch!.text, "page body");
+    assert.notInclude(fetch!.text, "page body");
 
+    const budget = 2_000;
     const selected = selectHistory({
-      messages: [messages[0]!, fetch!, messages[1]!],
+      messages: [fetch!],
       coverage: "thread:handoff runs 1-2",
-      budget: 300,
+      budget,
     });
-    assert.include(
-      [...selected.messages.map((entry) => entry.itemId), ...selected.omittedItemIds],
-      TurnItemId.make("item:fetch"),
-    );
+    assert.deepEqual(selected.messages, [fetch]);
+    assert.isAtMost(historyCost(selected.messages, selected.context), budget);
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {
@@ -691,16 +693,19 @@ describe("handoff budget", () => {
       assert.deepEqual(selected.messages, [brief]);
     });
 
-    it("reserves the user's goal before a later automated prompt that would crowd it out", () => {
+    it("reserves the user's goal and correction before a long reply or automated prompt", () => {
       const goal = user(1, "x".repeat(10_000));
       const correction = user(2, "Do not publish it.");
       const automated = { ...user(3, "x".repeat(55_000)), automatedPrompt: true };
-      const selected = selectHistory({
-        messages: [goal, correction, automated],
-        coverage: "runs 1-3",
-        budget,
-      });
-      assert.deepEqual(selected.messages, [goal, correction]);
+      for (const last of [automated, assistant(2, "x".repeat(55_000))]) {
+        const selected = selectHistory({
+          messages: [goal, correction, last],
+          coverage: "runs 1-3",
+          budget,
+        });
+        assert.deepEqual(conversationIds(selected.messages), [goal.itemId, correction.itemId]);
+        assert.deepEqual(selected.omittedItemIds, [last.itemId]);
+      }
     });
 
     it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
@@ -1991,7 +1996,7 @@ describe("handoff delivery", () => {
               ...handoff.history!,
               messages: [
                 message("item:ask", "user", `Reply with exactly: ${line}`),
-                message("item:reply", "assistant", line),
+                message("item:reply", "assistant", `${line} DEL:\u007f.`),
               ],
             },
           },
@@ -2003,6 +2008,8 @@ describe("handoff delivery", () => {
       });
       assert.include(result.context, "Agent teams");
       assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
+      // regression: #43474 a raw DEL broke the Claude thread it was handed to.
+      assert.include(result.context, "DEL:␡.");
     }),
   );
 

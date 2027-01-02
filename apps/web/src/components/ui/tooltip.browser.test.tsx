@@ -214,6 +214,97 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   expect(popup.getBoundingClientRect().left).toBeCloseTo(popupLeft, 0);
 });
 
+it("does not swallow the wheel when the pointer rests on a tooltip over a scrolling list", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div data-testid="list" className="h-48 w-64 overflow-y-auto">
+        <div className="h-24" />
+        <SharedTooltipTrigger label="Snooze thread" render={<button type="button" />}>
+          Snooze
+        </SharedTooltipTrigger>
+        <div className="h-96" />
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const list = within(screen.container).getByTestId("list");
+  const label = page.getByText("Snooze thread");
+  await screen.getByRole("button", { name: "Snooze" }).hover();
+  await expect.element(label).toBeVisible();
+
+  // Forced, because a popup that lets the pointer through is a valid fix.
+  await label.hover({ force: true });
+  await commands.wheel(0, 60);
+
+  // Either the list scrolls, or the tooltip gets out of the way of the next notch.
+  await rs.waitFor(() =>
+    expect(list.scrollTop > 0 || within(document.body).queryByText("Snooze thread") === null).toBe(
+      true,
+    ),
+  );
+});
+
+it("keeps a click-through tooltip open under the pointer and lets the row it covers take the click", async () => {
+  const onPick = rs.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="w-64 p-10">
+        {["docs-site", "web-shop"].map((name) => (
+          <div key={name} data-testid={name} className="h-8" onClick={() => onPick(name)}>
+            <SharedTooltipTrigger label={`On ${name} machine`} clickThrough render={<span />}>
+              {name}
+            </SharedTooltipTrigger>
+          </div>
+        ))}
+      </div>
+    </SharedTooltipProvider>,
+  );
+  await screen.getByText("web-shop", { exact: true }).hover();
+  const label = page.getByText("On web-shop machine");
+  await expect.element(label).toBeVisible();
+  await rs.waitFor(() => expect(document.getAnimations()).toEqual([]));
+
+  {
+    using _timers = fakeTimers();
+    await label.hover({ force: true });
+    expect(within(screen.container).getByTestId("docs-site").matches(":hover")).toBe(true);
+    await act(() => rs.advanceTimersByTime(1_000));
+    expect(
+      within(document.body).getByText("On web-shop machine").closest("[data-open]"),
+    ).not.toBeNull();
+  }
+
+  await label.click({ force: true });
+  expect(onPick).toHaveBeenCalledExactlyOnceWith("docs-site");
+});
+
+it("keeps a tooltip open while the wheel scrolls its own content", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label={
+          <div data-testid="links" className="h-16 overflow-y-auto">
+            <div className="h-96">Linked pull requests</div>
+          </div>
+        }
+        render={<button type="button" />}
+      >
+        Badge
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+  await screen.getByRole("button", { name: "Badge" }).hover();
+  const links = page.getByTestId("links");
+  await expect.element(links).toBeVisible();
+
+  await links.hover();
+  const popup = within(document.body).getByTestId("links");
+  await commands.wheel(0, 60);
+
+  await rs.waitFor(() => expect(popup.scrollTop).toBeGreaterThan(0));
+  await expect.element(links).toBeVisible();
+  expect(popup.closest("[data-open]")).not.toBeNull();
+});
+
 it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
@@ -431,4 +522,32 @@ it("opens a workflow member's tooltip on hover after the member gets a thread", 
   await screen.getByRole("button", { name: "Open Check the links" }).hover();
   // The row shows the title too; the tooltip repeats it.
   await expect.element(page.getByText("Check the links").nth(1)).toBeVisible();
+});
+
+it("closes a tooltip when the pointer leaves the page from the trigger's edge", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="p-20">
+        <SharedTooltipTrigger label="Copy message" render={<button type="button" />}>
+          Copy
+        </SharedTooltipTrigger>
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Copy" });
+  await trigger.hover();
+  await expect.element(page.getByText("Copy message")).toBeVisible();
+
+  const button = within(screen.container).getByRole("button", { name: "Copy" });
+  const rect = button.getBoundingClientRect();
+  button.dispatchEvent(
+    new PointerEvent("pointerout", {
+      bubbles: true,
+      pointerType: "mouse",
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top,
+      relatedTarget: null,
+    }),
+  );
+  await expect.element(page.getByText("Copy message")).not.toBeAttached();
 });

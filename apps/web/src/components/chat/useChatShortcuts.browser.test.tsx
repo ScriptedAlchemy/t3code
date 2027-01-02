@@ -683,6 +683,8 @@ it("steps an open find before the branch picker even after focus leaves the inpu
   await pressKeys(previous);
   expect(steps).toEqual([1, -1]);
   expect(branchOpens).toEqual([]);
+  await pressKeys("{Alt>}{Enter}{/Alt}");
+  expect(steps).toEqual([1, -1]);
 
   await screen.getByRole("button", { name: "Previous match" }).click();
   steps.length = 0;

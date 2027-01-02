@@ -126,7 +126,7 @@ async function loadNextPages(
       if (response.value.errors.length) {
         if (response.value.entries.length || !sameAsSent || next.truncated !== pages.truncated)
           registry.set(pagesAtom, next);
-        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
+        throw new Error(m(msg("Couldn't load pull requests.")));
       }
       registry.set(pagesAtom, next);
       if (input.cursors && Object.keys(next.nextCursors).length && sameAsSent)
@@ -352,7 +352,6 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
         return [
           {
             environmentId: target.environmentId,
-            projectTitle: "",
             message:
               cause instanceof Error
                 ? (errorDisplayMessage(cause, messages) ?? cause.message)
@@ -378,10 +377,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
       ),
     [sources],
   );
-  const listing = useMemo(
-    () => ({ ...data, entries, errors: [...data.errors, ...errors] }),
-    [data, entries, errors],
-  );
+  const listing = useMemo(() => ({ ...data, entries, errors }), [data, entries, errors]);
   return {
     data: listing,
     entries,

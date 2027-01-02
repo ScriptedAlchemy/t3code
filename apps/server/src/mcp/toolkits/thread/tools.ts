@@ -6,9 +6,11 @@ import {
   ThreadId,
   NodeId,
   RunId,
+  RunAttemptId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -20,6 +22,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpClientRequestId,
+  OrchestratorMcpCaptainClaimInput,
+  OrchestratorMcpCaptainClaimResult,
+  OrchestratorMcpDelegationClaimsInput,
+  OrchestratorMcpDelegationClaimsResult,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
@@ -44,6 +50,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as CaptainClaims from "../../../peer/CaptainClaims.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -113,6 +120,23 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
 
+const CaptainThreadTool = Tool.make("t3_captain_thread", {
+  ...commandTool,
+  description:
+    "Take over a user thread or give back one you run. Use only when the user asks. `take_over`: move it under you with its history; no turn starts; active work goes on and wakes you when done. `give_back`: return it to the user; it goes on and stops reporting.",
+  parameters: Schema.Struct({
+    threadId: ThreadId,
+    // Not `OrchestratorMcpEnvironmentTarget`: the call stays with the captain and names the thread's.
+    environmentId: Schema.optional(EnvironmentId),
+    action: Schema.Literals(["take_over", "give_back"]),
+  }),
+  dependencies: [...commandTool.dependencies, CaptainClaims.CaptainClaims],
+})
+  .annotate(Tool.Title, "Take over a thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.captainsOnly);
+
 const queueEntry = Schema.Struct({
   queuedRunId: RunId,
   text: Schema.String,
@@ -122,7 +146,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage queued messages (default: this thread). list in send order with cursor/limit; read up to 16,000 chars; edit text without changing attachments; cancel; reorder before beforeRunId (null: end); promote_to_steer: steer with it now. Writes require a queued run.",
+    "Manage queued messages (default: this thread). list in send order with cursor/limit; read up to 16,000 chars; edit text without changing attachments; cancel; reorder before beforeRunId (null: end); promote_to_steer: steer with it now. Only if asked to interrupt for a skill, pass list's targetRunId and restartForSkillAttemptId. Writes require a queued run.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -137,11 +161,17 @@ const QueueTool = Tool.make("t3_queue", {
     text: Schema.optional(Schema.String.check(Schema.isMaxLength(100000))),
     beforeRunId: Schema.optional(Schema.NullOr(RunId)).annotateKey({ advertiseNull: true }),
     targetRunId: Schema.optional(RunId),
+    restartForSkillAttemptId: Schema.optional(RunAttemptId),
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Union([
-    Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
+    Schema.Struct({
+      items: Schema.Array(queueEntry),
+      nextCursor: Schema.NullOr(NonNegativeInt),
+      targetRunId: Schema.optional(RunId),
+      restartForSkillAttemptId: Schema.optional(RunAttemptId),
+    }),
     queueEntry,
     Schema.Struct({
       ...OrchestrationV2DispatchCommandResult.fields,
@@ -279,7 +309,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search finished messages. Related sources (relatedBy) may follow literal hits. Use source=messages for all words in one message or quote phrases. Use source=threads for active threads by title, branch, PR, project, then text. One hit per thread. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read via t3_thread_read with itemId and view=activity.",
+    "Search finished messages. Related sources (relatedBy) may follow literal hits. Use source=messages for all words in one message or quote phrases. Use source=threads for active threads by title, branch, PR, project, then text. One hit per thread; limit 1–50. Default project is yours, else all. Page with nextCursor and unchanged query/scope. Read via t3_thread_read with itemId and view=activity.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
@@ -351,15 +381,41 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadDelegationClaimsTool = Tool.make("t3_thread_delegation_claims", {
+  ...commandTool,
+  description:
+    "List the threads here that claim a parent in `parentEnvironmentId`, or release the claims in `release` so those threads stand on their own.",
+  parameters: OrchestratorMcpDelegationClaimsInput,
+  success: OrchestratorMcpDelegationClaimsResult,
+  dependencies: [...commandTool.dependencies, RemoteDelegation.RemoteDelegation],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
+const ThreadCaptainClaimTool = Tool.make("t3_thread_captain_claim", {
+  ...commandTool,
+  description: "Hand a thread here to a captain in the calling environment, or release it.",
+  parameters: OrchestratorMcpCaptainClaimInput,
+  success: OrchestratorMcpCaptainClaimResult,
+  dependencies: [...commandTool.dependencies, CaptainClaims.CaptainClaims],
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
+  CaptainThreadTool,
   ThreadGroupTool,
   PendingRequestTool,
   AskUserTool,
   QueueTool,
   SubmitOutputTool,
+  ThreadDelegationClaimsTool,
+  ThreadCaptainClaimTool,
 );

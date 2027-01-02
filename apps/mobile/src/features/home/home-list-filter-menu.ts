@@ -64,6 +64,7 @@ export function useHomeProjectMenu(props: {
     ...projects.map((project) => ({
       id: `project:${project.key}`,
       title: project.title,
+      ...(project.offline ? { subtitle: gt({ context: "connection status" })`Offline` } : {}),
       selected: selectedProject?.key === project.key,
       onPress: () => onProjectChange(project.key),
     })),

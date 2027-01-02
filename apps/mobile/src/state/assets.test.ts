@@ -41,6 +41,7 @@ rs.mock("./presentation", () => ({
 rs.mock("./query", () => ({
   useEnvironmentQuery: () => ({ data: state.session, error: null }),
 }));
+rs.mock("../lib/launchSettled", () => ({ whenLaunchQuietOnScreen: () => Promise.resolve() }));
 rs.mock("./projectClones", () => ({ environmentProjectCloneListAtom: () => null }));
 rs.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 rs.mock("../connection/catalog", () => ({

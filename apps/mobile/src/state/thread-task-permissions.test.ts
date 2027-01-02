@@ -1,7 +1,6 @@
 import * as NodeModule from "node:module" with { rstest: "importActual" };
 import { sourceGT, sourceMessages } from "../i18n/testing.ts";
 import * as effect2 from "effect" with { rstest: "importActual" };
-import * as queuedEditDraftKey from "./queued-edit-draft-key" with { rstest: "importActual" };
 import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 import * as atomRegistry from "./atom-registry" with { rstest: "importActual" };
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -26,13 +25,13 @@ import {
   v2Projection,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
-import type { QueuedRunEdit } from "./queued-run-edit";
+import { beginQueuedRunEdit, endQueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type * as Atom from "effect/reactivity/Atom";
-import { beforeEach, describe, expect, it, rs } from "@rstest/core";
+import * as Atom from "effect/reactivity/Atom";
+import { beforeEach, describe, expect, it, onTestFinished, rs } from "@rstest/core";
 
 const state = rs.hoisted(() => ({
   grantedEnvironments: new Set<string>(),
@@ -49,7 +48,6 @@ const state = rs.hoisted(() => ({
   projection: null as OrchestrationV2ThreadProjection | null,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: rs.fn(async () => undefined),
-  queuedEdit: null as QueuedRunEdit | null,
   editQueuedRun: rs.fn(),
   freshPending: false,
   compactModel: null as string | null,
@@ -90,6 +88,7 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock("./atom-registry", () => atomRegistry);
+rs.mock("../features/threads/threadCaptainActions", () => ({ setThreadCaptain: rs.fn() }));
 rs.mock("react", () => ({
   useCallback: <A>(callback: A) => callback,
   useEffect: () => {},
@@ -150,14 +149,6 @@ rs.mock("../lib/composerAttachmentPreviewRetention", () => ({
     };
   },
 }));
-rs.mock("./queued-run-edit", () => ({
-  ...queuedEditDraftKey,
-  useQueuedRunEdit: () => null,
-  getQueuedRunEdit: () => state.queuedEdit,
-  keptQueuedEditAttachments: () => [],
-  startQueuedRunEditSave: () => () => true,
-  resolveQueuedEditPayload: () => ({ attachments: [] }),
-}));
 rs.mock("./preferences", () => {
   const { Atom, AsyncResult } = effectReactivity;
   return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
@@ -170,6 +161,9 @@ rs.mock("@effect/atom-react", () => {
 rs.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 rs.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 rs.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
+rs.mock("./server", () => ({
+  environmentServerConfigsAtom: effectReactivity.Atom.make(new Map()),
+}));
 rs.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
@@ -241,6 +235,7 @@ rs.mock("./use-composer-drafts", () => {
     clearComposerDraftContent: state.clearDraft,
     clearComposerDraft: state.clearDraft,
     flushComposerDrafts: async () => {},
+    setComposerDraftContext: rs.fn(),
     setComposerDraftText: (_key: string, text: string) => {
       state.draft.text = text;
     },
@@ -295,7 +290,6 @@ import * as actualUseComposerDrafts from "./use-composer-drafts" with { rstest: 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
 beforeEach(() => {
-  state.queuedEdit = null;
   state.grantedEnvironments = new Set(["primary"]);
   state.connectionState = "connected";
   state.draft = {
@@ -338,6 +332,48 @@ beforeEach(() => {
 });
 
 describe("mobile task permissions", () => {
+  it("locks only the saving queued edit across composer remounts and unlocks it on failure", async () => {
+    state.grantedEnvironments.add("secondary");
+    const runId = RunId.make("queued");
+    const key = "secondary:thread";
+    beginQueuedRunEdit(
+      key,
+      {
+        runId,
+        messageId: MessageId.make("message"),
+        originalText: "Original",
+        existingAttachments: [],
+      },
+      Atom.make([{ id: runId, status: "queued" }]),
+    );
+    onTestFinished(() => endQueuedRunEdit(key));
+    const started = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<unknown>();
+    state.editQueuedRun.mockImplementationOnce(() => {
+      started.resolve();
+      return response.promise;
+    });
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    composer.onChangeDraftMessage("Edited");
+    state.clearDraft.mockClear();
+    const saving = composer.onSendMessage();
+    await started.promise;
+    state.thread.id = "other";
+    const other = useThreadComposerState(NO_SIDE_CHATS);
+    state.thread.id = "thread";
+    const reopened = useThreadComposerState(NO_SIDE_CHATS);
+    response.resolve(AsyncResult.fail("rejected"));
+    await saving;
+    const retry = useThreadComposerState(NO_SIDE_CHATS);
+
+    expect(state.clearDraft).not.toHaveBeenCalled();
+    expect(other.isSavingQueuedEdit).toBe(false);
+    expect(reopened.isSavingQueuedEdit).toBe(true);
+    expect(retry.isSavingQueuedEdit).toBe(false);
+    expect(retry.queuedRunEdit?.runId).toBe(runId);
+    expect(state.draft.text).toBe("Edited");
+  });
+
   it("consumes an approval reply without queueing a parent message", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);

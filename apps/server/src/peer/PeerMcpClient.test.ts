@@ -277,6 +277,7 @@ const layerFixedPeerLink = (
       link: () => Effect.die("unused"),
       linkUnlessLinked: () => Effect.die("unused"),
       list: Effect.succeed([]),
+      summary: () => Effect.succeedNone,
       names: Effect.succeed([]),
       get: () => Effect.succeedNone,
       currentPairing: () => Effect.succeed("fixture"),

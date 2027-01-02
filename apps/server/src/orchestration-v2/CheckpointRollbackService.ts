@@ -11,6 +11,7 @@ import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
@@ -33,6 +34,7 @@ import {
   withCheckpointRestoreReservation,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
+import { isRecoverySummary, ranInLostSession } from "./ContextHandoffService.ts";
 import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -160,6 +162,52 @@ export const layer: Layer.Layer<
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
 
+    const attemptsInLostSessions = Effect.fn(
+      "orchestrationV2.checkpointRollback.attemptsInLostSessions",
+    )(function* (threadId: ThreadId, providerThread: OrchestrationV2ProviderThread) {
+      const { contextHandoffs } = yield* projections.getThreadRecords(threadId, [
+        "contextHandoffs",
+      ]);
+      const summaries = contextHandoffs.filter(isRecoverySummary);
+      if (summaries.length === 0) return new Set<RunAttemptId>();
+      const { runs, attempts, contextTransfers } = yield* projections.getThreadRecords(threadId, [
+        "runs",
+        "attempts",
+        "contextTransfers",
+      ]);
+      const ordinals = new Map(runs.map((run) => [run.id, run.ordinal]));
+      const transfers = new Map(contextTransfers.map((transfer) => [transfer.id, transfer]));
+      const deferredDestinations = new Map<ProviderThreadId, Set<string>>();
+      for (const summary of summaries) {
+        if (
+          summary.status !== "ready" ||
+          summary.delivery !== undefined ||
+          summary.transferId == null
+        )
+          continue;
+        const resolution = transfers.get(summary.transferId)?.resolution;
+        if (resolution?.strategy !== "portable_context") continue;
+        const destination = resolution.recovery?.nativeThreadId;
+        if (destination == null) continue;
+        const nativeIds = deferredDestinations.get(summary.toProviderThreadId) ?? new Set<string>();
+        nativeIds.add(destination);
+        deferredDestinations.set(summary.toProviderThreadId, nativeIds);
+      }
+      const nativeId = providerThread.nativeThreadRef?.nativeId;
+      return new Set(
+        attempts
+          .filter(
+            (attempt) =>
+              // A slash command may have reached an earlier session before it received its history.
+              !(
+                attempt.nativeThreadId !== undefined &&
+                deferredDestinations.get(attempt.providerThreadId)?.has(attempt.nativeThreadId)
+              ) && ranInLostSession(attempt, ordinals.get(attempt.runId) ?? 0, nativeId, summaries),
+          )
+          .map((attempt) => attempt.id),
+      );
+    });
+
     // Merges `from` into `to` by renaming; an entry `to` already has stays as it is there.
     const moveMissingEntries = Effect.fn("orchestrationV2.checkpointRollback.moveMissingEntries")(
       function* (from: string, to: string) {
@@ -207,6 +255,7 @@ export const layer: Layer.Layer<
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
       // A linked project folder is not a repository: it has no snapshot, by design.
       const linkedProjectFolder = taskFolder !== null && !taskFolder.projectIsWorktree;
+      let targetSessionLost = false;
       const invalidTarget = () =>
         new CheckpointRollbackExecutionError({
           reason: "rollback-target-invalid",
@@ -248,6 +297,12 @@ export const layer: Layer.Layer<
         return yield* invalidTarget();
       }
       const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
+      // Providers that cannot truncate already start a fresh session on every rewind.
+      const lostAttemptIds =
+        context.providerSession?.capabilities.checkpointing.providerCanRollbackConversation ===
+        false
+          ? new Set<RunAttemptId>()
+          : yield* attemptsInLostSessions(input.threadId, providerThread);
       let rollbackTarget: ProviderAdapter.ProviderAdapterRollbackTarget;
       if (targetOrdinal === 0 || intermediateBaseline) {
         rollbackTarget = {
@@ -280,13 +335,16 @@ export const layer: Layer.Layer<
           attempt === undefined
             ? undefined
             : yield* projections.getRunMessage(input.threadId, attempt.runId);
-        rollbackTarget = {
-          type: "provider_turn",
-          checkpointId: checkpoint.id,
-          appRunOrdinal: targetOrdinal,
-          providerTurn: targetTurn,
-          ...(message === undefined ? {} : { message }),
-        };
+        targetSessionLost = lostAttemptIds.has(targetAttempt.id);
+        rollbackTarget = targetSessionLost
+          ? { type: "thread_start", checkpointId: checkpoint.id, appRunOrdinal: 0 }
+          : {
+              type: "provider_turn",
+              checkpointId: checkpoint.id,
+              appRunOrdinal: targetOrdinal,
+              providerTurn: targetTurn,
+              ...(message === undefined ? {} : { message }),
+            };
       }
 
       const isolated = isCheckpointRestoreIsolated(context.thread, scope, taskFolder, {
@@ -489,7 +547,10 @@ export const layer: Layer.Layer<
       const liveTurns = context.providerTurns.filter(
         (turn) =>
           turn.providerThreadId === providerThread.id &&
-          (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
+          (turn.runAttemptId === null ||
+            (!rolledBackAttemptIds.has(turn.runAttemptId) &&
+              // The current session never ran these, so its rewind must not look for them.
+              !lostAttemptIds.has(turn.runAttemptId))),
       );
       // A fresh native conversation (a restart or resume recovery) leaves the older one intact.
       // A target before it is rolled back in the conversation that holds it.
@@ -680,6 +741,16 @@ export const layer: Layer.Layer<
               occurredAt: now,
               payload: {
                 ...rolledBackThread,
+                // The next turn opens a fresh session with a summary of the kept turns.
+                ...(targetSessionLost
+                  ? {
+                      nativeThreadRef: null,
+                      nativeConversationHeadRef: null,
+                      nativeHistory: null,
+                      firstRunOrdinal: providerThread.firstRunOrdinal,
+                      status: "not_loaded" as const,
+                    }
+                  : {}),
                 // Usage measured before the rewind counts discarded turns; the kept turns' reports remain.
                 contextUsage: null,
                 ...(intermediateBaseline

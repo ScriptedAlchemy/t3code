@@ -4,6 +4,7 @@ import {
   filterPullRequestList,
   pullRequestListCoveredRepositories,
   pullRequestListFacets,
+  pullRequestListReadFailed,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
   pullRequestViewMatches,
@@ -63,7 +64,6 @@ import {
   type EnvironmentPullRequestListEntry,
   pullRequestListInput,
   pullRequestListKey,
-  pullRequestListNotices,
   pullRequestListQueryAtom,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
@@ -338,6 +338,7 @@ export function PullRequestsScreen() {
   // Show cached entries immediately even before an environment finishes reconnecting; only show
   // offline or skeleton states when there are no cached entries to display.
   const returning = useAtomValue(appReturningAtom);
+  const readFailed = pullRequestListReadFailed(list.answeredHeads, connectedIds);
   const emptyMessage = useMemo(
     () =>
       environments.length === 0
@@ -355,11 +356,11 @@ export function PullRequestsScreen() {
                 title: m(msg("Environment offline")),
                 detail: m(msg("Reconnect to load pull requests that aren't saved on this device.")),
               }
-            : listing === null && list.failures.length > 0
+            : (listing === null && list.failures.length > 0) || readFailed
               ? {
                   icon: "exclamationmark.triangle",
                   title: m(msg("Couldn't load pull requests")),
-                  detail: list.failures.join("\n"),
+                  detail: readFailed ? m(msg("Try again.")) : list.failures.join("\n"),
                 }
               : {
                   icon: "arrow.triangle.pull",
@@ -376,18 +377,13 @@ export function PullRequestsScreen() {
       listing,
       m,
       query,
+      readFailed,
       returning,
       serving.length,
     ],
   );
-  // The notices name the projects that could not be read, so an empty list is not "no matches".
-  const readFailed = connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
   const notices = useMemo(
-    () =>
-      pullRequestListNotices(
-        list.loadMoreError === null && listing !== null ? list.failures : [],
-        listing?.errors ?? [],
-      ),
+    () => (list.loadMoreError === null && listing !== null ? [...new Set(list.failures)] : []),
     [list.failures, list.loadMoreError, listing],
   );
 
@@ -405,9 +401,7 @@ export function PullRequestsScreen() {
       ...(entries.length === 0
         ? emptyMessage === null
           ? FORGE_LIST_SKELETON_ROWS
-          : readFailed
-            ? []
-            : [{ type: "message" as const, key: "message", data: emptyMessage }]
+          : [{ type: "message" as const, key: "message", data: emptyMessage }]
         : entries.map((entry) => ({
             type: "pullRequest" as const,
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
@@ -452,7 +446,6 @@ export function PullRequestsScreen() {
     listing,
     notices,
     rows,
-    readFailed,
     selectedPrKey,
   ]);
 
